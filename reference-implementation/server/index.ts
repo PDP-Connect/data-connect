@@ -8617,9 +8617,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
-  // install: digest must be in the verified catalog; update: the catalog's latest), so any
-  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  // Install takes only verified catalog artifacts (server/connector-install/index.ts: the digest must be in the
+  // verified catalog), so any signed-in person may add one at its current version. Update, update batches, the
+  // automatic-update setting, uninstall and local sources change the install for everyone and stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
@@ -8641,8 +8641,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
     canContinueManualUpdate: async (person: string) => {
-      const row = await createPeopleStore().findBySubject(person);
-      return row?.removedAt === null && row.pausedAt === null;
+      // A batch started by an admin stops continuing when that person stops being a live admin.
+      return isLiveAdmin(await createPeopleStore().findBySubject(person));
     },
     requireOwner,
     requireToken,

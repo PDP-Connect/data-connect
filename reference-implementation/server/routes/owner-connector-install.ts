@@ -144,9 +144,9 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
-    /** Uninstall, developer-local sources and the listing of them (it names server folders): an admin's own session. */
+    /** Update, update batches, uninstall, developer-local sources and the listing of them: an admin's own session. */
     readonly requireAdmin: MiddlewareHandler;
-    /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
+    /** Install, which takes only verified catalog artifacts at their current version: any signed-in person's own session. */
     readonly requirePerson: MiddlewareHandler;
     /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
     readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
@@ -325,9 +325,8 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
-      const limit = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
-      const updated = await options.service.update(connectorId, digest === undefined ? limit : { ...limit, expectDigest: digest });
+      // Updating changes the connector for everyone on the install, so only an admin reaches this handler.
+      const updated = await options.service.update(connectorId, digest === undefined ? undefined : { expectDigest: digest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
@@ -480,9 +479,10 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
   app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
   app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
-  app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
-  app.get("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(false));
-  app.post("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(true));
+  // An update replaces the connector package for every person on the install, so single updates and batches are admin-only.
+  app.post("/v1/owner/connector-install/update", options.requireAdmin, updateHandler);
+  app.get("/v1/owner/connector-install/update-batch", options.requireAdmin, batchHandler(false));
+  app.post("/v1/owner/connector-install/update-batch", options.requireAdmin, batchHandler(true));
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
   app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);

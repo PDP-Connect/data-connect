@@ -3,6 +3,8 @@
 
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
+
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts";
 import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts";
@@ -61,4 +63,19 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     sessions: Array.isArray(body.sessions) ? body.sessions : [],
     bearers: Array.isArray(body.bearers) ? body.bearers : [],
   };
+}
+
+/**
+ * Whether this person may change the install for everyone, as updating a data source does: an admin, or the only
+ * person of an install with sign-in off. A read that fails answers no, so a member never sees a control they
+ * cannot use.
+ */
+export async function personMayChangeInstall(): Promise<boolean> {
+  try {
+    const inventory = await loadOwnerSessionInventory();
+    return inventory.isAdmin || !inventory.enabled;
+  } catch (cause) {
+    unstable_rethrow(cause);
+    return false;
+  }
 }

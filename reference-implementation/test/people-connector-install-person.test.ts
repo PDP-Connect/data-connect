@@ -4,12 +4,13 @@
 /**
  * Who may change which connectors on an install with two people.
  *
- * Any signed-in person may install or update a connector from the signed
- * catalog: the catalog is one signed, pinned list, so the trust comes from the
- * publisher and the signature check, and adding or refreshing an option
- * touches nobody's data. Uninstall (it breaks other people's connections) and
- * local sources (they run unreviewed code from a folder on the server) stay
- * with an admin. A caller with no session is refused everywhere.
+ * Any signed-in person may install a connector from the signed catalog at its
+ * current version: the catalog is one signed, pinned list, so the trust comes
+ * from the publisher and the signature check, and adding an option touches
+ * nobody's data. Updating (it replaces the package for every person), update
+ * batches, the automatic-update setting, uninstall (it breaks other people's
+ * connections) and local sources (they run unreviewed code from a folder on
+ * the server) are for an admin. A caller with no session is refused everywhere.
  *
  * The service is a recorder: this file tests who is let through to it. What the
  * real service accepts (only verified catalog artifacts) is tested in
@@ -163,10 +164,10 @@ async function post(person: PersonId | null, route: string, csrf = true, body: R
 	return { status: response.status, text: await response.text() };
 }
 
-const PERSON_ROUTES = ["install", "update"];
-const ADMIN_ROUTES = ["uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
+const PERSON_ROUTES = ["install"];
+const ADMIN_ROUTES = ["update", "uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
 
-test("a non-admin person can install and update a connector from the catalog", async () => {
+test("a non-admin person can install a connector from the catalog", async () => {
 	assert.ok(!world.people.B.admin, "control: B is not an admin");
 	for (const route of PERSON_ROUTES) {
 		calls.length = 0;
@@ -195,11 +196,43 @@ test("a non-admin person cannot roll the shared connector back to an older catal
 	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
 });
 
-test("updates carry the caller's version restriction", async () => {
+test("an admin's update carries no version restriction, and a member's never reaches the service", async () => {
 	updateOptions.length = 0;
-	assert.equal((await post("B", "update")).status, 200);
+	assert.equal((await post("B", "update")).status, 403);
 	assert.equal((await post("A", "update")).status, 200);
-	assert.deepEqual(updateOptions, [{ currentVersionOnly: true }, undefined]);
+	assert.deepEqual(updateOptions, [undefined]);
+});
+
+/** The batch routes go through the real route authorization; a member is refused before any batch is read or started. */
+test("a non-admin person cannot start, read or learn of an update batch", async () => {
+	assert.ok(!world.people.B.admin, "control: B is not an admin");
+	const url = `${world.rsUrl}/v1/owner/connector-install/update-batch`;
+	calls.length = 0;
+	const started = await fetch(url, {
+		body: JSON.stringify({ connectors: [{ connector_id: CONNECTOR }] }),
+		headers: { "content-type": "application/json", ...(await sessionHeaders("B")) },
+		method: "POST",
+	});
+	assert.equal(started.status, 403, `B's batch start answered ${started.status}`);
+	const read = await fetch(url, { headers: await sessionHeaders("B") });
+	assert.equal(read.status, 403, `B's batch read answered ${read.status}`);
+	for (const response of [started, read]) {
+		assert.doesNotMatch(await response.text(), /connector_update_batch_busy|Another update batch/, "a member is never told a batch exists");
+	}
+	assert.deepEqual(calls, [], "no batch call reached the service");
+	const unsigned = await fetch(url);
+	assert.ok([401, 403].includes(unsigned.status), `no session answered ${unsigned.status}`);
+});
+
+test("a non-admin person cannot change the automatic-update setting; an admin's session can reach it", async () => {
+	const url = `${world.rsUrl}/v1/owner/connector-install/auto-update/settings`;
+	const change = async (person: PersonId) => (await fetch(url, {
+		body: JSON.stringify({ enabled: false }),
+		headers: { "content-type": "application/json", ...(await sessionHeaders(person)) },
+		method: "POST",
+	})).status;
+	assert.equal(await change("B"), 403);
+	assert.notEqual(await change("A"), 403, "control: the admin passes the gate (the recorder has no update state, so it answers 501)");
 });
 
 test("a non-admin person cannot uninstall a connector or touch local sources", async () => {
@@ -242,7 +275,7 @@ test("a person's owner token without a session is refused everywhere", async () 
 	}
 });
 
-test("a person's session without its CSRF header is refused, even for install and update", async () => {
+test("a person's session without its CSRF header is refused, even for install", async () => {
 	for (const route of PERSON_ROUTES) {
 		calls.length = 0;
 		const response = await post("B", route, false);
