@@ -17,3 +17,15 @@ export function connectErrorWords(rawMessage: string | null | undefined): string
   if (UNREACHABLE.test(message)) return "DataConnect could not reach the service.";
   return "Something went wrong.";
 }
+
+/** Shown when the secure browser has no room for another sign-in window. */
+export const SECURE_BROWSER_BUSY = "The secure browser is busy. Try again in a moment.";
+
+/** Said when a browser sign-in is asked for a data source that is set up another way. */
+export const SOURCE_NOT_BROWSER_SETUP = "This source does not use browser setup.";
+
+/** The fallback when the server gives no guidance on why saved sign-in details cannot be kept yet. */
+export const CREDENTIAL_STORAGE_NOT_READY = "Credential storage is not ready.";
+
+/** Shown when the page cannot reach DataConnect any more. */
+export const PAGE_LOST_CONTACT = "This page lost contact with DataConnect.";
