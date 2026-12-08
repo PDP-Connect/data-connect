@@ -193,11 +193,22 @@ test("the invite names the admin who made it, and no one while the admin still h
     sqlAll("UPDATE people SET name = ? WHERE is_admin = 1 RETURNING person_id", [name]);
   assert.equal((await rename("Admin")).length, 1);
   const { token } = await issue("Robin");
-  const unnamed = await request(previewPath, { token });
-  assert.equal(unnamed.status, 200);
-  assert.equal((await unnamed.json() as { invitedBy: unknown }).invitedBy, null);
+  async function verifyName(expected: string | null) {
+    const preview = await request(previewPath, { token });
+    assert.equal(preview.status, 200);
+    assert.equal((await preview.json() as { invitedBy: unknown }).invitedBy, expected);
 
+    const account = await request("/owner/sessions?view=account", undefined, admin);
+    assert.equal(account.status, 200);
+    assert.equal((await account.json() as { name: unknown }).name, expected);
+
+    const roster = await request("/owner/people?view=management", undefined, admin);
+    assert.equal(roster.status, 200);
+    const { people } = await roster.json() as { people: { current: boolean; name: string }[] };
+    assert.equal(people.find((person) => person.current)?.name, expected ?? "Account");
+  }
+
+  await verifyName(null);
   await rename("Sam Rivera");
-  const named = await request(previewPath, { token });
-  assert.equal((await named.json() as { invitedBy: unknown }).invitedBy, "Sam Rivera");
+  await verifyName("Sam Rivera");
 });

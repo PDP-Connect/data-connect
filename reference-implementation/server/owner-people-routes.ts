@@ -48,6 +48,7 @@ import {
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
+	personDisplayName,
 	previewPeopleInvite,
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
@@ -372,7 +373,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: person.name,
+			name: personDisplayName(person.name) ?? "Account",
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			signInContact: providerContacts.get(person.subjectId) ?? null,
