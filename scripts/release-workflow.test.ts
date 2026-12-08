@@ -564,6 +564,28 @@ describe("release workflow", () => {
     }
   })
 
+  it("keeps pull-request installer builds fast without changing release builds", () => {
+    const workflow = readReleaseWorkflow()
+
+    // Intel macOS is skipped on pull requests only; every other event builds it.
+    expect(workflow).toContain(
+      "        exclude:\n          - target: ${{ github.event_name == 'pull_request' && 'x86_64-apple-darwin' || 'none' }}\n"
+    )
+    // The Windows installer uses zlib on pull requests only.
+    const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
+    expect(build).toContain(
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+    )
+    const prConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
+    )
+    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
+    const releaseConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
+    )
+    expect(releaseConfig.bundle.windows.nsis.compression).toBeUndefined()
+  })
+
   it("builds manual-install artifacts on demand without an updater", () => {
     const workflow = readReleaseWorkflow()
 

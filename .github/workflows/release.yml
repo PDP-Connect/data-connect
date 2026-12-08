@@ -135,6 +135,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Pull requests skip the Intel macOS leg: it is the slowest runner (about
+        # 40 minutes) and shares its code paths with the Apple silicon leg. The
+        # merge-candidate build after a merge into integration, and every release,
+        # still build it, so an Intel-only break is caught before main.
+        exclude:
+          - target: ${{ github.event_name == 'pull_request' && 'x86_64-apple-darwin' || 'none' }}
         include:
           - platform: macos-15
             os_family: macos
@@ -407,7 +413,10 @@ jobs:
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
         with:
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}
+          # Pull requests pack the Windows installer with zlib instead of the
+          # default LZMA: LZMA takes about 17 minutes on this bundle, zlib a
+          # fraction of that. Releases and the merge-candidate build keep LZMA.
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
 
       - name: Finalize platform bundles
         shell: bash
