@@ -69,13 +69,13 @@ function accountText(value: string | null | undefined, id: string): string {
   return hasIdentifier ? "" : text;
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
+export function statedConnectionAccount(account: ConnectionAccount): string {
   const identity = accountText(account.accountIdentity, account.id);
   if (identity) return identity;
 
   const saved = accountText(account.displayName, account.id);
   if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
-    const prefix = saved.match(/^(.+?)\s*-\s*(.*)$/u);
+    const prefix = saved.match(/^(.+?)\s*(?:·|-)\s*(.*)$/u);
     if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
       const accountName = accountText(prefix[2], account.id);
       if (accountName) return accountName;
@@ -84,6 +84,12 @@ function preferredAccountLabel(account: ConnectionAccount): string {
     }
   }
 
+  return "";
+}
+
+function preferredAccountLabel(account: ConnectionAccount): string {
+  const stated = statedConnectionAccount(account);
+  if (stated) return stated;
   const date = accountTime(account.addedAt);
   return date === null ? "" : `added ${addedDateFormat.format(date)}`;
 }
