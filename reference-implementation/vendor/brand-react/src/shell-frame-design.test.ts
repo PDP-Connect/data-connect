@@ -105,6 +105,8 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings/data-source-updates": "settings",
   "/settings/remote-access": "settings",
   "/settings/password-and-sign-in": "settings",
+  "/settings/people": "settings",
+  "/settings/how-people-sign-in": "settings",
   "/settings/technical": "settings",
   "/data-sources": "data-sources",
   "/data-sources/[connector]": "data-sources",

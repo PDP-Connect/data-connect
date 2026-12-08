@@ -78,7 +78,8 @@ export interface MountAsDeviceAuthorizationContext {
    */
   initiateDeviceAuth: (
     clientId: string,
-    opts: { baseUrl: string }
+    opts: { baseUrl: string; loginHint: string | undefined },
+    req: RouteRequest
   ) => Promise<AsDeviceAuthInitStoreResult> | AsDeviceAuthInitStoreResult;
   /**
    * Initiates grant-scoped MCP device authorization. This is distinct from
@@ -91,7 +92,9 @@ export interface MountAsDeviceAuthorizationContext {
       resource: string;
       authorizationDetails: unknown;
     },
-    opts: { baseUrl: string }
+    opts: { baseUrl: string },
+    /** The inbound request: `resource` is checked against the address this request arrived for. */
+    req: RouteRequest
   ) => Promise<AsDeviceAuthInitStoreResult> | AsDeviceAuthInitStoreResult;
   oauthError: PdppErrorFn;
   /** Resolves the full base URL for the running AS given the inbound request. */
@@ -149,7 +152,7 @@ async function handleMcpDeviceAuthorization(
   }
 
   try {
-    const result = await ctx.initiateMcpDeviceAuth({ authorizationDetails, clientId, resource }, { baseUrl });
+    const result = await ctx.initiateMcpDeviceAuth({ authorizationDetails, clientId, resource }, { baseUrl }, req);
     const traceContext = result.trace_context ?? null;
     const { trace_context: _ignored, ...publicResult } = result as Record<string, unknown>;
     if (traceContext && typeof traceContext === "object") {
@@ -191,7 +194,7 @@ export function mountAsDeviceAuthorization(app: AppLike, ctx: MountAsDeviceAutho
         clientId: bodyString(req.body?.client_id),
       },
       {
-        initiate: (clientId, opts2) => ctx.initiateDeviceAuth(clientId, opts2),
+        initiate: (clientId, opts2) => ctx.initiateDeviceAuth(clientId, { ...opts2, loginHint: bodyString(req.body?.login_hint) || undefined }, req),
       }
     );
     if (outcome.outcome === "success") {

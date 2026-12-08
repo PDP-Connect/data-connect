@@ -128,6 +128,7 @@ test("PDPP CLI smoke", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startServer({
+      ownerAuthSubjectId: "cli_owner",
       asPort: 0,
       dbPath,
       nativeManifest,
@@ -153,6 +154,7 @@ test("PDPP CLI smoke", async (t) => {
 
       await closeServer(server);
       server = await startServer({
+        ownerAuthSubjectId: "cli_owner",
         asPort: server.asPort,
         dbPath,
         nativeManifest,
@@ -682,7 +684,7 @@ test("seed succeeds and rejects unsupported connectors through the CLI process",
         assert.match(result.stdout, /Seeding 1 connector\(s\)/);
         assert.match(result.stdout, /spotify … ok/);
         assert.match(result.stdout, /records:/);
-      }, dbPath);
+      }, dbPath, "owner_local");
     } finally {
       cleanup();
     }

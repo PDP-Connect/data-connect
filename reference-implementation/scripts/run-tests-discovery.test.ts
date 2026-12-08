@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { discoverSelectedTestFiles, discoverTestFiles, riRelativeFromAuthorityPath } from "./run-tests-discovery.ts";
+import { discoverSelectedTestFiles, discoverTestFiles, PRIVATE_NETWORK_TEST_FILES, riRelativeFromAuthorityPath } from "./run-tests-discovery.ts";
 
 const OUTSIDE_RI_PATTERN = /outside reference-implementation/;
 const MISSING_FILE_PATTERN = /is missing/;
@@ -104,4 +104,25 @@ test("standalone discovery reaches every tracked co-located test file outside th
   const discovered = new Set(await discoverTestFiles(repoRoot, join(repoRoot, "test")));
   const unreached = tracked.filter((file) => !discovered.has(file));
   assert.deepEqual(unreached, [], "co-located tests the runner would never run");
+});
+
+test("files that need a private network are left out of discovery and exist on disk", async () => {
+  const fixture = await makeRiFixture();
+  try {
+    for (const file of PRIVATE_NETWORK_TEST_FILES) {
+      await writeFile(join(fixture.repoRoot, file), "");
+    }
+    const files = await discoverTestFiles(fixture.repoRoot, fixture.testDir);
+    for (const file of PRIVATE_NETWORK_TEST_FILES) {
+      assert.equal(files.includes(file), false, `${file} must run only in the private-network step`);
+    }
+  } finally {
+    await fixture.cleanup();
+  }
+  const here = join(import.meta.dirname, "..");
+  const real = await discoverTestFiles(here, join(here, "test"));
+  for (const file of PRIVATE_NETWORK_TEST_FILES) {
+    assert.equal(real.includes(file), false);
+    await assert.doesNotReject(import("node:fs/promises").then((fs) => fs.access(join(here, file))), `${file} is listed but missing`);
+  }
 });

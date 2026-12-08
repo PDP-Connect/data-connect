@@ -138,7 +138,7 @@ async function closeServer(server: StartedServer): Promise<void> {
   ]);
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: device } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -147,7 +147,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   const deviceBody = device as DeviceAuthorizationBody;
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: deviceBody.user_code }).toString(),
+    body: new URLSearchParams({ user_code: deviceBody.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -248,7 +248,7 @@ if (POSTGRES_URL) {
       });
       assert.equal(reg.status, 201, `register ${connectorId}`);
 
-      const ownerToken = await issueOwnerToken(asUrl, `owner_pg_snap_${suffix}`);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       // Seven matching records with limit=3 forces pagination: page 1 returns 3
       // hits with a non-empty next_cursor (snapshot persisted), and page 2 loads

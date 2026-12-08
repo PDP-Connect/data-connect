@@ -1,0 +1,275 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A console page, route handler or server action that forwards the owner's session cookie to the authorization
+ * server cannot be replayed without the Next.js runtime, so the access manifest marks it `console_session_forward`.
+ * That mark is only safe when the routes it forwards to are known and each has its own entry. This test keeps
+ * `fixtures/people/console-session-forward-map.json` true:
+ *
+ *   - every `console_session_forward` entry has a map row, and every map row has an entry;
+ *   - the map equals what the call graph reads from the console source today, so an action that starts calling a
+ *     route not in the map fails here and names the route;
+ *   - every route in the map has its own manifest entry, and none is itself a console entry;
+ *   - every path the walk finds that no mounted route, console page or public file serves is in `reviewed` with a
+ *     reason, and every `reviewed` path is still found.
+ *
+ * The walk is seeded with the routes the running server mounts, not with the manifest, so a console call to a route
+ * that has no manifest row is still found. It then fails the "map lists exactly" check below (and the manifest
+ * test fails on the missing row). A call whose path the analyzer cannot read statically appears as an `other` path,
+ * which fails until a reviewer writes a reason.
+ *
+ * The analyzer's own rules are checked on small virtual sources so a change to it cannot quietly empty the map.
+ */
+
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+
+import { closeDb } from "../server/db.ts";
+import { ForwardAnalyzer, pagePatternFor, routePatternFor, type SourceFiles } from "./helpers/people/console-forward.ts";
+import {
+	computeMap,
+	type Computed,
+	type StoredMap,
+	loadManifestEntries,
+	loadMap,
+	sessionForwardKeys,
+} from "./helpers/people/console-forward-map.ts";
+import { serverRouteKeys } from "./helpers/people/inventory.ts";
+import { type PeopleWorld, startPeopleWorld, unclaimedServerRoutes } from "./helpers/people/world.ts";
+
+const REGENERATE = "regenerate with: node --import tsx test/helpers/people/console-forward-map.ts --write";
+
+type Entries = Record<string, { result: string; code?: string }>;
+
+/** Where the walk and the stored map disagree about the server routes an entry calls. */
+function listedProblems(computed: Computed["routes"], stored: StoredMap["routes"]): string[] {
+	const problems: string[] = [];
+	for (const key of Object.keys(computed).sort()) {
+		const now = computed[key] ?? [];
+		const listed = stored[key] ?? [];
+		const added = now.filter((route) => !listed.includes(route));
+		const dropped = listed.filter((route) => !now.includes(route));
+		if (added.length > 0)
+			problems.push(`${key} now calls ${added.join(", ")}, which the map does not list; give each its own manifest entry, then ${REGENERATE}`);
+		if (dropped.length > 0) problems.push(`${key} no longer calls ${dropped.join(", ")}; ${REGENERATE}`);
+	}
+	return problems;
+}
+
+/** A route an entry forwards to with no manifest entry, or one that is itself a console entry. */
+function entryProblems(routes: StoredMap["routes"], entries: Entries): string[] {
+	const problems: string[] = [];
+	for (const [key, list] of Object.entries(routes)) {
+		for (const route of list) {
+			const entry = entries[route];
+			if (!entry) problems.push(`${key} forwards to ${route}, which has no manifest entry`);
+			else if (entry.code === "console_session_forward") problems.push(`${key} forwards to ${route}, which is itself a console entry`);
+		}
+	}
+	return problems;
+}
+
+/** A path the walk found that nothing serves, with no reason; or a reviewed path the walk no longer finds. */
+function reviewedProblems(other: Computed["other"], reviewed: StoredMap["reviewed"]): string[] {
+	const problems: string[] = [];
+	for (const [key, paths] of Object.entries(other))
+		for (const path of paths)
+			if (!reviewed[key]?.[path]?.trim())
+				problems.push(`${key} reaches ${path}, which no mounted route, console page or public file serves; review it and write why in \`reviewed\`, then ${REGENERATE}`);
+	for (const [key, paths] of Object.entries(reviewed))
+		for (const path of Object.keys(paths))
+			if (!other[key]?.includes(path)) problems.push(`${key} lists reviewed path ${path}, which the walk no longer finds; ${REGENERATE}`);
+	return problems;
+}
+
+let live: Computed;
+
+before(async () => {
+	// The same inventory the manifest test uses: the person world plus the unclaimed server's `/setup` routes.
+	const unclaimed = serverRouteKeys(await unclaimedServerRoutes());
+	closeDb();
+	const world: PeopleWorld = await startPeopleWorld();
+	try {
+		live = computeMap([...new Set([...serverRouteKeys(world.server as never), ...unclaimed])]);
+	} finally {
+		await world.close();
+	}
+});
+
+test("the forward map has a row for every console_session_forward entry and no other", () => {
+	const wanted = sessionForwardKeys();
+	const have = Object.keys(loadMap().routes).sort();
+	assert.deepEqual(
+		{ missing: wanted.filter((key) => !have.includes(key)), extra: have.filter((key) => !wanted.includes(key)) },
+		{ extra: [], missing: [] },
+		`the map and the manifest list different console entries; ${REGENERATE}`,
+	);
+});
+
+test("each console entry forwards to exactly the routes the map lists, over the routes the server mounts", () => {
+	assert.deepEqual(listedProblems(live.routes, loadMap().routes), []);
+});
+
+test("every route a console entry forwards to has its own manifest entry", () => {
+	assert.deepEqual(entryProblems(loadMap().routes, loadManifestEntries()), []);
+});
+
+test("every path the walk finds that nothing serves is reviewed with a reason", () => {
+	assert.deepEqual(reviewedProblems(live.other, loadMap().reviewed), []);
+});
+
+// ── analyzer rules, on virtual sources ───────────────────────────────────────────────────────────
+
+function analyzerOver(sources: Record<string, string>, routes: string[], pages: string[] = []): ForwardAnalyzer {
+	const files: SourceFiles = {
+		exists: (path) => path in sources,
+		read: (path) => sources[path] as string,
+	};
+	return new ForwardAnalyzer(
+		files,
+		"/app/src",
+		routes.map((key) => routePatternFor(key)).filter((pattern) => pattern !== null),
+		pages.map((key) => pagePatternFor(key)).filter((pattern) => pattern !== null),
+	);
+}
+
+const ROUTES = [
+	"AS POST /owner/people/invites/:inviteId/cancel",
+	"AS GET /owner/people",
+	"AS POST /owner/sessions/revoke-all",
+];
+
+test("a path handed to a wrapper that reaches fetch counts, through one wrapper", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { post } from "./client.ts";
+export async function cancel(id: string) { return post(\`/owner/people/invites/\${id}/cancel\`); }`,
+			"/app/client.ts": `async function send(path: string) { return fetch(\`\${getAsInternalUrl()}\${path}\`); }
+export async function post(path: string) { return send(path); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["cancel"]), ["AS POST /owner/people/invites/:inviteId/cancel"]);
+});
+
+test("a path in code that cannot make a server call is a link, not a forward", () => {
+	const analyzer = analyzerOver(
+		{ "/app/a.ts": `export function go() { return "/owner/people"; }` },
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["go"]), []);
+});
+
+test("an action reads only its own function, not its siblings in the same file", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `export async function one() { return fetch("/owner/people"); }
+export async function two() { return fetch("/owner/sessions/revoke-all", { method: "POST" }); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["one"]), ["AS GET /owner/people"]);
+});
+
+test("a page that only re-exports its implementation is read through the re-export", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/page.ts": `export { default } from "./impl.ts";`,
+			"/app/impl.ts": `export default async function Page() { return fetch("/owner/people"); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/page.ts", null), ["AS GET /owner/people"]);
+});
+
+test("a path built from a module constant and a caller's path is read as the whole path", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { owner } from "./client.ts";
+export async function cancel(id: string) { return owner(\`/people/invites/\${id}/cancel\`); }`,
+			"/app/client.ts": `const BASE = "/owner";
+export async function owner(path: string) { return fetch(\`\${getAsInternalUrl()}\${BASE}\${path}\`); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["cancel"]), {
+		other: [],
+		routes: ["AS POST /owner/people/invites/:inviteId/cancel"],
+	});
+});
+
+test("a detail path with literal text between the constant and the id is a path, not a prefixed forwarder", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `const BASE = "/owner";
+export async function show(id: string) { return fetch(\`\${getAsInternalUrl()}\${BASE}/people/\${id}\`); }`,
+		},
+		[...ROUTES, "AS GET /owner/people/:personId"],
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["show"]), ["AS GET /owner/people/:personId"]);
+});
+
+test("a path that ends in a value is read as the prefix and as the prefix plus one segment", () => {
+	const analyzer = analyzerOver(
+		{ "/app/a.ts": `export async function list(query: string) { return fetch(\`/owner/people\${query}\`); }` },
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["list"]), ["AS GET /owner/people"]);
+});
+
+test("a string that is compared with, not sent, is not a call", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `export async function check(path: string) {
+  if (path === "/owner/not-served") return fetch("/owner/people");
+  return path.startsWith("/owner/also-not-served");
+}`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["check"]), { other: [], routes: ["AS GET /owner/people"] });
+});
+
+// A console call to a route the server mounts that has no manifest row: the walk finds the route because it is seeded
+// with the mounted routes, so `listedProblems` names it (the stored map cannot list it) and `entryProblems` names the
+// missing manifest entry. The manifest inventory test fails on the same route from the other side.
+test("a console call to a mounted route with no manifest row is found and fails", () => {
+	const mounted = [...ROUTES, "AS POST /owner/people/brand-new"];
+	const analyzer = analyzerOver(
+		{ "/app/a.ts": `export async function act() { return fetch(\`\${getAsInternalUrl()}/owner/people/brand-new\`, { method: "POST" }); }` },
+		mounted,
+	);
+	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
+	assert.deepEqual(found.routes, ["AS POST /owner/people/brand-new"]);
+	assert.deepEqual(listedProblems({ entry: found.routes }, { entry: [] }).length, 1);
+	assert.deepEqual(entryProblems({ entry: found.routes }, { "AS GET /owner/people": { result: "refused" } }), [
+		"entry forwards to AS POST /owner/people/brand-new, which has no manifest entry",
+	]);
+});
+
+test("a call to a path nothing serves is left over, and stays a failure until it is reviewed with a reason", () => {
+	const analyzer = analyzerOver(
+		{ "/app/a.ts": `export async function act() { return fetch(\`\${getAsInternalUrl()}/owner/not-served\`); }` },
+		ROUTES,
+	);
+	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
+	assert.deepEqual(found, { other: ["/owner/not-served"], routes: [] });
+	assert.equal(reviewedProblems({ entry: found.other }, {}).length, 1);
+	assert.equal(reviewedProblems({ entry: found.other }, { entry: { "/owner/not-served": " " } }).length, 1);
+	assert.deepEqual(reviewedProblems({ entry: found.other }, { entry: { "/owner/not-served": "a dead link" } }), []);
+	assert.equal(reviewedProblems({}, { entry: { "/owner/not-served": "a dead link" } }).length, 1);
+});
+
+test("a call whose path the analyzer cannot read statically is left over, not skipped", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { owner } from "./client.ts";
+export async function act(path: string) { return owner(path); }`,
+			"/app/client.ts": `const BASE = "/owner";
+export async function owner(path: string) { return fetch(\`\${getAsInternalUrl()}\${BASE}\${path}\`); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["act"]).other, ["owner(<a path this analyzer cannot read>)"]);
+});

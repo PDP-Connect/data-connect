@@ -248,7 +248,7 @@ test("owner-session stamps an acknowledgement (200), writes source_binding only,
     const stamped = ack.body.acknowledged_loss as Record<string, unknown>;
     assert.equal(stamped.cause, "provider_deleted_upstream");
     assert.equal(stamped.scope, "total");
-    assert.equal(stamped.acknowledgedBy, "Jane Doe");
+    assert.equal(stamped.acknowledgedBy, OWNER_SUBJECT_ID);
 
     const after = await store.get("cin_ack_loss_stamp");
     assert.equal(after?.status, before?.status, "acknowledging loss must never change connection status");
@@ -261,7 +261,7 @@ test("owner-session stamps an acknowledgement (200), writes source_binding only,
 
     const traceId = ack.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.acknowledge_loss"
     );
     const succeeded = events.find((e) => e.status === "succeeded");
@@ -293,7 +293,7 @@ test("owner-session acknowledge-loss rejects an unrecognized cause (400), never 
   });
 });
 
-test("owner-session acknowledge-loss rejects a missing acknowledged_by (400)", async () => {
+test("owner-session acknowledge-loss attributes a missing actor to the session", async () => {
   await withServer(async ({ asUrl }) => {
     const cookie = await login(asUrl);
     const connectorKey = await registerConnector(asUrl, loadReferenceManifest("spotify"));
@@ -308,8 +308,8 @@ test("owner-session acknowledge-loss rejects a missing acknowledged_by (400)", a
     const { acknowledged_by, ...withoutActor } = HEB_PURGE_BODY;
     const ack = await postAcknowledgeLoss(asUrl, cookie, "cin_ack_loss_no_actor", withoutActor);
 
-    assert.equal(ack.status, 400);
-    assert.equal(errorOf(ack.body).code, "invalid_request");
+    assert.equal(ack.status, 200);
+    assert.equal((ack.body.acknowledged_loss as Record<string, unknown>).acknowledgedBy, OWNER_SUBJECT_ID);
   });
 });
 
@@ -336,7 +336,7 @@ test("owner-session acknowledge-loss cannot cross owners", async () => {
 
     const ack = await postAcknowledgeLoss(asUrl, cookie, "cin_ack_loss_other_owner", HEB_PURGE_BODY);
 
-    assert.equal(ack.status, 403);
+    assert.equal(ack.status, 404);
     const row = await store.get("cin_ack_loss_other_owner");
     assert.equal(
       (row?.sourceBinding as Record<string, unknown> | undefined)?.acknowledged_loss,
@@ -504,7 +504,7 @@ function horizonAuditEvents(resp: JsonResult): Record<string, unknown>[] {
   if (!traceId) {
     return [];
   }
-  return listSpineEventsPage("trace", traceId, { limit: 20 }).events.filter(
+  return listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
     (event) => event.event_type === "owner.connection.confirm_coverage_horizon"
   ) as unknown as Record<string, unknown>[];
 }

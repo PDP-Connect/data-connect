@@ -172,6 +172,24 @@ test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, a
   }
 });
 
+test("a cancel DataConnect requested never reads 'You stopped this sync.', for the run's owner or anyone else", () => {
+  for (const viewerIsRunOwner of [true, false]) {
+    const some = page({ code: "system_cancelled", status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner });
+    assert.equal(some.words, `${WAS_STOPPED} Copied at least 1,200 records.`);
+    assert.equal(some.action?.label, "Sync again to copy the rest.");
+    const none = page({ code: "system_cancelled", status: "cancelled", trigger: "scheduled", accepted: 0 }, { viewerIsRunOwner });
+    assert.equal(none.words, WAS_STOPPED);
+    assert.equal(none.action?.label, "Sync again");
+    for (const answer of [some, none]) {
+      assert.doesNotMatch(answer.words, /you stopped|try again|system_cancelled/i);
+      assert.notEqual(answer.action?.label, "Try again");
+    }
+  }
+  assert.equal(resolveSyncCause({ reason: "system_cancelled" }, "Northwind").sentence, WAS_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind", { viewerIsRunOwner: true }).sentence, YOU_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED, "no viewer context reads neutral");
+});
+
 test("Stop: anyone but the run's owner reads 'This sync was stopped.', with the same kept words and button", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const other = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner: false });
@@ -214,7 +232,7 @@ const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): Sy
 const NEWEST_RUN = "run-newest";
 const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed, viewerIsRunOwner: true });
 const listHtml = (row: SyncEntry, retryArmed = true) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 
 const dayRow = (code: string): SyncDay => ({
   cause: code,
@@ -235,7 +253,7 @@ const dayRow = (code: string): SyncDay => ({
   stopped: 0,
 });
 const listFor = (row: SyncEntry, source: HistorySource) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [source] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [source] }));
 const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["controller_terminated_before_run_finished", "interrupted", "Interrupted: DataConnect closed."],
   ["ingest_envelope_contract_violation", "failed", "Stopped: a fault in DataConnect."],
@@ -245,6 +263,8 @@ const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["connector_reported_failed", "failed", DOESNT_KNOW_WHY],
   ["owner_cancelled", "stopped", "Stopped by you."],
   ["owner_cancel_forced", "stopped", "Stopped by you."],
+  // DataConnect cancelled the run itself: the viewer did not stop it, whoever they are.
+  ["system_cancelled", "stopped", "Stopped."],
 ];
 
 test("the recent-syncs list gives each worded code its one line, never the code", () => {
@@ -283,6 +303,7 @@ test("the day line and the day's sync rows say the same things", () => {
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, true), "Stopped by you.");
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped.", "no viewer context reads neutral");
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, false), "Stopped.");
+  assert.equal(syncDaySentence(day("system_cancelled", "stopped"), "Northwind"), "Stopped.");
   const rows = (code: string, outcome: SyncEntry["outcome"]) =>
     renderToStaticMarkup(
       createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows: [entry(code, outcome, "scheduled")], sources: [historySource(true)] })
@@ -428,12 +449,22 @@ test("a refused access promises a retry only for a scheduled sync with a schedul
 test("with no viewer context the words are neutral: nobody is told they stopped or started a sync", () => {
   const neutral = sourceAnswer(endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 5 }), NOW);
   assert.equal(neutral.words, `${WAS_STOPPED} Copied at least 5 records.`);
-  const html = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
+  const html = renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
   assert.doesNotMatch(html, /by you|you stopped|you started/i);
   assert.equal(startedByHandWords(undefined), "Started by hand");
   assert.equal(startedByHandWords(false), "Started by hand");
   assert.equal(startedByHandWords(true), "You started it");
   assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED);
+});
+
+test("an owner session sees \"You stopped\" for an owner_cancelled run; a session without viewer context sees the neutral words", () => {
+  const stopped = endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 7 });
+  // `listConnectorSummaries` marks a row it read for the owner's session (lib/ref-client.ts, lib/viewer-owns-run.ts).
+  const readByOwner = { ...stopped, viewer_is_run_owner: true } as RefConnectorSummary;
+  assert.equal(sourceAnswer(readByOwner, NOW).words, `${YOU_STOPPED} Copied at least 7 records.`);
+  assert.equal(sourceAnswer(stopped, NOW).words, `${WAS_STOPPED} Copied at least 7 records.`);
+  // An explicit option still wins, as when an admin reads a member's source.
+  assert.equal(sourceAnswer(readByOwner, { ...NOW, viewerIsRunOwner: false }).words, `${WAS_STOPPED} Copied at least 7 records.`);
 });
 
 // A recognized typed reason decides alone. The text a connector wrote can name any code or sign-in state; it must neither

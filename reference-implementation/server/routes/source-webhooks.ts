@@ -108,7 +108,6 @@ export interface MountRefSourceWebhooksContext {
     record: Record<string, unknown>,
     options: { requireConnectionAdmission: true }
   ) => unknown | Promise<unknown>;
-  readonly ownerSubjectId: string;
   parseSourceWebhookSecrets: () => SourceWebhookSecretsMap;
   pdppError: (res: unknown, status: number, code: string, message: string | undefined) => unknown;
   projectRunAutomationPolicy: (input: {
@@ -227,10 +226,13 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
             if (!configured) {
               throw new SourceWebhookError("unknown_source", "source webhook credential is not configured", 404);
             }
+            if (!configured.ownerSubjectId) {
+              throw new SourceWebhookError("invalid_source_target", "Source webhook has no person binding.", 404);
+            }
             return ctx.resolveSourceWebhookTarget({
               connectorId: configured.connectorId,
               connectorInstanceId: configured.connectorInstanceId ?? null,
-              ownerSubjectId: configured.ownerSubjectId || ctx.ownerSubjectId,
+              ownerSubjectId: configured.ownerSubjectId,
               sourceId,
             });
           },

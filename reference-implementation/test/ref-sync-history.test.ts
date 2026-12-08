@@ -9,11 +9,12 @@ test("sync history uses the owner gate and rejects invalid days before reading",
   const errors: number[] = [];
   mountRefSyncHistory({ get: (path, ...args) => { assert.equal(path, "/_ref/sync-history"); handlers = args; } }, {
     requireOwnerSession: gate,
+    requireReadAuthority: () => undefined,
     pdppError: (_res, status) => { errors.push(status); },
     handleError: (_res, error) => { throw error; },
   });
   assert.equal(handlers[0], gate);
-  const handler = handlers[1] as HistoryHandler;
+  const handler = handlers.at(-1) as HistoryHandler;
   await handler({ query: { first: "bad", last: "2026-11-25" } }, { json: () => undefined });
   assert.deepEqual(errors, [400]);
 });

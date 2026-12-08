@@ -89,6 +89,9 @@ export {
   DATACONNECT_PRODUCT_IDENTITY,
 } from "./product-identity.ts";
 export type { ProductIdentity } from "./product-identity.ts";
+// ─── Status badge ─────────────────────────────────────────────────
+export type { StatusBadgeTone } from "./status-badge.tsx";
+export { StatusBadge } from "./status-badge.tsx";
 // ─── Surface wrappers ─────────────────────────────────────────────
 export { HumanSurface, ProtocolSurface } from "./surface.tsx";
 // ─── Table ────────────────────────────────────────────────────────

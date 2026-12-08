@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { WAY_TEXT } from "./way-text.ts";
+import { isQuickTest, serviceName, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -128,17 +128,25 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
   return missingFor(provider, capabilities, blocks) !== null;
 }
 
-/** Every way this console has words for, for the assistant being connected, in list order, not by readiness. */
+/**
+ * Every way this console has words for, for the assistant being connected, in list order, not by readiness.
+ * For an assistant on the internet a way whose address can stop within minutes goes last: the assistant
+ * keeps the address it was given.
+ */
 function listedProviders(inventory: Inventory, scope: WayScope): Provider[] {
+  const forAssistant = scope.assistantReach === "internet";
+  const rank = (item: Provider) => (forAssistant && isQuickTest(item.providerId) ? WAY_IDS.length : 0) + WAY_IDS.indexOf(item.providerId);
   return inventory.providers
     .filter((item) => !isDevelopmentOnly(item) && Object.hasOwn(WAY_TEXT, item.providerId))
-    .filter((item) => scope.assistantReach !== "internet" || INTERNET_REACHES.has(item.reach))
-    .sort((a, b) => WAY_IDS.indexOf(a.providerId) - WAY_IDS.indexOf(b.providerId));
+    .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /**
  * The way selected when the page opens: the first listed way this computer can finish now. That is
  * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
+ * For an assistant on the internet it is never the temporary address: only a way that keeps the same
+ * address, and none when no such way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
@@ -146,7 +154,9 @@ export function recommendedWay(
   blocks: Blocks = {},
   scope: WayScope = {}
 ): Provider | undefined {
-  return listedProviders(inventory, scope).find((item) => missingFor(item, capabilities, blocks) === null);
+  return listedProviders(inventory, scope).find(
+    (item) => !(scope.assistantReach === "internet" && isQuickTest(item.providerId)) && missingFor(item, capabilities, blocks) === null
+  );
 }
 
 export function wayRow(
@@ -154,7 +164,8 @@ export function wayRow(
   capabilities: Capabilities,
   blocks: Blocks = {},
   home: DataHome = "desktop",
-  assistant = "your assistant"
+  assistant = "your assistant",
+  scope: WayScope = {}
 ): WayRow {
   const text = WAY_TEXT[provider.providerId];
   const missing = missingFor(provider, capabilities, blocks, home);
@@ -162,16 +173,17 @@ export function wayRow(
     providerId: provider.providerId,
     reach: provider.reach,
     title: text?.title ?? "",
-    line: text?.line.replaceAll("{assistant}", assistant) ?? "",
+    line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
     usable: missing === null,
     missing,
   };
 }
 
 /**
- * The ways to show: three up front, then the rest under "More ways". Both keep the table's order. A
- * way that cannot run on this computer is not listed, and for an internet assistant neither is a way
- * that reaches only your own devices.
+ * The ways to show: three up front, then the rest under "More ways" ("Other ways" for an assistant). Both
+ * keep the list's order. A way that cannot run on this computer is not listed, and for an internet
+ * assistant neither is a way that reaches only your own devices. For an internet assistant the
+ * temporary address is never up front: it is the last of the other ways.
  */
 export function wayList(
   inventory: Inventory,
@@ -179,10 +191,29 @@ export function wayList(
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } & WayScope = {}
 ): { featured: WayRow[]; more: WayRow[] } {
   const rows = listedProviders(inventory, options)
-    .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant))
+    .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
     .filter((row) => !row.missing?.cannotRun);
+  if (options.assistantReach === "internet") {
+    const upFront = rows.filter((row) => !isQuickTest(row.providerId)).slice(0, FEATURED_IDS.length);
+    return { featured: upFront, more: rows.filter((row) => !upFront.includes(row)) };
+  }
   return {
     featured: rows.filter((row) => FEATURED_IDS.includes(row.providerId)),
     more: rows.filter((row) => !FEATURED_IDS.includes(row.providerId)),
   };
+}
+
+/**
+ * For an assistant on the internet: the name of the first way in the list that keeps its address and is
+ * not ready yet, or null when the list has none. The way's data as the console receives it does not say
+ * whether its address stays the same, so a way that is not a quick test counts as keeping it.
+ */
+export function lastingWayToSetUp(
+  inventory: Inventory,
+  capabilities: Capabilities,
+  options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
+): string | null {
+  const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
+  const row = [...featured, ...more].find((item) => !isQuickTest(item.providerId) && !item.usable);
+  return row ? serviceName(row.providerId) : null;
 }

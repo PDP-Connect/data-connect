@@ -11,6 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { appendPostgresBrowsePredicate, browseTextRequested } from "./browse-content.ts";
 import { createHash } from "node:crypto";
 import {
   buildLimitClampedWarning,
@@ -20,7 +21,7 @@ import {
   resolveRequestConnectionId,
 } from "./connection-id-request.ts";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
-import { assertConnectorInstanceWritableStatus } from "./connector-instance-admission.ts";
+import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -76,6 +77,7 @@ import {
 import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
+import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
 import { markSearchIndexDirtyPostgres } from "./stores/search-index-dirty-store.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -149,6 +151,8 @@ interface PgRow {
   __fk?: string | null;
   __rn?: number;
   binding_inserted?: boolean;
+  blob_inserted?: boolean;
+  retained_size_applied?: boolean;
   blob_bytes?: number | string;
   blob_id?: string;
   bytes?: number | string;
@@ -289,6 +293,8 @@ interface IngestOutcome {
   accepted: boolean;
   changed: boolean;
   retainedSizeDelta?: JsonObject;
+  /** The size delta committed with the write; the caller must not add it again. */
+  retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
   version?: number;
 }
@@ -297,6 +303,7 @@ interface DurableIngestOutcome {
   kind: "noop" | "changed";
   op?: "upsert" | "delete";
   retainedSizeDelta?: JsonObject;
+  retainedSizeDeltaApplied?: boolean;
   selfHeal?: boolean;
   version?: number;
 }
@@ -2076,6 +2083,7 @@ async function assertPostgresConnectorInstanceWritable(
     connectorInstanceId,
   });
   assertConnectorInstanceWritableStatus(row?.status ?? null, connectorInstanceId);
+  await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
 }
 
 export async function postgresIngestRecord(
@@ -2217,28 +2225,33 @@ export async function postgresIngestRecord(
         stream,
       });
 
+      const retainedSizeDelta = {
+        connectorId,
+        connectorInstanceId,
+        currentRecordJsonBytesDelta:
+          op === "delete" ? -currentRecordJsonBytes : nextRecordJsonBytes - currentRecordJsonBytes,
+        recordCountDelta: (() => {
+          if (op === "delete") {
+            return -1;
+          }
+          if (current?.deleted) {
+            return 1;
+          }
+          return current ? 0 : 1;
+        })(),
+        recordHistoryCountDelta: 1 - prunedRowsForDelta,
+        recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
+        stream,
+      };
+      // The size delta commits with the record it describes. If it cannot be applied, the rows are marked for a
+      // refresh in this same transaction; if even that fails, the write fails. Nothing is left for after the commit.
+      await applyRetainedSizeDeltaWithin(client, retainedSizeDelta);
+
       crashPoint("ingest:before-commit");
       return finishDurableOutcome({
         kind: "changed",
         op,
-        retainedSizeDelta: {
-          connectorId,
-          connectorInstanceId,
-          currentRecordJsonBytesDelta:
-            op === "delete" ? -currentRecordJsonBytes : nextRecordJsonBytes - currentRecordJsonBytes,
-          recordCountDelta: (() => {
-            if (op === "delete") {
-              return -1;
-            }
-            if (current?.deleted) {
-              return 1;
-            }
-            return current ? 0 : 1;
-          })(),
-          recordHistoryCountDelta: 1 - prunedRowsForDelta,
-          recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
-          stream,
-        },
+        retainedSizeDeltaApplied: true,
         selfHeal,
         version: nextVersion,
       });
@@ -2259,6 +2272,7 @@ export async function postgresIngestRecord(
     accepted: true,
     changed: true,
     ...(outcome.retainedSizeDelta ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
+    ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(outcome.version === undefined ? {} : { version: outcome.version }),
   };
   if (outcome.selfHeal) {
@@ -2513,6 +2527,8 @@ async function queryPostgresChangesSince({
 
 async function queryPostgresRecordPage({
   after,
+  browseWhere,
+  browseParams,
   clientFilter,
   connectorInstanceId,
   countParams,
@@ -2534,6 +2550,8 @@ async function queryPostgresRecordPage({
   // A typed sort position to resume strictly after, in place of a
   // `requestParams.cursor` string (multi-connection reads).
   after?: JsonObject | null;
+  browseWhere?: string;
+  browseParams?: unknown[];
   clientFilter: ((recordJson: unknown) => boolean) | null;
   connectorInstanceId: string;
   countParams: unknown[];
@@ -2592,8 +2610,8 @@ async function queryPostgresRecordPage({
   const dir = order === "asc" ? "ASC" : "DESC";
   const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
   function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
-    const params: unknown[] = [...countParams];
-    const where = countWhere + (position ? seekAfter(position, params) : "");
+    const params: unknown[] = [...(browseParams ?? countParams)];
+    const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
     params.push(rowLimit);
     return client.query(
       `SELECT record_key, record_json, emitted_at,
@@ -2848,6 +2866,8 @@ async function queryPostgresRecordList(
   // intentionally excluded.
   const countWhere = where;
   const countParams = [...params];
+  const browseWhere: string[] = [];
+  if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
 
   return await queryPostgresRecordPage({
     ...(after === undefined ? {} : { after }),
@@ -2855,6 +2875,7 @@ async function queryPostgresRecordList(
     connectorInstanceId,
     countParams,
     countWhere,
+    ...(browseWhere.length > 0 && { browseWhere: browseWhere.join(" AND "), browseParams: params }),
     cursorSql,
     effective,
     expansions,
@@ -3829,12 +3850,18 @@ interface BlobPersistArgs {
    * (server/index.ts's `persistContentAddressedBlob`) sets this true.
    */
   requireConnectionAdmission?: boolean;
+  /** Add the blob's size to the stored figures inside the write's own transaction. Only the HTTP blob route does. */
+  applyRetainedSize?: boolean;
   stream: string;
 }
 
 interface BlobPersistResult {
   binding_inserted: boolean;
   blob_id: string;
+  /** This write stored the bytes (the blob did not exist before). */
+  blob_inserted: boolean;
+  /** The size delta committed with the blob; the caller must not add it again. */
+  retained_size_applied: boolean;
   mime_type: string;
   sha256: string;
   size_bytes: number;
@@ -3850,6 +3877,7 @@ export function postgresPersistContentAddressedBlob({
   jsonPath,
   coordinatorOwnership = null,
   requireConnectionAdmission,
+  applyRetainedSize,
 }: BlobPersistArgs): Promise<BlobPersistResult> {
   const effectiveConnectorInstanceId = connectorInstanceId || resolveStorageConnectorInstanceId(null, connectorId);
   return withConnectorInstanceWrite(
@@ -3864,6 +3892,7 @@ export function postgresPersistContentAddressedBlob({
         stream,
         ...(jsonPath ? { jsonPath } : {}),
         ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
+        ...(applyRetainedSize ? { applyRetainedSize } : {}),
       }),
     coordinatorOwnership ?? undefined
   );
@@ -3878,6 +3907,7 @@ async function postgresPersistContentAddressedBlobWithinFence({
   data,
   jsonPath = "@record",
   requireConnectionAdmission,
+  applyRetainedSize,
 }: Omit<BlobPersistArgs, "coordinatorOwnership">): Promise<BlobPersistResult> {
   const effectiveConnectorInstanceId = connectorInstanceId || resolveStorageConnectorInstanceId(null, connectorId);
   const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
@@ -3900,7 +3930,7 @@ async function postgresPersistContentAddressedBlobWithinFence({
       if (requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, effectiveConnectorInstanceId);
       }
-      await client.query(
+      const blobInsert = await client.query(
         `INSERT INTO blobs
          (blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -3943,7 +3973,25 @@ async function postgresPersistContentAddressedBlobWithinFence({
        RETURNING blob_id`,
         [blobId, connectorId, effectiveConnectorInstanceId, stream, recordKey, jsonPath]
       );
-      return { ...storedRow, binding_inserted: (binding.rowCount ?? 0) > 0 };
+      const bindingInserted = (binding.rowCount ?? 0) > 0;
+      const blobInserted = (blobInsert.rowCount ?? 0) > 0;
+      const retainedSizeApplied = Boolean(applyRetainedSize) && bindingInserted;
+      if (retainedSizeApplied) {
+        await applyRetainedSizeDeltaWithin(client, {
+          blobBytesDelta: sizeBytes,
+          blobCountDelta: 1,
+          blobOwnedBytesDelta: blobInserted ? sizeBytes : 0,
+          connectorId,
+          connectorInstanceId: effectiveConnectorInstanceId,
+          stream,
+        });
+      }
+      return {
+        ...storedRow,
+        binding_inserted: bindingInserted,
+        blob_inserted: blobInserted,
+        retained_size_applied: retainedSizeApplied,
+      };
     },
     { lockConnectorInstanceId: effectiveConnectorInstanceId }
   ).catch((error: unknown) => {
@@ -3960,6 +4008,8 @@ async function postgresPersistContentAddressedBlobWithinFence({
   return {
     binding_inserted: Boolean(row.binding_inserted),
     blob_id: blobId,
+    blob_inserted: Boolean(row.blob_inserted),
+    retained_size_applied: Boolean(row.retained_size_applied),
     mime_type: row.mime_type || mimeType,
     sha256,
     size_bytes: Number(row.size_bytes),

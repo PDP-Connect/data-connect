@@ -27,6 +27,14 @@ function readBody(res: Response): Promise<unknown> {
   return res.text();
 }
 
+async function readStagedConsentBody(res: Response, step: string): Promise<unknown> {
+  try {
+    return await readBody(res);
+  } catch {
+    throw new Error(`${step} returned an invalid response.`);
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -82,16 +90,18 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
  * `request_uri` it received back. Distinct from the /_ref/approvals path,
  * which projects only the opaque `approval_id`.
  */
-export async function approveConsentRequest(requestUri: string, subjectId = "owner_local") {
+export async function approveConsentRequest(requestUri: string) {
   const reviewResponse = await fetchAs("/consent/review", {
-    body: JSON.stringify({ request_uri: requestUri, subject_id: subjectId }),
+    body: JSON.stringify({
+      request_uri: requestUri,
+    }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
-  const reviewBody = await readBody(reviewResponse);
   if (!reviewResponse.ok) {
-    throw new Error(describeError(reviewBody, `consent review failed (${reviewResponse.status})`));
+    throw new Error(`Consent review failed (${reviewResponse.status}).`);
   }
+  const reviewBody = await readStagedConsentBody(reviewResponse, "Consent review");
   const review = readConsentReview(reviewBody, requestUri);
   requireOneClickConsentApproval(review);
 
@@ -103,11 +113,10 @@ export async function approveConsentRequest(requestUri: string, subjectId = "own
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
-  const body = await readBody(response);
   if (!response.ok) {
-    throw new Error(describeError(body, `consent approval failed (${response.status})`));
+    throw new Error(`Consent approval failed (${response.status}).`);
   }
-  return body;
+  return readStagedConsentBody(response, "Consent approval");
 }
 
 export async function denyConsentRequest(requestUri: string) {
@@ -118,11 +127,10 @@ export async function denyConsentRequest(requestUri: string) {
     headers: { "Content-Type": "application/json" },
     method: "POST",
   });
-  const body = await readBody(response);
   if (!response.ok) {
-    throw new Error(describeError(body, `consent denial failed (${response.status})`));
+    throw new Error(`Consent denial failed (${response.status}).`);
   }
-  return body;
+  return readStagedConsentBody(response, "Consent denial");
 }
 
 function isLoopbackHost(hostname: string): boolean {
