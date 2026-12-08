@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personDate, type PersonZone } from "../history/day-cut.ts";
+
 export interface AppPresentationInput {
   readonly hrefId: string;
   readonly lastRead: string | null;
@@ -74,16 +76,27 @@ export function earlierAppRegistrations<T extends AppPresentationInput>(current:
   return group.earlier.flatMap(({ hrefId }) => same.find((entry) => entry.hrefId === hrefId) ?? []);
 }
 
-/** The address classification describes this server, not the app's verified origin or redirect host. */
+export function earlierConnectionHref(hrefId: string, demo?: string): string {
+  return `/apps/${encodeURIComponent(hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+}
+
+export function earlierRemovalClientId(registration: {
+  readonly clientIds: readonly string[];
+  readonly connections?: readonly { readonly clientId: string; readonly inForce: boolean }[];
+}): string | null {
+  const connection = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+  return registration.clientIds.length === 1 && connection?.inForce && registration.clientIds[0] === connection.clientId
+    ? connection.clientId : null;
+}
+
 export function earlierConnectionWords(
-  input: { readonly earlierServerAddress?: boolean; readonly connectedAt: string | null; readonly lastRead: string | null },
-  format: (date: string) => string,
+  input: { readonly connectedAt: string | null; readonly lastRead: string | null },
+  zone: PersonZone,
+  language: string,
+  now: number,
 ): string {
-  const knownDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? format(value) : null;
+  const knownDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? personDate(value, zone, language, now) : null;
   const connected = knownDate(input.connectedAt);
   const used = knownDate(input.lastRead);
-  const description = input.earlierServerAddress
-    ? "Registered for this server's earlier address"
-    : connected ? `Connected earlier, on ${connected}` : "Connected earlier";
-  return `${description} · ${used ? `last used ${used}` : "never used"}`;
+  return `${connected ? `Connected earlier, on ${connected}` : "Connected earlier"} · ${used ? `last used ${used}` : "never used"}`;
 }

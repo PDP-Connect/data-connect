@@ -35,7 +35,7 @@ export function AppPage({
 }: {
   app: AppAccess;
   demo?: string;
-  earlier?: readonly { readonly rowId: string; readonly words: string; readonly clientId: string | null }[];
+  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly clientId: string | null }[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -264,22 +264,6 @@ export function AppPage({
       ) : null}
       {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      <EarlierConnections rows={earlier.flatMap((row) => {
-        const key = `earlier:${row.rowId}`;
-        if (removal.removed.includes(key)) return [];
-        const clientId = row.clientId;
-        if (!clientId) return [{ key, words: row.words }];
-        const remove = () => void removal.remove(key, undefined, [clientId]);
-        return [{
-          key,
-          words: row.words,
-          action: <Button aria-expanded={removal.question === key} disabled={removal.busy} onClick={() => removal.setQuestion(key)} tone="outlined">Remove connection</Button>,
-          details: <>
-            {question(key, "Remove this earlier connection?", "It will no longer be able to read your data. It keeps anything it already read.", remove, "Remove connection")}
-            {failure(key, remove)}
-          </>,
-        }];
-      })} />
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
           <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
@@ -287,6 +271,23 @@ export function AppPage({
           </Row>
         </RowGroup>
       ) : null}
+      <EarlierConnections rows={earlier.flatMap((row) => {
+        const key = `earlier:${row.rowId}`;
+        if (removal.removed.includes(key)) return [];
+        const clientId = row.clientId;
+        if (!clientId) return [{ key, words: row.words, href: row.href }];
+        const remove = () => void removal.remove(key, undefined, [clientId]);
+        return [{
+          key,
+          words: row.words,
+          href: row.href,
+          action: <Button aria-expanded={removal.question === key} disabled={removal.busy} onClick={() => removal.setQuestion(key)} tone="outlined">Remove connection</Button>,
+          details: <>
+            {question(key, "Remove this earlier connection?", "It will no longer be able to read your data. It keeps anything it already read.", remove, "Remove connection")}
+            {failure(key, remove)}
+          </>,
+        }];
+      })} />
     </ThingPage>
   );
 }

@@ -5,6 +5,7 @@ import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { projectAppAccess } from "pdpp-reference-implementation/app-access";
+import { earlierConnectionHref, earlierRemovalClientId } from "./app-presentation.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/apps/x", pretendToBeVisual: true });
 for (const name of [
@@ -247,4 +248,22 @@ test("mixed or ambiguous registrations are each their own row: no first-host col
   assert.deepEqual(new Set(groupOf("cli_pure_public_a1")?.clientIds), new Set(["cli_pure_public_a1", "cli_pure_public_a2"]));
   assert.deepEqual(new Set(groupOf("cli_local_1")?.clientIds), new Set(["cli_local_1", "cli_local_2"]));
   assert.equal(groupOf("cli_local_1")?.localSignIns, true);
+});
+
+test("AppPage links both earlier details but only removes the single active registration", async () => {
+  const rows = [
+    { rowId: "earlier-reading", words: "Connected earlier, on Nov 12", clientIds: ["earlier-reading"], connections: [{ clientId: "earlier-reading", inForce: true }] },
+    { rowId: "earlier-stopped", words: "Connected earlier · never used", clientIds: ["earlier-stopped"], connections: [{ clientId: "earlier-stopped", inForce: false }] },
+  ];
+  render(React.createElement(AppPage, {
+    app: group,
+    earlier: rows.map((row) => ({ rowId: row.rowId, words: row.words, href: earlierConnectionHref(row.rowId), clientId: earlierRemovalClientId(row) })),
+  }));
+  assert.equal(screen.getByRole("link", { name: rows[0]!.words }).getAttribute("href"), "/apps/earlier-reading");
+  assert.equal(screen.getByRole("link", { name: rows[1]!.words }).getAttribute("href"), "/apps/earlier-stopped");
+  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  const question = await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
+  fireEvent.click(within(question).getByRole("button", { name: "Remove connection" }));
+  await waitFor(() => assert.deepEqual(calls, [{ client_ids: ["earlier-reading"] }]));
+  assert.ok(screen.getByRole("link", { name: rows[1]!.words }));
 });
