@@ -21,6 +21,7 @@ import {
   __setRetainedSizeAutoReconcileNowForTest,
   type MountRefDatasetContext,
   mountRefDatasetSummary,
+  mountRefDatasetSummaryReconcile,
   type RefDatasetReads,
 } from "../server/routes/ref-dataset.ts";
 
@@ -324,6 +325,33 @@ test("GET /_ref/dataset/summary auto-reconciles stale retained-size projection m
   assert.equal(body.projection.state, "fresh");
   assert.equal(body.projection.last_error, null);
   assert.equal(body.total_retained_bytes, 24);
+});
+
+test("POST /_ref/dataset/summary/reconcile passes the job's residual on, on PostgreSQL and on SQLite", async () => {
+  for (const postgres of [true, false]) {
+    const { ctx } = retainedSizeRouteContext({
+      isPostgresStorageBackend: () => postgres,
+      reconcileDirtyDatasetSummaryRecordTimeBounds: () => Promise.resolve({ deferred: 0, reconciled: 3, residual: 1 }),
+      reconcileDirtyRetainedSize: () => Promise.resolve({ connections: 1, residual: 1, streams: 3 }),
+    });
+    const capture: { handler?: (req: unknown, res: { json: (value: unknown) => unknown }) => unknown } = {};
+    mountRefDatasetSummaryReconcile(
+      {
+        get() {
+          return this;
+        },
+        post(_path: string, ...args: unknown[]) {
+          capture.handler = args.at(-1) as typeof capture.handler;
+          return this;
+        },
+      },
+      ctx
+    );
+    const sent: { body: DatasetSummaryReconcileEnvelope & { residual: number } | null } = { body: null };
+    await capture.handler?.({}, { json: (value: unknown) => { sent.body = value as typeof sent.body; } });
+    assert.equal(sent.body?.residual, 1, postgres ? "PostgreSQL route" : "SQLite route");
+    assert.equal(sent.body?.reconciled, 3);
+  }
 });
 
 test("GET /_ref/dataset/summary leaves retained-size projection stale when auto-reconcile fails", async () => {

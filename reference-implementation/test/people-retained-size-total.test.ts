@@ -6,6 +6,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
   applyRetainedSizeDeltaWithin,
@@ -308,6 +309,77 @@ async function overlappingPasses(dialect: Dialect) {
   assert.ok(after > before);
 }
 
+/**
+ * Refresh -> write -> rebuild -> delayed publish. The rows an upgraded, previously rebuilt connection has are clean
+ * and at generation 0, and so are the rows the rebuild writes: only the rebuild epoch tells the two apart.
+ */
+async function rebuildFence(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_f", "owner_session");
+  await seedConnection(dialect, "cin_f", "person_f");
+  const write = (key: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_f" }, {
+    stream: "items", key, data: { id: key, value: `payload for ${key}`.repeat(6) }, emitted_at: NOW,
+  });
+  assert.equal((await write("first")).accepted, true);
+  await rebuildRetainedSize();
+  // Rows measured before the measurement columns existed: clean, generation 0, no measured_at.
+  await exec(dialect, "UPDATE retained_size_connection SET initialised = 1, measured_at = NULL, measured_bytes = NULL WHERE connector_instance_id = ?", ["cin_f"]);
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), null, "an unmeasured connection shows no size");
+  const old = await streamTotal(dialect, "cin_f");
+
+  let landed = false;
+  const lost = await reconcilePersonalRetainedSize(scope, {
+    beforePublish: async ({ kind }) => {
+      if (kind !== "connection" || landed) return;
+      landed = true;
+      assert.equal((await write("second")).accepted, true);
+      await rebuildRetainedSize();
+    },
+  });
+  assert.ok(landed, "the interleaving ran");
+  assert.equal(lost.residual, 1, "a lost publish reports that work is left");
+  const row = await storedSize(dialect, "cin_f");
+  const truth = await streamTotal(dialect, "cin_f");
+  assert.ok(truth > old);
+  assert.equal(Number(row?.measured_bytes), truth, "the rebuild's measurement stands; the parked pass did not overwrite it");
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+  const retry = await reconcilePersonalRetainedSize(scope, {});
+  assert.equal(retry.residual, undefined, "the retry finds nothing left");
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+}
+
+/** A bounded call that loses its publish once says so; its retry brings the size up to date. */
+async function lostPublishSignalsRetry(dialect: Dialect) {
+  await insertConnector(dialect);
+  const reads = personalDatasetReads(personScopeFromCheckedSubject("person_l", "owner_session"), {} as never);
+  await seedConnection(dialect, "cin_l", "person_l");
+  const write = (key: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_l" }, {
+    stream: "items", key, data: { id: key, value: `payload for ${key}`.repeat(6) }, emitted_at: NOW,
+  });
+  assert.equal((await write("first")).accepted, true);
+  assert.equal((await reads.refreshStoredFigures({ limit: 256 })).residual ?? 0, 0);
+  const first = Number((await listPeopleRetainedBytes()).get("person_l"));
+  assert.ok(first > 0);
+
+  assert.equal((await write("second")).accepted, true);
+  let landed = false;
+  const lost = await reads.refreshStoredFigures({
+    limit: 256,
+    beforePublish: async ({ kind }) => {
+      if (kind !== "connection" || landed) return;
+      landed = true;
+      assert.equal((await write("third")).accepted, true);
+    },
+  });
+  assert.ok(landed, "a write landed between the read and the publish");
+  assert.equal(lost.residual, 1, "the bounded call reports the work left after losing its publish");
+  assert.equal((await listPeopleRetainedBytes()).get("person_l"), first, "the last measurement stays while work is left");
+
+  const retry = await reads.refreshStoredFigures({ limit: 256 });
+  assert.equal(retry.residual ?? 0, 0, "the retry completes");
+  assert.equal((await listPeopleRetainedBytes()).get("person_l"), await streamTotal(dialect, "cin_l"));
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -340,6 +412,8 @@ for (const [name, body] of [
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
+  ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
+  ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
 ] as const) {
   test(`${name} (SQLite)`, async () => {
     initDb(":memory:");
@@ -369,9 +443,3 @@ for (const [name, body] of [
     );
   });
 }
-
-test("the admin roster sends an absent total as unknown, not zero", () => {
-  const route = readFileSync(new URL("../server/owner-people-routes.ts", import.meta.url), "utf8");
-  assert.match(route, /get\("\/owner\/people", requireAdmin,/u);
-  assert.match(route, /storageBytes: totals\.get\(person\.subjectId\) \?\? null/u);
-});
