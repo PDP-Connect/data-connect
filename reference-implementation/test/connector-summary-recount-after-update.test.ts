@@ -21,6 +21,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
+import { markConnectorSummaryEvidenceDirty } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
 	invalidateConnectorSummariesCache,
@@ -223,8 +224,14 @@ test("a source whose first count failed is never counted, not a stale zero", () 
 
 test("a measured zero that is then marked for a recount stays a stale zero", () =>
 	withTempDb(async () => {
-		await seedCountedConnection(0);
-		assert.equal((await summary()).total_records_state, "known_zero");
+		await seedCountedConnection(3);
+		// Every record is removed and the count is taken again: a zero that was measured.
+		getDb().prepare("DELETE FROM records WHERE connector_instance_id = ?").run(INSTANCE_ID);
+		await markConnectorSummaryEvidenceDirty({ connectorInstanceId: INSTANCE_ID, reason: "records removed" });
+		await reconcileConnectorSummaryEvidence(null);
+		const measured = await summary();
+		assert.equal(measured.total_records, 0);
+		assert.equal(measured.total_records_state, "known_zero");
 
 		await registerConnector(manifest("2.0.0", "at"), {
 			backfillRetrievalIndexes: false,
