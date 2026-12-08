@@ -29,7 +29,8 @@
  * cannot read.
  */
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
-import { ConnectorUpdateReleaseChangedError, UnattendedSwapRefusedError } from "./index.ts";
+import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
+import { DirectoryLockBusyError } from "./directory-lock.ts";
 import {
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
@@ -64,6 +65,8 @@ export interface AutoUpdaterDeps {
     readonly before?: string;
     readonly latestSuccess?: boolean;
   }) => Promise<readonly SettledRun[]>;
+  /** Whose sources these are. Without it a stopped sync is recorded with no owner, and nobody is told it was theirs. */
+  readonly ownersOfSources?: (sourceIds: readonly string[]) => Promise<readonly string[]>;
   readonly state: AutoUpdateStateStore;
   readonly update: (connectorId: string, expectDigest: string, plan: UnattendedSwap) => Promise<ConnectorInstallRecord>;
 }
@@ -74,6 +77,14 @@ export type AutoUpdateRound =
 
 /** The message `acquireDirectoryLock` gives for the install lock when another install holds it. */
 const INSTALL_BUSY = /installation is in progress/i;
+
+/**
+ * A condition of the moment, not a fact about the release: another install or catalog refresh holds its lock, or the
+ * registry could not be asked. The round ends quietly and the next one tries again; nothing is remembered.
+ */
+function isPassingCondition(error: unknown): boolean {
+  return error instanceof DirectoryLockBusyError || (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
+}
 
 function latestOf(entries: readonly ConnectorCatalogEntry[], connectorId: string): ConnectorCatalogEntry | undefined {
   return entries.find((entry) => entry.connector_id === connectorId && entry.latest === true);
@@ -100,6 +111,16 @@ export const FIRST_SYNC_WINDOW_MS = 24 * 60 * 60 * 1000;
 export function createAutoUpdater(deps: AutoUpdaterDeps) {
   const now = () => (deps.now ?? (() => new Date()))().toISOString();
   const changed = (connectorId: string) => deps.onChanged?.(connectorId);
+  const owned = (ownerSubjectIds: readonly string[]) => (ownerSubjectIds.length > 0 ? { ownerSubjectIds } : {});
+  /** Who owns these sources. A lookup that fails records no owner: nobody is told it was their sync. */
+  const ownersOf = async (sourceIds: readonly string[]): Promise<string[]> => {
+    if (!deps.ownersOfSources) return [];
+    try {
+      return [...new Set(await deps.ownersOfSources(sourceIds))].sort();
+    } catch {
+      return [];
+    }
+  };
 
   /** Moves a connector forward when its post-swap first runs have settled. */
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One verdict per phase, in the order the model checks.
@@ -153,12 +174,13 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     if (checkingRollback) {
       if (affected.some((id) => evidence[id]?.status === "succeeded")) {
+        const ownerSubjectIds = await ownersOf(affected);
         await settleWith((fresh) => ({
           ...fresh,
           phase: undefined,
           skipped: isSkippedDigest(fresh, phase.fromDigest)
             ? fresh.skipped
-            : [...(fresh.skipped ?? []), { at: phase.updatedAt, cause: "stopped_sync" as const, digest: phase.fromDigest, version: phase.version }],
+            : [...(fresh.skipped ?? []), { at: phase.updatedAt, cause: "stopped_sync" as const, digest: phase.fromDigest, ...owned(ownerSubjectIds), version: phase.version }],
         }));
         return { connectorId, outcome: "skipped", why: "rollback settled" };
       }
@@ -204,7 +226,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
           if (error instanceof UnattendedSwapRefusedError) {
             return { connectorId, outcome: "skipped", why: `rollback waits: ${error.why}` };
           }
-          await settleWith((fresh) => ({ ...fresh, maybeCause: { at: phase.updatedAt, digest: phase.digest }, phase: undefined }));
+          // Another install holds the lock: the phase and the recorded failure stay, and the next round goes back.
+          if (isPassingCondition(error)) return { connectorId, outcome: "skipped", why: "rollback waits: busy" };
+          const ownerSubjectIds = await ownersOf(affected);
+          await settleWith((fresh) => ({ ...fresh, maybeCause: { at: phase.updatedAt, digest: phase.digest, ...owned(ownerSubjectIds) }, phase: undefined }));
           return { connectorId, outcome: "rollback-failed" };
         }
       }
@@ -299,10 +324,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     } catch (error) {
       if (error instanceof UnattendedSwapRefusedError) return { connectorId, outcome: "skipped", why: error.why };
       if (error instanceof ConnectorUpdateReleaseChangedError) return { connectorId, outcome: "skipped", why: "release changed" };
-      // A held install lock only postpones this round. Any other failure is remembered by digest: the same release is
-      // not retried by a later round, so a release that cannot install does not loop.
-      if (error instanceof Error && INSTALL_BUSY.test(error.message)) {
-        return { connectorId, outcome: "skipped", why: "install lock held" };
+      // A busy lock or an unreachable registry only postpones this round. Any other failure is remembered by digest:
+      // the same release is not retried by a later round, so a release that cannot install does not loop.
+      if (isPassingCondition(error)) {
+        return { connectorId, outcome: "skipped", why: error instanceof Error && INSTALL_BUSY.test(error.message) ? "install lock held" : "busy or registry unreachable" };
       }
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,

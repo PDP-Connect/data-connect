@@ -81,6 +81,23 @@ export async function settledRunsOfConnector(
   });
 }
 
+/** The people who own these sources (connector instances). */
+export async function ownersOfSources(sourceIds: readonly string[]): Promise<readonly string[]> {
+  if (sourceIds.length === 0) return [];
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery<{ owner_subject_id: string | null }>(
+      "SELECT DISTINCT owner_subject_id FROM connector_instances WHERE connector_instance_id = ANY($1::text[])",
+      [[...sourceIds]]
+    );
+    return rows.flatMap((row) => (row.owner_subject_id ? [row.owner_subject_id] : []));
+  }
+  const marks = sourceIds.map(() => "?").join(", ");
+  const rows = getDb()
+    .prepare(`SELECT DISTINCT owner_subject_id FROM connector_instances WHERE connector_instance_id IN (${marks})`)
+    .all<{ owner_subject_id: string | null }>(...sourceIds);
+  return rows.flatMap((row) => (row.owner_subject_id ? [row.owner_subject_id] : []));
+}
+
 export function startConnectorAutoUpdates(
   service: ConnectorInstallService,
   options: {
@@ -98,6 +115,7 @@ export function startConnectorAutoUpdates(
     catalog: () => catalogView(),
     installed: () => service.status(),
     onChanged: () => options.onChanged?.(),
+    ownersOfSources,
     reconcile,
     rollback,
     settledRuns: settledRunsOfConnector,

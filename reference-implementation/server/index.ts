@@ -8652,11 +8652,13 @@ function buildRsApp(opts: ServerOpts = {}) {
   // automatic-update setting, uninstall and local sources change the install for everyone and stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerInstallSubject = (req: unknown): string | null =>
+    // The cookie routes carry a read authority; the bearer routes (readiness, auto-update) carry the person's own owner token.
+    (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+    (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id ??
+    null;
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
-    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
-    const subject =
-      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
-      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
+    const subject = callerInstallSubject(req);
     return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
   };
 
@@ -8670,6 +8672,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    callerSubject: callerInstallSubject,
     canContinueManualUpdate: async (person: string) => {
       // A batch started by an admin stops continuing when that person stops being a live admin.
       return isLiveAdmin(await createPeopleStore().findBySubject(person));

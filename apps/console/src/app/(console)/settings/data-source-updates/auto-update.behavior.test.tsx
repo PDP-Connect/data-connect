@@ -212,17 +212,17 @@ test("the skipped row says which case it was: it stopped the sync, or the sync d
   assert.equal(skippedUpdateRow("5 Dec", "stopped_sync"), "Skipped an update from 5 Dec: it stopped the sync.");
   assert.equal(skippedUpdateRow("5 Dec", "two_tries"), "Skipped an update from 5 Dec: the sync did not work after two tries.");
   const { PackageTable } = await components;
-  const two = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", cause: "two_tries", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  const two = rowsFor(view(true, { amazon: { skipped: { affectsYou: true, at: "2026-12-05T09:00:00Z", cause: "two_tries", digest: NEW_DIGEST, version: "1.3.0" } } }));
   assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: two.rows })), /the sync did not work after two tries/);
-  const one = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", cause: "stopped_sync", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  const one = rowsFor(view(true, { amazon: { skipped: { affectsYou: true, at: "2026-12-05T09:00:00Z", cause: "stopped_sync", digest: NEW_DIGEST, version: "1.3.0" } } }));
   assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: one.rows })), /it stopped the sync/);
 });
 
 test("a set of skipped releases: every one is hidden, an older skipped one does not hide a newer release", async () => {
   const { buildSourceUpdateModel } = await components;
-  const auto = view(true, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" }, skippedDigests: ["sha256:older", SNAP_NEW] } });
+  const auto = view(true, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" }, skippedDigests: ["sha256:older", SNAP_NEW] } });
   assert.equal(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(auto)), null, "a digest in the set is not offered even when the newest skipped one is another");
-  const rows = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", digest: "sha256:older", version: "1.2.0" }, skippedDigests: ["sha256:older", NEW_DIGEST] } }));
+  const rows = rowsFor(view(true, { amazon: { skipped: { affectsYou: true, at: "2026-12-05T09:00:00Z", digest: "sha256:older", version: "1.2.0" }, skippedDigests: ["sha256:older", NEW_DIGEST] } }));
   assert.equal(rows.count, 0);
   assert.equal(rows.rows.every((row) => !row.canUpdate), true);
 });
@@ -230,11 +230,11 @@ test("a set of skipped releases: every one is hidden, an older skipped one does 
 test("a skipped release is never offered, whatever the switch says", async () => {
   const { buildSourceUpdateModel } = await components;
   for (const enabled of [true, false]) {
-    const auto = view(enabled, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: SNAP_NEW, version: "1.5.0" } } });
+    const auto = view(enabled, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: SNAP_NEW, version: "1.5.0" } } });
     assert.equal(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(auto)), null);
   }
-  const newer = view(true, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
-  const stillHeld = view(false, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
+  const newer = view(true, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
+  const stillHeld = view(false, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
   assert.equal(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(newer)), null, "a newer, unheld release installs on its own");
   assert.ok(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(stillHeld)), "a different release than the skipped one is offered as usual");
 });
@@ -260,7 +260,7 @@ test("Settings > Data source updates: held row has the sentence and Update; a se
 
 test("Settings: a rolled-back release reads 'Skipped an update from <date>: it stopped the sync.' and is not offered", async () => {
   const { PackageTable } = await components;
-  const { count, rows } = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  const { count, rows } = rowsFor(view(true, { amazon: { skipped: { affectsYou: true, at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }));
   assert.equal(count, 0);
   assert.equal(rows.find((row) => row.connectorKey === "amazon")?.canUpdate, false);
   const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
@@ -326,7 +326,7 @@ test("technical details: version and date after a self-installed update, and no 
 
 test("rolled back and the next sync works: Details gets the one sentence, from the constant", async () => {
   const { buildPackageDetails, PackageDetailsRows } = await components;
-  const result = buildPackageDetails(detailsInput({ skipped: { at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" }, updatedAt: "2026-12-06T09:00:00Z" }));
+  const result = buildPackageDetails(detailsInput({ skipped: { affectsYou: true, at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" }, updatedAt: "2026-12-06T09:00:00Z" }));
   const expected = "An update to Amazon on 5 Dec stopped its sync, so DataConnect went back to the version that worked. Your records are kept.";
   assert.equal(rolledBackDetails("Amazon", "5 Dec"), expected);
   assert.equal(result.sentence, rolledBackDetails("Amazon", "5 Dec"));
@@ -346,10 +346,37 @@ test("rolled back and the sync still fails: not the update, so Details says noth
 
 test("could not go back: Details says the update may be the cause", async () => {
   const { buildPackageDetails, PackageDetailsRows } = await components;
-  const result = buildPackageDetails(detailsInput({ mayBeCause: { at: "2026-12-05T09:00:00Z" } }));
+  const result = buildPackageDetails(detailsInput({ mayBeCause: { affectsYou: true, at: "2026-12-05T09:00:00Z" } }));
   assert.equal(mayBeCauseDetails("Amazon", "5 Dec"), "An update to Amazon on 5 Dec may be the cause.");
   assert.equal(result.sentence, "An update to Amazon on 5 Dec may be the cause.");
   assert.ok(renderToStaticMarkup(createElement(PackageDetailsRows, { details: result })).includes("An update to Amazon on 5 Dec may be the cause."));
+});
+
+test("on a shared server a person whose sync did not stop is not told that a sync stopped", async () => {
+  const { buildPackageDetails, PackageDetailsRows } = await components;
+  for (const other of [
+    detailsInput({ skipped: { affectsYou: false, at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" }, updatedAt: "2026-12-06T09:00:00Z" }),
+    detailsInput({ mayBeCause: { affectsYou: false, at: "2026-12-05T09:00:00Z" } }),
+  ]) {
+    const result = buildPackageDetails(other);
+    assert.equal(result.sentence, null);
+    assert.doesNotMatch(renderToStaticMarkup(createElement(PackageDetailsRows, { details: result })), /stopped its sync|may be the cause|went back/);
+  }
+});
+
+test("the server's answer carries only whether the stopped sync was the caller's own", () => {
+  const parse = (affects: unknown) => parseConnectorAutoUpdate({
+    object: "connector_auto_update",
+    data: { enabled: true, connectors: { amazon: {
+      skipped: { at: "2026-12-05T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0", ...(affects === undefined ? {} : { affects_you: affects }) },
+      may_be_cause: { at: "2026-12-05T09:00:00Z", ...(affects === undefined ? {} : { affects_you: affects }) },
+    } } },
+  })?.connectors.get(autoUpdateKey("amazon"));
+  assert.equal(parse(true)?.skipped?.affectsYou, true);
+  assert.equal(parse(true)?.mayBeCause?.affectsYou, true);
+  assert.equal(parse(false)?.skipped?.affectsYou, false);
+  assert.equal(parse(undefined)?.skipped?.affectsYou, false, "a server that does not say is not read as yes");
+  assert.equal(parse("yes")?.mayBeCause?.affectsYou, false);
 });
 
 test("the words module is the only place these sentences are written", async () => {

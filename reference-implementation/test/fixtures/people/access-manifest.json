@@ -2484,7 +2484,7 @@
 			"class": "public",
 			"evidence": "replayed",
 			"result": "not_applicable",
-			"reason": "Install-wide: whether automatic connector updates are on for this install and which offered versions were skipped or rolled back. It shows nothing tied to a person."
+			"reason": "Install-wide: whether automatic connector updates are on for this install and which offered versions were skipped or rolled back. Whether a stopped sync was the caller's own is one true or false for the caller; no other person, source or owner id is in the answer (people-connector-install-person.test.ts)."
 		},
 		"RS POST /v1/owner/connector-install/auto-update/settings": {
 			"class": "admin",

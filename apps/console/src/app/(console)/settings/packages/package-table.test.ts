@@ -107,6 +107,24 @@ test("the automatic install failure line belongs only to the currently offered d
   assert.match(failed("sha256:bbbb")?.failedLine ?? "", /8 Dec/);
 });
 
+test("a blocked package with no newer release is not asked for review and is not counted as needing you", () => {
+  const blockedAuto = { held: null, installFailed: null, mayBeCause: null, skipped: null, skippedDigests: [], updatedAt: null, updatedVersion: null, blocked: { at: "2026-12-08T00:00:00Z" } };
+  const rowFor = (current: boolean) => buildPackageRows({
+    ...packageInput,
+    autoUpdate: { enabled: true, connectors: new Map([["chase", blockedAuto as never]]) },
+    lifecycleFor: (entry) => {
+      const lifecycle = lifecycles[entry.connectorKey] ?? null;
+      return current && entry.connectorKey === "chase" && lifecycle?.catalog
+        ? { ...lifecycle, catalog: { ...lifecycle.catalog, digest: lifecycle.installed?.digest ?? lifecycle.catalog.digest } }
+        : lifecycle;
+    },
+  }).find((row) => row.connectorKey === "chase");
+  assert.match(rowFor(false)?.updateBlock ?? "", /Review it before updating/);
+  assert.equal(rowFor(false)?.needsYou, true);
+  assert.doesNotMatch(rowFor(true)?.updateBlock ?? "", /Review it before updating/);
+  assert.equal(rowFor(true)?.needsYou, false);
+});
+
 test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {
   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
   assert.match(table, /updateConnectorAction/);

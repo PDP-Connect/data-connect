@@ -45,6 +45,8 @@ export interface SkippedDigest {
   /** Why it was skipped. `two_tries`: two rollbacks and the older version failed between them, so the update may be innocent. Unset reads as `stopped_sync`. */
   readonly cause?: "stopped_sync" | "two_tries";
   readonly digest: string;
+  /** Owners of the sources whose sync the release stopped. Unset on older records: then nobody is told it stopped their sync. */
+  readonly ownerSubjectIds?: readonly string[];
   readonly version: string | null;
 }
 
@@ -95,7 +97,7 @@ export interface ConnectorAutoUpdateState {
   held?: HeldUpdate | undefined;
   intent?: SwapIntent | undefined;
   /** A first sync failed after an update and rollback itself failed: that update may be the cause. */
-  maybeCause?: { readonly at: string; readonly digest: string } | undefined;
+  maybeCause?: { readonly at: string; readonly digest: string; /** As on `SkippedDigest`: whose sync failed. */ readonly ownerSubjectIds?: readonly string[] } | undefined;
   /** Reconciliation found state it could not place. No unattended swap happens for this connector until the owner updates by hand. */
   blocked?: { readonly at: string; readonly reason: string } | undefined;
   phase?: AutoUpdatePhase | undefined;
@@ -198,7 +200,7 @@ const connectorFields: Readonly<Record<string, Validator>> = {
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
     replaced: optional(previousRecord), startedAt: date, toDigest: digest, toVersion: versionString,
   })),
-  maybeCause: optional(fields(causeFields)),
+  maybeCause: optional(fields({ ...causeFields, ownerSubjectIds: optional(arrayOf(text)) })),
   phase: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     digest, evidence: eachValue(fields({
@@ -210,7 +212,7 @@ const connectorFields: Readonly<Record<string, Validator>> = {
   previous: optional(previousRecord),
   rollbacks: optional(eachValue(count)),
   skipped: optional(arrayOf(fields({
-    ...causeFields, cause: optional(oneOf("stopped_sync", "two_tries")), version: versionString,
+    ...causeFields, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
   }))),
   updatedAt: optional(date),
   updatedVersion: optional(versionString),

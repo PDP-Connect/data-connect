@@ -123,19 +123,17 @@ test("a blocked automatic update keeps the Update section visible", async () => 
   assert.match(html, /aria-label="Update Northwind"/);
 });
 
-test("a blocked source with no newer release shows the notice without an unbound Update button", async () => {
-  const SourceUpdateSlot = await sourceUpdateSection;
-  const model = await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({
-    autoUpdate: parseConnectorAutoUpdate({
-      object: "connector_auto_update",
-      data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
-    }),
-    snapshot: null,
-  }));
-  assert.ok(model && model !== "unavailable" && model.reviewOnly);
-  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" }));
-  assert.match(html, /Review it before updating/);
-  assert.doesNotMatch(html, /aria-label="Update Northwind"/);
+test("a blocked source with no newer release says nothing: there is nothing to review or press", async () => {
+  const blocked = parseConnectorAutoUpdate({
+    object: "connector_auto_update",
+    data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
+  });
+  // No catalog read at all, and a catalog whose newest release is the one already installed.
+  assert.equal(await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({ autoUpdate: blocked, snapshot: null })), null);
+  const current = SNAPSHOT.status[0];
+  assert.ok(current);
+  const sameRelease = { ...SNAPSHOT, catalog: SNAPSHOT.catalog.map((entry) => ({ ...entry, digest: current.digest })) };
+  assert.equal(await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({ autoUpdate: blocked, snapshot: sameRelease })), null);
 });
 
 test("a failed, truncated, ambiguous, or current update read produces no update", async () => {

@@ -66,7 +66,10 @@ function projectStatus(record: ConnectorInstallRecord): Record<string, unknown> 
 }
 
 /** What the owner's pages may read of the automatic-update state. The history row (install paths, manifest) stays server-side. */
-async function projectAutoUpdate(service: ConnectorInstallService): Promise<Record<string, unknown>> {
+async function projectAutoUpdate(service: ConnectorInstallService, caller: string | null): Promise<Record<string, unknown>> {
+  // Whether the stopped sync was the caller's own. The owners themselves never leave the server, and an admin is told
+  // only about their own syncs: nothing here shows one person another person's sync.
+  const ownedBy = (owners: readonly string[] | undefined): boolean => caller !== null && (owners?.includes(caller) ?? false);
   const store = service.autoUpdateState;
   const states = store ? await store.all() : {};
   const connectors: Record<string, unknown> = {};
@@ -80,9 +83,9 @@ async function projectAutoUpdate(service: ConnectorInstallService): Promise<Reco
       held: state.held
         ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
         : null,
-      may_be_cause: state.maybeCause ? { at: state.maybeCause.at } : null,
+      may_be_cause: state.maybeCause ? { affects_you: ownedBy(state.maybeCause.ownerSubjectIds), at: state.maybeCause.at } : null,
       // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.
-      skipped: newest ? { at: newest.at, cause: newest.cause ?? "stopped_sync", digest: newest.digest, version: newest.version } : null,
+      skipped: newest ? { affects_you: ownedBy(newest.ownerSubjectIds), at: newest.at, cause: newest.cause ?? "stopped_sync", digest: newest.digest, version: newest.version } : null,
       skipped_digests: (state.skipped ?? []).map((entry) => ({ at: entry.at, cause: entry.cause ?? "stopped_sync", digest: entry.digest, version: entry.version })),
       updated_at: state.updatedAt ?? null,
       updated_version: state.updatedVersion ?? null,
@@ -150,6 +153,8 @@ export function mountOwnerConnectorInstall(
     readonly requirePerson: MiddlewareHandler;
     /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
     readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
+    /** The person the request is from (their subject id), or null when it names none. */
+    readonly callerSubject?: (req: unknown) => string | null;
     readonly canContinueManualUpdate?: (person: string) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
@@ -258,9 +263,9 @@ export function mountOwnerConnectorInstall(
       options.handleError(res, error);
     }
   };
-  const autoUpdateHandler: Handler = async (_req, res) => {
+  const autoUpdateHandler: Handler = async (req, res) => {
     try {
-      res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
+      res.json({ data: await projectAutoUpdate(options.service, options.callerSubject?.(req) ?? null), object: "connector_auto_update" });
     } catch (error) {
       options.handleError(res, error);
     }
@@ -274,7 +279,7 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 501, "unsupported", "Automatic updates are unavailable.", "enabled");
       } else {
         await options.service.autoUpdateState.setEnabled(enabled);
-        res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
+        res.json({ data: await projectAutoUpdate(options.service, options.callerSubject?.(req) ?? null), object: "connector_auto_update" });
       }
     } catch (error) {
       options.handleError(res, error);

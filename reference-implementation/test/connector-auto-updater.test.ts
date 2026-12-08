@@ -14,6 +14,7 @@ import test from "node:test";
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
 import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
+import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type ConnectorCatalogEntry,
@@ -87,6 +88,8 @@ interface World {
   running: boolean;
   readDbRuns?: boolean;
   failReadFor?: string;
+  /** Who owns each source id. */
+  owners: Record<string, string>;
   syncs: SettledRun[];
   clock: number;
 }
@@ -101,6 +104,7 @@ function world(): World {
     fresh: true,
     installBytes: new Map(),
     manifests: new Map(),
+    owners: {},
     repaired: [],
     running: false,
     syncs: [],
@@ -148,6 +152,7 @@ function build(w: World, failRollback = false, allowUninstall = false) {
     catalog: () => Promise.resolve({ entries: w.catalog, fetchedAt: null, fresh: w.fresh }),
     installed: () => service.status(),
     now,
+    ownersOfSources: (ids) => Promise.resolve(ids.flatMap((id) => (w.owners[id] ? [w.owners[id]] : []))),
     reconcile: () => service.reconcileAutoUpdate!(),
     rollback: (connectorId, fromDigest) => {
       w.calls.rollback += 1;
@@ -604,6 +609,70 @@ test("no rollback while a sync is running; it waits for the next round", () =>
     assert.deepEqual(await updater.runOnce(), [{ connectorId: ID, outcome: "skipped", why: "rollback waits: sync_running" }]);
     w.running = false;
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
+  }));
+
+test("a rollback that finds the install lock busy waits for the next round, and the update still goes back", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    sync(w, "failed");
+    const { acquireDirectoryLock } = await import("../server/connector-install/directory-lock.ts");
+    const lock = acquireDirectoryLock(w.dataDir, ".connector-install.lock", "Another connector installation is in progress.");
+    try {
+      assert.deepEqual(await updater.runOnce(), [{ connectorId: ID, outcome: "skipped", why: "rollback waits: busy" }]);
+    } finally {
+      lock.release();
+    }
+    const waiting = await state.connector(ID);
+    assert.equal(waiting.maybeCause, undefined, "a busy lock is not a failed rollback");
+    assert.ok(waiting.phase, "the evidence is kept for the next round");
+    assert.equal((await service.status())[0]?.version, "2.0.0");
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
+    assert.equal((await service.status())[0]?.version, "1.0.0");
+  }));
+
+for (const [name, busy] of [
+  ["the catalog refresh lock is busy", () => new DirectoryLockBusyError(".connector-catalog.lock", "Another connector catalog refresh is in progress.")],
+  ["the registry cannot be reached", () => Object.assign(new TypeError("fetch failed"), {})],
+] as const) {
+  test(`an install that fails because ${name} is tried again next round and says nothing meanwhile`, () =>
+    withWorld(async (w) => {
+      const { service, state, updater } = await installedV1ThenPublish(w);
+      const original = service.update;
+      let blip = true;
+      service.update = async (connectorId, options) => {
+        if (blip) throw busy();
+        return original(connectorId, options);
+      };
+      assert.equal(whys(await updater.runOnce())[0], "busy or registry unreachable");
+      assert.equal((await state.connector(ID)).failedAttempt, undefined, "a passing condition is not a failed release");
+      assert.equal((await service.status())[0]?.version, "1.0.0");
+      blip = false;
+      assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
+    }));
+}
+
+test("a rollback records whose syncs stopped, so only those people are told", () =>
+  withWorld(async (w) => {
+    w.owners = { main: "person-b", other: "person-a" };
+    const { state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    sync(w, "failed");
+    await updater.runOnce();
+    sync(w, "succeeded");
+    await updater.runOnce();
+    const settled = await state.connector(ID);
+    assert.deepEqual(settled.skipped?.map((entry) => entry.ownerSubjectIds), [["person-b"]], "only the source that stopped, not every source of the connector");
+  }));
+
+test("a rollback that cannot go back records whose sync failed", () =>
+  withWorld(async (w) => {
+    w.owners = { main: "person-b" };
+    const { state, updater } = await installedV1ThenPublish(w, undefined, true);
+    await updater.runOnce();
+    sync(w, "failed");
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rollback-failed"]);
+    assert.deepEqual((await state.connector(ID)).maybeCause?.ownerSubjectIds, ["person-b"]);
   }));
 
 test("rollbackToPrevious reuses the kept install root: no download, same digest and root, and it spends the history row", () =>

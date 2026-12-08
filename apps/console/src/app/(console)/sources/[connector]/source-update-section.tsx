@@ -21,7 +21,6 @@ export interface SourceUpdateModel {
   targetDigest?: string;
   otherSources: string[];
   targetVersion: string | null;
-  reviewOnly?: true;
 }
 
 export function SourceUpdateSlot({
@@ -90,7 +89,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
       <div className="mt-3 flex flex-col items-start gap-2">
-        {model.reviewOnly ? null : <Button tone="outlined"
+        <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending}
           onClick={() => {
@@ -113,7 +112,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
           type="button"
         >
           {pending ? "Updating…" : mayFix && !model.held ? `Update ${displayName}` : HELD_UPDATE_BUTTON}
-        </Button>}
+        </Button>
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">

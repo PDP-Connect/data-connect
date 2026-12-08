@@ -18,16 +18,7 @@ export async function buildSourceUpdateModel(
   const result = await readServerData(Promise.resolve().then(read));
   if (!result.available) return "unavailable";
   const { autoUpdate = null, existingSources, snapshot } = result.data;
-  const blockedNotice = (key: string, currentVersion: string | null = null): SourceUpdateModel => ({
-    blocked: true,
-    connectorKey: key,
-    currentVersion,
-    otherSources: [],
-    reviewOnly: true,
-    targetVersion: null,
-  });
-  const blockedById = autoUpdateFor(autoUpdate, connectorId)?.blocked;
-  if (!snapshot || existingSources.truncated) return blockedById ? blockedNotice(connectorId) : null;
+  if (!snapshot || existingSources.truncated) return null;
 
   const identity = connectorLookupKey(connectorId);
   const matches = (candidate: string | undefined) => Boolean(candidate && connectorLookupKey(candidate) === identity);
@@ -38,10 +29,9 @@ export async function buildSourceUpdateModel(
   const target = targets[0];
   const current = installed.length === 1 ? installed[0] : undefined;
   const auto = autoUpdateFor(autoUpdate, connectorId, target?.connector_key, current?.connector_id);
-  // Keep the warning visible even without a verified new release. Never render an unbound Update button.
-  const noOffer = auto?.blocked ? blockedNotice(target?.connector_key ?? connectorId, current?.version ?? null) : null;
+  // A blocked source with no newer release has nothing to review and nothing to press, so the page says nothing.
   if (!target || !current || target.digest === current.digest ||
-      new Set(targets.map((entry) => entry.digest)).size !== 1 || auto?.skippedDigests.includes(target.digest)) return noOffer;
+      new Set(targets.map((entry) => entry.digest)).size !== 1 || auto?.skippedDigests.includes(target.digest)) return null;
 
   // A held release or a blocked automatic update needs the person's review.
   const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;

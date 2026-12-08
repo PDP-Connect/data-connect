@@ -102,11 +102,14 @@ const recorder: ConnectorInstallService = {
 	removeLocalSource: async () => { calls.push("local-remove"); },
 	selectLocalSource: async () => { calls.push("local-select"); },
 	status: async () => [],
+	// Only the test that reads the automatic-update answer turns this on; the other tests run against a recorder with no update state.
+	get autoUpdateState() { return exposeUpdateState ? real.autoUpdateState : undefined; },
 	uninstall: async () => { calls.push("uninstall"); },
 	update: (_connectorId, options) => { calls.push("update"); updateOptions.push(options); return Promise.resolve(installed); },
 };
 
 let world: PeopleWorld;
+let exposeUpdateState = false;
 
 before(async () => {
 	dataDir = mkdtempSync(join(tmpdir(), "people-install-person-"));
@@ -252,6 +255,48 @@ test("a non-admin person cannot change the automatic-update setting; an admin's 
 	})).status;
 	assert.equal(await change("B"), 403);
 	assert.notEqual(await change("A"), 403, "control: the admin passes the gate (the recorder has no update state, so it answers 501)");
+});
+
+/** Whose sync stopped is a fact about one person; the shared update answer says it only to that person. */
+test("a stopped sync is reported only to the person whose sync it was, an admin included, and never names a person", async () => {
+	const AT = "2026-12-05T09:00:00.000Z";
+	const B_SUBJECT = "owner_b"; // person B in the people world (world.ts SUBJECTS)
+	const read = async (person: PersonId) => {
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/auto-update`, {
+			headers: { Authorization: `Bearer ${world.people[person].ownerToken}` },
+		});
+		const text = await response.text();
+		assert.equal(response.status, 200, `${person} read answered ${response.status}: ${text}`);
+		const row = (JSON.parse(text) as { data: { connectors: Record<string, { may_be_cause: { affects_you: boolean } | null; skipped: { affects_you: boolean } | null }> } }).data.connectors[CONNECTOR];
+		return { row, text };
+	};
+	exposeUpdateState = true;
+	try {
+		assert.ok(!world.people.B.admin && world.people.A.admin, "control: A is the admin, B a member");
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			maybeCause: { at: AT, digest: CURRENT_DIGEST, ownerSubjectIds: [B_SUBJECT] },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, ownerSubjectIds: [B_SUBJECT], version: "1.0.0" }],
+		}));
+		const member = await read("B");
+		assert.equal(member.row?.skipped?.affects_you, true, "B's own sync stopped");
+		assert.equal(member.row?.may_be_cause?.affects_you, true);
+		const admin = await read("A");
+		assert.equal(admin.row?.skipped?.affects_you, false, "an admin is not told another person's sync stopped");
+		assert.equal(admin.row?.may_be_cause?.affects_you, false);
+		for (const answer of [member, admin]) assert.doesNotMatch(answer.text, /owner_b|owner_local|owner_subject/, "no person is named");
+		// A record from before owners were kept says it to nobody.
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			maybeCause: { at: AT, digest: CURRENT_DIGEST },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
+		}));
+		assert.equal((await read("B")).row?.skipped?.affects_you, false);
+		assert.equal((await read("B")).row?.may_be_cause?.affects_you, false);
+	} finally {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, maybeCause: undefined, skipped: undefined }));
+		exposeUpdateState = false;
+	}
 });
 
 test("a non-admin person cannot uninstall a connector or touch local sources", async () => {

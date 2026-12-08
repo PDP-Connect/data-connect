@@ -29,9 +29,11 @@ export function buildPackageDetails(input: {
   const installed = input.installed.find((entry) => connectorLookupKey(entry.connector_id) === identity) ?? null;
   const auto = autoUpdateFor(input.autoUpdate, input.connectorId, installed?.connector_id);
   // The skipped release is the one that was rolled back; the sentence stays while the marker does.
-  const sentence = auto?.skipped
+  // On a shared server only the person whose own sync stopped is told so: the sentence would otherwise tell everyone
+  // else that someone's sync failed.
+  const sentence = auto?.skipped?.affectsYou
     ? rolledBackDetails(input.sourceName, input.formatDate(auto.skipped.at))
-    : auto?.mayBeCause
+    : auto?.mayBeCause?.affectsYou
       ? mayBeCauseDetails(input.sourceName, input.formatDate(auto.mayBeCause.at))
       : null;
   return {
