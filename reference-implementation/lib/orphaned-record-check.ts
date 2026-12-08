@@ -34,7 +34,7 @@
  */
 
 import { getDb } from "../server/db.ts";
-import type { SystemScope } from "../server/person-scope.ts";
+import { requireSystemScope, type SystemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 
 /** One stranded connector-instance id and how much live data it holds. */
@@ -84,7 +84,8 @@ export const ORPHAN_REPORT_LIMIT = 20;
  * The four statements, reachable only with an install-wide scope: they look for
  * records that belong to no connection, so they cannot be read as any one person's.
  */
-function orphanSql(_scope: SystemScope) {
+function orphanSql(scope: SystemScope) {
+  requireSystemScope(scope);
 // A live record's `connector_instance_id` with no matching row in
 // `connector_instances`. `NOT deleted` is the same liveness predicate the
 // owner-facing record reads use, so this counts exactly the rows a surface

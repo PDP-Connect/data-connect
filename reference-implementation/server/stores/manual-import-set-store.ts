@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import { LIVE_IMPORTED_MANUAL_SET, SUCCESSFUL_IMPORT } from "../manual-import-set-evidence.ts";
-import { type PersonScope, requirePersonScope, type SystemScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export const MANUAL_IMPORT_SET_TTL_MS = 24 * 60 * 60 * 1000;
@@ -102,7 +102,8 @@ export async function releaseRetryableImportSets(
 }
 
 /** Every person's retryable sets: the retention sweep, which no request starts. */
-export async function releaseAllRetryableImportSets(_scope: SystemScope, now = new Date().toISOString()) {
+export async function releaseAllRetryableImportSets(scope: SystemScope, now = new Date().toISOString()) {
+  requireSystemScope(scope);
   await change(`UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND ${RETRYABLE}`, [now]);
   return rows<{ set_id: string }>(
     "SELECT set_id FROM manual_import_sets WHERE released = 1 AND cleaned = 0 LIMIT 100",
@@ -119,7 +120,8 @@ export async function markManualImportSetCleaned(scope: PersonScope, id: string)
 }
 
 /** The retention sweep marks a set cleaned after it removed the files, whoever the set belongs to. */
-export async function markReleasedImportSetCleaned(_scope: SystemScope, id: string): Promise<void> {
+export async function markReleasedImportSetCleaned(scope: SystemScope, id: string): Promise<void> {
+  requireSystemScope(scope);
   await change("UPDATE manual_import_sets SET cleaned = 1 WHERE set_id = ? AND released = 1", [id]);
 }
 
@@ -146,7 +148,8 @@ export async function claimManualImportSet(
 }
 
 /** Which of these set ids any person has claimed: the on-disk sweep removes the rest, so it looks at every person's sets. */
-export async function findClaimedManualImportSetIds(_scope: SystemScope, ids: readonly string[]): Promise<Set<string>> {
+export async function findClaimedManualImportSetIds(scope: SystemScope, ids: readonly string[]): Promise<Set<string>> {
+  requireSystemScope(scope);
   const values = isPostgresStorageBackend()
     ? "SELECT json_array_elements_text(?::json)"
     : "SELECT value FROM json_each(?)";
