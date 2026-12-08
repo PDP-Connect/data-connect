@@ -39,6 +39,7 @@ import {
   fieldForRole,
   hasDeclaredRoles,
 } from "./declared-field-roles.ts";
+import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts";
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
@@ -73,6 +74,10 @@ export interface RecordPreview {
   amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
+  /** Names or count of files, only from manifest-declared attachment fields. */
+  attachments?: string | undefined;
+  /** Whether this attachment-bearing record also has text in a declared title or body field. */
+  hasDeclaredText?: boolean;
   /** Secondary body text: message content, memo, location, description. */
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
@@ -445,7 +450,26 @@ export function buildRecordPreview(
   kind: PreviewKind,
   data: RecordData | null,
   fieldTypes?: DeclaredFieldTypes | null,
-  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES
+  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
+  attachments: readonly DeclaredAttachment[] = [],
+): RecordPreview | null {
+  const preview = buildDeclaredPreview(kind, data, fieldTypes, roles);
+  if (!data) return preview;
+  const files = attachmentsText(data, attachments);
+  if (!files) return preview;
+  // Inspect the whole declared value, before first-line truncation or title screening.
+  const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
+    const field = fieldForRole(roles, role);
+    const value = field === undefined ? undefined : data[field];
+    return typeof value === "string" && value.trim() !== "";
+  });
+  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };
+}
+function buildDeclaredPreview(
+  kind: PreviewKind,
+  data: RecordData | null,
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  roles: DeclaredFieldRoles,
 ): RecordPreview | null {
   if (!data) {
     return null;
