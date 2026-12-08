@@ -37,7 +37,7 @@ export interface LoadAppsReads {
 export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
-    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
+    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false, now: Date.now() };
   }
   const clock = await readReportedPersonClock();
   // One instant for the whole projection: which reads happened, the person's day, and the reading overlay.
@@ -67,5 +67,5 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   for (const app of apps) {
     app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable, now };
 }

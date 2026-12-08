@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
 const people = createPeopleStore();
 const path = "/owner/people";
+function sessionHash(cookie: string): string {
+  return createHash("sha256").update(cookie.slice(cookie.indexOf("=") + 1)).digest("base64url");
+}
 
 before(async () => { world = await startPeopleWorld(); });
 after(async () => { await world?.close(); });
@@ -28,6 +33,40 @@ function request(route: string, cookie?: string, body?: object, accept = "applic
 
 test("only an admin's session sees People and its per-person stored bytes", async () => {
   const { A, B } = world.people;
+  const owner = await people.findBySubject(A.subject);
+  assert.ok(owner);
+  const issuer = "https://provider.example.test";
+  const providerLabel = "Pocket ID";
+  const revision = await saveOidcDraft(A.subject, { issuer, clientId: "people-admin-test", clientSecret: "", label: providerLabel });
+  assert.ok(revision);
+  const ownerSessionHash = sessionHash(A.sessionCookie);
+  assert.equal(await recordOidcTest({
+    revision,
+    identity: { issuer, subject: "people-admin-owner", email: null },
+    personId: owner.personId,
+    sessionHash: ownerSessionHash,
+    testedUntil: Date.now() + 60_000,
+  }), true);
+  assert.equal(await enableOidc(people, {
+    revision,
+    personId: owner.personId,
+    sessionHash: ownerSessionHash,
+    passwordBackedInstallOwner: A.subject,
+  }), "enabled");
+  assert.equal((await readOidcConfig("active"))?.label, providerLabel);
+  const firstInvite = await request("/owner/people/first-invite", A.sessionCookie, { signInName: owner.signInName });
+  assert.equal(firstInvite.status, 200);
+  assert.equal((await firstInvite.json() as { invitingAllowed: boolean }).invitingAllowed, true);
+  const invite = await createPeopleInvite(A.subject, "Provider guest");
+  assert.ok(invite);
+  const joined = await redeemPeopleInvite({
+    token: invite.token,
+    provider: { issuer, subject: "people-admin-provider-guest", revision },
+  });
+  assert.equal(joined.kind, "joined");
+  if (joined.kind !== "joined") throw new Error("provider invite fixture must create its person");
+  assert.equal((await people.findBySubject(joined.person.subjectId))?.hasVerifier, false);
+
   assert.equal((await request(path)).status, 401);
   const denied = await request(path, B.sessionCookie);
   const unknown = await request("/owner/people-no-such-route", B.sessionCookie);
@@ -48,7 +87,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     assert.ok(entry, person.id);
     assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInMethod", "signInName", "state", "storageBytes"]);
     assert.equal(entry.signInName, stored?.signInName);
-    assert.equal(entry.signInMethod, "Password");
+    assert.equal(entry.signInMethod, person.id === "A" ? "Password and Pocket ID" : "Password");
     assert.equal(entry.role, person.admin ? "admin" : "person");
     assert.equal(entry.state, "active");
     assert.ok(entry.storageBytes > 0, person.id);
@@ -56,6 +95,11 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
       assert.ok(!raw.includes(marker), "People exposes totals only");
     }
   }
+  const providerPerson = await people.findBySubject(joined.person.subjectId);
+  assert.ok(providerPerson);
+  const providerEntry = entries.find((candidate: { name: string }) => candidate.name === providerPerson.name);
+  assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
+
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;
   const amount = (items: { name: string; storageBytes: number }[], id: string | undefined) =>
@@ -81,6 +125,8 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.doesNotMatch(page, /Last signed in|Webhook sends recorded/iu);
   assert.match(page, /Sign-in name/u);
   assert.match(page, /Sign-in method/u);
+  assert.match(page, /Password and Pocket ID/u);
+  assert.match(page, /Pocket ID/u);
   assert.match(page, /Make admin/u);
   assert.match(page, /queued events are dropped/iu);
   assert.match(page, /already under way may still be sent/iu);
@@ -108,4 +154,58 @@ test("a person cannot promote themself and simultaneous demotions leave one acti
   const loser = winner === A ? B : A;
   assert.equal((await request(path, winner.sessionCookie)).status, 200);
   assert.equal((await request(path, loser.sessionCookie)).status, 404);
+
+  // This world is shared by the following test. Restore its original admin
+  // roles so the Pause-form test does not depend on which concurrent demotion won.
+  if (winner !== A) {
+    assert.equal((await request(role(a.personId), winner.sessionCookie, { role: "admin" })).status, 204);
+  }
+  assert.equal((await request(role(b.personId), A.sessionCookie, { role: "person" })).status, 204);
+  assert.equal((await people.findBySubject(A.subject))?.isAdmin, true);
+  assert.equal((await people.findBySubject(B.subject))?.isAdmin, false);
+});
+
+test("hosted People actions submit the CSRF field the server validates", async () => {
+  const { A, B } = world.people;
+  const target = await people.findBySubject(B.subject);
+  assert.ok(target);
+  const page = await request(path, A.sessionCookie, undefined, "text/html");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  const form = html.match(
+    new RegExp(`<form method="POST" action="${path}/${target.personId}/access">([\\s\\S]*?)<button[^>]*>Pause access</button>`),
+  );
+  assert.ok(form, "the active person's Pause form is present");
+  const csrf = form[1]?.match(/name="_csrf" value="([^"]+)"/u)?.[1];
+  assert.ok(csrf, "the form uses the server's CSRF field name");
+  assert.doesNotMatch(html, /name="csrf_token"/u);
+  const csrfCookie = page.headers.getSetCookie()
+    .find((value) => value.startsWith("pdpp_owner_csrf="))
+    ?.split(";", 1)[0];
+  assert.ok(csrfCookie, "the page issues the matching CSRF cookie");
+  try {
+    const response = await fetch(
+      new URL(`${path}/${target.personId}/access`, world.asUrl),
+      {
+        body: new URLSearchParams({ _csrf: csrf, action: "pause" }),
+        headers: {
+          Accept: "text/html",
+          Cookie: `${A.sessionCookie}; ${csrfCookie}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method: "POST",
+        redirect: "manual",
+      },
+    );
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("Location"), path);
+    assert.ok((await people.findBySubject(B.subject))?.pausedAt);
+  } finally {
+    const restored = await request(
+      `${path}/${target.personId}/access`,
+      A.sessionCookie,
+      { action: "restore" },
+    );
+    assert.equal(restored.status, 204);
+  }
 });

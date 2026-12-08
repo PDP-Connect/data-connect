@@ -116,11 +116,12 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL: zero spine_events statements for a connection with no run at all",
   "PostgreSQL: zero spine_events statements for a terminal run's GET",
   "PostgreSQL: zero spine_events statements for an in-progress run's GET (collection_rate merged via run.progress_reported)",
-  // device-silence PostgreSQL coverage (PR #74): the .sql artifacts are read
-  // only by the SQLite path, so these exercise the hand-written PostgreSQL copy
-  // of the silence query directly. All three are added together because the
+  // device-silence PostgreSQL coverage: the .sql artifacts are read only by the
+  // SQLite path, so these exercise the hand-written PostgreSQL copy of the
+  // silence query directly. All four are mapped together because the
   // accounting parser aborts on the FIRST unexplained skip in a run.
   "Postgres: an undelivered notice stays retryable but an owner decision does not",
+  "Postgres: each legacy null instance resolves to its device owner's connection",
   "Postgres: never-reported collectors are ordered ahead of retries",
   "Postgres: the silence query reports an unreported collector and then stops",
   "Postgres ClientEventSubscriptionStore round-trips a full lifecycle",
@@ -213,6 +214,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "Postgres stores app-managed owner password verifiers",
   "Postgres fences owner login session issuance against password rotation",
   "Postgres owner-session store supports device replacement, revocation, and bearer inventory",
+  "owner preferences scope uses the active person on Postgres",
 ];
 // Every row above uses a PER-TEST boolean `skip` (e.g. `skip: !PDPP_TEST_POSTGRES_URL`)
 // inside a file that still REGISTERS the test under every profile. Under
@@ -409,10 +411,18 @@ export function resolveNamedSkipMapping(name: string | undefined): { reason: str
 // naturally because the join is over emitted identities, never over static
 // source occurrences. This is NOT a count of source text — it is identity
 // membership, which is the only sound join across a runner that expands loops.
-export function assertNamedSkipMappingsFullyConsumed(consumed: Iterable<string>, configured: readonly string[]): void {
+//
+// `owed` is the part of `configured` this run had to consume: all of it for a run of every file, and for a
+// run of some files only the rows those files emit (named-skip-files.ts). Rows of files the run did not
+// select are neither stale nor consumed; a consumed identity must still be one of `configured`.
+export function assertNamedSkipMappingsFullyConsumed(
+  consumed: Iterable<string>,
+  configured: readonly string[],
+  owed: readonly string[] = configured
+): void {
   const consumedSet = new Set(consumed);
   const configuredSet = new Set(configured);
-  const staleRows = configured.filter((identity) => !consumedSet.has(identity));
+  const staleRows = owed.filter((identity) => !consumedSet.has(identity));
   if (staleRows.length > 0) {
     fail(`stale named skip mapping rows (configured but no emitted skip consumed them): ${staleRows.join("; ")}`);
   }

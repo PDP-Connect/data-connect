@@ -45,6 +45,8 @@ export interface ActorRequest {
 	readonly body?: string | URLSearchParams | Record<string, unknown> | null;
 	readonly headers?: Record<string, string>;
 	readonly method?: string;
+	/** Aborts the request, and the read of its body. */
+	readonly signal?: AbortSignal;
 }
 
 export interface ActorResponse {
@@ -155,6 +157,7 @@ export async function sendActorRequest(
 		},
 		method: init.method ?? "GET",
 		redirect: "manual",
+		...(init.signal ? { signal: init.signal } : {}),
 	});
 	const text = await response.text();
 	let body: unknown = null;

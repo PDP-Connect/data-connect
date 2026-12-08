@@ -229,7 +229,7 @@ async function waitFor(condition: () => boolean, timeoutMs: number): Promise<boo
   return false;
 }
 
-async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const post = async (path: string, body: URLSearchParams) =>
     fetch(`${asUrl}${path}`, {
       body: body.toString(),
@@ -240,7 +240,7 @@ async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string
   const device = (await deviceResponse.json()) as { device_code: string; user_code: string };
   const approved = await post(
     "/device/approve",
-    new URLSearchParams({ subject_id: subjectId, user_code: device.user_code })
+    new URLSearchParams({ user_code: device.user_code })
   );
   assert.equal(approved.status, 200);
   const token = (await (
@@ -278,7 +278,7 @@ async function dispatchGateOutcome(
       method: "POST",
     });
     assert.equal(registered.status, 201);
-    const ownerToken = await issueOwnerToken(asUrl, "certified_streak_user");
+    const ownerToken = await issueOwnerToken(asUrl);
     // Anchor every record just before now so the back-off window is live.
     const shift = Date.now() - 60_000 - NOW_MS;
     const persisted = records.map((record, index) =>

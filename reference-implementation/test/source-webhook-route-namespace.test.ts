@@ -63,7 +63,6 @@ function makeContext(overrides: Partial<MountRefSourceWebhooksContext> = {}): Mo
       throw err;
     },
     ingestRecord: () => undefined,
-    ownerSubjectId: "owner_custom",
     parseSourceWebhookSecrets: () =>
       new Map([
         [
@@ -108,18 +107,24 @@ async function post(handler: Handler, sourceId: string, eventId: string, body: s
 }
 
 peopleTest("review-9-unbound-source-webhook-does-not-choose-configured-owner", async () => {
+  let claims = 0;
   let writes = 0;
-  const base = makeContext({ ingestRecord: () => { writes++; } });
+  const base = makeContext({
+    getSourceWebhookEventStore: () => ({ claimEvent: () => { claims++; return true; } }),
+    ingestRecord: () => { writes++; },
+  });
   const body = JSON.stringify({ action: "ingest_records", records: [{ data: { id: "m1" }, key: "m1" }], stream: "messages" });
   const bound = await post(mountHandler(base), "source-second", "evt-bound", body);
   assert.equal(bound.statusCode, 200, "control: a person-bound signed webhook is accepted");
+  assert.equal(claims, 1);
   assert.equal(writes, 1);
-  const legacy = mountHandler(makeContext({
-    ingestRecord: () => { writes++; },
+  const legacy = mountHandler({
+    ...base,
     parseSourceWebhookSecrets: () => new Map([["source-second", { connectorId: "gmail", secret: SECRET }]]),
-  }));
+  });
   const unbound = await post(legacy, "source-second", "evt-unbound", body);
-  assert.notEqual(unbound.statusCode, 200, "unbound webhook chose the configured owner");
+  assert.equal(unbound.statusCode, 404, "an unbound webhook must refuse");
+  assert.equal(claims, 1, "an unbound webhook must not claim a delivery");
   assert.equal(writes, 1, "unbound webhook must not ingest");
 });
 

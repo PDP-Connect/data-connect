@@ -12,6 +12,9 @@ export const settingsPracticeNames = [
 	"off",
 	"password",
 	"choose",
+	"ways",
+	"failed-path",
+	"windows",
 	"turning-on",
 	"service-sign-in",
 	"typed-step",
@@ -68,7 +71,19 @@ export function buildSettingsPractice(
 		facts: [],
 		prerequisites: providerId.startsWith("tailscale-") ? [{ id: "local-setup", state: "unknown", version: { known: false, reason: "not-observed" }, observedAt: null }] : [],
 	};
-	const catalog = {
+	const wayRow = (id: string, label: string, reach: string) => ({ ...provider, providerId: id, label, reach, prerequisites: [] });
+	const catalog = name === "ways" || name === "failed-path" ? {
+		catalogRevision: "practice-1",
+		observedAt: iso(0),
+		schemaVersion: 1,
+		providers: [
+			provider,
+			wayRow("tailscale-funnel", "Tailscale", "internet"),
+			wayRow("own-address", "Your own address", "unknown"),
+			wayRow("cloudflare-named", "Cloudflare", "internet"),
+			wayRow("ngrok-https-edge", "ngrok", "internet"),
+		],
+	} : {
 		catalogRevision: "practice-1",
 		observedAt: iso(0),
 		schemaVersion: 1,
@@ -197,6 +212,15 @@ export function buildSettingsPractice(
     consent: { scope: { kind: "route", query: { usage: { kind: "session" } } }, facts: [], consentFactsDigest: "practice-facts", disclosures: {} },
     disclosures: {},
   };
+	const ownAddressDraft = {
+		...draft,
+		providerId: "own-address",
+		configuration: {
+			...provider.configuration,
+			actions: [{ id: "own-address", kind: "gozar-runs", label: "Your own address", digest: "own-digest", disclosure: { revision: "1", text: "", links: [] }, consent: { facts: [], consentFactsDigest: "own-facts", scope: { kind: "setup", providerId: "own-address", actionDigest: "own-digest", actionId: "own-address", disclosureRevision: "1" }, disclosures: { action: {} } }, effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } }],
+			inputRequirements: [{ actionId: "own-address", id: "origin", kind: "https-origin", label: "Origin", secret: false, required: true }],
+		},
+	};
 	const request: typeof requestReachability = async (path, body) => {
 		if (path === "/catalog" || path.startsWith("/catalog?")) return { ok: true, data: catalog };
 		if (path === "/state") return { ok: true, data: state };
@@ -213,7 +237,9 @@ export function buildSettingsPractice(
 				},
 			};
 		if (path === "/host-capabilities")
-			return { ok: true, data: { session: { known: true, value: true } } };
+			return { ok: true, data: { session: { known: true, value: true }, "host.platform": { known: true, value: name === "windows" ? "win32" : "linux" } } };
+    if (name === "failed-path" && path === "/drafts") return { ok: false, ...publicError("host_path_too_long", "The server's own words") };
+    if (name === "ways" && path === "/drafts" && (body as { providerId?: string } | undefined)?.providerId === "own-address") return { ok: true, data: ownAddressDraft };
     if (path === "/drafts" || path.startsWith("/drafts/practice-draft?")) return { ok: true, data: draft };
     if (path === "/drafts/practice-draft/commit") return { ok: true, data: draft.configuration };
     if (path === "/drafts/practice-draft/review") return { ok: true, data: { id: "practice-review", kind: "route", candidate } };
@@ -247,6 +273,12 @@ export function buildSettingsPractice(
 					? /lost track/
 					: name === "off-unconfirmed"
 						? /may still|lost track/
+						: name === "ways"
+							? /Temporary address/
+							: name === "failed-path"
+								? /path is too long/
+								: name === "windows"
+									? /isn't available on Windows yet/
 						: name.startsWith("failed-")
 							? /did not turn on/
 							: name.startsWith("on-")

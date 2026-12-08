@@ -409,6 +409,7 @@ async function ownerApi(f: Awaited<ReturnType<typeof crashedProcess>>, extra: Re
     operations: f.operations,
     passwordSet: async () => true,
     requireAdmin: pass,
+    requireAdminBearer: pass,
     requireOwner: pass,
     requireToken: pass,
     service: f.service,

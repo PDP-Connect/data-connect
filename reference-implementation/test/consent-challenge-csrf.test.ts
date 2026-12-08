@@ -16,6 +16,7 @@ import {
 } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 test("password-enabled consent challenges enforce CSRF for browser form media types and accept owner JSON", async (t) => {
   const password = "consent-csrf-test-password";
@@ -153,7 +154,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       source_id: [source.id],
       stream: [stream.id],
     };
-    const initialCount = await countGrantPackagesForOwner("owner_local");
+    const initialCount = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     await t.test("tampered decision digests cannot issue grants or consume the challenge", async () => {
       for (const decision of [
@@ -170,7 +171,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         });
         assert.equal(response.status, 400);
         assert.match(await response.text(), /This request changed since you reviewed it/);
-        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
         assert.equal(getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status, "pending");
       }
     });
@@ -195,7 +196,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const error = await response.json() as { error: string; error_description: string };
         assert.equal(error.error, "invalid_request");
         assert.equal(error.error_description, "access_mode must be 'single_use' or 'continuous'");
-        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
           "pending",
@@ -227,7 +228,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
             assert.equal(response.status, 403, await response.clone().text());
             const error = (await response.json()) as { error: { code: string } };
             assert.equal(error.error.code, "csrf_token_invalid");
-            assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
+            assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
             assert.equal(
               getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
                 ?.status,
@@ -265,7 +266,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         assert.equal(callback.origin, "https://client.example");
         assert.equal(callback.searchParams.get("state"), "consent-csrf-state");
         assert.ok(callback.searchParams.get("code"));
-        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount + 1);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount + 1);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
             ?.status,

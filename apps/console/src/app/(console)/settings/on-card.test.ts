@@ -83,7 +83,7 @@ const onState = (route = routeAt(), phase = "verified") => ok({ routes: [route],
 const offState = ok({ routes: [], reasons: {}, starting: false, services: [] });
 
 const provider = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -98,7 +98,7 @@ const review = (id: string, digest = "digest-1") => ({
   id,
   kind: "route",
   candidate: {
-    providerId: "p-tunnel",
+    providerId: "localhost-run",
     display: { label: "Tunnel service", description: "", needs: "" },
     consentFactsDigest: digest,
     expiresAt: "2999-01-01T00:00:00.000Z",
@@ -120,7 +120,7 @@ function host(table: Record<string, Entry> = {}): Handler {
     "/catalog": ok(catalog),
     "/state": offState,
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draft),
     "/drafts/d-1/commit": ok(draft.configuration),
     "/drafts/d-1/review": ok(review("rev-1")),
@@ -226,7 +226,7 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
       fact("Cost", "free"),
       { ...fact("payload-readers", "The tunnel relay can read the traffic."), group: "privacy" },
     ],
-    providerId: "p-tunnel",
+    providerId: "localhost-run",
   });
   await withScreen(host({ "/state": onState(route) }), async ({ container, text }) => {
     const visible = text();
@@ -258,7 +258,7 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
     icon(0, "timer");
     assert.match(factLines[0] ?? "", /Turns off at .*\. Keep this computer awake and online until then\./);
     icon(1, "through");
-    assert.ok((factLines[1] ?? "").includes("Through Tunnel service · Free"), factLines[1] ?? "no way line");
+    assert.ok((factLines[1] ?? "").includes("Through Temporary address · Free"), factLines[1] ?? "no way line");
     icon(2, "eye");
     assert.ok((factLines[2] ?? "").includes("The tunnel relay can read the traffic."), factLines[2] ?? "no readers line");
     // The next step names the apps; the link to them sits on its right.
@@ -281,7 +281,7 @@ test("private and same-Wi-Fi routes state which outcome can use the address", as
     ["lan", "Same Wi-Fi · Your phone", "Your phone and this computer need the same Wi-Fi."],
   ] as const) {
     const privateCatalog = ok({ ...catalog, providers: [{ ...provider, reach }] });
-    const route = routeAt({ providerId: "p-tunnel" });
+    const route = routeAt({ providerId: "localhost-run" });
     await withScreen(host({ "/catalog": privateCatalog, "/state": onState(route) }), async ({ text }) => {
       const visible = text();
       assert.match(visible, /Not available · ChatGPT/);
@@ -304,7 +304,7 @@ test("an unlisted route does not claim that the phone or ChatGPT can open it", a
 });
 
 test("a public address without a public check stays unconfirmed", async (t) => {
-  const route = routeAt({ providerId: "p-tunnel" });
+  const route = routeAt({ providerId: "localhost-run" });
   route.verification.vantage = "this-device";
   await withScreen(host({ "/state": onState(route) }), async ({ text }) => {
     const visible = text();
@@ -556,7 +556,7 @@ test("a route the host lost is Needs your action within one poll, with Turn on a
     lost = true;
     await tick(3_000);
     assert.match(text(), /Needs your action/);
-    assert.match(text(), /Your address stopped working\. Tunnel service closed the connection\./);
+    assert.match(text(), /Your address stopped working\. Temporary address closed the connection\./);
     assert.match(text(), /update it wherever you pasted the old one/);
     assert.doesNotMatch(text(), /Next: connect|Turns off at/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
@@ -883,7 +883,7 @@ test("route facts are copied for support without exposing the raw report on the 
   await withScreen(host({ "/state": onState(routeAt({ facts })) }), async ({ container }) => {
     const report = await copySupport(container);
     assert.match(report, /Cost/); assert.match(report, /free/); assert.match(report, /"count":1/);
-    assert.equal(container.querySelector("details"), null);
+    assert.equal([...container.querySelectorAll("details")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way").length, 0, "no fold for the raw report");
   }, t);
 });
 
@@ -893,7 +893,7 @@ test("the Turn on card lists known-empty facts as None and counts only unknown o
   withFacts.candidate.consent.facts = facts;
   await withScreen(host({ "/drafts/d-1/review": ok(withFacts) }), async ({ allText }) => {
     assert.match(allText(), /Account\s*None/);
-    assert.match(allText(), /1 fact Tunnel service doesn't publish\./);
+    assert.match(allText(), /1 fact Temporary address doesn't publish\./);
     assert.doesNotMatch(allText(), /Region/);
   });
 });
@@ -901,6 +901,8 @@ test("the Turn on card lists known-empty facts as None and counts only unknown o
 for (const source of ["facts", "disclosures"] as const) {
 test(`time-stating conditions from ${source} alone stay visible in Turn on approval`, async () => {
   const withConditions = review("rev-1");
+  // Not the real temporary address, whose condition about a session limit the owner has decided is false.
+  withConditions.candidate.providerId = "some-other-way";
   const conditions = ["Logs retained for 30 days", "Free for 7 days, then costs $10", "the plan limits a session to 15 minutes"];
   const facts = conditions.map((value, index) => ({ ...fact(`address-conditions-${index}`, value), group: "address", label: "address conditions" }));
   withConditions.candidate.consent.facts = source === "facts" ? facts : [];

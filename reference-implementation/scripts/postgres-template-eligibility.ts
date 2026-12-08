@@ -86,6 +86,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Install-to-registry journey over a fresh database: Postgres is a fixture for registration and reuse, not schema bootstrap.
   "test/connector-install-registry-integration.test.ts",
   "test/connector-install-sql-persistence.test.ts",
+  "test/connector-instance-config-store-postgres-race.test.ts",
   "test/connector-instance-credential-revoke-postgres.test.ts",
   "test/connector-instance-delete-upsert-two-process-race.test.ts",
   "test/connector-instance-delete-vs-queued-write-fence.test.ts",
@@ -125,7 +126,6 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/controller-browser-surface-leases-postgres.test.ts",
   "test/controller-phantom-active-run.test.ts",
   "test/credential-state-attribution-postgres.test.ts",
-  "test/dataset-summary-postgres-boundary.test.ts",
   "test/detail-gap-recovered-race.test.ts",
   "test/device-batch-summary-evidence-convergence.test.ts",
   "test/device-enroll-postgres-admission-decoupling.test.ts",
@@ -151,7 +151,6 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/local-device-coverage-state-commit-postgres.test.ts",
   "test/manual-upload-artifact-store-postgres.test.ts",
   "test/oauth-code-delivery-atomicity.test.ts",
-  "test/owner-auth.test.ts",
   "test/owner-connection-delete-orphans.test.ts",
   "test/owner-connection-revoke-credential-postgres.test.ts",
   "test/owner-device-approval-atomicity.test.ts",
@@ -171,6 +170,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-record-prune-anchor.test.ts",
   "test/postgres-records-ingest-noop.test.ts",
   "test/postgres-records-version-floor.test.ts",
+  // Plans the relationship reads over seeded child rows and builds one index with the operator command; compares the bootstrap fingerprint only with itself, observes no bootstrap or migration.
+  "test/postgres-relation-key-index.test.ts",
   "test/postgres-runtime-storage.test.ts",
   // Requires the runner's untouched clone to observe the startServer skip and its mismatch fallbacks.
   "test/postgres-template-startup-bootstrap.postgres.test.ts",
@@ -186,6 +187,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-expand-instance-authorization.test.ts",
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
+  "test/people-provider-sign-in.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
@@ -223,11 +225,13 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/ref-connectors-record-corpus-independence.test.ts",
   "test/ref-connectors-retained-count-summary-profile.test.ts",
   "test/ref-connectors-retained-count-summary-route-parity.test.ts",
-  "test/ref-dataset-routes.test.ts",
   "test/ref-source-webhook-route.test.ts",
   "test/retained-size-read-model.test.ts",
+  // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/explore-browse-badge-query-cost.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
+  "test/rs-explore-record-buckets-zone.test.ts",
   "test/rs-explore-snapshot-at-capture-time.test.ts",
   "test/rs-explore-timeline-b1-b2-b3-regression.test.ts",
   "test/rs-explore-timeline-conformance.test.ts",
@@ -285,6 +289,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
+  "test/access-family-lock.test.ts",
+  "test/access-lock-order.test.ts",
   // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
   "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
@@ -310,6 +317,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/manual-import-set-lifecycle.test.ts",
   // Runs source removal and receipt reuse through a complete server on a fresh database.
   "test/manual-upload-draft-connection-route.test.ts",
+  // Reopens a managed desktop's database after People enrollment; startup and restart are under test.
+  "test/desktop-startup-identity.test.ts",
   // Reopens old identity schemas and exercises migration rollback and recovery.
   "test/pairwise-grant-generation.test.ts",
   // Builds a prototype-shaped identity ledger before the real schema bootstrap.

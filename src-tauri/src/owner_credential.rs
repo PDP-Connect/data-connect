@@ -82,6 +82,13 @@ struct OwnerPasswordRequestState {
     /// Why `revoke_sessions` is set: "password_change" or "recovery".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     revoke_reason: Option<String>,
+    /// On a stack-restart request: whether an owner password was already set before this change.
+    /// It picks the notice over the restart ("Turning on sign-in" or "Updating sign-in"). A request
+    /// without it was written by the console's first-password flow
+    /// (`reference-implementation/server/owner-password-owner-set.ts`), which only ever sets a first
+    /// password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    password_existed_before: Option<bool>,
 }
 
 /// The revocation a stack-restart request asks for. A request without a
@@ -94,6 +101,18 @@ fn owner_session_reset_for(
         Some("recovery") => OwnerSessionReset::Recovery,
         _ => OwnerSessionReset::PasswordChange,
     })
+}
+
+/// The notice for a stack-restart request: "Turning on sign-in" for a first password, "Updating
+/// sign-in" for a change or a recovery. A first password may revoke sessions (an install from
+/// before the password gate may have a phone signed in), so the notice follows whether a password
+/// existed, never whether sessions were reset.
+fn restart_notice_for(state: &OwnerPasswordRequestState) -> crate::unified::RestartNotice {
+    if state.password_existed_before == Some(true) {
+        crate::unified::RestartNotice::SignInChanged
+    } else {
+        crate::unified::RestartNotice::SignInOn
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -982,6 +1001,7 @@ fn queue_owner_password_stack_restart_request<R: Runtime>(
     state.not_before_unix_ms = None;
     state.revoke_sessions = revoke_reason.map(|_| true);
     state.revoke_reason = revoke_reason.map(str::to_string);
+    state.password_existed_before = Some(purpose != "initial_setup");
     save_owner_password_request_state(&path, &state, "owner-password stack-restart request")
 }
 
@@ -1187,7 +1207,7 @@ async fn poll_owner_password_stack_restart_request<F, Fut>(
     restart: F,
 ) -> Result<StackRestartPoll, String>
 where
-    F: FnOnce(Option<crate::unified::OwnerSessionReset>) -> Fut,
+    F: FnOnce(Option<crate::unified::OwnerSessionReset>, crate::unified::RestartNotice) -> Fut,
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     const LABEL: &str = "owner-password stack-restart request";
@@ -1200,7 +1220,7 @@ where
     else {
         return Ok(StackRestartPoll::Idle);
     };
-    match restart(owner_session_reset_for(&state)).await {
+    match restart(owner_session_reset_for(&state), restart_notice_for(&state)).await {
         Ok(()) => {
             watcher.last_seen_request_id = request_id;
             complete_owner_password_request_at(path, LABEL, request_id)?;
@@ -1267,10 +1287,11 @@ pub(crate) fn spawn_owner_password_stack_restart_watcher(app: AppHandle) {
                 &mut watcher,
                 bootstrap_in_flight,
                 now_unix_ms,
-                |owner_session_reset| {
+                |owner_session_reset, notice| {
                     crate::unified::restart_after_remote_access_config(
                         restart_app,
                         owner_session_reset,
+                        notice,
                     )
                 },
             )
@@ -1447,6 +1468,7 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
         let _ = window.eval(event);
         let _ = window.show();
         let _ = window.set_focus();
+        dim_console_behind_password_window(app);
         return;
     }
     let result = WebviewWindowBuilder::new(
@@ -1469,12 +1491,12 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
     .build();
     match result {
         Ok(window) => {
-            let app = app.clone();
+            let closing_app = app.clone();
             window.on_window_event(move |event| {
                 if !matches!(event, WindowEvent::Destroyed) {
                     return;
                 }
-                if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+                if let Some(console) = closing_app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
                     let _ = console.eval(
                         "window.dispatchEvent(new Event('dataconnect:password-window-closed'))",
                     );
@@ -1482,8 +1504,18 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
             });
             let _ = window.show();
             let _ = window.set_focus();
+            dim_console_behind_password_window(app);
         }
         Err(error) => log::error!("Failed to open the DataConnect owner-password window: {error}"),
+    }
+}
+
+/// The password window is a separate window, so the console cannot draw a
+/// dialog over itself. Tell the console page to dim; the `Destroyed` handler
+/// in `open_owner_password_window` tells it to stop.
+fn dim_console_behind_password_window(app: &AppHandle) {
+    if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+        let _ = console.eval("window.dispatchEvent(new Event('dataconnect:password-window-opened'))");
     }
 }
 
@@ -2203,7 +2235,7 @@ mod tests {
             watcher,
             bootstrap_in_flight,
             u64::MAX,
-            |_revoke_sessions| async {
+            |_reset, _notice| async {
                 restarts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 outcome
             },
@@ -2395,6 +2427,11 @@ mod tests {
     /// read it, then queues the restart for a first chosen password.
     #[cfg(desktop)]
     fn first_password_restart_request(posture: Option<&str>) -> OwnerPasswordRequestState {
+        restart_request_for(posture, "initial_setup")
+    }
+
+    #[cfg(desktop)]
+    fn restart_request_for(posture: Option<&str>, purpose: &str) -> OwnerPasswordRequestState {
         let root = tempfile::tempdir().expect("tempdir");
         let app = crate::mock_app_with_data_dir(root.path());
         let path = owner_password_stack_restart_request_path(app.handle()).expect("path");
@@ -2406,10 +2443,39 @@ mod tests {
             )
             .expect("write remote-access config");
         }
-        queue_owner_password_stack_restart_request(app.handle(), "initial_setup")
-            .expect("queue restart");
+        queue_owner_password_stack_restart_request(app.handle(), purpose).expect("queue restart");
         load_owner_password_request_state(&path, "owner-password stack-restart request")
             .expect("restart request")
+    }
+
+    /// The notice follows whether a password existed before the change, never whether sessions
+    /// were reset. A first password on an install with remote access on revokes sessions and still
+    /// says "Turning on sign-in"; a change says "Updating sign-in" with or without a revocation.
+    #[cfg(desktop)]
+    #[test]
+    fn the_restart_notice_follows_whether_a_password_existed_before() {
+        use crate::unified::RestartNotice::{SignInChanged, SignInOn};
+        for posture in [None, Some("off"), Some("my_devices_only"), Some("public_url")] {
+            let first = first_password_restart_request(posture);
+            assert_eq!(first.password_existed_before, Some(false), "{posture:?}");
+            assert_eq!(restart_notice_for(&first), SignInOn, "{posture:?}: {first:?}");
+            for purpose in ["change", "recovery"] {
+                let later = restart_request_for(posture, purpose);
+                assert_eq!(later.password_existed_before, Some(true), "{posture:?} {purpose}");
+                assert_eq!(restart_notice_for(&later), SignInChanged, "{posture:?} {purpose}: {later:?}");
+            }
+        }
+        // A first password that revokes sessions is still a first password.
+        let revoking_first = first_password_restart_request(Some("public_url"));
+        assert_eq!(revoking_first.revoke_sessions, Some(true));
+        assert!(owner_session_reset_for(&revoking_first).is_some());
+        assert_eq!(restart_notice_for(&revoking_first), SignInOn);
+        // The console's first-password request carries no such field and is a first password.
+        let from_console: OwnerPasswordRequestState = serde_json::from_str(
+            r#"{"requestId":3,"revokeReason":"password_change","revokeSessions":true}"#,
+        )
+        .expect("console request");
+        assert_eq!(restart_notice_for(&from_console), SignInOn);
     }
 
     /// True first setup: remote access is off, so no remote device can be

@@ -17,6 +17,7 @@
  * live owner sessions and bearers.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "../server/owner-session-constants.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -260,7 +261,7 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
   assert.equal((await introspectFromServer(asUrl, unboundConsole)).active, false);
 
   const cliDevice = await initiateOwnerDeviceAuthorization("pdpp_cli");
-  await approveOwnerDeviceAuthorization(cliDevice.user_code, SUBJECT);
+  await approveOwnerDeviceAuthorization(cliDevice.user_code, scopeFor(SUBJECT));
   const cliExchange = await fetch(`${asUrl}/oauth/token`, {
     body: JSON.stringify({
       client_id: "pdpp_cli",
@@ -305,7 +306,7 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
   assert.equal((await introspectFromServer(asUrl, appGrantBearer)).active, true, "the grant stays active");
 
   const legacyDevice = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
-  const legacyApproval = (await approveOwnerDeviceAuthorization(legacyDevice.user_code, SUBJECT)) as {
+  const legacyApproval = (await approveOwnerDeviceAuthorization(legacyDevice.user_code, scopeFor(SUBJECT))) as {
     access_token?: unknown;
   };
   assert.equal(typeof legacyApproval.access_token, "string");
@@ -628,7 +629,7 @@ function spineEvents(eventType: string, clientId: string): Record<string, unknow
 /** Approve an owner device request the way the console and the runtime do. */
 async function approveAs(clientId: string, subjectId = SUBJECT): Promise<{ access_token: string; expires_in: number }> {
   const device = await initiateOwnerDeviceAuthorization(clientId);
-  return (await approveOwnerDeviceAuthorization(device.user_code, subjectId)) as {
+  return (await approveOwnerDeviceAuthorization(device.user_code, scopeFor(subjectId))) as {
     access_token: string;
     expires_in: number;
   };
@@ -800,7 +801,7 @@ test(
       await mintLikeConsole(asUrl, cookie);
       // A person approving a request through the device flow, for contrast.
       const device = await initiateOwnerDeviceAuthorization("pdpp_cli");
-      await approveOwnerDeviceAuthorization(device.user_code, SUBJECT);
+      await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));
 
       assert.deepEqual(spineEvents("request.submitted", CONSOLE_CLIENT), [], "no submitted record for a request nobody decided");
       const [approval, ...more] = getDb()
@@ -855,7 +856,7 @@ test(
 
 /** What the owner sees in Home and Approvals as waiting for a decision. */
 async function pendingRequestClientIds(): Promise<string[]> {
-  return (await listPendingApprovals("owner_local", true)).map((approval) => approval.client_id ?? "");
+  return (await listPendingApprovals(scopeFor("owner_local"), true)).map((approval) => approval.client_id ?? "");
 }
 
 const forcedFault = (stage: string) => () => {
@@ -876,7 +877,7 @@ test(
       setExpiry(bearer, 100 * DAY_SECONDS);
       const rowsBefore = rowCount("tokens");
       await assert.rejects(
-        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, SUBJECT, { faultHook: forcedFault("before_token_insert") }),
+        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(SUBJECT), { faultHook: forcedFault("before_token_insert") }),
         { code: "forced_fault" }
       );
       assert.deepEqual(await pendingRequestClientIds(), [], "a failed mint leaves nothing pending");
@@ -1058,10 +1059,10 @@ if (POSTGRES_URL) {
             const beforeInsert = new Promise<void>((resolve) => { reportBeforeInsert = resolve; });
             const insertAllowed = new Promise<void>((resolve) => { finishInsert = resolve; });
             const authorizationFence = { sessionIdHash: raceSession.idHash };
-            await assert.rejects(issueFirstPartyOwnerBearer(CONSOLE_CLIENT, "owner_other", { authorizationFence }), {
+            await assert.rejects(issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor("owner_other"), { authorizationFence }), {
               code: "approval_conflict",
             });
-            const mint = issueFirstPartyOwnerBearer(CONSOLE_CLIENT, SUBJECT, {
+            const mint = issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(SUBJECT), {
               authorizationFence,
               faultHook: async (stage) => {
                 if (stage !== "before_token_insert") return;
@@ -1087,7 +1088,7 @@ if (POSTGRES_URL) {
             assert.ok(typeof racingBearer === "string");
             assert.equal(await isActive(racingBearer), true);
             await post(`${asUrl}/owner/logout`, raceCookie, {});
-            await assert.rejects(issueFirstPartyOwnerBearer(CONSOLE_CLIENT, SUBJECT, { authorizationFence }), {
+            await assert.rejects(issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(SUBJECT), { authorizationFence }), {
               code: "approval_conflict",
             });
             assert.equal(await isActive(racingBearer), false);
@@ -1114,7 +1115,7 @@ if (POSTGRES_URL) {
       );
       const approveOwnerDevice = async (clientId: string) => {
         const device = await initiateOwnerDeviceAuthorization(clientId);
-        return (await approveOwnerDeviceAuthorization(device.user_code, SUBJECT)).access_token as string;
+        return (await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT))).access_token as string;
       };
 
       const othersBearer = await issueOwnerToken("owner_other", { clientId: CONSOLE_CLIENT });
@@ -1142,7 +1143,7 @@ if (POSTGRES_URL) {
         afterRevoke,
       ]);
       const device = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
-      const fresh = await approveOwnerDeviceAuthorization(device.user_code, SUBJECT);
+      const fresh = await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));
       assert.notEqual(fresh.access_token, afterRevoke, "a bearer below half its lifetime is not reused");
       assert.equal(fresh.expires_in, 365 * DAY_SECONDS);
       const runtime = await approveOwnerDevice(RUNTIME_CLIENT);
@@ -1166,7 +1167,7 @@ if (POSTGRES_URL) {
       // written and before the bearer is: what Home would read in that window.
       let seenMidMint: string[] | null = null;
       const bearer = (
-        await issueFirstPartyOwnerBearer(CONSOLE_CLIENT, MINTER, {
+        await issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(MINTER), {
           faultHook: async (stage) => {
             if (stage === "before_token_insert") seenMidMint = await pendingRequestClientIds();
           },
@@ -1178,7 +1179,7 @@ if (POSTGRES_URL) {
 
       assert.equal(await getOwnerSessionStore().revokeOwnerBearer(MINTER, `tok_${createHash("sha256").update(bearer).digest("base64url")}`, nowSeconds()), true);
       await assert.rejects(
-        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, MINTER, {
+        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(MINTER), {
           faultHook: (stage) => {
             if (stage === "after_token_insert") throw Object.assign(new Error("forced"), { code: "forced_fault" });
           },

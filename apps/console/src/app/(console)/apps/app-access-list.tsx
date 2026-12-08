@@ -4,6 +4,7 @@
 import type { PersonClock } from "../history/day-cut.ts";
 import { RowList } from "../components/row.tsx";
 import type { AppAccess } from "./app-access.ts";
+import type { AppPresentationRow } from "./app-presentation.ts";
 import { appRowData } from "./app-rows.tsx";
 /** Apps that no longer have access are history: at most this many are shown. */
 export const MAX_STOPPED_SHOWN = 3;
@@ -14,6 +15,7 @@ export function AppAccessList({
   now,
   stopped = false,
   query = "",
+  presentation,
 }: {
   apps: readonly AppAccess[];
   clock?: PersonClock | null;
@@ -21,8 +23,13 @@ export function AppAccessList({
   now: number;
   stopped?: boolean;
   query?: string;
+  presentation?: ReadonlyMap<string, AppPresentationRow> | undefined;
 }) {
-  const filtered = apps.filter((app) => `${app.name} ${app.place}`.toLowerCase().includes(query.toLowerCase()));
+  const filtered = apps.filter((app) => {
+    // A grouped row is searched by what the whole group represents: every registration's name and place.
+    const group = presentation?.get(app.hrefId);
+    return (group?.searchText || `${app.name} ${app.place}`).toLowerCase().includes(query.toLowerCase());
+  });
   const visible = stopped ? filtered.slice(0, MAX_STOPPED_SHOWN) : filtered;
-  return <RowList rows={visible.map((app) => appRowData(app, { clock, demo, now, stopped }))} />;
+  return <RowList rows={visible.map((app) => appRowData(app, { clock, demo, now, stopped, presentation: presentation?.get(app.hrefId) }))} />;
 }

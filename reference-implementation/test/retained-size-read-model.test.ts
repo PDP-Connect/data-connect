@@ -11,18 +11,19 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
-  getRetainedSizeGlobal,
   listRetainedSizeConnections,
   listRetainedSizeRecordFamilies,
   listRetainedSizeStreams,
   listRetainedSizeStreamsByInstanceIds,
   listRetainedSizeTop,
   markRetainedSizeConnectionDirty,
-  markRetainedSizeDirty,
+  markRetainedSizeStreamDirty,
   rebuildRetainedSize,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
 async function withTempDb<T>(fn: () => T | Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-retained-size-"));
@@ -49,24 +50,7 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
   return value;
 }
 
-// `getRetainedSizeGlobal()` shapes its return via a union of two internal
-// `.js` helpers (present vs. missing row); TS's structural inference over
-// that union drops the spread-derived measure fields even though both
-// branches populate them at runtime (server/retained-size-read-model.js
-// shapePresentGlobalRow / shapeMissingGlobalRow). This extends the
-// inferred base shape (via `& typeof`, not a disjoint `as`) with the
-// measure fields the tests read, so the assertion stays anchored to the
-// function's real inferred type instead of drifting from it.
-type RetainedSizeGlobalRow = Awaited<ReturnType<typeof getRetainedSizeGlobal>> & {
-  blob_bytes: number;
-  blob_count: number;
-  current_record_json_bytes: number;
-  record_count: number;
-  record_history_count: number;
-  record_history_json_bytes: number;
-};
-
-test("retained-size rebuild derives global, connection, stream, and top rows from canonical state", () =>
+test("retained-size rebuild derives connection, stream, and top rows from canonical state", () =>
   withTempDb(async () => {
     const one = { body: "hello", id: "one" };
     const two = { body: "hello world", id: "two" };
@@ -86,13 +70,12 @@ test("retained-size rebuild derives global, connection, stream, and top rows fro
     await rebuildRetainedSize();
 
     const expectedBytes = jsonBytes(one) + jsonBytes(two);
-    const global = (await getRetainedSizeGlobal()) as RetainedSizeGlobalRow;
-    assert.equal(global.record_count, 2);
-    assert.equal(global.current_record_json_bytes, expectedBytes);
-    assert.equal(global.record_history_count, 2);
-    assert.equal(global.record_history_json_bytes, expectedBytes);
-    assert.equal(global.dirty, false);
-    assert.equal(global.metadata.state, "fresh");
+    const totals = await retainedTotals();
+    assert.equal(totals.record_count, 2);
+    assert.equal(totals.current_record_json_bytes, expectedBytes);
+    assert.equal(totals.record_history_count, 2);
+    assert.equal(totals.record_history_json_bytes, expectedBytes);
+    assert.equal(totals.dirty, false);
 
     const connections = await listRetainedSizeConnections({ connectorInstanceId: storage.connector_instance_id });
     assert.equal(connections.length, 1);
@@ -142,7 +125,7 @@ test("SQLite retained-size top rows preserve rejection byte and count measures a
       )
       .run("cin_rejection_top", "test.connector", "items", payloadBytes, 1);
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
     const [topConnection] = await listRetainedSizeTop({
       limit: 1,
@@ -182,10 +165,10 @@ test("retained-size record deltas update exact rows and mark top-N rows stale", 
       stream: "messages",
     });
 
-    const global = (await getRetainedSizeGlobal()) as RetainedSizeGlobalRow;
-    assert.equal(global.record_count, 1);
-    assert.equal(global.record_history_count, 2);
-    assert.equal(global.dirty, false);
+    const totals = await retainedTotals();
+    assert.equal(totals.record_count, 1);
+    assert.equal(totals.record_history_count, 2);
+    assert.equal(totals.dirty, false);
 
     const streams = await listRetainedSizeStreams({ connectorInstanceId: storage.connector_instance_id });
     const stream = mustExist(streams[0], "stream projection must exist");
@@ -201,7 +184,7 @@ test("retained-size record deltas update exact rows and mark top-N rows stale", 
     assert.equal(staleConnection.dirty, true);
     assert.equal(mustExist(staleConnection.metadata, "stale top row must carry metadata").state, "stale");
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
     const freshTop = await listRetainedSizeTop({
       limit: 1,
       measure: "total_retained_bytes",
@@ -210,7 +193,7 @@ test("retained-size record deltas update exact rows and mark top-N rows stale", 
     assert.equal(mustExist(freshTop[0], "fresh connection top row must exist").dirty, false);
   }));
 
-test("retained-size reconcile repairs global-only dirty metadata when row grains are clean", () =>
+test("retained-size reconcile repairs a connection marked dirty and leaves clean rows alone", () =>
   withTempDb(async () => {
     await ingestRecord(storage, {
       data: { body: "hello", id: "one" },
@@ -219,31 +202,16 @@ test("retained-size reconcile repairs global-only dirty metadata when row grains
       stream: "messages",
     });
     await rebuildRetainedSize();
+    assert.equal((await retainedTotals()).dirty, false);
 
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
+    await markRetainedSizeConnectionDirty({ connectorInstanceId: storage.connector_instance_id });
+    assert.equal((await retainedTotals()).dirty, true);
 
-    const dirtyGlobal = await getRetainedSizeGlobal();
-    assert.equal(dirtyGlobal.dirty, true);
-    assert.equal(dirtyGlobal.metadata.state, "stale");
-    assert.equal(dirtyGlobal.metadata.last_error, "bulk write on unknown connection");
+    const result = await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
+    assert.deepEqual(result, { connections: 1, streams: 1 });
+    assert.equal((await retainedTotals()).dirty, false);
 
-    const [cleanConnection] = await listRetainedSizeConnections({
-      connectorInstanceId: storage.connector_instance_id,
-    });
-    const [cleanStream] = await listRetainedSizeStreams({
-      connectorInstanceId: storage.connector_instance_id,
-      stream: "messages",
-    });
-    assert.equal(mustExist(cleanConnection, "clean connection must exist").dirty, false);
-    assert.equal(mustExist(cleanStream, "clean stream must exist").dirty, false);
-
-    const result = await reconcileDirtyRetainedSize();
-    assert.deepEqual(result, { connections: 0, streams: 0 });
-
-    const freshGlobal = await getRetainedSizeGlobal();
-    assert.equal(freshGlobal.dirty, false);
-    assert.equal(freshGlobal.metadata.state, "fresh");
-    assert.equal(freshGlobal.metadata.last_error, null);
+    assert.deepEqual(await reconcileDirtyRetainedSize(systemScope("test: refresh every row")), { connections: 0, streams: 0 });
   }));
 
 test("retained-size rebuild attributes blob bytes through blob bindings", () =>
@@ -602,13 +570,13 @@ test("ref.dataset.summary.streams: connector_id query forwards as connectorId fi
 
 // ── Postgres parity test (gated on PDPP_TEST_POSTGRES_URL) ───────────────────
 //
-// Seeds identical retained_size_global / _connection / _stream /
+// Seeds identical retained_size_connection / _stream /
 // _record_family / _top_rows fixtures onto BOTH backends and asserts the real
-// production read functions (getRetainedSizeGlobal, listRetainedSizeConnections,
+// production read functions (listRetainedSizeConnections,
 // listRetainedSizeStreams, listRetainedSizeRecordFamilies, listRetainedSizeTop)
 // shape the same output regardless of dialect. Also exercises the
-// markRetainedSizeDirty marker on Postgres and asserts the global row flips to
-// dirty/state=stale. This is the conformance net for the seam-march migration:
+// markRetainedSizeStreamDirty marker on Postgres and asserts the stream and connection
+// rows flip to dirty. This is the conformance net for the seam-march migration:
 // behaviour is preserved iff this test stays green on both backends before AND
 // after the dialect branches collapse into a domain-local store.
 
@@ -657,17 +625,6 @@ function retainedSizeFixture(ids: RetainedSizeFixtureIds = {}) {
         record_history_json_bytes: 220,
       },
     ],
-    global: {
-      blob_bytes: 900,
-      blob_count: 2,
-      computed_at: PG_NOW,
-      current_record_json_bytes: 510,
-      dirty: 0,
-      metadata: { last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" },
-      record_count: 5,
-      record_history_count: 6,
-      record_history_json_bytes: 540,
-    },
     recordFamilies: [
       {
         blob_bytes: 400,
@@ -757,28 +714,6 @@ function retainedSizeFixture(ids: RetainedSizeFixtureIds = {}) {
       },
     ],
   };
-}
-
-function seedRetainedSizeGlobalSqlite(row: ReturnType<typeof retainedSizeFixture>["global"]) {
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key, current_record_json_bytes, record_history_json_bytes, blob_bytes,
-         record_count, record_history_count, blob_count, dirty, computed_at, metadata_json
-       )
-       VALUES('global', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      row.current_record_json_bytes,
-      row.record_history_json_bytes,
-      row.blob_bytes,
-      row.record_count,
-      row.record_history_count,
-      row.blob_count,
-      row.dirty,
-      row.computed_at,
-      JSON.stringify(row.metadata)
-    );
 }
 
 function seedRetainedSizeConnectionSqlite(row: ReturnType<typeof retainedSizeFixture>["connections"][number]) {
@@ -890,37 +825,6 @@ function seedRetainedSizeTopRowSqlite(row: ReturnType<typeof retainedSizeFixture
     );
 }
 
-async function seedRetainedSizeGlobalPostgres(row: ReturnType<typeof retainedSizeFixture>["global"]) {
-  await postgresQuery(
-    `INSERT INTO retained_size_global(
-       projection_key, current_record_json_bytes, record_history_json_bytes, blob_bytes,
-       record_count, record_history_count, blob_count, dirty, computed_at, metadata_json
-     )
-     VALUES('global', $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
-     ON CONFLICT (projection_key) DO UPDATE SET
-       current_record_json_bytes = EXCLUDED.current_record_json_bytes,
-       record_history_json_bytes = EXCLUDED.record_history_json_bytes,
-       blob_bytes = EXCLUDED.blob_bytes,
-       record_count = EXCLUDED.record_count,
-       record_history_count = EXCLUDED.record_history_count,
-       blob_count = EXCLUDED.blob_count,
-       dirty = EXCLUDED.dirty,
-       computed_at = EXCLUDED.computed_at,
-       metadata_json = EXCLUDED.metadata_json`,
-    [
-      row.current_record_json_bytes,
-      row.record_history_json_bytes,
-      row.blob_bytes,
-      row.record_count,
-      row.record_history_count,
-      row.blob_count,
-      row.dirty,
-      row.computed_at,
-      JSON.stringify(row.metadata),
-    ]
-  );
-}
-
 async function seedRetainedSizeConnectionPostgres(row: ReturnType<typeof retainedSizeFixture>["connections"][number]) {
   await postgresQuery(
     `INSERT INTO retained_size_connection(
@@ -1029,7 +933,6 @@ async function seedRetainedSizeTopRowPostgres(row: ReturnType<typeof retainedSiz
 }
 
 async function cleanupRetainedSizePostgres(connectorId = PG_CONNECTOR_ID) {
-  await postgresQuery(`DELETE FROM retained_size_global WHERE projection_key = 'global'`);
   await postgresQuery("DELETE FROM retained_size_top_rows");
   await postgresQuery("DELETE FROM retained_size_connection WHERE connector_id = $1", [connectorId]);
   await postgresQuery("DELETE FROM retained_size_stream WHERE connector_id = $1", [connectorId]);
@@ -1066,7 +969,7 @@ test("Postgres retained-size top rows preserve rejection byte and count measures
       [instanceId, connectorId, "items", payloadBytes, 2]
     );
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
     const [topConnection] = await listRetainedSizeTop({
       limit: 1,
@@ -1107,7 +1010,6 @@ async function readAllRetainedSizeGrains(ids: RetainedSizeFixtureIds = {}) {
       connectorInstanceId: instanceId,
     }),
     fixture,
-    global: await getRetainedSizeGlobal(),
     recordFamilies: await listRetainedSizeRecordFamilies({
       connectorInstanceId: instanceId,
       stream: "messages",
@@ -1126,7 +1028,7 @@ async function readAllRetainedSizeGrains(ids: RetainedSizeFixtureIds = {}) {
   };
 }
 
-test("Postgres retained-size reads shape identically to SQLite for global/connection/stream/record-family/top grains", {
+test("Postgres retained-size reads shape identically to SQLite for connection/stream/record-family/top grains", {
   skip: !configuredPostgresTestUrl,
 }, async () => {
   const connectorId = `pg_retained_size_parity_${process.pid}_${Date.now()}`;
@@ -1142,7 +1044,6 @@ test("Postgres retained-size reads shape identically to SQLite for global/connec
   try {
     initDb(join(dir, "pdpp.sqlite"));
     const fx = retainedSizeFixture(fixtureIds);
-    seedRetainedSizeGlobalSqlite(fx.global);
     fx.connections.forEach(seedRetainedSizeConnectionSqlite);
     fx.streams.forEach(seedRetainedSizeStreamSqlite);
     fx.recordFamilies.forEach(seedRetainedSizeRecordFamilySqlite);
@@ -1163,7 +1064,6 @@ test("Postgres retained-size reads shape identically to SQLite for global/connec
   try {
     await cleanupRetainedSizePostgres(connectorId);
     const fx = retainedSizeFixture(fixtureIds);
-    await seedRetainedSizeGlobalPostgres(fx.global);
     for (const row of fx.connections) {
       // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
       await seedRetainedSizeConnectionPostgres(row);
@@ -1182,12 +1082,6 @@ test("Postgres retained-size reads shape identically to SQLite for global/connec
     }
 
     const pgReads = await readAllRetainedSizeGrains(fixtureIds);
-
-    // Global grain: full shaped row including parsed metadata.
-    assert.deepEqual(pgReads.global, sqliteReads.global);
-    assert.equal(pgReads.global.total_retained_bytes, 510 + 540 + 900);
-    assert.equal(pgReads.global.dirty, false);
-    assert.equal(pgReads.global.metadata.state, "fresh");
 
     // Connection grain: unfiltered list + connectorInstanceId filter.
     assert.deepEqual(pgReads.connections, sqliteReads.connections);
@@ -1221,13 +1115,13 @@ test("Postgres retained-size reads shape identically to SQLite for global/connec
     assert.equal(topConnection.connector_instance_id, instanceId);
     assert.equal(topConnection.total_retained_bytes, 1230);
 
-    // 3. Exercise a marker: markRetainedSizeDirty must flip the Postgres
-    //    global row to dirty + state=stale.
-    await markRetainedSizeDirty("parity test bulk write");
-    const dirtied = await getRetainedSizeGlobal();
-    assert.equal(dirtied.dirty, true);
-    assert.equal(dirtied.metadata.state, "stale");
-    assert.equal(dirtied.metadata.last_error, "parity test bulk write");
+    // 3. Exercise a marker: markRetainedSizeStreamDirty must flip the Postgres
+    //    stream row and its connection row to dirty.
+    await markRetainedSizeStreamDirty({ connectorInstanceId: instanceId, stream: "messages" });
+    const [dirtiedStream] = await listRetainedSizeStreams({ connectorInstanceId: instanceId, stream: "messages" });
+    assert.equal(mustExist(dirtiedStream, "marked stream row must exist").dirty, true);
+    const [dirtiedConnection] = await listRetainedSizeConnections({ connectorInstanceId: instanceId });
+    assert.equal(mustExist(dirtiedConnection, "marked connection row must exist").dirty, true);
   } finally {
     await cleanupRetainedSizePostgres(connectorId);
     await closePostgresStorage();

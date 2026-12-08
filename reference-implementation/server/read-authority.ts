@@ -50,7 +50,8 @@ export interface Reader {
 }
 
 export interface AdminReader {
-	readonly kind: "admin_session";
+	/** `admin_owner_bearer`: the admin's own owner bearer, for a server page the console reads over the resource server. */
+	readonly kind: "admin_session" | "admin_owner_bearer";
 	readonly subjectId: string;
 }
 
@@ -134,8 +135,12 @@ export type ReadAuthorityAnswer =
 	| { readonly ok: true; readonly authority: ReadAuthority }
 	| { readonly ok: false; readonly refusal: ReadRefusal };
 
-/** What a read is for. A server page needs an admin; a person's data needs only the person. */
-export type ReadPurpose = "person_data" | "server_page";
+/**
+ * What a read is for. A server page needs an admin; a person's data needs only the person.
+ * `server_page` takes the admin's own session. `server_page_by_bearer` is the same page read
+ * with the admin's owner bearer, for the resource-server routes the console reads that way.
+ */
+export type ReadPurpose = "person_data" | "server_page" | "server_page_by_bearer";
 
 /** The parts of a request this function reads. Set by the auth middleware that ran before it. */
 export interface ReadAuthorityRequest {
@@ -303,15 +308,17 @@ export async function resolveReadAuthority(
 			}),
 		};
 
-	// A server page: only an admin's session, and it carries no data owner.
-	const sessionReader = readers.find(
-		(reader) => reader.kind === "person_session",
+	// A server page: only an admin's own credential, and it carries no data owner. That credential is the
+	// session, or for `server_page_by_bearer` the owner bearer. No app token or collector opens a server page.
+	const byBearer = input.purpose === "server_page_by_bearer";
+	const credential = readers.find(
+		(reader) => reader.kind === (byBearer ? "person_token" : "person_session"),
 	);
-	if (!sessionReader || readers.length !== 1)
+	if (!credential || readers.length !== 1)
 		return refuse(
 			"server_pages_need_session",
 			403,
-			"Server pages need an admin's own sign-in.",
+			byBearer ? "Server pages need an admin's own owner bearer." : "Server pages need an admin's own sign-in.",
 		);
 	if (!person.isAdmin)
 		return refuse("not_admin", 403, "Only an admin can open server pages.");
@@ -320,7 +327,7 @@ export async function resolveReadAuthority(
 		authority: mint({
 			access: "server_pages_only",
 			dataOwner: null,
-			reader: { kind: "admin_session", subjectId: sessionReader.subjectId },
+			reader: { kind: byBearer ? "admin_owner_bearer" : "admin_session", subjectId: credential.subjectId },
 		}),
 	};
 }

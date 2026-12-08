@@ -66,6 +66,7 @@ interface SqliteStatement {
 interface SqliteDatabase {
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
+  function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
   loadExtension: (file: string, entrypoint?: string) => void;
   pragma: (source: string, options?: { simple?: boolean }) => unknown;
   prepare: (sql: string) => SqliteStatement;
@@ -1229,6 +1230,27 @@ CREATE TABLE IF NOT EXISTS people_install_state (
   inviting_allowed_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS people_oidc_config (
+  slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+  revision TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  sealed_client_secret TEXT,
+  label TEXT NOT NULL,
+  tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+  tested_oidc_subject TEXT,
+  tested_session_id_hash TEXT,
+  tested_until BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS people_oidc_identities (
+  issuer TEXT NOT NULL,
+  oidc_subject TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  PRIMARY KEY (issuer, oidc_subject),
+  UNIQUE (issuer, person_id)
+);
+
 CREATE TABLE IF NOT EXISTS people_invites (
   invite_id  TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,
@@ -1264,7 +1286,10 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  owner_session_hash  TEXT,
+  registration_revision TEXT NOT NULL DEFAULT '',
+  web_origin          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -2499,6 +2524,14 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
+  -- bound to it). A person's total storage sums this column.
+  blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
+  -- 1 once every stream the connection holds anything in has a stream row. A row a write creates starts at 0:
+  -- it knows only the stream that write touched, so the connection is not fresh until a refresh has seeded the rest.
+  initialised                   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id)
 );
 CREATE INDEX IF NOT EXISTS idx_retained_size_connection_connector
@@ -2518,6 +2551,16 @@ CREATE TABLE IF NOT EXISTS retained_size_stream (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- When the stream's records were taken in, and the time range of its manifest consent_time_field.
+  earliest_ingested_at          TEXT,
+  latest_ingested_at            TEXT,
+  earliest_record_time          TEXT,
+  latest_record_time            TEXT,
+  consent_time_field            TEXT,
+  -- 1 when a record write may have moved the bounds above since they were last computed.
+  bounds_dirty                  INTEGER NOT NULL DEFAULT 1,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2825,6 +2868,12 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
 );
 `;
 
+/** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
+let sqlitePrepareObserver: ((text: string) => void) | null = null;
+export function __setSqlitePrepareObserverForTest(observer: typeof sqlitePrepareObserver): void {
+  sqlitePrepareObserver = observer;
+}
+
 /**
  * Wrap a `better-sqlite3` Database so `db.prepare(text)` returns a cached
  * Statement keyed on the SQL text. Other methods (exec, pragma, transaction,
@@ -2841,6 +2890,7 @@ function withCachedPrepare(raw: SqliteDatabase): DatabaseHandle {
         return (text: string): SqliteStatement => {
           let stmt = cache.get(text);
           if (!stmt) {
+            sqlitePrepareObserver?.(text);
             stmt = target.prepare(text) as unknown as SqliteStatement;
             cache.set(text, stmt);
           }
@@ -3369,12 +3419,22 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
   }
 }
 
+function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
+  for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
+    addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
+  }
+  addColumnIfMissing(raw, "retained_size_stream", "bounds_dirty", "INTEGER NOT NULL DEFAULT 1");
+  addColumnIfMissing(raw, "retained_size_stream", "generation", "INTEGER NOT NULL DEFAULT 0");
+}
+
 function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
-  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_global)").all() as { name: string }[]).every(
+  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_connection)").all() as { name: string }[]).every(
     (column) => column.name !== "record_rejection_payload_bytes"
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -3397,9 +3457,6 @@ function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
       FROM record_rejections
      GROUP BY connector_instance_id
     ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections);
   `);
 }
 
@@ -6751,6 +6808,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
+  addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
   // Replace the old endpoint-only uniqueness without losing delivery history.
   // The enclosing immediate transaction makes the rebuild atomic on restart.
   const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
@@ -6765,9 +6825,22 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
         id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
-        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
       );
-      INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
+      INSERT INTO web_push_subscriptions_new (
+        id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      )
+      SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      FROM web_push_subscriptions;
       DROP TABLE web_push_subscriptions;
       ALTER TABLE web_push_subscriptions_new RENAME TO web_push_subscriptions;
       CREATE INDEX idx_web_push_subscriptions_owner_active ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
@@ -6969,11 +7042,6 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "browser_surfaces", "browser_generation_hash", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "allocator_metadata_json", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "retained", "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))");
-  // Dataset summary projection fencing: a `generation` column lets rebuild
-  // and reconcile writers guard their final summary write against
-  // concurrent record/blob delta writers. Pre-existing rows seed with 0;
-  // any subsequent write bumps the counter so old captures cannot win.
-  addColumnIfMissing(raw, "dataset_summary_projection", "generation", "INTEGER NOT NULL DEFAULT 0");
   migrateBrowserSurfaceLeaseEnumChecks(raw);
   ensureBrowserSurfaceLeaseIndexes(raw);
   ensureConnectorSummaryEvidenceColumns(raw);
@@ -6982,6 +7050,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // retained records or changing any evidence authority.
   addColumnIfMissing(raw, "connector_summary_evidence_repair_chunk", "page_size", "INTEGER");
   ensureRetainedSizeRejectionColumns(raw);
+  ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
   ensureConnectorMaintenanceCursorColumns(raw);
@@ -7170,6 +7239,8 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_id", "TEXT");
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_until", "TEXT");
   // Additive and NULL-tolerant: rows written before this column existed read
   // as NULL, which the sweep treats as orphaned because no live process
   // claims them. See the column comment on manual_upload_artifacts.

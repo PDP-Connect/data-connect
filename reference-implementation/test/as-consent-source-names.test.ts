@@ -243,6 +243,38 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	]);
 });
 
+test("a consent page names connections for the person reading it, never a default owner", async () => {
+	const readFor: string[] = [];
+	const caps = {
+		canonicalConnectorKey: (id: string) => id,
+		getConnectorManifest: async () => ({
+			connector_id: "spotify",
+			display_name: "Spotify",
+			source_declaration: { source: { id: "spotify", kind: "connector" } },
+		}),
+		listRegisteredConnectorIds: async () => ["spotify"],
+		listActiveBindingsForGrant: async ({ ownerSubjectId }: { ownerSubjectId: string }) => {
+			readFor.push(ownerSubjectId);
+			return ownerSubjectId === "person_b" ? [{ connectorInstanceId: "cin_spotify_1", display_name: "Listening for B" }] : [];
+		},
+		projectBindingForWire: (binding: { connectorInstanceId: string; display_name: string }) => ({
+			connection_id: binding.connectorInstanceId,
+			display_name: binding.display_name,
+		}),
+	} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+	const app = mount(createConsentSourceNameLookup(caps), SINGLE_PENDING);
+	const handlers = app.routes.get("GET /consent");
+	assert.ok(handlers);
+	const response = makeResponse();
+	await handlers.at(-1)?.(
+		{ ...makeRequest("html"), readAuthority: await mintReadAuthority("person_session", "person_b") },
+		response.response,
+	);
+	assert.equal(response.statusCode, 200);
+	assert.deepEqual(readFor, ["person_b"]);
+	assert.match(String(response.body).replace(/<\/?bdi>/gu, ""), /Listening for B/);
+});
+
 test("HTML consent review resolves a server name only for the frozen source and account", async () => {
 	const pending = structuredClone(PENDING);
 	pending.request.source_binding = {
@@ -381,7 +413,7 @@ test("final default page labels one account without a name as the console does",
 			}),
 		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
 		const response = await invoke(
-			mount(createConsentSourceNameLookup(caps, "owner_local")),
+			mount(createConsentSourceNameLookup(caps)),
 			"GET /consent",
 			"html",
 		);
@@ -539,7 +571,7 @@ test("one requested account shows its name, and a number when another connection
 				display_name: binding.display_name,
 			}),
 		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
-		const lookup = createConsentSourceNameLookup(caps, "owner_local");
+		const lookup = createConsentSourceNameLookup(caps);
 		for (const pending of [SINGLE_PENDING, PENDING]) {
 			const response = await invoke(
 				mount(lookup, pending),
@@ -618,7 +650,7 @@ test("default frozen source label requires an exact declaration on storage hits 
 				listActiveBindingsForGrant: async () => [],
 			} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
 			const response = await invoke(
-				mount(createConsentSourceNameLookup(caps, "owner_local")),
+				mount(createConsentSourceNameLookup(caps)),
 				"GET /consent",
 				"html",
 			);
@@ -646,7 +678,8 @@ test("a manifest names a frozen source only when both id and kind match", async 
 			listActiveBindingsForOwner: async () => [],
 			projectBindingForWire: () => ({}),
 		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
-		const lookup = createConsentSourceNameLookup(caps, "owner_local");
+		const rawLookup = createConsentSourceNameLookup(caps);
+		const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
 		const named = await lookup({
 			connectorId: "https://example.test/payments",
 			connectionId: null,
@@ -685,7 +718,7 @@ test("a manifest names a frozen source only when both id and kind match", async 
   const batch = {...structuredClone(SINGLE_PENDING),batch:true,cards:[{index:0,source:{id:"spotify",kind:"connector"},resolvedStreams:[{name:"saved_tracks",instance_ids:["account"]}]}]};
   const reviewedBatch = {...batch,review:{...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",sources:[{...structuredClone(REVIEW),index:0}],source_narrowing:{},approved_source_indexes:[0]}} as unknown as PendingGrant;
   for (const pending of [single,reviewed,batch,reviewedBatch]) {
-   const names=await resolvePendingSourceNames(pending,async input => input.consentSourceName || "Live catalog name");
+   const names=await resolvePendingSourceNames(pending,async input => input.consentSourceName || "Live catalog name","owner_local");
    assert.deepEqual(names,["Spotify"]);
   }
  });
@@ -706,7 +739,7 @@ test("review name lookup reads accounts under the canonical storage key", async 
  getConnectorManifest:async()=>({connector_id:sourceId,display_name:"Live catalog name",source_declaration:{source:{id:sourceId,kind:"connector"}}}),
  listActiveBindingsForGrant:async({connectorId}:{connectorId:string})=>{seen.push(connectorId);return connectorId==="amazon"?[{connectorInstanceId:"account"}]:[];},
  projectBindingForWire:()=>({connection_id:"account",display_name:"Amazon - owner@example.com"}),listRegisteredConnectorIds:async()=>["amazon"]} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
- const result=await createConsentSourceNameLookup(caps,"owner")({connectorId:sourceId,connectionId:"account",consentSourceName:"Amazon",matchSourceDeclaration:true,sourceKind:"connector"});
+ const result=await createConsentSourceNameLookup(caps)({connectorId:sourceId,connectionId:"account",consentSourceName:"Amazon",matchSourceDeclaration:true,sourceKind:"connector"},"owner");
  assert.deepEqual(seen,["amazon"]);
  assert.equal(typeof result==="object"?result?.name:result,"Amazon · owner@example.com");
 });

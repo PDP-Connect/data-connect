@@ -1317,6 +1317,7 @@ function mountGetSetup(app: AppLike, ctx: MountRefManualUploadDraftConnectionCon
           connector_id: connectorId,
           description: setup.description,
           display_name: displayNameForConnector(connectorId, manifest),
+          service_name: serviceNameFromManifest(manifest),
           help_text: setup.helpText,
           help_url: setup.helpUrl,
           label: setup.label,
@@ -1330,6 +1331,15 @@ function mountGetSetup(app: AppLike, ctx: MountRefManualUploadDraftConnectionCon
       }
     }
   );
+}
+
+/**
+ * The service as the manifest names it (`source.display.name`, "WhatsApp"), apart from the
+ * connector's own label (`display_name`, "WhatsApp (chat export)"). Null when it states none.
+ */
+function serviceNameFromManifest(manifest: unknown): string | null {
+  const name = (manifest as { source?: { display?: { name?: unknown } | null } | null } | null)?.source?.display?.name;
+  return typeof name === "string" && name.trim() ? name.trim() : null;
 }
 
 function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraftConnectionContext): void {

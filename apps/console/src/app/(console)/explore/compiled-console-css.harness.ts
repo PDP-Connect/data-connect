@@ -82,6 +82,8 @@ export interface PageOptions {
 	theme?: "light" | "dark";
 	/** Width of the container the markup is mounted in, in CSS pixels. */
 	width?: number;
+	/** Browser viewport width, independently of the mount width. */
+	viewportWidth?: number;
 }
 
 /**
@@ -92,10 +94,10 @@ export interface PageOptions {
 export async function openShippedPage(
 	browser: Browser,
 	html: string,
-	{ extraCss = "", theme = "light", width = 800 }: PageOptions = {},
+	{ extraCss = "", theme = "light", width = 800, viewportWidth = 1000 }: PageOptions = {},
 ): Promise<Page> {
 	const page = await browser.newPage({
-		viewport: { height: 600, width: 1000 },
+		viewport: { height: 600, width: viewportWidth },
 	});
 	await page.route("**/*", (route) => route.abort());
 	await page.setContent(

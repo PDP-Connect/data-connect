@@ -6,7 +6,7 @@
 // the returned surface id opaque.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(test)]
@@ -24,8 +24,6 @@ use uuid::Uuid;
 const BROWSER_SURFACE_PATH: &str = "/browser-surface/leases";
 /// `DELETE /browser-surface/profiles/<connector_id>/<connection_id>` resets one
 /// connection's persistent profile after the owner deletes or revokes it.
-/// `?legacy=remove` also removes the pre-connection per-connector profile; the
-/// RI sends it only when no other connection of the connector exists.
 const BROWSER_PROFILE_PATH: &str = "/browser-surface/profiles/";
 const MAX_HTTP_REQUEST_BYTES: usize = 64 * 1024;
 const BROWSER_START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,6 +37,14 @@ const NO_USABLE_SANDBOX_SIGNATURE: &str = "No usable sandbox!";
 pub(crate) const BROWSER_SANDBOX_UNAVAILABLE: &str = "browser_sandbox_unavailable";
 const SURFACE_START_FAILED: &str = "surface_start_failed";
 const BROWSER_PROFILE_IN_USE: &str = "browser_profile_in_use";
+/// The run was released, so the host refuses to start a browser for it again.
+const RUN_RELEASED: &str = "run_released";
+/// How long a released run stays refused. The RI's host allocator gives each
+/// start request a 5 s timeout and sends no start for a run after it has
+/// released it, so no start of a released run can still be on its way 15
+/// minutes later. Only ids older than this are forgotten; a count cap would
+/// forget a run that could still arrive.
+const RELEASED_RUN_FENCE: Duration = Duration::from_secs(15 * 60);
 const BROWSER_PROFILE_IN_USE_MESSAGE: &str =
     "A DataConnect browser window for this account is still open. Close it and try again.";
 
@@ -50,10 +56,7 @@ struct AcquireRequest {
     /// The RI connection (account) the run collects for. Every connection has
     /// its own profile, so an acquire without one is refused.
     connection_id: String,
-    /// True only when this is the owner's single connection of the connector:
-    /// the old per-connector profile may then be moved to this connection.
-    #[serde(default)]
-    migrate_connector_profile: bool,
+    // Older children may still send migrate_connector_profile. Serde ignores it.
     #[serde(default)]
     headless: bool,
 }
@@ -93,6 +96,13 @@ impl BrowserLaunchError {
         }
     }
 
+    fn run_released() -> Self {
+        Self {
+            code: RUN_RELEASED,
+            message: "Run id has already been released".into(),
+        }
+    }
+
     fn profile_in_use() -> Self {
         Self {
             code: BROWSER_PROFILE_IN_USE,
@@ -125,6 +135,55 @@ pub(crate) fn sandbox_unavailable_message() -> String {
         .into()
 }
 
+/// Run ids the host released, each refused for `RELEASED_RUN_FENCE` after its
+/// latest release. There is one entry per run id: releasing a run again moves
+/// its entry, so memory follows the distinct runs released in the last window
+/// (the RI gives each run its own id and releases it once or twice), not the
+/// number of release calls. Entries expire on every call and on the idle tick
+/// of the server loop (`HostState::expire_released_runs`). The caller passes
+/// the time, so the fence is testable without waiting. A run id names one run:
+/// a released id that is used again for new work is refused for the window.
+#[derive(Default)]
+struct ReleasedRuns {
+    released: HashMap<String, (Instant, u64)>,
+    /// The same entries in expiry order. The sequence number keeps two
+    /// releases at one instant apart.
+    by_time: BTreeMap<(Instant, u64), String>,
+    next_sequence: u64,
+}
+
+impl ReleasedRuns {
+    fn insert(&mut self, run_id: String, now: Instant) {
+        self.expire(now);
+        if let Some(previous) = self.released.remove(&run_id) {
+            self.by_time.remove(&previous);
+        }
+        let key = (now, self.next_sequence);
+        self.next_sequence += 1;
+        self.by_time.insert(key, run_id.clone());
+        self.released.insert(run_id, key);
+    }
+
+    fn contains(&mut self, run_id: &str, now: Instant) -> bool {
+        self.expire(now);
+        self.released.contains_key(run_id)
+    }
+
+    fn expire(&mut self, now: Instant) {
+        loop {
+            let Some(&(released, sequence)) = self.by_time.keys().next() else {
+                break;
+            };
+            if now.saturating_duration_since(released) < RELEASED_RUN_FENCE {
+                break;
+            }
+            if let Some(run_id) = self.by_time.remove(&(released, sequence)) {
+                self.released.remove(&run_id);
+            }
+        }
+    }
+}
+
 struct BrowserSurfaceLease {
     run_id: String,
     connector_id: String,
@@ -133,6 +192,10 @@ struct BrowserSurfaceLease {
     /// None means startup failed and process cleanup is still pending.
     response: Option<AcquireResponse>,
     browser_pid: u32,
+    /// A release could not terminate the browser. The lease is kept, but it is
+    /// no longer a usable surface: the next acquire for its connection
+    /// retries the termination before it checks for a conflict.
+    cleanup_pending: bool,
 }
 
 #[derive(Debug)]
@@ -153,8 +216,11 @@ struct HostState {
     #[cfg(test)]
     fail_termination: AtomicBool,
     /// Prevent a late POST from recreating a lease after its run was released.
-    cancelled_runs: Mutex<HashSet<String>>,
+    cancelled_runs: Mutex<ReleasedRuns>,
     closed: AtomicBool,
+    /// Moves the fence clock forward in tests.
+    #[cfg(test)]
+    clock_skew: Mutex<Duration>,
 }
 
 impl HostState {
@@ -171,9 +237,35 @@ impl HostState {
             browsers: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fail_termination: AtomicBool::new(false),
-            cancelled_runs: Mutex::new(HashSet::new()),
+            cancelled_runs: Mutex::new(ReleasedRuns::default()),
             closed: AtomicBool::new(false),
+            #[cfg(test)]
+            clock_skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        {
+            Instant::now() + *self.clock_skew.lock().expect("test clock")
+        }
+        #[cfg(not(test))]
+        {
+            Instant::now()
+        }
+    }
+
+    /// Forget the released runs whose window ended, so an idle host does not
+    /// keep them until the next request.
+    fn expire_released_runs(&self) {
+        if let Ok(mut released) = self.cancelled_runs.lock() {
+            released.expire(self.now());
+        }
+    }
+
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        *self.clock_skew.lock().expect("test clock") += by;
     }
 
     fn acquire(&self, request: AcquireRequest) -> Result<AcquireResponse, BrowserLaunchError> {
@@ -195,14 +287,14 @@ impl HostState {
             .cancelled_runs
             .lock()
             .map_err(|_| "Browser surface lease state is unavailable".to_string())?
-            .contains(&request.run_id)
+            .contains(&request.run_id, self.now())
         {
-            return Err("Run id has already been released".into());
+            return Err(BrowserLaunchError::run_released());
         }
         // Failed launches own the profile even though no surface was returned.
         // Retry their cleanup before either idempotent reuse or a fresh launch.
         leases.retain(|_, lease| {
-            lease.response.is_some()
+            (lease.response.is_some() && !lease.cleanup_pending)
                 || lease.connector_id != request.connector_id
                 || lease.connection_id != request.connection_id
                 || !self.terminate_tracked_browser(lease.browser_pid)
@@ -214,7 +306,11 @@ impl HostState {
             {
                 return Err("Run id is already bound to a different browser request".into());
             }
-            return lease.response.clone().ok_or_else(BrowserLaunchError::profile_in_use);
+            return lease
+                .response
+                .clone()
+                .filter(|_| !lease.cleanup_pending)
+                .ok_or_else(BrowserLaunchError::profile_in_use);
         }
         if leases.values().any(|lease| {
             lease.connector_id == request.connector_id
@@ -223,11 +319,7 @@ impl HostState {
             return Err(BrowserLaunchError::profile_in_use());
         }
 
-        let profile_dir = self.profile_dir(
-            &request.connector_id,
-            &request.connection_id,
-            request.migrate_connector_profile,
-        )?;
+        let profile_dir = self.profile_dir(&request.connector_id, &request.connection_id)?;
         self.recover_or_refuse_profile(&profile_dir, &leases)?;
         let _ = fs::remove_file(profile_dir.join("DevToolsActivePort"));
 
@@ -258,6 +350,7 @@ impl HostState {
                             headless: request.headless,
                             response: None,
                             browser_pid,
+                            cleanup_pending: false,
                         },
                     );
                 }
@@ -281,51 +374,81 @@ impl HostState {
                 headless: request.headless,
                 response: Some(response.clone()),
                 browser_pid,
+                cleanup_pending: false,
             },
         );
 
         Ok(response)
     }
 
-    fn release(&self, surface_id: &str) {
+    /// Returns true once the lease is gone: it was already absent, or its
+    /// browser was verified terminated. Returns false while the browser is
+    /// still tracked, so the caller keeps its record and asks again.
+    fn release(&self, surface_id: &str) -> bool {
         let Ok(mut leases) = self.leases.lock() else {
             log::error!("Browser surface lease state is poisoned during release");
-            return;
+            return false;
         };
-        let Some(lease) = leases.get(surface_id) else {
+        let Some((browser_pid, run_id)) = leases
+            .get(surface_id)
+            .map(|lease| (lease.browser_pid, lease.run_id.clone()))
+        else {
             // DELETE is deliberately idempotent for RI cleanup retries.
-            return;
+            return true;
         };
-        if self.terminate_tracked_browser(lease.browser_pid) {
+        // Fence the run like a run release does, so a delayed acquire for a
+        // stopped run is refused instead of starting a browser under its id.
+        let Ok(mut cancelled_runs) = self.cancelled_runs.lock() else {
+            log::error!("Browser surface cancellation state is poisoned during release");
+            return false;
+        };
+        cancelled_runs.insert(run_id, self.now());
+        drop(cancelled_runs);
+        if self.terminate_tracked_browser(browser_pid) {
             leases.remove(surface_id);
+            true
         } else {
             // The retained lease is cleanup-pending and protects the profile.
+            if let Some(lease) = leases.get_mut(surface_id) {
+                lease.cleanup_pending = true;
+            }
             log::warn!("Browser surface {surface_id} did not terminate cleanly");
+            false
         }
     }
 
-    fn release_run(&self, run_id: &str) {
+    /// Returns true once nothing of this run is left on the host: it had no
+    /// lease, or its browser was verified terminated. Returns false while a
+    /// browser of the run is still tracked, so the caller keeps its own
+    /// record and asks again.
+    fn release_run(&self, run_id: &str) -> bool {
         let Ok(mut leases) = self.leases.lock() else {
             log::error!("Browser surface lease state is poisoned during run release");
-            return;
+            return false;
         };
         let Ok(mut cancelled_runs) = self.cancelled_runs.lock() else {
             log::error!("Browser surface cancellation state is poisoned during run release");
-            return;
+            return false;
         };
-        cancelled_runs.insert(run_id.to_string());
+        cancelled_runs.insert(run_id.to_string(), self.now());
         let surface_id = leases
             .iter()
             .find_map(|(surface_id, lease)| (lease.run_id == run_id).then(|| surface_id.clone()));
         if let Some(surface_id) = surface_id {
-            if let Some(lease) = leases.get(&surface_id) {
-                if self.terminate_tracked_browser(lease.browser_pid) {
-                    leases.remove(&surface_id);
-                } else {
-                    log::warn!("Browser surface {surface_id} did not terminate cleanly");
+            let Some(browser_pid) = leases.get(&surface_id).map(|lease| lease.browser_pid) else {
+                return true;
+            };
+            if self.terminate_tracked_browser(browser_pid) {
+                leases.remove(&surface_id);
+            } else {
+                if let Some(lease) = leases.get_mut(&surface_id) {
+                    lease.cleanup_pending = true;
                 }
+                log::warn!("Browser surface {surface_id} did not terminate cleanly");
+                return false;
             }
         }
+        true
     }
 
     fn shutdown(&self) {
@@ -356,10 +479,11 @@ impl HostState {
         };
         leases.retain(|surface_id, lease| {
             if let Ok(mut cancelled_runs) = self.cancelled_runs.lock() {
-                cancelled_runs.insert(lease.run_id.clone());
+                cancelled_runs.insert(lease.run_id.clone(), self.now());
             }
             let terminated = self.terminate_tracked_browser(lease.browser_pid);
             if !terminated {
+                lease.cleanup_pending = true;
                 log::warn!(
                     "Browser surface {surface_id} did not terminate cleanly during stack teardown"
                 );
@@ -447,16 +571,14 @@ impl HostState {
         Ok(())
     }
 
-    /// Deletes one connection's persistent profile (its logged-in session),
-    /// and the old per-connector profile when `remove_legacy` is set. Refuses
-    /// while that connection has a live lease, and holds the lease lock so an
-    /// acquire cannot race the removal. Never follows a symlink out of the
-    /// profile root. Returns whether a profile existed.
+    /// Deletes one connection's persistent profile (its logged-in session).
+    /// Refuses while that connection has a live lease, and holds the lease lock
+    /// so an acquire cannot race the removal. Never follows a symlink out of
+    /// the profile root. Returns whether the connection's profile existed.
     fn reset_profile(
         &self,
         connector_id: &str,
         connection_id: &str,
-        remove_legacy: bool,
     ) -> Result<bool, ProfileResetError> {
         validate_request_field("connector_id", connector_id).map_err(ProfileResetError::Invalid)?;
         validate_request_field("connection_id", connection_id)
@@ -470,13 +592,10 @@ impl HostState {
         {
             return Err(ProfileResetError::InUse);
         }
-        let mut removed =
-            self.remove_profile_segment(&connection_profile_segment(connector_id, connection_id))?;
-        if remove_legacy {
-            removed |= self.remove_profile_segment(&stable_segment(connector_id))?;
-        }
+        let result =
+            self.remove_profile_segment(&connection_profile_segment(connector_id, connection_id));
         drop(leases);
-        Ok(removed)
+        result
     }
 
     fn remove_profile_segment(&self, segment: &str) -> Result<bool, ProfileResetError> {
@@ -512,41 +631,15 @@ impl HostState {
         Ok(true)
     }
 
-    /// The connection's profile directory. Before profiles were keyed by
-    /// connection, the host kept one profile per connector. When this
-    /// connection has no profile yet and that old profile exists, it is moved
-    /// here only if `migrate_connector_profile` says this is the owner's single
-    /// connection of the connector; otherwise the old profile is left alone and
-    /// this connection starts clean, because it cannot be told whose it is.
-    fn profile_dir(
-        &self,
-        connector_id: &str,
-        connection_id: &str,
-        migrate_connector_profile: bool,
-    ) -> Result<PathBuf, String> {
+    /// The connection's profile directory. Old connector-wide profiles have
+    /// no recorded connection owner and stay where they are.
+    fn profile_dir(&self, connector_id: &str, connection_id: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.profile_root)
             .map_err(|error| format!("Failed to create browser surface root: {error}"))?;
         let canonical_root = fs::canonicalize(&self.profile_root)
             .map_err(|error| format!("Failed to confine browser surface root: {error}"))?;
         let profile_dir =
             canonical_root.join(connection_profile_segment(connector_id, connection_id));
-        let legacy_dir = canonical_root.join(stable_segment(connector_id));
-        let legacy_is_real_dir = fs::symlink_metadata(&legacy_dir)
-            .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-            .unwrap_or(false);
-        if !profile_dir.exists() && legacy_is_real_dir {
-            if migrate_connector_profile {
-                fs::rename(&legacy_dir, &profile_dir)
-                    .map_err(|error| format!("Failed to move browser profile: {error}"))?;
-                log::info!(
-                    "Moved the per-connector browser profile of {connector_id:?} to connection {connection_id:?}"
-                );
-            } else {
-                log::warn!(
-                    "Left the per-connector browser profile of {connector_id:?} in place: the owner has more than one connection of it, so connection {connection_id:?} starts with a new profile"
-                );
-            }
-        }
         fs::create_dir_all(&profile_dir)
             .map_err(|error| format!("Failed to create browser profile: {error}"))?;
         let canonical_profile = fs::canonicalize(&profile_dir)
@@ -1012,6 +1105,7 @@ fn run_server(listener: TcpListener, state: Arc<HostState>, token: String, stop:
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                state.expire_released_runs();
                 thread::sleep(Duration::from_millis(25));
             }
             Err(error) => {
@@ -1102,8 +1196,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             }
-            state.release(surface_id);
-            empty_response("204 No Content")
+            release_response(state.release(surface_id))
         }
         ("DELETE", path) if path.starts_with("/browser-surface/runs/") => {
             let run_id = &path["/browser-surface/runs/".len()..];
@@ -1117,14 +1210,12 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             }
-            state.release_run(run_id);
-            empty_response("204 No Content")
+            release_response(state.release_run(run_id))
         }
         ("DELETE", path) if path.starts_with(BROWSER_PROFILE_PATH) => {
-            let (target, query) = path[BROWSER_PROFILE_PATH.len()..]
-                .split_once('?')
-                .unwrap_or((&path[BROWSER_PROFILE_PATH.len()..], ""));
-            let remove_legacy = query == "legacy=remove";
+            let target = &path[BROWSER_PROFILE_PATH.len()..];
+            // Older children may still send a query. Only the connection path matters.
+            let target = target.split_once('?').map_or(target, |(path, _)| path);
             let Some((connector_id, connection_id)) = target.split_once('/') else {
                 return json_response(
                     "400 Bad Request",
@@ -1137,7 +1228,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             };
-            match state.reset_profile(connector_id, connection_id, remove_legacy) {
+            match state.reset_profile(connector_id, connection_id) {
                 Ok(true) => empty_response("204 No Content"),
                 Ok(false) => empty_response("404 Not Found"),
                 Err(ProfileResetError::Invalid(message)) => json_response(
@@ -1257,6 +1348,24 @@ fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
 
 fn find_header_end(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+/// The one result of both release endpoints. A 204 means nothing of the
+/// lease or run is left on the host. While its browser cannot be terminated
+/// the host keeps it and answers 409 `cleanup_pending`, so the caller keeps
+/// its own record and asks again.
+fn release_response(released: bool) -> Vec<u8> {
+    if released {
+        return empty_response("204 No Content");
+    }
+    json_response(
+        "409 Conflict",
+        &ErrorResponse {
+            error: "cleanup_pending",
+            message: Some("The browser did not terminate yet".into()),
+        },
+        None,
+    )
 }
 
 fn json_response<T: Serialize>(status: &str, body: &T, extra_headers: Option<&str>) -> Vec<u8> {
@@ -1524,7 +1633,7 @@ wait "$server_pid"
 
         let profile_dir = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let args = fs::read_to_string(profile_dir.join("args.txt")).expect("fake args");
         assert!(args.contains("--headless=new"));
@@ -1545,7 +1654,7 @@ wait "$server_pid"
         assert_eq!(response.status, 204);
         let profile_dir = host
             .state
-            .profile_dir("chase", "cin-chase", false)
+            .profile_dir("chase", "cin-chase")
             .expect("profile dir");
         let args = fs::read_to_string(profile_dir.join("args.txt")).expect("fake args");
         assert!(!args.contains("--headless=new"));
@@ -1706,6 +1815,16 @@ wait "$server_pid"
         failed_launch_cleanup_retry("acquire");
     }
 
+    #[test]
+    fn failed_launch_retains_profile_until_run_release_retry() {
+        failed_launch_cleanup_retry("run");
+    }
+
+    #[test]
+    fn failed_launch_retains_profile_until_another_runs_acquire_retry() {
+        failed_launch_cleanup_retry("other");
+    }
+
     fn failed_launch_cleanup_retry(retry: &str) {
         let temp = tempfile::tempdir().expect("tempdir");
         let browser = temp.path().join("not-ready.sh");
@@ -1714,13 +1833,12 @@ wait "$server_pid"
             "#!/bin/sh\nfor arg in \"$@\"; do\ncase \"$arg\" in\n--user-data-dir=*) profile=\"${arg#*=}\" ;;\nesac\ndone\necho $$ > \"$profile/browser.pid\"\nexec sleep 60\n",
         );
         let state = HostState::new(temp.path().join("profiles"), None, Some(browser.clone()));
-        let profile = state.profile_dir("github", "cin-github", false).expect("profile");
+        let profile = state.profile_dir("github", "cin-github").expect("profile");
         fs::write(profile.join("Cookies"), "session").expect("seed cookie");
         let acquire_request = || AcquireRequest {
             run_id: "failed-launch".into(),
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
-            migrate_connector_profile: false,
             headless: true,
         };
         state.fail_termination.store(true, Ordering::Release);
@@ -1728,7 +1846,7 @@ wait "$server_pid"
         let pid: u32 = fs::read_to_string(profile.join("browser.pid"))
             .expect("launched process pid").trim().parse().expect("pid");
         let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
-        let reset = state.reset_profile("github", "cin-github", false);
+        let reset = state.reset_profile("github", "cin-github");
         let cookie = fs::read_to_string(profile.join("Cookies"));
         // No second process may launch, even for the same idempotency key.
         let refused = if matches!(reset, Err(ProfileResetError::InUse)) {
@@ -1742,10 +1860,16 @@ wait "$server_pid"
         match retry {
             "all" => state.release_all_leases(),
             "shutdown" => state.shutdown(),
+            "run" => { state.release_run("failed-launch"); }
+            "other" => {
+                let mut other = acquire_request();
+                other.run_id = "other-run".into();
+                let _ = state.acquire(other);
+            }
             _ => { let _ = state.acquire(acquire_request()); }
         }
         let gone = unsafe { libc::kill(pid as libc::pid_t, 0) != 0 };
-        let reset_after = state.reset_profile("github", "cin-github", false);
+        let reset_after = state.reset_profile("github", "cin-github");
         // Clean up on the unfixed implementation before reporting failures.
         if !gone {
             unsafe {
@@ -1776,17 +1900,21 @@ wait "$server_pid"
             let (surface_id, _, pid) = acquire(&host, "github");
             let run_id = host.state.leases.lock().expect("leases")
                 .get(&surface_id).expect("lease").run_id.clone();
-            let profile = host.state.profile_dir("github", "cin-github", false)
+            let profile = host.state.profile_dir("github", "cin-github")
                 .expect("profile");
             fs::write(profile.join("Cookies"), "session").expect("seed cookie");
 
             host.state.fail_termination.store(true, Ordering::Release);
             match release_kind {
-                "surface" => host.state.release(&surface_id),
-                "run" => host.state.release_run(&run_id),
+                "surface" => {
+                    host.state.release(&surface_id);
+                }
+                "run" => {
+                    host.state.release_run(&run_id);
+                }
                 _ => host.state.release_all_leases(),
             }
-            let reset = host.state.reset_profile("github", "cin-github", false);
+            let reset = host.state.reset_profile("github", "cin-github");
             let cookie = fs::read_to_string(profile.join("Cookies"));
             let retained = host.state.leases.lock().expect("leases")
                 .contains_key(&surface_id);
@@ -1797,8 +1925,12 @@ wait "$server_pid"
             // Clean up before assertions, even against the old behavior.
             host.state.fail_termination.store(false, Ordering::Release);
             match release_kind {
-                "surface" => host.state.release(&surface_id),
-                "run" => host.state.release_run(&run_id),
+                "surface" => {
+                    host.state.release(&surface_id);
+                }
+                "run" => {
+                    host.state.release_run(&run_id);
+                }
                 _ => host.state.release_all_leases(),
             }
             let released = !host.state.leases.lock().expect("leases")
@@ -1812,10 +1944,305 @@ wait "$server_pid"
             assert_eq!(cookie.expect("profile cookie kept"), "session");
             assert!(retained, "{release_kind}: cleanup ownership is retained");
             assert!(released, "{release_kind}: successful retry releases ownership");
-            assert!(host.state.reset_profile("github", "cin-github", false)
+            assert!(host.state.reset_profile("github", "cin-github")
                 .expect("reset after verified termination"));
             assert!(!profile.exists());
         }
+    }
+
+    #[test]
+    fn run_release_is_not_acknowledged_while_its_browser_cannot_be_terminated() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (_, _, pid) = acquire(&host, "github");
+        let path = "/browser-surface/runs/run-github-cin-github";
+
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", path, Some(host_token(&host)), json!({}));
+        host.state.fail_termination.store(false, Ordering::Release);
+        let retried = request(&host, "DELETE", path, Some(host_token(&host)), json!({}));
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(pending.status, 409, "a failed termination is not a 204");
+        assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
+    }
+
+    #[test]
+    fn lease_release_is_not_acknowledged_while_its_browser_cannot_be_terminated() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid) = acquire(&host, "github");
+        let path = format!("{BROWSER_SURFACE_PATH}/{surface_id}");
+
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        let retained = host.state.leases.lock().expect("leases").contains_key(&surface_id);
+        host.state.fail_termination.store(false, Ordering::Release);
+        let retried = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        let again = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(pending.status, 409, "a failed termination is not a 204");
+        assert!(retained, "the host keeps the lease while its browser is alive");
+        assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
+        assert_eq!(again.status, 204, "releasing an absent lease stays idempotent");
+    }
+
+    #[test]
+    fn a_failed_release_is_retried_by_the_next_acquire_on_the_profile_without_a_second_delete() {
+        for release_kind in ["lease", "run"] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = start_test_host(&temp);
+            let (surface_id, _, pid_a) = acquire(&host, "github");
+            let path = if release_kind == "lease" {
+                format!("{BROWSER_SURFACE_PATH}/{surface_id}")
+            } else {
+                "/browser-surface/runs/run-github-cin-github".to_string()
+            };
+
+            // Run A is ready. Its release gets a 409 because the browser cannot be terminated yet.
+            host.state.fail_termination.store(true, Ordering::Release);
+            let pending = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+            // Teardown becomes possible. Nobody sends a second DELETE.
+            host.state.fail_termination.store(false, Ordering::Release);
+
+            // A different run on the same profile now succeeds: its acquire retries A's cleanup first.
+            let (surface_b, _, pid_b) =
+                acquire_connection_for_run(&host, "run-b", "github", "cin-github", true, false);
+            let a_gone = !host.state.leases.lock().expect("leases").contains_key(&surface_id);
+            host.shutdown();
+            wait_for_process_exit(pid_a);
+            wait_for_process_exit(pid_b);
+
+            assert_eq!(pending.status, 409, "{release_kind}: the first release is not acknowledged");
+            assert!(a_gone, "{release_kind}: the pending lease was cleaned up by the acquire");
+            assert_ne!(surface_b, surface_id, "{release_kind}: run B has its own surface");
+        }
+    }
+
+    #[test]
+    fn a_lease_release_fences_its_run_so_a_delayed_acquire_is_refused() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid_a) = acquire(&host, "github");
+        let lease_path = format!("{BROWSER_SURFACE_PATH}/{surface_id}");
+        let run_a = json!({
+            "run_id": "run-github-cin-github",
+            "connector_id": "github",
+            "connection_id": "cin-github",
+            "migrate_connector_profile": false,
+            "headless": true,
+        });
+        let run_b = json!({
+            "run_id": "run-b",
+            "connector_id": "github",
+            "connection_id": "cin-github",
+            "migrate_connector_profile": false,
+            "headless": true,
+        });
+        let post = |body: &serde_json::Value| {
+            request(&host, "POST", BROWSER_SURFACE_PATH, Some(host_token(&host)), body.clone())
+        };
+
+        // Run A is ready. Its lease release gets a 409: the browser cannot be terminated yet.
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", &lease_path, Some(host_token(&host)), json!({}));
+        // A delayed POST for A is refused, and so is run B while the profile is still held.
+        let late_a_while_failing = post(&run_a);
+        let b_while_failing = post(&run_b);
+        let b_body: serde_json::Value = serde_json::from_slice(&b_while_failing.body).expect("error body");
+
+        // Teardown becomes possible. A delayed POST for A is still refused and spawns nothing:
+        // the pending lease of A is the only lease, and no second browser is tracked.
+        host.state.fail_termination.store(false, Ordering::Release);
+        let late_a = post(&run_a);
+        let late_a_body: serde_json::Value = serde_json::from_slice(&late_a.body).expect("error body");
+        let leases_after_late_a = host.state.leases.lock().expect("leases").len();
+        let browsers_after_late_a = host.state.browsers.lock().expect("browsers").len();
+
+        // Positive control: run B succeeds, because its acquire retries A's cleanup first.
+        let (surface_b, _, pid_b) =
+            acquire_connection_for_run(&host, "run-b", "github", "cin-github", true, false);
+        host.shutdown();
+        wait_for_process_exit(pid_a);
+        wait_for_process_exit(pid_b);
+
+        assert_eq!(pending.status, 409);
+        assert_eq!(late_a_while_failing.status, 500, "a delayed acquire for A is refused");
+        assert_eq!(b_while_failing.status, 500, "run B is refused while the browser cannot be terminated");
+        assert_eq!(b_body["error"], BROWSER_PROFILE_IN_USE);
+        assert_eq!(late_a.status, 500, "a delayed acquire for A is refused after teardown became possible");
+        assert_eq!(late_a_body["error"], RUN_RELEASED);
+        assert_eq!(late_a_body["message"], "Run id has already been released");
+        assert_eq!(leases_after_late_a, 1, "no lease was added for the stopped run");
+        assert_eq!(browsers_after_late_a, 1, "no browser was spawned for the stopped run");
+        assert_ne!(surface_b, surface_id);
+    }
+
+    #[test]
+    fn a_released_run_is_fenced_for_its_whole_window_however_many_runs_follow() {
+        let start = Instant::now();
+        let mut released = ReleasedRuns::default();
+        released.insert("run-first".into(), start);
+        for index in 0..5000 {
+            released.insert(format!("run-{index}"), start + Duration::from_secs(1));
+        }
+        let almost = start + RELEASED_RUN_FENCE - Duration::from_secs(1);
+
+        assert!(released.contains("run-first", almost), "no count cap forgets a run inside its window");
+        assert!(released.contains("run-0", almost));
+        assert!(
+            !released.contains("run-first", start + RELEASED_RUN_FENCE),
+            "an id older than the window is forgotten"
+        );
+        assert!(
+            released.contains("run-0", start + RELEASED_RUN_FENCE),
+            "a later release keeps its own window"
+        );
+        assert!(!released.contains("run-0", start + RELEASED_RUN_FENCE + Duration::from_secs(1)));
+        assert!(released.by_time.is_empty() && released.released.is_empty(), "nothing is kept after every window ended");
+    }
+
+    #[test]
+    fn releasing_a_run_again_starts_its_window_again() {
+        let start = Instant::now();
+        let mut released = ReleasedRuns::default();
+        released.insert("run-x".into(), start);
+        released.insert("run-x".into(), start + RELEASED_RUN_FENCE - Duration::from_secs(1));
+        for _ in 0..1000 {
+            released.insert("run-x".into(), start + RELEASED_RUN_FENCE - Duration::from_secs(1));
+        }
+
+        assert_eq!(released.by_time.len(), 1, "one expiry entry per run id");
+        assert_eq!(released.released.len(), 1);
+        assert!(released.contains("run-x", start + RELEASED_RUN_FENCE + Duration::from_secs(60)));
+        assert!(!released.contains("run-x", start + RELEASED_RUN_FENCE * 2));
+    }
+
+    #[test]
+    fn an_idle_host_forgets_released_runs_when_their_window_ends() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        host.state.release_run("run-idle");
+        host.state.advance_clock(RELEASED_RUN_FENCE - Duration::from_secs(1));
+        host.state.expire_released_runs();
+        let kept = host.state.cancelled_runs.lock().expect("released runs").released.len();
+        host.state.advance_clock(Duration::from_secs(2));
+        host.state.expire_released_runs();
+        let left = host.state.cancelled_runs.lock().expect("released runs").released.len();
+        host.shutdown();
+
+        assert_eq!(kept, 1, "the run is still fenced inside its window");
+        assert_eq!(left, 0, "no request was needed to forget it");
+    }
+
+    #[test]
+    fn a_delayed_acquire_for_a_released_run_is_refused_until_its_window_ends() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let request_for = |run_id: &str| AcquireRequest {
+            run_id: run_id.into(),
+            connector_id: "github".into(),
+            connection_id: "cin-github".into(),
+            migrate_connector_profile: false,
+            headless: true,
+        };
+
+        host.state.release_run("run-old");
+        let at_release = host.state.acquire(request_for("run-old"));
+        // Thousands of later releases do not push the older run out of its window.
+        host.state.advance_clock(RELEASED_RUN_FENCE - Duration::from_secs(1));
+        for index in 0..5000 {
+            host.state.release_run(&format!("run-other-{index}"));
+        }
+        let inside_window = host.state.acquire(request_for("run-old"));
+        host.state.advance_clock(Duration::from_secs(2));
+        let after_window = host.state.acquire(request_for("run-old"));
+        host.shutdown();
+
+        assert_eq!(at_release.expect_err("refused at release").code, RUN_RELEASED);
+        assert_eq!(
+            inside_window.expect_err("still refused one second before the window ends").code,
+            RUN_RELEASED
+        );
+        assert!(after_window.is_ok(), "an id whose window ended is let in");
+    }
+
+    #[test]
+    fn a_released_run_stays_fenced_and_idle_and_closed_hosts_answer_acquire_definitely() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let request_for = |run_id: &str, headless: bool| AcquireRequest {
+            run_id: run_id.into(),
+            connector_id: "github".into(),
+            connection_id: "cin-github".into(),
+            migrate_connector_profile: false,
+            headless,
+        };
+
+        // A run release with no lease still fences the run.
+        host.state.release_run("run-never-started");
+        let fenced = host.state.acquire(request_for("run-never-started", true));
+
+        // A ready run answers its own repeat, and refuses the same run id with a different request.
+        let (_, _, pid) = acquire_connection_for_run(&host, "run-x", "github", "cin-github", true, false);
+        let repeat = host.state.acquire(request_for("run-x", true));
+        let different = host.state.acquire(request_for("run-x", false));
+
+        // Once the host is closed every acquire is refused and nothing is spawned.
+        host.state.shutdown();
+        wait_for_process_exit(pid);
+        let closed = host.state.acquire(request_for("run-after-close", true));
+        let tracked = host.state.browsers.lock().expect("browsers").len();
+        host.shutdown();
+
+        let fenced = fenced.expect_err("a released run is refused");
+        assert_eq!(fenced.code, RUN_RELEASED);
+        assert_eq!(fenced.message, "Run id has already been released");
+        assert!(repeat.is_ok(), "the same run and request returns the same surface");
+        assert_eq!(
+            different.expect_err("a different request for the same run is refused").message,
+            "Run id is already bound to a different browser request"
+        );
+        assert_eq!(closed.expect_err("a closed host refuses").message, "Browser surface host is shutting down");
+        assert_eq!(tracked, 0, "no browser is tracked after shutdown");
+    }
+
+    #[test]
+    fn releasing_a_refused_run_leaves_the_running_one_alive() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid) = acquire(&host, "github");
+
+        let refused = request(
+            &host,
+            "POST",
+            BROWSER_SURFACE_PATH,
+            Some(host_token(&host)),
+            json!({
+                "run_id": "run-b",
+                "connector_id": "github",
+                "connection_id": "cin-github",
+                "migrate_connector_profile": false,
+                "headless": true,
+            }),
+        );
+        let released = request(
+            &host,
+            "DELETE",
+            "/browser-surface/runs/run-b",
+            Some(host_token(&host)),
+            json!({}),
+        );
+        let first_alive = host.state.leases.lock().expect("leases").contains_key(&surface_id);
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(refused.status, 500, "a second run on a held profile is refused");
+        assert_eq!(released.status, 204);
+        assert!(first_alive, "releasing run B leaves run A's lease");
     }
 
     #[test]
@@ -1825,12 +2252,12 @@ wait "$server_pid"
         let (surface_id, _, _) = acquire(&host, "amazon");
         let profile_dir = host
             .state
-            .profile_dir("amazon", "cin-amazon", false)
+            .profile_dir("amazon", "cin-amazon")
             .expect("profile dir");
         fs::write(profile_dir.join("Cookies"), "session").expect("seed cookie");
         let other_profile = host
             .state
-            .profile_dir("reddit", "cin-reddit", false)
+            .profile_dir("reddit", "cin-reddit")
             .expect("other profile dir");
 
         let refused = request(
@@ -2013,7 +2440,9 @@ wait "$server_pid"
             "the other connection's session is untouched"
         );
 
-        let (surface_b, _, _) = acquire_connection(&host, "amazon", "cin_b", true, false);
+        // A released lease fences its run, so the later start is a new run.
+        let (surface_b, _, _) =
+            acquire_connection_for_run(&host, "run-amazon-cin_b-again", "amazon", "cin_b", true, false);
         assert_eq!(profile_dirs(&host), vec![dir_b.clone()]);
         assert_eq!(
             fs::read_to_string(dir_b.join("Cookies")).expect("cookie b"),
@@ -2076,7 +2505,7 @@ wait "$server_pid"
     }
 
     #[test]
-    fn a_single_connection_takes_over_the_old_per_connector_profile() {
+    fn older_acquire_request_preserves_unverified_profile_and_reuses_the_connection_profile() {
         let temp = tempfile::tempdir().expect("tempdir");
         let host = start_test_host(&temp);
         let legacy = seed_legacy_profile(&host, "amazon");
@@ -2084,15 +2513,28 @@ wait "$server_pid"
         let (surface, _, _) = acquire_connection(&host, "amazon", "cin_only", true, true);
         release_surface(&host, &surface);
 
-        assert!(!legacy.exists(), "the old profile was moved, not copied");
-        let moved = host
-            .state
-            .profile_dir("amazon", "cin_only", false)
-            .expect("profile dir");
         assert_eq!(
-            fs::read_to_string(moved.join("Default").join("Cookies")).expect("moved cookie"),
-            "legacy-session",
-            "the owner stays signed in"
+            fs::read_to_string(legacy.join("Default").join("Cookies")).expect("legacy marker"),
+            "legacy-session"
+        );
+        let current = host
+            .state
+            .profile_dir("amazon", "cin_only")
+            .expect("profile dir");
+        let marker = current.join("Default").join("Cookies");
+        assert!(
+            !marker.exists(),
+            "the connection starts with a fresh profile"
+        );
+        fs::create_dir_all(marker.parent().expect("profile marker parent")).expect("marker parent");
+        fs::write(&marker, "connection-session").expect("connection marker");
+
+        let (next, _, _) =
+            acquire_connection_for_run(&host, "run-amazon-next", "amazon", "cin_only", true, false);
+        release_surface(&host, &next);
+        assert_eq!(
+            fs::read_to_string(marker).expect("reused marker"),
+            "connection-session"
         );
     }
 
@@ -2111,29 +2553,42 @@ wait "$server_pid"
         for connection in ["cin_a", "cin_b"] {
             let dir = host
                 .state
-                .profile_dir("amazon", connection, false)
+                .profile_dir("amazon", connection)
                 .expect("profile dir");
             assert!(!dir.join("Default").join("Cookies").exists());
         }
     }
 
     #[test]
-    fn reset_with_legacy_remove_also_deletes_the_old_per_connector_profile() {
+    fn older_reset_request_removes_only_the_connection_profile() {
         let temp = tempfile::tempdir().expect("tempdir");
         let host = start_test_host(&temp);
         let legacy = seed_legacy_profile(&host, "amazon");
-        let kept = seed_legacy_profile(&host, "reddit");
+        let current = host
+            .state
+            .profile_dir("amazon", "cin_only")
+            .expect("profile dir");
 
-        let reset = request(
-            &host,
-            "DELETE",
-            &format!("{BROWSER_PROFILE_PATH}amazon/cin_only?legacy=remove"),
-            Some(host_token(&host)),
-            json!({}),
+        let reset = || {
+            request(
+                &host,
+                "DELETE",
+                &format!("{BROWSER_PROFILE_PATH}amazon/cin_only?legacy=remove"),
+                Some(host_token(&host)),
+                json!({}),
+            )
+        };
+        assert_eq!(reset().status, 204);
+        assert!(!current.exists(), "the connection's own profile is removed");
+        assert_eq!(
+            reset().status,
+            404,
+            "an unverified profile is outside the reset"
         );
-        assert_eq!(reset.status, 204);
-        assert!(!legacy.exists());
-        assert!(kept.exists(), "another connector's profile is untouched");
+        assert_eq!(
+            fs::read_to_string(legacy.join("Default").join("Cookies")).expect("legacy marker"),
+            "legacy-session"
+        );
     }
 
     /// A browser that aborts the way Chromium does when AppArmor blocks its
@@ -2235,7 +2690,7 @@ exit 133
         let host = start_test_host(&temp);
         let profile = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let mut owner = Command::new("python3")
             .args([
@@ -2286,7 +2741,7 @@ exit 133
         let host = start_test_host(&temp);
         let profile = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let browser = temp.path().join("orphan-browser.sh");
         let pid_file = profile.join("orphan.pid");
@@ -2381,7 +2836,7 @@ exit 133
         .expect("start isolated test host");
         let profile = host
             .state
-            .profile_dir("reddit", "cin-isolated", false)
+            .profile_dir("reddit", "cin-isolated")
             .expect("isolated profile dir");
         let mut owner = super::super::pdpp_browser::browser_command(&browser, &profile, false)
             .stdin(Stdio::null())

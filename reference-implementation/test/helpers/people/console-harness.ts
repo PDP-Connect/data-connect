@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runs the console's real server modules (`owner-token.ts`,
- * `operator-bootstrap.ts`) outside Next.js, as one browser request at a time.
+ * Runs console server modules outside Next.js, as one browser request at a time.
  *
  * Only the framework boundary is replaced: `next/headers` reads the cookie of
  * the request being simulated, `next/navigation`'s `redirect` throws, and
@@ -44,6 +43,7 @@ const SHIM_SOURCES: Record<string, string> = {
   `,
 	"next/navigation": `
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
+    export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
 	react: `export function cache(fn) { return fn; }`,
 	"server-only": "",
@@ -84,6 +84,12 @@ const CONSOLE_LIB = new URL(
 export interface ConsoleHarness {
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
+	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
+	asSession<T>(cookie: string, fn: () => Promise<T>): Promise<T>;
+	/** Run `fn` as one browser request that carries this session cookie (a person the world did not seed). */
+	asCookie<T>(sessionCookie: string, fn: () => Promise<T>): Promise<T>;
+	/** The reads Home makes, called as the console calls them. */
+	refClient: HomeReadsModule;
 	bootstrap: OperatorBootstrapModule;
 	ownerToken: OwnerTokenModule;
 	exportRecoveryKitAction: (password: string) => Promise<{ ok: boolean; code?: string; message?: string }>;
@@ -108,11 +114,16 @@ export interface OperatorBootstrapModule {
 		subjectId: string,
 	): Promise<BootstrapFlow>;
 	exchangeOwnerBootstrapToken(flowId: string): Promise<BootstrapFlow>;
-	getOwnerBootstrapFlow(flowId: string): BootstrapFlow | null;
+	getOwnerBootstrapFlow(flowId: string): Promise<BootstrapFlow | null>;
 	startOwnerBootstrapFlow(
 		clientId: string,
 		name: string,
 	): Promise<BootstrapFlow>;
+}
+
+export interface HomeReadsModule {
+	listAppAccess(): Promise<{ data: unknown[] }>;
+	listConnectorSummaries(options?: { limit?: number }): Promise<{ data: unknown[] }>;
 }
 
 export interface OwnerTokenModule {
@@ -131,11 +142,17 @@ export async function startConsoleHarness(
 	const bootstrap: OperatorBootstrapModule = await import(
 		pathToFileURL(new URL("operator-bootstrap.ts", CONSOLE_LIB).pathname).href
 	);
+	const refClient: HomeReadsModule = await import(
+		pathToFileURL(new URL("ref-client.ts", CONSOLE_LIB).pathname).href
+	);
 	const action = await import(pathToFileURL(new URL("../settings/recovery-key-actions.ts", CONSOLE_LIB).pathname).href);
 	return {
 		exportRecoveryKitAction: action.exportRecoveryKitAction,
+		asCookie: (cookie, fn) => scope.run({ cookie }, fn),
 		asRequest: (person, fn) =>
 			scope.run({ cookie: world.people[person].sessionCookie }, fn),
+		asSession: (cookie, fn) => scope.run({ cookie }, fn),
+		refClient,
 		bootstrap,
 		ownerToken,
 	};

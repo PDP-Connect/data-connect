@@ -18,7 +18,7 @@ import { after, before, test } from "node:test";
 
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
-import { registerConnector } from "../server/auth.ts";
+import { countGrantPackagesForOwner, registerConnector } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
@@ -36,6 +36,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { gmailManifest } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const postgresUrl = dedicatedPostgresTestUrl(
 	configuredPostgresTestUrl,
@@ -269,18 +270,26 @@ async function hostedPicker(server: TestServer) {
 	const { client_id } = await registered.json() as { client_id: string };
 	const query = new URLSearchParams({ client_id, redirect_uri: "https://client.example.test/cb", response_type: "code", code_challenge_method: "S256", code_challenge: "a".repeat(43) });
 	const authorize = await fetch(`${base}/oauth/authorize?${query}`, { redirect: "manual" });
-	const challenge = new URL(authorize.headers.get("location") ?? "", base).searchParams.get("challenge");
-	if (!challenge) return { status: authorize.status, text: await authorize.text() };
+	const location = authorize.headers.get("location");
+	const hostedHtml = location ? null : await authorize.text();
+	// With no Console origin, the same challenge is carried by the hosted form.
+	const challenge = location
+		? new URL(location, base).searchParams.get("challenge")
+		: hostedHtml?.match(/<input type="hidden" name="consent_challenge" value="([^"]+)"/)?.[1];
+	if (!challenge) return { status: authorize.status, text: hostedHtml ?? "" };
 	const response = await fetch(`${base}/oauth/authorize/consent-challenges/${challenge}`, { headers: { Accept: "application/json" }, redirect: "manual" });
-	return { status: response.status, text: await response.text(), challenge, clientId: client_id };
+	return { status: response.status, text: await response.text(), hostedHtml, challenge, clientId: client_id };
 }
 
-async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType<typeof hostedPicker>>) {
+async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType<typeof hostedPicker>>, expectedConnectionId?: string) {
 	if (!("challenge" in picker) || !picker.challenge || picker.status !== 200) return null;
 	const model = JSON.parse(picker.text) as HostedMcpConsentChallengeModel;
+	if (expectedConnectionId) {
+		assert.deepEqual(model.sources.map((source) => source.connectionId), [expectedConnectionId]);
+	}
 	if (!model.sources.length) return null;
 	const decision_digest = computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId: picker.clientId, grantExpiry: model.grantExpiry.defaultId, sources: model.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) });
-	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
+	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
 	return response.status;
 }
 
@@ -311,10 +320,14 @@ peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
 		assert.ok(own.text.includes("cin_open_custom"), "control: custom owner's connection exists");
 		const picker = await hostedPicker(server);
 		assert.equal(picker.status, 200, "control: open-mode picker is reachable");
-		const accepted = await acceptHostedPicker(server, picker);
-		assert.ok(picker.text.includes("cin_open_custom") && !picker.text.includes("cin_open_wrong_owner"), `hosted picker omitted the custom sole owner's connection (approval ${accepted})`);
-		// Only reachable once the picker is right: the approval itself must also go through for this person.
-		assert.equal(accepted, 200, `hosted picker omitted the custom sole owner's connection: approval was ${accepted}, not 200`);
+		if (picker.hostedHtml !== null && picker.hostedHtml !== undefined) {
+			assert.ok(picker.hostedHtml.includes("cin_open_custom") && !picker.hostedHtml.includes("cin_open_wrong_owner"));
+		}
+		const ownPackages = await countGrantPackagesForOwner(scopeFor("owner_custom"));
+		const defaultPackages = await countGrantPackagesForOwner(scopeFor(FIRST));
+		assert.equal(await acceptHostedPicker(server, picker, "cin_open_custom"), 200, "the sole person's approval must succeed");
+		assert.equal(await countGrantPackagesForOwner(scopeFor("owner_custom")), ownPackages + 1);
+		assert.equal(await countGrantPackagesForOwner(scopeFor(FIRST)), defaultPackages);
 	} finally {
 		await closeTestServer(server);
 		if (first.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [first[0]!.removed_at ?? null, FIRST]);

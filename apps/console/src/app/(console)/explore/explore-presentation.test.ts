@@ -90,13 +90,13 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     displayAt: "2026-11-25T15:00:00.000Z",
   } as ExplorerFeedEntry;
 
-  assert.deepEqual(exploreRecordRow(sourceEntry, now), {
+  assert.deepEqual(exploreRecordRow(sourceEntry, now, 0), {
     kind: "Top artists",
     source: "Household archive",
     time: "3 hours ago",
     title: "Demo order D-1048",
   });
-  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now), "Oct 1, 2026");
+  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0), "Oct 1, 2026");
 });
 
 test("Explore empty, loading and failed states use one plain sentence each", () => {
@@ -124,8 +124,8 @@ test("all Explore demo samples keep visible copy free of system words", () => {
         connection.displayName,
         ...connection.streams.map(exploreKindLabel),
       ]),
-      ...data.feed.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1))).join(" · ")),
-      ...data.upcoming.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1))).join(" · ")),
+      ...data.feed.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0)).join(" · ")),
+      ...data.upcoming.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0)).join(" · ")),
       ...data.warnings.map((warning) => warning.message),
       ...(state === "empty" ? [EXPLORE_EMPTY_MESSAGE] : []),
       ...(state === "failed" ? [EXPLORE_FAILED_MESSAGE] : []),

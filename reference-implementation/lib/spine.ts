@@ -1810,9 +1810,10 @@ function isExactInProgressRunList(column: string, filters: SpineCorrelationFilte
 }
 
 function inProgressRunPredicate(terminalTypePlaceholders: string): string {
+  const { predicate: leaseInScope } = runLeaseScopePredicate({ subjectId: "" }, "?");
   return `run_id IN (
     SELECT lease.run_id FROM controller_active_runs lease
-    WHERE NOT EXISTS (
+    WHERE ${leaseInScope} AND NOT EXISTS (
         SELECT 1 FROM spine_events terminal
         WHERE terminal.run_id = lease.run_id AND terminal.event_type IN (${terminalTypePlaceholders}) AND terminal.status <> 'unknown'))`;
 }
@@ -1868,7 +1869,7 @@ function buildCorrelationAggregateSql(
   if (isExactInProgressRunList(column, filters)) {
     const terminalTypes = [...RUN_TERMINAL_EVENT_TYPES];
     whereParts.push(inProgressRunPredicate(terminalTypes.map(() => "?").join(", ")));
-    whereBinds.push(...terminalTypes);
+    whereBinds.push(filters.subjectId, ...terminalTypes);
   }
 
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));

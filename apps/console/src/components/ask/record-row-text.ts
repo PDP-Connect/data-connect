@@ -31,7 +31,7 @@ export function recordRowText(
 		},
 		Date.now(),
 		// Chat is drawn only in the browser, so a date is in the viewer's own zone.
-		true,
+		Intl.DateTimeFormat().resolvedOptions().timeZone,
 	);
 	return {
 		line: [

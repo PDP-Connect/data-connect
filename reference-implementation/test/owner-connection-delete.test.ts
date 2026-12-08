@@ -1412,7 +1412,7 @@ test("in desktop host mode a delete resets only that connection's host profile",
         {
           authorization: "Bearer host-token-fixture",
           method: "DELETE",
-          url: "/browser-surface/profiles/spotify/cin_host_b?legacy=remove",
+          url: "/browser-surface/profiles/spotify/cin_host_b",
         },
       ]);
     });

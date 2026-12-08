@@ -1654,10 +1654,11 @@ function isExactInProgressRunList(column: CorrelationColumn, filters: SpineCorre
   return column === "run_id" && filters.status === "in_progress";
 }
 
-function inProgressRunPredicate(terminalTypesParam: string): string {
+function inProgressRunPredicate(terminalTypesParam: string, subjectBinding: string): string {
+  const { predicate: leaseInScope } = runLeaseScopePredicate({ subjectId: "" }, subjectBinding);
   return `run_id IN (
     SELECT lease.run_id FROM controller_active_runs lease
-    WHERE NOT EXISTS (
+    WHERE ${leaseInScope} AND NOT EXISTS (
         SELECT 1 FROM spine_events terminal
         WHERE terminal.run_id = lease.run_id AND terminal.event_type = ANY(${terminalTypesParam}) AND terminal.status <> 'unknown'))`;
 }
@@ -1695,7 +1696,7 @@ function buildCorrelationAggregateQuery(
   }
   if (isExactInProgressRunList(column, filters)) {
     params.push(RUN_TERMINAL_EVENT_TYPE_LIST);
-    whereParts.push(inProgressRunPredicate(`$${params.length}::text[]`));
+    whereParts.push(inProgressRunPredicate(`$${params.length}::text[]`, "$1"));
   }
 
   const havingParts: string[] = [];

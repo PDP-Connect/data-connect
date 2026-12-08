@@ -39,11 +39,13 @@
  */
 "use client";
 
+import { zoneName } from "../history/day-cut.ts";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
+import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
-import { RecordRow } from "../components/record-row.tsx";
+import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Search } from "lucide-react";
 import {
@@ -113,7 +115,7 @@ import {
 import {
   type BurstGroup,
   type DayGroupWithBursts,
-  type DayRenderUnit,
+  dayItems,
   groupFeedDaysNoBursts,
   groupFeedWithBursts,
 } from "./explore-feed-grouping.ts";
@@ -157,10 +159,12 @@ import {
   canSaveCurrentView,
   isAllView,
   parseSavedViews,
+  rememberedSavedViewHref,
   removeSavedView,
-  SAVED_VIEWS_STORAGE_KEY,
+  savedViewsStorageKey,
   type SavedView,
 } from "./explore-saved-views.ts";
+import { useOwnerPreferencesScope } from "../components/owner-account-context.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
   exploreAccountLabel,
@@ -171,9 +175,11 @@ import {
   exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
+  groupDateFallbackRuns,
   isMixedFeedRow,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
+import { recordTimeValue } from "./record-calendar-day.ts";
 import "./explore-page.css";
 
 const PHONE_FILTERS_QUERY = "(max-width: 860px)";
@@ -246,8 +252,11 @@ function unionIds(a: readonly string[], b: readonly string[]): string[] {
  * hard-clear `until`, or the custom range could never be set (the old defect). Pure +
  * module-scope so the one date writer is testable and the component body stays small.
  */
-function rangeNav(range: ExploreRange | { since: string; until: string }): { since: string; until: string } {
-  return typeof range === "string" ? { since: sinceForRange(range), until: "" } : range;
+function rangeNav(
+  range: ExploreRange | { since: string; until: string },
+  timeZone: string
+): { since: string; until: string } {
+  return typeof range === "string" ? { since: sinceForRange(range, Date.now(), timeZone), until: "" } : range;
 }
 
 /** The URL-state a date-operator normalization needs to rebuild the canonical href. */
@@ -261,6 +270,8 @@ interface DateNormalizeState {
   selectedConnectionIds: readonly string[];
   selectedStreams: readonly string[];
   since: string;
+  /** The viewer's zone: a typed date is a day on its calendar. */
+  timeZone: string;
   until: string;
 }
 
@@ -280,7 +291,7 @@ function dateNormalizedHref(explorePath: string, state: DateNormalizeState): str
   if (dateLift.after === null && dateLift.before === null) {
     return null;
   }
-  const dateNav = dateNavFromLift(dateLift.after, dateLift.before);
+  const dateNav = dateNavFromLift(dateLift.after, dateLift.before, state.timeZone);
   return withOrderSuffix(
     buildHref(explorePath, {
       connectionIds: state.selectedConnectionIds,
@@ -383,11 +394,14 @@ interface ExploreCanvasProps {
    * server→client boundary. The page passes `dashboardRoutes.section.explore`.
    */
   explorePath: string;
+  rememberedViewScope?: string;
   /** How many records the one chosen kind of the one chosen source holds, when the page could read it. */
   /** The chosen kind's record total, read apart from the feed; it may arrive late or be null. */
   kindTotal?: Promise<number | null> | null;
   /** Minutes east of UTC: the viewer's day cut, the same value Home reads from the day cookie. */
   dayOffset?: number;
+  /** The zone the server cut days in (the declared zone, else the offset): the first paint uses it, so nothing flashes. */
+  dayZone?: ViewerTimeZone;
   /** Display sort order (newest|oldest) read from the URL by the page. */
   order?: SortOrder;
   /**
@@ -1200,9 +1214,11 @@ function DateChip({
   onPreset,
   onApplyCustom,
   onClear,
+  timeZone,
   initiallyOpen = false,
 }: {
   initiallyOpen?: boolean;
+  timeZone: string;
   label: string;
   isActive: boolean;
   activeRange: ExploreRange | "custom";
@@ -1249,7 +1265,7 @@ function DateChip({
   }, [open]);
 
   const applyCustom = () => {
-    onApplyCustom(resolveCustomRange(from, to));
+    onApplyCustom(resolveCustomRange(from, to, timeZone));
     setOpen(false);
   };
   // Apply is a no-op when Custom is empty (both endpoints blank); guard so the
@@ -1365,6 +1381,7 @@ function FeedControls({
   dateLabel,
   dateIsActive,
   customInputs,
+  timeZone,
   connectionCounts,
   streamCounts,
   currentViewHref,
@@ -1400,6 +1417,7 @@ function FeedControls({
   dateLabel: string;
   dateIsActive: boolean;
   customInputs: { from: string; to: string };
+  timeZone: string;
   connectionCounts: ReadonlyMap<string, number>;
   streamCounts: ReadonlyMap<string, number>;
   currentViewHref: string;
@@ -1469,6 +1487,7 @@ function FeedControls({
             onApplyCustom={onSetRange}
             onClear={onClearRange}
             onPreset={onSetRange}
+            timeZone={timeZone}
           />
           {dataSourcesControl}
         </div>
@@ -1764,9 +1783,11 @@ function ConnectionFacets({
 // ─── Feed row ─────────────────────────────────────────────────────
 
 /** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string> }>({
+const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
+  singleSource: false,
   multiAccountConnectors: new Set(),
+  zone: 0,
 });
 
 function FeedRow({
@@ -1788,11 +1809,24 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { kindChosen, multiAccountConnectors } = useContext(ExploreRowContext);
+  const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
   const account = multiAccountConnectors.has(entry.connectorId)
-    ? (exploreAccountLabel(entry.connectionDisplayName, entry.connectorId) ?? null)
+    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />;
+}
+
+/** A run of records that would all read the same date fallback, drawn as one row. */
+function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
+  const { singleSource, zone } = useContext(ExploreRowContext);
+  const now = useExploreNow();
+  const [first] = run;
+  if (!first) return null;
+  return (
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+      {children}
+    </RecordRunRow>
+  );
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -1830,6 +1864,22 @@ function BurstRow({
   const visibleEntries = expanded ? burst.entries : burst.preview;
   const hiddenCount = entryCount - burst.preview.length;
   const hasMore = hiddenCount > 0;
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+      />
+    );
+  };
   return (
     <div className="rr-x-burst">
       <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
@@ -1837,21 +1887,15 @@ function BurstRow({
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {visibleEntries.map((entry) => {
-          const param = explorerPeekParam(entry);
-          return (
-            <FeedRow
-              connectorIcons={connectorIcons}
-              entry={entry}
-              key={param}
-              onArrow={(direction) => onMoveSelection(param, direction)}
-              onClearSelection={onClearSelection}
-              onOpenFull={() => onOpenRecord(entry)}
-              onSelect={() => onSelectRecord(entry)}
-              recordsBasePath={recordsBasePath}
-              selected={param === selectedPeekParam}
-            />
-          );
+        {groupDateFallbackRuns(visibleEntries).map((item) => {
+          if ("run" in item) {
+            return (
+              <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
+                {item.run.map(renderEntry)}
+              </FeedRunRow>
+            );
+          }
+          return renderEntry(item.entry);
         })}
       </div>
       {hasMore ? (
@@ -2078,6 +2122,9 @@ function FeedDays({
   zeroResultsProps?: {
     loadedCount: number;
     explorePath: string;
+    rememberedViewScope?: string;
+    /** Set when the date window could not be read to its end: an empty list then says so, never "no records". */
+    windowCutMessage: string | null;
     exploreState: {
       query: string;
       connectionIds: readonly string[];
@@ -2089,6 +2136,7 @@ function FeedDays({
     };
   };
 }) {
+  const { kindChosen } = useContext(ExploreRowContext);
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2106,7 +2154,11 @@ function FeedDays({
     if (onlySearched) {
       emptyAction = <Button onClick={onClearAll} tone="outlined">Clear search</Button>;
     } else if (escapeAction) {
-      emptyAction = <Link className="rr-link" href={escapeAction.href}>{escapeAction.title} →</Link>;
+      emptyAction = (
+        <Link className="rr-link" href={rememberedSavedViewHref(escapeAction.href, zeroResultsProps?.rememberedViewScope)}>
+          {escapeAction.title} →
+        </Link>
+      );
     } else if (hasFilters) {
       emptyAction = <button className="rr-link" onClick={onClearAll} type="button">Clear filters</button>;
     } else {
@@ -2115,11 +2167,29 @@ function FeedDays({
     }
     return (
       <div className="rr-x-empty">
-        <p className="rr-x-empty__line">{searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE}</p>
+        <p className="rr-x-empty__line">
+          {zeroResultsProps?.windowCutMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
+        </p>
         {emptyAction}
       </div>
     );
   }
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+      />
+    );
+  };
   return (
     <>
       {dayGroups.map((g) => {
@@ -2133,9 +2203,9 @@ function FeedDays({
                 grouping layer; rendering separate bursts-then-singles arrays here is
                 what produced the live across-burst misorder (23m→19m→31m), so the
                 JSX never re-derives the order — it switches on the unit kind. */}
-            {g.units.map((unit: DayRenderUnit) => {
-              if (unit.kind === "burst") {
-                const { burst } = unit;
+            {dayItems(g.units, !kindChosen).map((dayItem) => {
+              if (dayItem.kind === "burst") {
+                const { burst } = dayItem;
                 return (
                   <BurstRow
                     connectorIcons={connectorIcons}
@@ -2152,21 +2222,15 @@ function FeedDays({
                   />
                 );
               }
-              const { entry } = unit;
-              const param = explorerPeekParam(entry);
-              return (
-                <FeedRow
-                  connectorIcons={connectorIcons}
-                  entry={entry}
-                  key={param}
-                  onArrow={(direction) => onMoveSelection(param, direction)}
-                  onClearSelection={onClearSelection}
-                  onOpenFull={() => onOpenRecord(entry)}
-                  onSelect={() => onSelectRecord(entry)}
-                  recordsBasePath={recordsBasePath}
-                  selected={param === selectedPeekParam}
-                />
-              );
+              if ("run" in dayItem.item) {
+                const { label, run } = dayItem.item;
+                return (
+                  <FeedRunRow key={`run:${run.map(explorerPeekParam).join("|")}`} label={label} run={run} selectedPeekParam={selectedPeekParam}>
+                    {run.map(renderEntry)}
+                  </FeedRunRow>
+                );
+              }
+              return renderEntry(dayItem.item.entry);
             })}
           </div>
         );
@@ -2316,12 +2380,14 @@ function FeedBody({
   connectorIcons,
   data,
   dayOffset,
+  dayZone,
   demoState,
   visibleFeed,
   chips,
   chipsPresent,
   expandedBursts,
   explorePath,
+  rememberedViewScope,
   recordsBasePath,
   selectedPeekParam,
   isPending,
@@ -2339,6 +2405,8 @@ function FeedBody({
   data: RecordsExplorerData;
   /** Minutes east of UTC; the day cut Home uses. */
   dayOffset: number;
+  /** The zone the server cut days in; the first paint uses it. */
+  dayZone: ViewerTimeZone;
   demoState?: ExploreCanvasProps["demoState"];
   /** The CLIENT-FILTERED feed (server slice narrowed by Explore-only operators). */
   visibleFeed: readonly ExplorerFeedEntry[];
@@ -2346,6 +2414,7 @@ function FeedBody({
   chipsPresent: boolean;
   expandedBursts: ReadonlySet<string>;
   explorePath: string;
+  rememberedViewScope?: string;
   recordsBasePath: string;
   selectedPeekParam: string | null;
   /** True while ANY in-page navigation transition is in flight. */
@@ -2373,8 +2442,9 @@ function FeedBody({
   // groups are already forward-chronological (soonest first) from the server.
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
+  const windowCutMessage = data.warnings.find((warning) => warning.code === "time_range_cut")?.message ?? null;
   const now = useExploreNow();
-  const zone = useViewerTimeZone(dayOffset);
+  const zone = useViewerTimeZone(dayZone);
   const past = useMemo(
     () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
     [kindChosen, now, visibleFeed, zone]
@@ -2387,8 +2457,10 @@ function FeedBody({
     return {
       kindChosen,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
+      singleSource: data.selectedConnectionIds.length === 1,
+      zone,
     };
-  }, [data.connections, kindChosen]);
+  }, [data.connections, data.selectedConnectionIds, kindChosen, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
@@ -2453,6 +2525,7 @@ function FeedBody({
         selectedPeekParam={selectedPeekParam}
         zeroResultsProps={{
           explorePath,
+          rememberedViewScope,
           exploreState: {
             connectionIds: data.selectedConnectionIds,
             excludeConnectionIds: data.excludeConnectionIds,
@@ -2463,8 +2536,12 @@ function FeedBody({
             until: data.until,
           },
           loadedCount: data.feed.length,
+          windowCutMessage,
         }}
       />
+
+      {/* A window the page could not read to its end: the list above is a part of it. */}
+      {windowCutMessage && data.feed.length > 0 ? <StateMark tone="attention">{windowCutMessage}</StateMark> : null}
 
       {/* ── Per-stream escape ramps: "See all N records" for bounded groups ── */}
       {!data.fromSearch && data.streamSeeAllLinks.length > 0 ? (
@@ -2579,29 +2656,62 @@ function SaveViewAction({ onSave }: { onSave: (name: string) => void }) {
 // One saved-view tab (or the built-in "All" tab). Count rides ONLY when this tab is
 // the active view — never a fabricated number for an unloaded view. The delete × is
 // rendered only for real saved views (not "All"), revealed on hover/focus via CSS.
-export function SavedViewTabs({
-  allHref,
-  currentHref,
-  onNavigate,
-}: {
+type SavedViewTabsProps = {
   allHref: string;
   currentHref: string;
   onNavigate: (href: string) => void;
-}) {
-  const [views, setViews] = useState<SavedView[]>([]);
-  const [mounted, setMounted] = useState(false);
+};
+
+export function SavedViewTabs({ demo = false, ...props }: SavedViewTabsProps & { demo?: boolean }) {
+  const preferencesScope = useOwnerPreferencesScope();
+  if (!demo && !preferencesScope) return null;
+  const storageKey = !demo && preferencesScope ? savedViewsStorageKey(preferencesScope) : null;
+  function navigateSavedView(href: string) {
+    const remembered = storageKey && preferencesScope && href !== props.allHref;
+    props.onNavigate(remembered ? rememberedSavedViewHref(href, preferencesScope) : href);
+  }
+  return <SavedViewTabsState key={storageKey ?? "demo"} {...props} storageKey={storageKey} onNavigate={navigateSavedView} />;
+}
+
+const savedViewListeners = new Set<() => void>();
+
+function subscribeSavedViews(listener: () => void) {
+  savedViewListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    savedViewListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+function subscribeNever() {
+  return () => {};
+}
+
+function SavedViewTabsState({ allHref, currentHref, onNavigate, storageKey }: SavedViewTabsProps & { storageKey: string | null }) {
+  // The views live in this browser's storage, which the server cannot read: the server render and the first
+  // client render see nothing, then the stored list appears.
+  const stored = useSyncExternalStore(
+    subscribeSavedViews,
+    () => (storageKey ? window.localStorage.getItem(storageKey) : null),
+    () => null
+  );
+  const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
+  // The demo page has no storage key: its views live only in this component.
+  const [demoViews, setDemoViews] = useState<SavedView[]>([]);
+  const storedViews = useMemo(() => parseSavedViews(stored), [stored]);
+  const views = storageKey ? storedViews : demoViews;
   // Delete is a destructive action, so it asks once before it removes the view.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
-  useEffect(() => {
-    setViews(parseSavedViews(window.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY)));
-    setMounted(true);
-  }, []);
-
   const persist = useCallback((next: SavedView[]) => {
-    setViews(next);
-    window.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
-  }, []);
+    if (!storageKey) {
+      setDemoViews(next);
+      return;
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
+    for (const listener of savedViewListeners) listener();
+  }, [storageKey]);
   const onSave = useCallback(
     (name: string) => persist(addSavedView(views, { href: currentHref, id: crypto.randomUUID(), name })),
     [persist, views, currentHref]
@@ -2660,10 +2770,12 @@ export function ExploreCanvas({
   demoOpen,
   demoState,
   dayOffset = 0,
+  dayZone = dayOffset,
   explorePath,
   kindTotal = null,
   order = "newest",
   peekRelationships = null,
+  rememberedViewScope,
   recordsBasePath,
 }: ExploreCanvasProps) {
   const router = useRouter();
@@ -2683,8 +2795,17 @@ export function ExploreCanvas({
   // or null when suppressed: no source / search / relevance_bounded / no targets) WITHOUT
   // awaiting the call, and we load the band here post-mount (Linear/Vercel "list
   // instant, chart fills in"). Chart loading does not dim or block the feed.
-  const bucketRequestKey = data.bucketRequest ? JSON.stringify(data.bucketRequest) : null;
-  const chartLoad = useChartLoadState(bucketRequestKey, data.bucketRequest, loadExploreBuckets);
+  // The bars are counted in the viewer's zone, so the zone is part of the request and of its key:
+  // a changed zone loads a new series instead of showing one cut on another calendar.
+  const zone = useViewerTimeZone(dayZone);
+  const exploreNow = useExploreNow();
+  const timeZone = zoneName(zone);
+  const bucketRequest = useMemo(
+    () => (data.bucketRequest ? { ...data.bucketRequest, timeZone } : null),
+    [data.bucketRequest, timeZone]
+  );
+  const bucketRequestKey = bucketRequest ? JSON.stringify(bucketRequest) : null;
+  const chartLoad = useChartLoadState(bucketRequestKey, bucketRequest, loadExploreBuckets);
   const bucketSeries = demoState !== undefined ? data.bucketSeries : chartLoad.status === "loaded" ? chartLoad.series : null;
   const bucketBandPending = demoState === undefined && (chartLoad.status === "pending" || chartLoad.status === "slow");
 
@@ -2756,11 +2877,12 @@ export function ExploreCanvas({
       selectedConnectionIds: data.selectedConnectionIds,
       selectedStreams: data.selectedStreams,
       since: data.since,
+      timeZone,
       until: data.until,
     });
     if (href !== null) {
       // Replace (not push) so the un-normalized URL never traps the back button.
-      router.replace(href);
+      router.replace(rememberedSavedViewHref(href, rememberedViewScope));
     }
   }, [
     data.query,
@@ -2774,6 +2896,7 @@ export function ExploreCanvas({
     data.peek,
     explorePath,
     order,
+    rememberedViewScope,
     router,
   ]);
 
@@ -2914,7 +3037,7 @@ export function ExploreCanvas({
       setPendingKind(kind);
       // A soft same-route push does not fire loading.tsx; the transition gives us
       // `isPending` for the in-page loading affordances while the server re-renders.
-      startTransition(() => router.push(href));
+      startTransition(() => router.push(rememberedSavedViewHref(href, rememberedViewScope)));
     },
     [
       router,
@@ -2927,6 +3050,7 @@ export function ExploreCanvas({
       data.cursorTrail,
       data.upcomingTrail,
       order,
+      rememberedViewScope,
     ]
   );
 
@@ -3010,7 +3134,7 @@ export function ExploreCanvas({
     const dateLift = liftDateTokens(draft);
     // Resolve the typed date endpoints into the canonical (since, until) nav delta
     // (one tested module-scope helper; only typed endpoints override, last-write-wins).
-    const dateNav = dateNavFromLift(dateLift.after, dateLift.before);
+    const dateNav = dateNavFromLift(dateLift.after, dateLift.before, timeZone);
     // Then lift con:/-con:/stream:/-stream: operators OUT of the (date-stripped) free text
     // and INTO the facet include/exclude state, so the TYPED operator produces the SAME
     // canonical query as the chip (the recent-lens feed scopes by facet params, not by a
@@ -3042,8 +3166,8 @@ export function ExploreCanvas({
   // into honest local-day ISO boundaries) — it must NOT hard-clear `until`, or the
   // custom range could never be set (the old bug).
   const setRange = useCallback(
-    (range: ExploreRange | { since: string; until: string }) => navigate(rangeNav(range)),
-    [navigate]
+    (range: ExploreRange | { since: string; until: string }) => navigate(rangeNav(range, timeZone)),
+    [navigate, timeZone]
   );
 
   // The Date chip's × — clear the window back to "Any time" (drop since + until).
@@ -3148,10 +3272,16 @@ export function ExploreCanvas({
   );
 
   // The ONE honest Date-chip phrase, derived purely from the canonical (since, until).
-  const dateLabel = useMemo(() => dateChipLabel(data.since, data.until), [data.since, data.until]);
+  const dateLabel = useMemo(
+    () => dateChipLabel(data.since, data.until, exploreNow, timeZone),
+    [data.since, data.until, exploreNow, timeZone]
+  );
   // Reflect the canonical window back into the Custom From/To inputs (resolved range
   // always visible; survives reload) — Primer's "never hide the resolved range" lesson.
-  const customInputs = useMemo(() => customRangeInputs(data.since, data.until), [data.since, data.until]);
+  const customInputs = useMemo(
+    () => customRangeInputs(data.since, data.until, timeZone),
+    [data.since, data.until, timeZone]
+  );
   // A window is active iff the chip is not the resting "Any time" — one source of truth
   // for both the phrase and the active treatment / × affordance.
   const dateIsActive = dateLabel !== ANY_TIME_LABEL;
@@ -3184,7 +3314,7 @@ export function ExploreCanvas({
 
   // Active facet-filter count powers the collapsed mobile "Filters (N)" label.
   // Includes BOTH include and exclude selections (both are active scope).
-  const activeRange = activeRangeKey({ since: data.since, until: data.until });
+  const activeRange = activeRangeKey({ since: data.since, until: data.until }, exploreNow, timeZone);
   const currentViewHref = useMemo(
     () =>
       buildCurrentViewHref(explorePath, order, {
@@ -3283,15 +3413,15 @@ export function ExploreCanvas({
 
   const buildSearchSortHref = useCallback(
     (searchSort: "relevance" | "recent") =>
-      buildHref(explorePath, {
+      rememberedSavedViewHref(buildHref(explorePath, {
         connectionIds: selectedConnectionIds,
         query: data.query,
         since: data.since,
         streams: selectedStreams,
         until: data.until,
         searchSort,
-      }),
-    [data.query, data.since, data.until, explorePath, selectedConnectionIds, selectedStreams]
+      }), rememberedViewScope),
+    [data.query, data.since, data.until, explorePath, rememberedViewScope, selectedConnectionIds, selectedStreams]
   );
 
   // D2 (review-gated 2026-06-22): the inspector is a 3rd column ONLY when a
@@ -3310,6 +3440,7 @@ export function ExploreCanvas({
       <SavedViewTabs
         allHref={allViewHref}
         currentHref={currentViewHref}
+        demo={demoState !== undefined}
         onNavigate={navigateToHref}
       />
       {data.connectionsPageError ? (
@@ -3431,6 +3562,7 @@ export function ExploreCanvas({
           fullListHref={fullListHref}
           fullListScopeNote={fullListScopeNote}
           customInputs={customInputs}
+          timeZone={timeZone}
           dateIsActive={dateIsActive}
           dateLabel={dateLabel}
           draft={draft}
@@ -3499,6 +3631,7 @@ export function ExploreCanvas({
             onSelectRange={setRange}
             series={bucketSeries}
             since={data.since}
+            timeZone={timeZone}
             until={data.until}
           />
         ) : null}
@@ -3511,8 +3644,10 @@ export function ExploreCanvas({
           chipsPresent={chips.length > 0}
           connectorIcons={connectorIcons}
           dayOffset={dayOffset}
+          dayZone={zone}
           data={data}
           demoState={demoState}
+          rememberedViewScope={rememberedViewScope}
           expandedBursts={expandedBursts}
           explorePath={explorePath}
           isPending={isPending}

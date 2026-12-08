@@ -17,7 +17,7 @@
 // come from `server/auth.js` directly; the controller does not re-export
 // them.
 
-import { isPersonDisabled } from "../server/stores/people-store.ts";
+import { installHasSeveralPeople, isPersonDisabled } from "../server/stores/people-store.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,6 +44,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -1935,7 +1936,7 @@ function getRuntimeProjection(
  * polyfill connectors use). The brief explicitly accepted a small
  * duplication here over a workspace dependency.
  */
-function resolveWebBaseUrl(): string {
+export function configuredWebBaseUrl(): string | null {
   const explicit = process.env.PDPP_WEB_BASE_URL?.trim();
   if (explicit) {
     return explicit;
@@ -1944,7 +1945,11 @@ function resolveWebBaseUrl(): string {
   if (referenceOrigin) {
     return referenceOrigin;
   }
-  return "http://localhost:3000";
+  return null;
+}
+
+function resolveWebBaseUrl(): string {
+  return configuredWebBaseUrl() ?? "http://localhost:3000";
 }
 
 /**
@@ -2919,7 +2924,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function mintRuntimeOwnerToken(subjectId: string): Promise<string> {
     const baseUrl = opts.asPublicUrl || process.env.AS_PUBLIC_URL;
     const device = await initiateOwnerDeviceAuthorization(ownerClientId, baseUrl ? { baseUrl } : {});
-    const approved = await approveOwnerDeviceAuthorization(device.user_code, subjectId);
+    // The run's own person: this service holds no session, so the subject comes from the run record.
+    const approved = await approveOwnerDeviceAuthorization(
+      device.user_code,
+      personScopeFromCheckedSubject(subjectId, "owner_token")
+    );
     if (typeof approved.access_token !== "string") {
       throw new TypeError("owner device approval did not return an access token");
     }
@@ -4592,6 +4601,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function runNowUnlocked(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
+    // The controller's own owner stands in only on a one-person install. With several people a run that does
+    // not say whose it is would start, and alert, as the install owner.
+    if (options.ownerSubjectId === undefined && (await installHasSeveralPeople())) {
+      throw new Error("A run on an install with several people must say whose it is.");
+    }
     const runOwnerSubjectId = options.ownerSubjectId ?? ownerSubjectId;
     const admittedConnection = await resolveAdmittedRunConnection(
       opts,

@@ -21,6 +21,7 @@ import test from "node:test";
 import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -41,7 +42,9 @@ type Server = Awaited<ReturnType<typeof startServer>>;
 
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_CLIENT_ID = "cli_longview";
-const OWNER_ID = "pairwise_as_bindings_owner";
+// The owner subject the server issues. A form `subject_id` no longer picks it: the subject comes from the owner
+// session, which on a one-owner install is the default owner subject.
+const OWNER_ID = OWNER_AUTH_DEFAULT_SUBJECT_ID;
 const POSTGRES_URL = configuredPostgresTestUrl;
 
 const stream = {

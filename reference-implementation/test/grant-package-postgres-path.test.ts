@@ -65,6 +65,7 @@ import { createPostgresConnectorInstanceStore } from "../server/stores/connector
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const GRANT_ID_PATTERN = /^[a-zA-Z0-9_]+$/;
@@ -508,7 +509,7 @@ if (POSTGRES_URL) {
 
     // listGrantPackagesForOwner: grant_packages SELECT with member_count
     // subquery (Postgres listing adapter).
-    const list = await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 50 });
+    const list = await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 50 });
     assert.ok(Array.isArray(list.data));
     const listed = list.data.find((row) => row.package_id === packageId);
     assert.ok(listed, "newly issued package appears in the owner listing");
@@ -520,7 +521,7 @@ if (POSTGRES_URL) {
 
     // getGrantPackageForOwner: getGrantPackageRow SELECT + the all-members
     // join (Postgres detail adapters).
-    const detailResponse = await getGrantPackageForOwner(packageId, "owner_local");
+    const detailResponse = await getGrantPackageForOwner(packageId, scopeFor("owner_local"));
     assert.ok(detailResponse, "detail returns the package");
     const detail = grantPackageDetail(detailResponse);
     assert.equal(detail.package_id, packageId);
@@ -706,7 +707,7 @@ if (POSTGRES_URL) {
       client,
       connectorIds: [spotify.connector_id, github.connector_id],
     });
-    const before = grantPackageDetail(await getGrantPackageForOwner(packageId, "owner_local"));
+    const before = grantPackageDetail(await getGrantPackageForOwner(packageId, scopeFor("owner_local")));
     assert.equal(before.children.length, 2);
     const [brokenChild, healthyChild] = before.children;
     assert.ok(brokenChild && healthyChild);
@@ -743,7 +744,7 @@ if (POSTGRES_URL) {
       const failure = requireObject(failures[0], "failed child");
       assert.equal(failure.grant_id, brokenChild.grant_id);
       assert.equal(requireObject(failure.error, "child failure error").code, "P0001");
-      const after = grantPackageDetail(await getGrantPackageForOwner(packageId, "owner_local"));
+      const after = grantPackageDetail(await getGrantPackageForOwner(packageId, scopeFor("owner_local")));
       assert.equal(after.status, "active");
       const children = new Map(after.children.map((child) => [child.grant_id, child]));
       assert.equal(children.get(brokenChild.grant_id)?.grant_status, "active");
@@ -799,7 +800,7 @@ if (POSTGRES_URL) {
       connectorIds: [spotify.connector_id, github.connector_id],
     });
 
-    const beforeResponse = await getGrantPackageForOwner(packageId, "owner_local");
+    const beforeResponse = await getGrantPackageForOwner(packageId, scopeFor("owner_local"));
     assert.ok(beforeResponse, "the newly issued package is readable back");
     const before = grantPackageDetail(beforeResponse);
     assert.equal(before.status, "active");
@@ -819,7 +820,7 @@ if (POSTGRES_URL) {
 
     // Detail now shows revoked status on the package row and on every child
     // grant + member binding (markGrantPackageRevoked cascade UPDATEs).
-    const afterResponse = await getGrantPackageForOwner(packageId, "owner_local");
+    const afterResponse = await getGrantPackageForOwner(packageId, scopeFor("owner_local"));
     assert.ok(afterResponse, "the revoked package is still readable back");
     const after = grantPackageDetail(afterResponse);
     assert.equal(after.status, "revoked");

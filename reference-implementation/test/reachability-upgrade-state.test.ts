@@ -5,8 +5,7 @@
 // host (listener, password).
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fakeRegistry } from "@tnunamak/gozar/testing";
@@ -14,6 +13,7 @@ import { createReachabilityService } from "../server/reachability/factory.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { ReachabilitySetups } from "../server/reachability/setups.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 
 // The console's own chain and error shaper. Loaded by path so this package's type check does not walk the console.
 const consoleSettings = new URL("../../apps/console/src/app/(console)/settings/", import.meta.url);
@@ -30,11 +30,7 @@ type Request = (path: string, body?: Record<string, unknown>) => Promise<unknown
 
 type Handler = (request: unknown, response: unknown) => Promise<unknown>;
 
-async function scratch() {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { mode: 0o700, recursive: true });
-  return mkdtemp(join(parent, "rup-"));
-}
+const scratch = () => privateTempRoot("rup-");
 
 // A "process": a fresh service and routes over a state folder that may already hold state.
 async function boot(root: string, journal = "reachability-setups") {
@@ -101,6 +97,7 @@ async function boot(root: string, journal = "reachability-setups") {
       } as never,
       passwordSet: async () => true,
       requireAdmin: pass,
+      requireAdminBearer: pass,
       requireOwner: pass,
       requireToken: pass,
       service,

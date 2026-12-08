@@ -1,19 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import { RecentSyncsFilterPopover } from "../syncs/history-source-filter.tsx";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceName } from "../apps/app-access.ts";
 import { approvalAllowed, approvalRefused } from "@pdpp/display";
 import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
-import { readSourceName, sourceName, type HistorySource } from "../history/source-names.ts";
+import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
@@ -50,11 +48,11 @@ function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
 const OWN_SYNC_CLIENT_IDS = new Set(["dataconnect-connector-runtime", "dataconnect-console"]);
 export function changeSentence(change: AccessChange, app: AppAccess, sources: HistorySource[]): string {
 
-  const sameService=(left:string,right:string)=>canonicalConnectorKey(left).replaceAll("_","-")===canonicalConnectorKey(right).replaceAll("_","-");
+  const sameService=(left:string,right:string)=>serviceKey(left)===serviceKey(right);
   const storedSources = change.sources ?? (change.source_id ? [{source_id:change.source_id,connection_id:change.connection_id,source_kind:change.source_kind}] : []);
   const rawSources = storedSources;
   const names = [...new Set(rawSources.map(raw => {
-    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
+    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || source.declaredSourceId === raw.source_id || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
     const name = sourceName(sources,raw.connection_id ?? raw.source_id,matched?.source.connector_id ?? raw.source_id);
     return name === "Data source" && matched ? matched.name || appSourceName(matched.source) || name : name;
   }).filter(name=>name !== "Data source"))];
@@ -72,9 +70,8 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   }
   return approvalAllowed(app.name, knownSource ?? undefined);
 }
-function isOwnerKey(id: string): boolean { return id === LEGACY_POLYFILL_OWNER_CLIENT_ID; }
 export function accessChangeHref(app: AppAccess): string | null {
-  return !app.clientIds.some(isOwnerKey) && app.grantIds.length ? `/apps/${encodeURIComponent(app.hrefId)}` : null;
+  return app.grantIds.length ? `/apps/${encodeURIComponent(app.hrefId)}` : null;
 }
 /** Everything the Activity list can show; the page's empty state reads this same list, so the two cannot disagree. */
 export function activityItems({rows,changes,apps,sources,params={}}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];params?:Record<string,string|undefined>}) {
@@ -104,7 +101,7 @@ export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): s
 export function activityDayGroups({rows,changes,apps,sources,offset,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const items = activityItems({rows,changes,apps,sources,params});
-  const appTitle = (app: AppAccess) => app.clientIds.some(isOwnerKey) ? "You" : apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
+  const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
   return visibleDays(items,days).map(day => ({
     id: day,
     heading: dayLabel(day,offset),
@@ -140,7 +137,7 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
   const hasHistory=hasItems || Boolean(beforeDay) || apps.some(app=>Boolean(app.lastRead));
   const hasConnectedApp = apps.some((app) =>
-    app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id) && !isOwnerKey(id)));
+    app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
     {hasHistory ? <HistoryFilters path="/activity">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/activity" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/activity" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/activity", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}

@@ -21,9 +21,13 @@ expect true push integration
 expect true schedule ''
 expect true pull_request integration docs/unrelated.md
 expect true pull_request design/set1-on-integration-7 docs/unrelated.md
+# The People branches run the lane on every PR into them.
+for base in feat/people feat/people-s3-admin-1201 people/session-isolation-group4-1203; do
+  expect true pull_request "$base" docs/unrelated.md
+done
 
 # The Console build inputs select the lane on any base.
-for base in main people/session-isolation-group4-1203; do
+for base in main release/unrelated-branch; do
   expect true pull_request "$base" scripts/console-custom-distdir-proof.mjs
   expect true pull_request "$base" scripts/test-scratch/console-build-output.mjs
   expect true pull_request "$base" apps/console/next.config.mjs

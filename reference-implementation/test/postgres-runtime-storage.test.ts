@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -63,7 +64,6 @@ import {
 } from "../server/records.ts";
 import { listPendingApprovals } from "../server/ref-control.ts";
 import {
-  getRetainedSizeGlobal,
   listRetainedSizeConnections,
   rebuildRetainedSize,
 } from "../server/retained-size-read-model.ts";
@@ -85,6 +85,7 @@ import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -1305,10 +1306,9 @@ if (POSTGRES_URL) {
       );
 
       await rebuildRetainedSize();
-      const retainedGlobal = await getRetainedSizeGlobal();
+      const retainedGlobal = await retainedTotals();
       assert.notEqual(retainedGlobal.current_record_json_bytes, 999_999);
       assert.ok(retainedGlobal.record_count >= 4);
-      assert.equal(retainedGlobal.metadata.state, "fresh");
       const retainedConnections = await listRetainedSizeConnections({
         connectorInstanceId: accountA.connector_instance_id,
       });
@@ -1362,7 +1362,7 @@ if (POSTGRES_URL) {
         throw new Error("pending consent must have a user code");
       }
       assert.equal(pendingConsent.userCode.length > 0, true);
-      const pendingApprovals = await listPendingApprovals(ownerSubjectId, true);
+      const pendingApprovals = await listPendingApprovals(scopeFor(ownerSubjectId), true);
       assert.ok(
         pendingApprovals.some(
           (approval) =>
@@ -1442,10 +1442,10 @@ if (POSTGRES_URL) {
         baseUrl: "http://localhost:7662",
         interval: 1,
       });
-      const ownerPending = await getOwnerDeviceAuthorizationByUserCode(ownerDevice.user_code);
+      const ownerPending = await getOwnerDeviceAuthorizationByUserCode(ownerDevice.user_code, scopeFor("owner_local"));
       assert.ok(ownerPending, "owner pending authorization must exist");
       assert.equal(ownerPending.client_id, clientId);
-      const ownerApproved = await approveOwnerDeviceAuthorization(ownerDevice.user_code, ownerSubjectId);
+      const ownerApproved = await approveOwnerDeviceAuthorization(ownerDevice.user_code, scopeFor(ownerSubjectId));
       const exchangedOwner = await exchangeOwnerDeviceCode({
         clientId,
         deviceCode: ownerDevice.device_code,
@@ -1471,7 +1471,7 @@ if (POSTGRES_URL) {
         baseUrl: "http://localhost:7662",
         interval: 1,
       });
-      const dynamicOwnerApproved = await approveOwnerDeviceAuthorization(dynamicOwnerDevice.user_code, ownerSubjectId);
+      const dynamicOwnerApproved = await approveOwnerDeviceAuthorization(dynamicOwnerDevice.user_code, scopeFor(ownerSubjectId));
       const ownerClients = await listOwnerIssuedClients(ownerSubjectId);
       assert.ok(
         ownerClients.some(

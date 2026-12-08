@@ -236,11 +236,28 @@ test("a pairing code belongs to the person who made it", async () => {
 	assert.equal(asNew.status, 200);
 	const forB = await send(bCookie, "/owner/sessions");
 	const idsNew = new Set((asNew.body as { sessions: { id: string }[] }).sessions.map((row) => row.id));
-	for (const row of (forB.body as { sessions: { id: string }[] }).sessions) {
-		assert.ok(!idsNew.has(row.id), "the paired session shows none of B's devices");
-	}
+	const idsOfB = (forB.body as { sessions: { id: string }[] }).sessions.map((row) => row.id);
+	assert.ok(idsOfB.length > 0, "B has a session to look for");
+	assert.ok(!idsOfB.some((id) => idsNew.has(id)), "the paired session shows none of B's devices");
 	// Same code twice gives nothing the second time.
 	assert.equal((await send("", "/owner/desktop-pairings/redeem", { code })).status, 401);
+
+	// B acts against A's code: redeemed with B's own session on the request, it is still A's session, listing A's
+	// devices and none of B's.
+	const second = await send(aCookie, "/owner/desktop-pairings", {});
+	assert.equal(second.status, 201, JSON.stringify(second.body));
+	const viaB = await send(bCookie, "/owner/desktop-pairings/redeem", { code: (second.body as { code?: string }).code });
+	assert.equal(viaB.status, 200, JSON.stringify(viaB.body));
+	const asViaB = await send(`${cookieName}=${(viaB.body as { session: string }).session}`, "/owner/sessions");
+	assert.equal(asViaB.status, 200);
+	const idsViaB = new Set((asViaB.body as { sessions: { id: string }[] }).sessions.map((row) => row.id));
+	const bOwn = (forB.body as { sessions: { id: string }[] }).sessions;
+	assert.ok(bOwn.length > 0, "control: B has a session of their own to look for");
+	assert.ok(!bOwn.some((row) => idsViaB.has(row.id)), "a code A made, redeemed under B's sign-in, shows none of B's devices");
+	const forA = await send(aCookie, "/owner/sessions");
+	const aOwn = (forA.body as { sessions: { id: string }[] }).sessions;
+	assert.ok(aOwn.length > 0, "control: A has a session of their own to look for");
+	assert.ok(aOwn.every((row) => idsViaB.has(row.id)), "and it shows A's own devices");
 });
 
 test("a pairing code made by a person who has since been removed gives no session", async () => {

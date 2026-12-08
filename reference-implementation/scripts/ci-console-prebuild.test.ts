@@ -393,6 +393,28 @@ test("typecheck runs beside default shards and remains required by the aggregate
   assert.match(packageJson.scripts?.typecheck ?? "", /tsc --noEmit -p test\/tsconfig\.dom\.json/);
 });
 
+test("the stacked People PRs run the PostgreSQL shards", async () => {
+  const repoRoot = join(__dirname, "../..");
+  const workflow = await readFile(join(repoRoot, ".github/workflows/reference-implementation-postgres.yml"), "utf8");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate's own test runs before it decides");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
+
+  // A change to a document is not one of the lane's inputs, so only the base decides.
+  for (const [base, expected] of [
+    ["people/session-isolation-group4-1203", "run=true"],
+    ["feat/people", "run=true"],
+    ["feature/unrelated", "run=false"],
+  ] as const) {
+    const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+      input: "docs/260224-product-language.md\n",
+    });
+    assert.equal(decided.trim(), expected, base);
+  }
+});
+
 test("the mutation job builds the console before Stryker's dry run", async () => {
   // The mutation job runs this cohort's tests too, as Stryker's unmutated
   // baseline. It is not a sharded test lane, so its one build remains in the job.

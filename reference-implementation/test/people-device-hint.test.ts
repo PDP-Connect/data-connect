@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approveOwnerDeviceAuthorization } from "../server/auth.ts";
@@ -31,7 +32,7 @@ test("an unsigned login hint cannot choose who approves a device", async () => {
         .get<{ subject_id: string | null }>(body.user_code)?.subject_id;
     };
     assert.equal(await subject(), null);
-    await approveOwnerDeviceAuthorization(body.user_code, world.people.A.subject);
+    await approveOwnerDeviceAuthorization(body.user_code, scopeFor(world.people.A.subject));
     assert.equal(await subject(), world.people.A.subject);
   } finally {
     await world.close();

@@ -61,8 +61,14 @@ export interface OwnerSessionRollingWindow {
   readonly idleSeconds: number;
 }
 
+export interface OwnerSessionProviderProof {
+  readonly issuer: string;
+  readonly subject: string;
+  readonly revision: string;
+}
+
 export interface OwnerSessionStore {
-  createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string) => MaybePromise<boolean | void>;
+  createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string, providerProof?: OwnerSessionProviderProof) => MaybePromise<boolean | void>;
   readSession: (idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
   revokeSession: (idHash: string, nowSeconds: number) => MaybePromise<void>;
   touchSession: (idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow) => MaybePromise<void>;
@@ -80,6 +86,7 @@ export interface OwnerSessionStore {
 
 export interface OwnerSessionIssueMetadata {
   readonly credentialRevision?: string;
+  readonly providerProof?: OwnerSessionProviderProof;
   readonly deviceKey?: string | null;
   readonly ipAddress?: string | null;
   readonly label?: string | null;
@@ -276,16 +283,18 @@ function generateOwnerSessionId(): string {
 export function createMemoryOwnerSessionStore(): OwnerSessionStore {
   const sessions = new Map<string, OwnerSessionRecord>();
   return {
-    createSession(record: OwnerSessionRecord): void {
+    createSession(record, _expectedCredentialRevision, providerProof) {
+      if (providerProof) return false;
       const reusable = record.deviceKey
         ? [...sessions.entries()].find(([, existing]) => existing.sub === record.sub && existing.deviceKey === record.deviceKey)
         : undefined;
       if (reusable) {
         sessions.delete(reusable[0]);
         sessions.set(record.idHash, { ...record, publicId: reusable[1].publicId });
-        return;
+        return undefined;
       }
       sessions.set(record.idHash, record);
+      return undefined;
     },
     readSession(idHash: string, nowSeconds: number): OwnerSessionRecord | null {
       const record = sessions.get(idHash) ?? null;
@@ -493,8 +502,8 @@ export function createOwnerSessionController({
       lastSeenAt: now,
       revokedAt: null,
       sub: metadata.subjectId ?? resolvedSubjectId,
-    }, metadata.credentialRevision);
-    if (created === false) return null;
+    }, metadata.credentialRevision, metadata.providerProof);
+    if (created === false || (metadata.providerProof && created !== true)) return null;
     return { expiresAtSeconds, sessionId };
   }
 

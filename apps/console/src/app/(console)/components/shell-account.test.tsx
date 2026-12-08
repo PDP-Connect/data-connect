@@ -1,0 +1,343 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { JSDOM } from "jsdom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { useOwnerPreferencesScope } from "./owner-account-context.ts";
+import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+
+let dom: JSDOM | undefined;
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+let previousFetch: typeof globalThis.fetch;
+let previousGlobals = new Map<string, PropertyDescriptor | undefined>();
+
+function PreferenceScopeProbe() {
+  return <output>{useOwnerPreferencesScope()}</output>;
+}
+
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
+  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const browserGlobals: Record<string, unknown> = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    Event: dom.window.Event,
+    PageTransitionEvent: dom.window.PageTransitionEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  previousGlobals = new Map(Object.keys(browserGlobals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries(browserGlobals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
+  }
+  previousFetch = globalThis.fetch;
+  globalThis.fetch = fetcher;
+  root = createRoot(host);
+  act(() => root?.render(
+    <OwnerAccountScopeBoundary answer={answer} scope={scope}>
+      <OwnerAccountProvider onSessionChange={onSessionChange}>
+        <main>
+          <OwnerAccountGate onRetry={() => undefined}>
+            <h1>Home content</h1>
+            <PreferenceScopeProbe />
+          </OwnerAccountGate>
+          <aside aria-label="Desktop account"><ShellAccountFooter /></aside>
+          <aside aria-label="Mobile account"><ShellAccountHeader /></aside>
+          <aside aria-label="Mobile drawer sign out"><ShellAccountDrawerAction /></aside>
+        </main>
+      </OwnerAccountProvider>
+    </OwnerAccountScopeBoundary>
+  ));
+  return dom.window;
+}
+
+function changeVisibility(state: "hidden" | "visible") {
+  if (!dom) throw new Error("Browser test is not mounted");
+  const { document, Event } = dom.window;
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+}
+
+async function flush() {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  host = undefined;
+  globalThis.fetch = previousFetch;
+  if (dom) dom.window.close();
+  dom = undefined;
+  for (const [name, descriptor] of previousGlobals) {
+    if (descriptor === undefined) delete (globalThis as Record<string, unknown>)[name];
+    else Object.defineProperty(globalThis, name, descriptor);
+  }
+  previousGlobals.clear();
+});
+
+test("an admitted open person gets a preference scope without sign-out controls", async () => {
+  mount(async () => Response.json({
+    object: "owner_account",
+    name: null,
+    csrfToken: null,
+    preferencesScope: "scope-local",
+  }), undefined, { kind: "open", preferencesScope: "scope-local" });
+  await flush();
+  assert.equal(host?.querySelector("output")?.textContent, "open:scope-local");
+  assert.equal(host?.querySelector("form"), null);
+});
+
+const mayaAnswer = { object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya" };
+
+test("a page the server drew from its own read of the session stays drawn while the browser confirms it", async () => {
+  const releases: Array<(response: Response) => void> = [];
+  let requests = 0;
+  const fetcher = () => {
+    requests += 1;
+    return new Promise<Response>(resolve => releases.push(resolve));
+  };
+  let changed = 0;
+  mount(fetcher as typeof fetch, () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  assert.equal(requests, 1, "the browser still asks the server who is signed in");
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.doesNotMatch(host?.textContent ?? "", /Checking your session/);
+  await act(async () => releases[0]?.(Response.json(mayaAnswer)));
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(changed, 0);
+});
+
+test("a signed-in browser with no CSRF cookie starts from no answer and reaches its account without reloading", async () => {
+  // The server drew no starting account (the browser sent no CSRF cookie), so the first check is a
+  // foreground one. Its answer sets the cookie; the next check sees the same token and must not reload.
+  let changed = 0;
+  let requests = 0;
+  const fetcher = async () => {
+    requests += 1;
+    return Response.json(mayaAnswer);
+  };
+  mount(fetcher as typeof fetch, () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, null);
+  await flush();
+  assert.equal(requests, 1);
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, "token-1");
+  changeVisibility("hidden");
+  changeVisibility("visible");
+  await flush();
+  assert.equal(requests, 2, "the account is checked again when the page returns");
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(changed, 0, "no reload: both answers carry the token the browser now holds");
+});
+
+test("a confirming check that finds a different session replaces the page the server drew", async () => {
+  let changed = 0;
+  mount(async () => Response.json({ ...mayaAnswer, csrfToken: "token-2" }), () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  await flush();
+  assert.equal(changed, 1);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+});
+
+test("a confirming check that finds the session gone replaces the page the server drew", async () => {
+  let changed = 0;
+  mount(async () => new Response(null, { status: 401 }), () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  await flush();
+  assert.equal(changed, 1);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+});
+
+test("clears on hide, deduplicates history restore events, and refreshes on return", async () => {
+  const requests: Array<{ signal?: AbortSignal }> = [];
+  const releases: Array<(response: Response) => void> = [];
+  const fetcher = (_input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ signal: init?.signal as AbortSignal | undefined });
+    return new Promise<Response>(resolve => releases.push(resolve));
+  };
+  const browser = mount(fetcher as typeof fetch);
+  assert.match(host?.textContent ?? "", /Checking your session/);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+  assert.equal(host?.textContent?.includes("Maya"), false);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.signal?.aborted, false);
+
+  await act(async () => releases[0]?.(new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya" }), { status: 200 })));
+  assert.equal(host?.querySelectorAll("summary").length, 2);
+  assert.equal(host?.querySelectorAll('form[action="/owner/logout"][method="post"]').length, 3);
+  assert.equal(host?.querySelector("form")?.getAttribute("action"), "/owner/logout");
+  assert.equal(host?.querySelector("form")?.getAttribute("method"), "post");
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, "token-1");
+  assert.equal(host?.querySelectorAll('button[type="submit"]').length, 3);
+
+  act(() => browser.dispatchEvent(new browser.PageTransitionEvent("pagehide")));
+  assert.equal(host?.textContent?.includes("Maya"), false);
+  assert.equal(requests[0]?.signal?.aborted, true);
+
+  changeVisibility("hidden");
+  act(() => browser.dispatchEvent(new browser.PageTransitionEvent("pageshow", { persisted: true })));
+  assert.equal(requests.length, 1, "a persisted page hidden during pageshow waits for visibility");
+
+  changeVisibility("visible");
+  assert.equal(requests.length, 2);
+  act(() => browser.dispatchEvent(new browser.PageTransitionEvent("pageshow", { persisted: true })));
+  assert.equal(requests.length, 2, "the paired pageshow event does not refresh twice");
+
+  changeVisibility("hidden");
+  assert.equal(requests[1]?.signal?.aborted, true);
+  act(() => releases[1]?.(new Response(JSON.stringify({ object: "owner_account", name: "Stale name", csrfToken: "stale", preferencesScope: "scope-maya" }), { status: 200 })));
+  assert.equal(host?.textContent?.includes("Stale name"), false);
+
+  changeVisibility("visible");
+  assert.equal(requests.length, 3);
+  await act(async () => releases[2]?.(new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya" }), { status: 200 })));
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, "token-1");
+  assert.match(host?.textContent ?? "", /Home content/);
+
+  act(() => {
+    browser.dispatchEvent(new browser.PageTransitionEvent("pagehide", { persisted: true }));
+    assert.equal(host?.textContent?.includes("Maya"), false, "account is gone when pagehide returns");
+  });
+  assert.equal(requests[2]?.signal?.aborted, true);
+});
+
+test("a different session token reloads without showing the new account", async () => {
+  let sessionChanges = 0;
+  const requests: Array<{ signal?: AbortSignal }> = [];
+  const releases: Array<(response: Response) => void> = [];
+  const fetcher = (_input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ signal: init?.signal as AbortSignal | undefined });
+    return new Promise<Response>(resolve => releases.push(resolve));
+  };
+  mount(fetcher as typeof fetch, () => { sessionChanges += 1; });
+  await act(async () => releases[0]?.(new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-a", preferencesScope: "scope-maya" }), { status: 200 })));
+
+  changeVisibility("hidden");
+  assert.equal(host?.textContent?.includes("Maya"), false);
+  changeVisibility("visible");
+  assert.equal(requests.length, 2);
+  await act(async () => releases[1]?.(new Response(JSON.stringify({ object: "owner_account", name: "Nina", csrfToken: "token-b", preferencesScope: "scope-maya" }), { status: 200 })));
+
+  assert.equal(sessionChanges, 1);
+  assert.equal(host?.textContent?.includes("Nina"), false);
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, undefined);
+});
+
+test("a confirmed sign-out signal hides the previous page and removes its Explore filter", async () => {
+  let sessionChanges = 0;
+  const account = { object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" };
+  const replies = [
+    Response.json(account),
+    new Response(null, { status: 401 }),
+    Response.json({ ...account, name: "Nina", preferencesScope: "scope-nina" }),
+  ];
+  const browser = mount(async () => {
+    const reply = replies.shift();
+    assert.ok(reply);
+    return reply;
+  }, () => { sessionChanges += 1; });
+  await flush();
+  assert.equal(host?.querySelector("output")?.textContent, "person:scope-maya");
+  browser.history.replaceState(null, "", "/explore?q=old-filter");
+
+  act(() => {
+    browser.dispatchEvent(new browser.StorageEvent("storage", { key: "pdpp.owner.signOut", newValue: "signal" }));
+    assert.equal(host?.querySelector("output"), null);
+    assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
+  });
+  assert.equal(browser.location.pathname, "/explore");
+  assert.equal(browser.location.search, "");
+  await flush();
+  assert.equal(host?.querySelector("output"), null, "a tab without a session stays cleared");
+
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  await flush();
+  assert.equal(sessionChanges, 1, "a changed scope normalizes the old page before showing a new account");
+  assert.equal(host?.querySelector("output"), null);
+  assert.equal(replies.length, 0);
+});
+
+test("a refused sign-out keeps its native form and sends no cross-tab signal", async () => {
+  let nativeSubmissions = 0;
+  const browser = mount(async (input) => {
+    if (String(input).endsWith("/owner/logout")) return new Response(null, { status: 403 });
+    return Response.json({ object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" });
+  });
+  await flush();
+  const form = host?.querySelector("form");
+  assert.ok(form);
+  Object.defineProperty(form, "submit", { value: () => { nativeSubmissions += 1; } });
+  act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+  await flush();
+  assert.equal(nativeSubmissions, 1);
+  assert.equal(browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.equal(host?.querySelector("output")?.textContent, "person:scope-maya");
+});
+
+test("a remembered page stays hidden across history restore until its scope is verified", async () => {
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)));
+  const account = { object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" };
+  await act(async () => replies.shift()?.(Response.json(account)));
+  browser.history.replaceState(null, "", "/explore?q=old-filter&saved_view_scope=person%3Ascope-maya");
+
+  act(() => {
+    browser.dispatchEvent(new browser.PageTransitionEvent("pagehide", { persisted: true }));
+    assert.equal(host?.querySelector("h1"), null);
+  });
+  act(() => browser.dispatchEvent(new browser.PageTransitionEvent("pageshow", { persisted: true })));
+  assert.equal(replies.length, 1);
+  assert.equal(host?.querySelector("h1"), null, "the saved page remains hidden during the check");
+  await act(async () => replies.shift()?.(Response.json(account)));
+  assert.match(host?.textContent ?? "", /Home content/);
+});
+
+test("a newly unauthenticated session reloads after the previous account clears", async () => {
+  let sessionChanges = 0;
+  const replies = [
+    new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-a", preferencesScope: "scope-maya" }), { status: 200 }),
+    new Response("unauthorized", { status: 401 }),
+  ];
+  mount(async () => {
+    const reply = replies.shift();
+    assert.ok(reply);
+    return reply;
+  }, () => { sessionChanges += 1; });
+  await flush();
+  changeVisibility("hidden");
+  assert.equal(host?.textContent?.includes("Maya"), false);
+  changeVisibility("visible");
+  await flush();
+  assert.equal(sessionChanges, 1);
+  assert.equal(host?.querySelector("form"), null);
+});
+
+test("does not show account controls for an invalid response", async () => {
+  mount((async () => new Response(JSON.stringify({ object: "owner_account", name: "Maya" }), { status: 200 })) as typeof fetch);
+  await flush();
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+  assert.equal(host?.textContent?.includes("Maya"), false);
+  assert.equal(host?.querySelector("form"), null);
+  assert.ok(host?.querySelector('[role="status"]'));
+});
+
+test("the first account read must match the server-rendered scope before page content appears", async () => {
+  let sessionChanges = 0;
+  mount(async () => Response.json({ object: "owner_account", name: "Nina", csrfToken: "token-nina", preferencesScope: "scope-nina" }), () => { sessionChanges += 1; });
+  await flush();
+  assert.equal(sessionChanges, 1);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content|Nina/);
+  assert.ok(host?.querySelector('[role="status"]'));
+});
+
+test("without a server-rendered scope, account data cannot unlock page content", async () => {
+  mount(async () => Response.json({ object: "owner_account", name: "Maya", csrfToken: "token-maya", preferencesScope: "scope-maya" }), undefined, null);
+  await flush();
+  assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
+  assert.ok(host?.querySelector('[role="status"]'));
+  assert.ok(host?.querySelector('button[type="button"]'));
+});

@@ -25,6 +25,7 @@ import {
   RefClientEventSubscriptionsNotFoundError,
 } from "../../operations/ref-client-event-subscriptions-get/index.ts";
 import { executeRefClientEventSubscriptionsList } from "../../operations/ref-client-event-subscriptions-list/index.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type {
   ListAllSubscriptionsFilters,
@@ -145,10 +146,10 @@ export interface GrantPackageRevokeResult {
 
 export interface MountRefGrantsContext {
   // grant-packages substrate
-  readonly countGrantPackagesForOwner: (subjectId: string) => Promise<number> | number;
+  readonly countGrantPackagesForOwner: (scope: PersonScope) => Promise<number> | number;
   readonly getClientEventSubscriptionStore: () => ClientEventSubscriptionStore;
-  readonly getCumulativeClientAccessForPackage: (id: string, subjectId: string) => Promise<CumulativeClientAccess | null>;
-  readonly getGrantPackageForOwner: (id: string, subjectId: string) => Promise<GrantPackageSummaryRow | null>;
+  readonly getCumulativeClientAccessForPackage: (id: string, scope: PersonScope) => Promise<CumulativeClientAccess | null>;
+  readonly getGrantPackageForOwner: (id: string, scope: PersonScope) => Promise<GrantPackageSummaryRow | null>;
   readonly getSubscriptionSummary: (subscriptionId: string, subjectId: string) => Promise<SubscriptionSummaryRow | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   // event-subscriptions substrate
@@ -160,7 +161,7 @@ export interface MountRefGrantsContext {
   readonly listGrantPackagesForOwner: (query: {
     limit: number;
     cursor: string | null;
-    subjectId: string;
+    scope: PersonScope;
   }) => Promise<GrantPackageListPage>;
   readonly nowIso: () => string;
   readonly pdppError: PdppErrorFn;
@@ -206,7 +207,7 @@ function parseGrantPackageListQuery(query: Readonly<Record<string, unknown>>): {
 export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsContext): void {
   app.get("/_ref/grant-packages", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      const page = await ctx.listGrantPackagesForOwner({ ...parseGrantPackageListQuery(req.query), subjectId: ownDataOwner(req) });
+      const page = await ctx.listGrantPackagesForOwner({ ...parseGrantPackageListQuery(req.query), scope: ownPersonScope(req) });
       res.json({
         data: page.data.map((pkg) => ({
           approved_at: pkg.approved_at,
@@ -239,7 +240,7 @@ export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsConte
 export function mountRefGrantPackagesCount(app: AppLike, ctx: MountRefGrantsContext): void {
   app.get("/_ref/grant-packages/count", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      const count = await ctx.countGrantPackagesForOwner(ownDataOwner(req));
+      const count = await ctx.countGrantPackagesForOwner(ownPersonScope(req));
       res.json({ count, object: "grant_package_count" });
     } catch (err) {
       ctx.handleError(res, err);
@@ -253,7 +254,7 @@ export function mountRefGrantPackagesGet(app: AppLike, ctx: MountRefGrantsContex
     try {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const id = req.params.id ?? "";
-      const pkg = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
+      const pkg = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
       if (!pkg) {
         ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
         return;
@@ -312,7 +313,7 @@ export function mountRefGrantPackagesCumulative(app: AppLike, ctx: MountRefGrant
       try {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const id = req.params.id ?? "";
-        const view = await ctx.getCumulativeClientAccessForPackage(id, ownDataOwner(req));
+        const view = await ctx.getCumulativeClientAccessForPackage(id, ownPersonScope(req));
         if (!view) {
           ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
           return;
@@ -363,7 +364,7 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
       try {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const id = req.params.id ?? "";
-        const pkg = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
+        const pkg = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
         if (!pkg) {
           ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
           return;
@@ -381,7 +382,7 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
         const xRequestId = req.headers["x-request-id"];
         const revokeOpts: { request_id?: string } = typeof xRequestId === "string" ? { request_id: xRequestId } : {};
         const result = await ctx.revokeGrantPackage(id, revokeOpts);
-        const after = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
+        const after = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
         const body = {
           not_revoked_child_count: result.not_revoked_child_grants.length,
           not_revoked_child_grants: result.not_revoked_child_grants,

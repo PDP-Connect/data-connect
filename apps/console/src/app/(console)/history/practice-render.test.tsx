@@ -15,6 +15,7 @@ import { ActivityView } from "../activity/activity-view.tsx";
 import { ReadDayView } from "../activity/day/read-day-view.tsx";
 import { groupAppHistory, practiceAppHistory, practiceHistoryApps } from "./history-apps.ts";
 import { historyDayCount, personDay, visibleDays } from "./day-cut.ts";
+import { guardTechnicalDetails } from "./technical-details-guard.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href, { exports: { cancelRunAction: async () => ({ok:true}), submitRunInteractionAction: async () => ({error:null,status:"success"}) } });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, replace() {} }) } });
@@ -22,8 +23,11 @@ mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, re
 const banned = /\b(run|trace|grant|stream|checkpoint|gap|rejected|surface|skipped|abandoned|succeeded|collected|Peek|events|Duration|Details|active|Waiting|PDPP|install|package|connector|manifest|digest|registered|operator|instance|dashboard|modality|credential|seal|coverage|fetched|retryable|outbox|heartbeat|backoff|configuration|revision|client|scope|OAuth|bearer|token|registration|consent|revoke|revoked|issued)\b|\d{2}:\d{2}:\d{2}|\b[a-z]+_[a-z]+_/i;
 export function assertPlain(node: React.ReactElement) {
   const document = new JSDOM(renderToStaticMarkup(node)).window.document;
-  for (const link of document.querySelectorAll("a")) if (link.textContent === "Technical details") link.remove();
-  assert.doesNotMatch(document.body.textContent ?? "",banned);
+  // "Technical details" is the name of the page section. The shared guard allows it only when the
+  // whole trimmed text of its nearest link or folded-section label is exactly "Technical details",
+  // the way the shared link and TechnicalDisclosure draw it. Anything else throws here.
+  const text = guardTechnicalDetails(document);
+  assert.doesNotMatch(text,banned);
   return document;
 }
 for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async () => {
@@ -99,6 +103,41 @@ test("practice sync rows stay inside their stated day just after midnight",()=>{
   for(const row of model.history.data)assert.equal(personDay(row.last_at!,offset),row.day);
 });
 
+test("a bare Technical details label fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><h2 id="technical">Technical details</h2></div>), /outside a link or a sentence pointing to it/);
+});
+test("a Technical details heading ending in a period fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><h2>Technical details.</h2></div>), /outside a link or a sentence pointing to it/);
+});
+test("a bare Technical details sentence fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><p>Technical details.</p></div>), /outside a link or a sentence pointing to it/);
+});
+test("the shared Technical details link passes the plain-words guard", () => {
+  assertPlain(<div><a href="/sync-history/run-1/technical">Technical details</a></div>);
+});
+test("the folded section label passes the plain-words guard", () => {
+  assertPlain(<div><summary>Technical details</summary></div>);
+});
+test("a link with extra words fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><a href="/sync-history/run-1/technical">Open Technical details</a></div>), /outside a link or a sentence pointing to it/);
+});
+test("valid prose split by inline markup fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><p>See <strong>Technical details</strong> for the ids.</p></div>), /outside a link or a sentence pointing to it/);
+});
+test("a sentence pointing to Technical details fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><p>See Technical details for the ids.</p></div>), /outside a link or a sentence pointing to it/);
+});
+test("a link split by inline markup fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><a href="/sync-history/run-1/technical"><span>Technical</span> details</a></div>), /split across elements/);
+});
+test("Technical details split across two blocks fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><p>Technical </p><p>details</p></div>), /split across elements/);
+});
+test("a sentence ending under Technical details passes the plain-words guard", () => {
+  const document = assertPlain(<div><p>What it recorded is under Technical details.</p></div>);
+  assert.match(document.body.textContent ?? "", /under Technical details\./);
+  assert.throws(() => assertPlain(<div><h2>Under Technical details.</h2></div>), /outside a link or a sentence pointing to it/);
+});
 test("the former exact counters and source facts remain on the technical overview",()=>{
   const document=new JSDOM(renderToStaticMarkup(<SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />)).window.document;
   assert.match(document.body.textContent ?? "",/Technical details for data sources/);

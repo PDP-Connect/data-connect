@@ -347,6 +347,14 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
   },
+  people_oidc_config: {
+    classification: "backup_required",
+    reason: "The household sign-in provider configuration must survive restores for people who rely on it.",
+  },
+  people_oidc_identities: {
+    classification: "backup_required",
+    reason: "Provider identities must stay attached to their original people across restores.",
+  },
   owner_show_on_today_preferences: {
     classification: "backup_required",
     reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",

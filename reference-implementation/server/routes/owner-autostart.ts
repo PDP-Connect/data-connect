@@ -41,6 +41,8 @@ export interface MountOwnerAutostartContext {
   handleError: (res: unknown, err: unknown) => void
   pdppError: (res: RouteResponse, status: number, code: string, message: string, param?: string | null) => void
   requireAdmin: MiddlewareHandler
+  /** Refuses a bearer that is not an admin's. Runs after `requireToken` and `requireOwner`. */
+  requireAdminBearer: MiddlewareHandler
   requireOwner: MiddlewareHandler
   requireToken: MiddlewareHandler
   store: AutostartStore
@@ -53,7 +55,7 @@ function toResponseShape(state: AutostartState): { enabled: boolean; error: stri
 }
 
 export function mountOwnerAutostart(app: AppLike, ctx: MountOwnerAutostartContext): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer] as const
 
   app.get(
     "/v1/owner/autostart",

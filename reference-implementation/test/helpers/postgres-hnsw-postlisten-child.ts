@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { closeDb } from "../../server/db.ts";
 import { closePostgresStorage } from "../../server/postgres-storage.ts";
 import { startServer } from "../../server/index.ts";
+import { buildLogger } from "../../server/transport.ts";
 import { closeTestServer } from "./close-test-server.ts";
 
 const databaseUrl: string = process.env.PDPP_HNSW_CHILD_DATABASE_URL ?? "";
@@ -27,6 +28,17 @@ let server: Awaited<ReturnType<typeof startServer>> | undefined;
 let finishPromise: Promise<void> | undefined;
 let startRequested = false;
 let builderStarted = false;
+// The receipt a failed start writes after it has closed what it opened names each listener it closed and its port, which
+// is how the parent learns the AS was bound before the start rejected, without probing a port in a race.
+let closedByFailedStart: unknown;
+const startLogger = Object.assign(Object.create(buildLogger({ quiet: true })), {
+  warn: (...args: unknown[]) => {
+    const [first] = args;
+    if (typeof first === "object" && first !== null && "closed" in first) {
+      closedByFailedStart = (first as { closed: unknown }).closed;
+    }
+  },
+});
 
 function send(message: Record<string, unknown>): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -58,6 +70,7 @@ function start(): void {
     asPort,
     autoEnrollEligibleSchedules: false,
     databaseUrl,
+    logger: startLogger,
     postgresSemanticHnswMaintenanceImpl: () => {
       builderStarted = true;
       return builderGate;
@@ -91,7 +104,7 @@ function start(): void {
     });
   }).catch((error: unknown) => {
     process.exitCode = 1;
-    send({ type: "rejected", name: error instanceof Error ? error.name : "unknown" });
+    send({ closed: closedByFailedStart, name: error instanceof Error ? error.name : "unknown", type: "rejected" });
   });
 }
 

@@ -78,8 +78,10 @@ async function withHarness(
   const oldSecrets = process.env.PDPP_SOURCE_WEBHOOK_SECRETS;
   const secret = "spotify_source_secret";
   const spotifyManifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
-  const sourceId = spotifyManifest.connector_id;
-  process.env.PDPP_SOURCE_WEBHOOK_SECRETS = `spotify:${secret}:${sourceId}`;
+  const sourceId = "spotify";
+  process.env.PDPP_SOURCE_WEBHOOK_SECRETS = JSON.stringify([
+    { connector_id: spotifyManifest.connector_id, owner_subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID, secret, source_id: sourceId },
+  ]);
   const server = await startServer({
     asPort: 0,
     // The policy tests below edit the registered manifest after registration, so it
@@ -100,7 +102,7 @@ async function withHarness(
     });
     assert.equal(registerResp.status, 201);
     await seedConnectorInstance({
-      connectorId: sourceId,
+      connectorId: spotifyManifest.connector_id,
       connectorInstanceId: "cin_spotify_legacy_webhook",
       displayName: "Legacy webhook",
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
@@ -111,7 +113,7 @@ async function withHarness(
       connectorInstanceId: "cin_spotify_legacy_webhook",
       rsUrl,
       secret,
-      sourceId: "spotify",
+      sourceId,
     });
   } finally {
     if (oldSecrets === undefined) {
@@ -214,7 +216,9 @@ async function withPostgresHarness(
       async (databaseUrl) => {
         process.env.PDPP_DATABASE_URL = databaseUrl;
         process.env.PDPP_STORAGE_BACKEND = "postgres";
-        process.env.PDPP_SOURCE_WEBHOOK_SECRETS = `spotify:${secret}:${sourceId}`;
+        process.env.PDPP_SOURCE_WEBHOOK_SECRETS = JSON.stringify([
+          { connector_id: sourceId, owner_subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID, secret, source_id: sourceId },
+        ]);
         const manifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
         const server = await startServer({
           asPort: 0,
@@ -756,6 +760,7 @@ test("source webhook route resolves structured config to exact real owner connec
   const selectedInstanceId = "cin_spotify_structured_selected";
   const siblingInstanceId = "cin_spotify_structured_sibling";
   const sourceId = "spotify-structured";
+  const unboundSourceId = "spotify-unbound";
 
   await withRegisteredServer(
     {
@@ -767,6 +772,12 @@ test("source webhook route resolves structured config to exact real owner connec
           owner_subject_id: ownerSubjectId,
           secret,
           source_id: sourceId,
+        },
+        {
+          connector_id: "spotify",
+          connector_instance_id: selectedInstanceId,
+          secret,
+          source_id: unboundSourceId,
         },
       ]),
     },
@@ -797,6 +808,16 @@ test("source webhook route resolves structured config to exact real owner connec
         ],
         stream: "top_artists",
       });
+      const refused = await postWebhook(rsUrl, unboundSourceId, secret, "evt_unbound_source", body);
+      assert.equal(refused.status, 404);
+      const db = getDb();
+      const claims = db.prepare("SELECT COUNT(*) AS n FROM source_webhook_events WHERE source_id = ?")
+        .get<{ n: number }>(unboundSourceId);
+      const writes = db.prepare("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ?")
+        .get<{ n: number }>(selectedInstanceId);
+      assert.equal(claims?.n, 0);
+      assert.equal(writes?.n, 0);
+
       const first = await postWebhook(rsUrl, sourceId, secret, "evt_structured_selected", body);
       assert.equal(first.status, 200);
       assert.equal(objectField(first.body, "ingest").records_accepted, 1);

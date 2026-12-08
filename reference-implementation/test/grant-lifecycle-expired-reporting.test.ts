@@ -84,6 +84,7 @@ import {
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -322,7 +323,7 @@ async function reportedLifecycles(packageId: string): Promise<{
 	detailStatus: unknown;
 	listStatus: unknown;
 }> {
-	const page = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 200 })) as {
+	const page = (await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 200 })) as {
 		data: readonly { package_id: string; status?: unknown }[];
 	};
 	const listRow = page.data.find((row) => row.package_id === packageId);
@@ -330,14 +331,14 @@ async function reportedLifecycles(packageId: string): Promise<{
 
 	const detail = (await getGrantPackageForOwner(
 		packageId,
-		"owner_local",
+		scopeFor("owner_local"),
 	)) as ReportedPackage | null;
 	assert.ok(
 		detail,
 		`package ${packageId} must resolve for the owner detail view`,
 	);
 
-	const cumulative = (await getCumulativeClientAccessForPackage(packageId)) as {
+	const cumulative = (await getCumulativeClientAccessForPackage(packageId, scopeFor("owner_local"))) as {
 		active_child_count: number;
 		children: readonly { grant_status?: unknown }[];
 		packages: readonly { package_id: string; status?: unknown }[];
@@ -659,7 +660,7 @@ test.describe("grant lifecycle reporting (sqlite)", () => {
 		// A page that does not include the noisy package must still resolve.
 		// `limit: 1` keeps the page small while the unrelated membership table
 		// is large — precisely the shape the old code failed on.
-		const page = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 1 })) as {
+		const page = (await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 1 })) as {
 			data: readonly { package_id: string; status?: unknown }[];
 		};
 		assert.equal(page.data.length, 1, "a one-row page must still resolve");

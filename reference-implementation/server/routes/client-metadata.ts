@@ -12,7 +12,8 @@
 // See openspec/changes/add-mcp-cimd-client-identity/design.md §Client metadata
 // document service at /oauth/client-metadata/:id.
 
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler } from "./_route-contract.ts";
 
 interface RouteRequest {
@@ -41,7 +42,7 @@ export interface MountClientMetadataContext {
   /** Fetch an operator-created CIMD document by its ID, or null if not found. */
   requireOwnerSession: MiddlewareHandler;
   requireReadAuthority: MiddlewareHandler;
-  getCimdDocument: (id: string, subjectId: string) => Promise<{
+  getCimdDocument: (id: string, scope: PersonScope) => Promise<{
     document_id: string;
     client_name: string | null;
     redirect_uris: string[];
@@ -61,7 +62,7 @@ export function mountClientMetadata(app: AppLike, ctx: MountClientMetadataContex
       return;
     }
 
-    const doc = await ctx.getCimdDocument(documentId, ownDataOwner(req));
+    const doc = await ctx.getCimdDocument(documentId, ownPersonScope(req));
     if (!doc) {
       res.status(404).json({ error: "not_found", error_description: "Unknown client metadata document" });
       return;

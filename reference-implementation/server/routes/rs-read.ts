@@ -27,6 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
+import { BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL } from "../browse-content.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
@@ -407,7 +408,7 @@ export interface MountRsReadContext {
   decorateRecordBlobRefs: (record: unknown) => unknown;
   emitQueryReceived: (context: QueryContext, req: unknown) => Promise<void>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
-  notifyAppRead?: () => void;
+  notifyAppRead?: (ownerSubjectId: string) => void;
 
   // request/response + instrumentation helpers
   ensureRequestId: (res: unknown) => string;
@@ -508,6 +509,7 @@ export interface MountRsReadContext {
     bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
   }) => Promise<void>;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ManifestLike>;
+  resolveDeclaredConnectorSourceId: (connectorId: string) => Promise<string | null>;
   runHybridSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
   // search surfaces
   runLexicalSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
@@ -619,19 +621,14 @@ async function ownerDetailSourceId(
   }
   const connectorId =
     ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
-  const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
-  const source = (
-    manifest.source_declaration as
-      | { source?: { id?: unknown } }
-      | null
-      | undefined
-  )?.source;
-  if (typeof source?.id !== "string" || !source.id) {
+  // Use the same already-admitted source identity as owner handle issuance and verification.
+  const sourceId = await ctx.resolveDeclaredConnectorSourceId(connectorId);
+  if (!sourceId) {
     throw Object.assign(new Error("Registered owner source is unavailable"), {
       code: "not_found",
     });
   }
-  return source.id;
+  return sourceId;
 }
 
 /** Replace every public selector alias with the one selected internal binding. */
@@ -922,8 +919,8 @@ async function emitDisclosureServed(
     event.stream_id = args.streamId;
   }
   const stored = await ctx.emitSpineEvent(event);
-  if (stored && sample?.records_sample?.length) {
-    ctx.notifyAppRead?.();
+  if (stored && sample?.records_sample?.length && tokenInfo.subject_id) {
+    ctx.notifyAppRead?.(tokenInfo.subject_id);
   }
   return stored;
 }
@@ -2219,6 +2216,12 @@ function buildRecordsListDeps(
   };
 }
 
+function isTextBrowse(req: RouteRequest): boolean {
+  return req.tokenInfo.pdpp_token_kind === "owner" &&
+    req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    req.headers[BROWSE_TEXT_HEADER] === "1";
+}
+
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
   app.get(
     "/v1/streams/:stream/records",
@@ -2233,7 +2236,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
 
-        const requestParams = { ...req.query } as Record<string, unknown>;
+        const requestParams = { ...req.query, ...(isTextBrowse(req) && { [BROWSE_TEXT_INTERNAL]: true }) } as Record<string, unknown>;
         const rawView = req.query.view;
         const queryEventData = {
           has_changes_since: !!requestParams.changes_since,

@@ -1569,7 +1569,7 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
         // Revoke stops future collection, so the logged-in browser session goes
         // too. A failure is reported, never a failed revoke.
         const profilePurge = ctx.purgeBrowserProfile
-          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey, ownerSubjectId })
+          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey })
           : null;
         await emitConnectionControlAudit(ctx, res, {
           connectionId,
@@ -1651,7 +1651,6 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
         const profilePurge = await ctx.purgeBrowserProfile({
           connectorInstanceId: connectionId,
           connectorKey,
-          ownerSubjectId,
         });
         await emitConnectionControlAudit(ctx, res, {
           connectionId,
@@ -1797,7 +1796,7 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
         // The data is gone; now remove the logged-in browser session. A failure
         // is reported, never a failed delete.
         const profilePurge = ctx.purgeBrowserProfile
-          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey, ownerSubjectId })
+          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey })
           : null;
         await emitConnectionControlAudit(ctx, res, {
           connectionId,

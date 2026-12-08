@@ -16,7 +16,7 @@ import { findPolicy } from "../scripts/compact-record-history.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import { getRetainedSizeGlobal, listRetainedSizeStreams } from "./retained-size-read-model.ts";
+import { listRetainedSizeStreams } from "./retained-size-read-model.ts";
 import {
   type CompactionClass,
   classifyVersionDisposition,
@@ -599,7 +599,7 @@ export async function buildRecordVersionStatsEnvelope(
     listStreams = listRetainedSizeStreams,
     listGroundTruthStreams = listRecordVersionGroundTruthStreams,
     listGroundTruthForKeys = listRecordVersionGroundTruthForKeys,
-    getProjection = getRetainedSizeGlobal,
+    getProjection,
     resolveConnectorManifest = getConnectorManifest,
   }: {
     // biome-ignore lint/suspicious/noExplicitAny: injected connector-instance store is a duck-typed external dependency.
@@ -607,14 +607,15 @@ export async function buildRecordVersionStatsEnvelope(
     listStreams?: (params?: StreamFilter) => Row[] | Promise<Row[]>;
     listGroundTruthStreams?: (params?: StreamFilter) => Row[] | Promise<Row[]>;
     listGroundTruthForKeys?: (params?: { keys?: StreamKey[] }) => Row[] | Promise<Row[]>;
-    getProjection?: () => Row | Promise<Row>;
+    /** The caller's own retained-size totals. Required: no default may reach install-wide rows. */
+    getProjection: () => Row | Promise<Row>;
     // Injectable seam for tests: the real default is the runtime, DB-catalog-
     // backed getConnectorManifest (auth.ts). Tests that want compactionClass
     // resolution without a registered DB manifest catalog can inject a
     // resolver backed by the static manifest JSON files instead (see
     // manifestBackedCompactionClassResolver in record-version-stats.test.ts).
     resolveConnectorManifest?: (connectorId: unknown) => Promise<Record<string, unknown> | null>;
-  } = {}
+  }
 ) {
   const effectiveLimit = clampRecordVersionStatsLimit(limit);
   const riskFilter = normalizeRecordVersionStatsRisk(risk);

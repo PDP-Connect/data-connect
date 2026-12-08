@@ -41,11 +41,11 @@ test("only a row with nothing verifiable carries the warning, never the whole li
   const rows = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
   assert.equal(rows.length, 2);
   const [good, bad] = rows as [string, string];
-  assert.doesNotMatch(good, /couldn.t confirm/);
-  assert.match(bad, /DataConnect couldn.t confirm who runs this app/);
+  assert.doesNotMatch(good, /not confirmed/);
+  assert.match(bad, /not confirmed/);
   assert.doesNotMatch(bad, /Not verified|Connected through/);
   const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
-  assert.doesNotMatch(stopped, /couldn.t confirm/);
+  assert.doesNotMatch(stopped, /not confirmed/);
 });
 
 test("apps that no longer have access show at most three", () => {

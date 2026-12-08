@@ -85,7 +85,7 @@ export async function getConnectorFreshnessEvidence({
   const refreshPolicy = getManifestRefreshPolicy(manifest);
   const boundInstanceId = storageBinding.connector_instance_id ?? null;
   const latest = (status: string | null) => {
-    if (ownerSubjectId === null) {
+    if (!ownerSubjectId) {
       return Promise.resolve(null);
     }
     if (connectionIds) {

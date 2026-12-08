@@ -89,15 +89,18 @@ async function renderRemoteAccess(managedDesktopHost: boolean, isAdmin = true): 
   }
 }
 
-async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesktopHost): Promise<string> {
+async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesktopHost, isAdmin = true): Promise<string> {
   const { default: SettingsPage } = await loadPage()
   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
+  const previousAdmin = currentAdmin
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
+  currentAdmin = isAdmin
   revealProof = inDesktopWindow
   try {
     return renderToStaticMarkup(await SettingsPage({}))
   } finally {
     revealProof = false
+    currentAdmin = previousAdmin
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
   }
@@ -137,7 +140,7 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "For developers", "This computer", "About"]
+  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Server", "For developers", "This computer", "About"]
   // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
@@ -147,6 +150,14 @@ test("settings keeps the required section order and leaves the developer pages t
   for (const gone of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
     assert.ok(!html.includes(gone), gone)
   }
+})
+
+test("only an admin can open the server sign-in settings", async () => {
+  const admin = await render(false, false, true)
+  assert.match(admin, /href="\/settings\/how-people-sign-in"[\s\S]*?How people sign in/)
+
+  const member = await render(false, false, false)
+  assert.doesNotMatch(member, /href="\/settings\/how-people-sign-in"/)
 })
 
 test("the Experimental data sources switch lives on For developers, not on Settings", async () => {

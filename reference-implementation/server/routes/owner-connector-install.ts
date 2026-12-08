@@ -346,10 +346,15 @@ export function mountOwnerConnectorInstall(
         : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
       const keys = requested.length > 0 ? requested :
         await readinessCandidateKeys(options.service, catalog === "loading" ? null : catalog ?? null);
+      // `detail` can name store errors and host paths; the verdict is for every signed-in person, the detail for an admin.
+      const showDetail = await options.callerIsAdmin(req);
       res.json({
         ...(catalog === "loading" ? { catalog_loading: true } :
           requested.length === 0 ? { catalog_available: catalog !== null } : {}),
-        data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
+        data: (await options.readinessResolver.resolveMany(keys, catalog)).map((readiness) => ({
+          ...toReadinessWire(readiness),
+          ...(showDetail ? {} : { detail: null }),
+        })),
         object: "connector_browser_enrollment_readiness",
       });
     } catch (error) {

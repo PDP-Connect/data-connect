@@ -36,7 +36,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     await act(async () => root.render(page));
     await act(async () => {});
     const text = container.textContent ?? '';
-    assert.equal(container.querySelector('details'), null);
+    assert.deepEqual([...container.querySelectorAll('details')].filter((node) => node.querySelector('summary')?.textContent !== 'Use a different way'), []);
     assert.equal(container.querySelectorAll('main').length, 1);
     assert.doesNotMatch(container.querySelector('main > div')?.className ?? '', /min-w-\[/);
     if (demo === 'browser-desktop') assert.doesNotMatch(text, /Recovery code|Start at login/);

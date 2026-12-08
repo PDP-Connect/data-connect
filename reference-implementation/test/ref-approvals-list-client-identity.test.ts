@@ -8,6 +8,7 @@
  * query, or any device credential.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
@@ -64,7 +65,7 @@ async function assertQueueSaysWhoIsAsking(): Promise<void> {
   const named = await initiateOwnerDeviceAuthorization("named_client", { expiresIn: 300, interval: 1 });
   const unnamed = await initiateOwnerDeviceAuthorization(String(nameless.client_id), { expiresIn: 300, interval: 1 });
 
-  const approvals = await listPendingApprovals("owner_local", true);
+  const approvals = await listPendingApprovals(scopeFor("owner_local"), true);
   const byClient = new Map(approvals.map((approval) => [approval.client_id, approval]));
 
   const namedItem = byClient.get("named_client");
@@ -131,7 +132,7 @@ async function listWithFailingLookups(
   };
   const started = Date.now();
   try {
-    const approvals = await listPendingApprovals("owner_local", true, lookupFor, deadlineMs);
+    const approvals = await listPendingApprovals(scopeFor("owner_local"), true, lookupFor, deadlineMs);
     return { approvals, ms: Date.now() - started, warnings };
   } finally {
     console.warn = warn;
@@ -258,7 +259,7 @@ async function count(table: string): Promise<number> {
 }
 
 async function listedApprovals(): Promise<Awaited<ReturnType<typeof listPendingApprovals>>> {
-  return await listPendingApprovals("owner_local", true, async () => null);
+  return await listPendingApprovals(scopeFor("owner_local"), true, async () => null);
 }
 
 async function assertDamagedRowDoesNotHideTheQueue(damagedPayloads: string[]): Promise<void> {
@@ -311,7 +312,7 @@ async function assertDamagedRowCanBeDeniedNotApproved(damagedPayloads: string[])
   assert.equal((await listedApprovals()).length, deviceCodes.length, "refused approvals leave the requests listed");
 
   for (const [index, deviceCode] of deviceCodes.entries()) {
-    assert.equal(await denyGrant(deviceCode), true, `deny succeeds for ${JSON.stringify(damagedPayloads[index])}`);
+    assert.equal(await denyGrant(deviceCode, { scope: scopeFor("owner_local") }), true, `deny succeeds for ${JSON.stringify(damagedPayloads[index])}`);
   }
   assert.deepEqual(await listedApprovals(), [], "denied damaged requests leave the pending list");
   assert.deepEqual({ grants: await count("grants"), tokens: await count("tokens") }, issuedBefore, "deny issued nothing");

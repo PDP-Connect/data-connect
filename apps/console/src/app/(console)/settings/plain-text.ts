@@ -18,6 +18,14 @@ const oldName = /^reachability$/i;
 // somebody's value and passes through whole.
 const opaque = /[/?=&#@\\]|:\/\//;
 
+/**
+ * The name of a dependency that does the work under remote access. A person never reads it: wherever the
+ * dependency's own words reach the screen, it reads as the product.
+ */
+export function withoutVendorName(text: string): string {
+  return text.replace(/\bgozar\b/gi, "DataConnect");
+}
+
 // "1:00 PM" today; "Nov 19, 1:00 PM" on another day. Never ISO.
 export function formatLocalTime(value: string | number | Date, options: TimeOptions = {}): string {
   const date = new Date(value);
@@ -36,7 +44,7 @@ export function formatLocalTime(value: string | number | Date, options: TimeOpti
 // A disclosure value is shown as written, except an ISO timestamp, which is a
 // time and never appears as ISO on screen.
 export function verbatimValue(value: string, options: TimeOptions = {}): string {
-  return isoTimestamp.test(value) ? formatLocalTime(value, options) : value;
+  return isoTimestamp.test(value) ? formatLocalTime(value, options) : withoutVendorName(value);
 }
 
 // For a code or label that a library or the host supplied: a status, a
@@ -47,7 +55,7 @@ export function verbatimValue(value: string, options: TimeOptions = {}): string 
 // owner has to copy or type (instructions, help, a setting's value).
 export function plain(text: string, options: TimeOptions = {}): string {
   const whole = hyphenCode.test(text) ? text.replaceAll("-", " ") : text;
-  return whole
+  return withoutVendorName(whole)
     .split(/(\s+)/)
     .map((word) => (/^\s*$/.test(word) ? word : plainWord(word, options)))
     .join("");
