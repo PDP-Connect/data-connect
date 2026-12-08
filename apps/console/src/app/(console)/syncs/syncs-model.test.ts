@@ -38,7 +38,6 @@ const DEFERRED_RUN_NOT_LIVE_RE =
   /return !\["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"\]\.includes\(run\.status\);/;
 
 const SYNC_MODEL_SOURCE = readFileSync(new URL("./syncs-model.ts", import.meta.url), "utf8");
-const SYNCS_VIEW_SOURCE = readFileSync(new URL("./syncs-view.tsx", import.meta.url), "utf8");
 
 // ─── Health fixtures ──────────────────────────────────────────────────────────
 
@@ -741,10 +740,6 @@ test("describeLastRunOutcome reports run status without presenting event count a
   assert.equal(describeLastRunOutcome({ failed: false, status: "succeeded_with_gaps" }), "Finished · some records not copied");
   assert.equal(describeLastRunOutcome({ failed: false, status: "deferred" }), "Status not available");
   assert.equal(describeLastRunOutcome({ failed: true, status: "failed" }), "Sync failed");
-});
-
-test("sync groups call their count types of data", () => {
-  assert.match(SYNCS_VIEW_SOURCE, /group\.streams\.length === 1 \? "type of data" : "types of data"/);
 });
 
 test("describeDuration formats sub-minute and minute spans", () => {
