@@ -60,8 +60,8 @@ async function open(startOpen = false, insideShell = false) {
     <PeopleInvite canInvite desktop={false} invitingAllowed outside startOpen={startOpen} />
   );
   // The page shell is itself a dialog (its navigation drawer), so every dialog in a page is nested in one.
-  const { Dialog } = await import("../../../../components/ui/dialog.tsx");
-  await React.act(async () => root.render(insideShell ? <Dialog open={false}>{invite}</Dialog> : invite));
+  const { IcDialog } = await import("@pdpp/brand-react");
+  await React.act(async () => root.render(insideShell ? <IcDialog open={false}>{invite}</IcDialog> : invite));
   await React.act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   return { dom, root };
 }

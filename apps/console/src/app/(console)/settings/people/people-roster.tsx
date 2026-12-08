@@ -198,7 +198,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  {person.signInName ? <p className={styles.signInName}>{person.signInName}</p> : null}
+                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
                 </div>
               </div>
               <p className={styles.space}>
@@ -288,4 +288,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       </Dialog>
     </ListPage>
   );
+}
+
+/** What a person signs in with, as they know it: the service's contact, the sign-in name, or both once. Nothing when neither exists. */
+function signInLine(person: { signInContact: string | null; signInName: string | null }): string {
+  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
 }

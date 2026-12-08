@@ -53,6 +53,7 @@ export default defineConfig({
       "scripts/stage-generations.test.js",
       "scripts/resolve-connectors.test.mjs",
       "scripts/verify-release-ref.test.mjs",
+      "scripts/verify-installed-dependencies.test.mjs",
       "scripts/verify-bundled-personal-server.test.mjs",
       "scripts/connector-loader-browser-dependency.test.mjs",
       "scripts/consumer-drift-signal.test.mjs",
