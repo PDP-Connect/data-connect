@@ -51,7 +51,7 @@ test("a connection not before the primary one is never called earlier", () => {
 
 test("a removed earlier row stays in the list with its link; only the selected row is marked removed", () => {
   const rows = [{ rowId: "a", href: "/apps/a" }, { rowId: "b", href: "/apps/b" }];
-  const after = earlierRowsAfterRemoval(rows, ["earlier:a"]);
+  const after = earlierRowsAfterRemoval(rows, [earlierRowKey(rows[0]!)]);
   assert.deepEqual(after.map((row) => [row.rowId, row.href, row.removed]), [["a", "/apps/a", true], ["b", "/apps/b", false]]);
 });
 
