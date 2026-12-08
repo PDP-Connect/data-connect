@@ -144,3 +144,20 @@ test("record errors offer a concrete next step without an absent retry control",
   const html = renderToStaticMarkup(createElement(RecordInspector, { record: { ...RECORD, error: "offline" } }));
   assert.match(html, /Reload this page to try again/);
 });
+
+test("record inspector reads a declared money field the same as its card, fixed and sibling currency", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const record: ExplorerPeekData = {
+    ...RECORD,
+    bodyJson: JSON.stringify({ balance_cents: 123456, fee_cents: 250, fee_currency: "EUR" }),
+    fields: [
+      { currency: "USD", name: "balance_cents", state: "visible", type: "currency_minor_units", valueJson: "123456" },
+      { currencyField: "fee_currency", name: "fee_cents", state: "visible", type: "currency_minor_units", valueJson: "250" },
+      { name: "fee_currency", state: "visible", type: "string", valueJson: '"EUR"' },
+    ],
+  };
+  const markup = renderToStaticMarkup(createElement(RecordInspector, { record }));
+  const visible = markup.slice(0, markup.indexOf("<details"));
+  assert.match(visible, /\$1,234\.56/);
+  assert.match(visible, /€2\.50/);
+});

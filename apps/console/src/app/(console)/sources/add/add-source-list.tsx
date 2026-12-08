@@ -38,7 +38,10 @@ function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string })
         prefetch={false}
         second={collisionWay || row.method || wayTitle || row.accountCount > 0 ? (
           <>
-            {collisionWay ? <span className="block">{collisionWay.title}</span> : <>
+            {collisionWay ? <>
+              <span className="block">{collisionWay.title}</span>
+              {collisionWay.distinguisher ? <span className="block">{collisionWay.distinguisher}</span> : null}
+            </> : <>
               {row.method ? <span className="block">{row.method}</span> : null}
               {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
             </>}

@@ -11,8 +11,6 @@
     "./lib/search-record-timestamps": "./src/lib/search-record-timestamps.ts",
     "./lib/source-storage": "./src/lib/source-storage.ts",
     "./lib/storage-footprint": "./src/lib/storage-footprint.ts",
-    "./lib/timeline-summaries": "./src/lib/timeline-summaries.ts",
-    "./lib/timeline": "./src/lib/timeline.ts",
     "./lib/total-records-label": "./src/lib/total-records-label.ts",
     "./components/empty-state": "./src/components/empty-state.tsx",
     "./components/record-identity": "./src/components/record-identity.tsx",

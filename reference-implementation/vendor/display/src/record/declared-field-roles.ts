@@ -40,6 +40,7 @@ export const VALID_FIELD_ROLES = Object.freeze({
   amount: true, // The amount shown by the monetary card, with the declared type governing formatting.
   media: false, // A field linking to record media, such as a product image URL.
   "blob-reference": false, // A stored blob ID, such as the blob backing a message attachment.
+  attachments: false, // An array of a record's attached files, shown as a list rather than a card slot.
   "reading-path": false, // A boolean marking a child as part of the parent's main reading order.
 } as const);
 

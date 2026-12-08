@@ -40,6 +40,7 @@ test("a syncing run and the Data sources row use the same held count, never a fa
   const dataSources = toSourceInstanceView(row);
   assert.equal(dataSources.totalRecords, 300);
   assert.ok(dataSources.accountLine.includes("300 records"));
+  assert.match(dataSources.recordsLabel, /300/);
   assert.equal(storedSourceCountSentence(run), "300 records in Northwind.");
 });
 

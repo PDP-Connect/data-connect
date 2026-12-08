@@ -17,7 +17,7 @@ import type {
   ExplorerPeekData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
-import { formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
+import { type DeclaredFieldTypes, formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
 import { browseKindLinkText } from "../lib/record-field-words.ts";
 import type { ParentBackLink, RelatedLink, ReverseChildListLink } from "../sources/lib/relationships.ts";
 
@@ -172,16 +172,17 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   const visibleBody = Object.fromEntries(
     Object.entries(body).filter(([name]) => !isIdentifierField(name) && !hiddenBodyFieldNames.has(name))
   );
-  const declaredTypes: Record<string, string> = {};
-  for (const field of record.fields) {
-    if (field.type) {
-      declaredTypes[field.name] = field.type;
-    }
-  }
+  const declaredTypes: DeclaredFieldTypes = Object.fromEntries(
+    record.fields.flatMap((field) =>
+      field.type
+        ? [[field.name, field.currency || field.currencyField ? { currency: field.currency, currencyField: field.currencyField, type: field.type } : field.type] as const]
+        : []
+    )
+  );
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
-      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name]);
-      return [name, formatted?.kind === "plain" ? formatted.text : value];
+      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], body);
+      return [name, formatted?.kind === "plain" || formatted?.kind === "amount" ? formatted.text : value];
     })
   );
   const withheld = record.fields.filter((field) => field.state === "withheld");

@@ -23,7 +23,12 @@ export interface AddSourceRow {
   readonly block: AddSourceBlock | null;
   readonly connectorKey: string;
   readonly displayName: string;
-  readonly collisionWay?: { readonly title: string; readonly accessibleName: string };
+  readonly collisionWay?: {
+    readonly title: string;
+    readonly accessibleName: string;
+    /** Set only when name and way both repeat: what the catalog calls this row, so the rows differ. */
+    readonly distinguisher?: string;
+  };
   readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
@@ -355,6 +360,24 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     : SETUP_GROUP_ORDER[row.group];
   const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
   rows.sort((a, b) => position(a) - position(b) || nameThenWay(a, b));
+  // Name and way can both repeat (two variants of one service in developer mode): add the catalog's own label.
+  const catalogLabelByKey = new Map(input.catalog.map((entry) => [entry.connectorKey, entry.displayName.trim() || entry.connectorKey]));
+  const nameAndWay = (row: AddSourceRow) => `${visibleNameKey(row.displayName)}\u0000${row.collisionWay?.title}`;
+  const rowsPerNameAndWay = new Map<string, number>();
+  for (const row of [...rows, ...blocked]) {
+    if (row.collisionWay) rowsPerNameAndWay.set(nameAndWay(row), (rowsPerNameAndWay.get(nameAndWay(row)) ?? 0) + 1);
+  }
+  const distinguished = (row: AddSourceRow): AddSourceRow => {
+    if (!row.collisionWay || (rowsPerNameAndWay.get(nameAndWay(row)) ?? 0) < 2) return row;
+    const raw = catalogLabelByKey.get(row.connectorKey) ?? row.connectorKey;
+    const distinguisher = raw === row.displayName ? row.connectorKey : raw;
+    return {
+      ...row,
+      collisionWay: { ...row.collisionWay, accessibleName: `${row.collisionWay.accessibleName}, ${distinguisher}`, distinguisher },
+    };
+  };
+  rows.splice(0, rows.length, ...rows.map(distinguished));
+  blocked.splice(0, blocked.length, ...blocked.map(distinguished));
   blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),

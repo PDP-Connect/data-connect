@@ -55,7 +55,7 @@ test("a syncing page shows the source's stored total beneath Syncing now, but no
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("syncing");
   const source = { id: "fixture-source", connector: "northwind", name: "Northwind" };
-  const kind = { count: 12_400, line: "12,400 records", missing: false };
+  const kind = { copied: 0, count: 12_400, held: 12_400, line: "12,400 records", missing: false };
   const rendered = (storedTotal: number | null) => textOf(renderToStaticMarkup(React.createElement(OneSyncView, {
     language: "en-US", model: { ...base, total: null, kindNames: { messages: "Messages" }, currentSource: {
       ...source, storedTotal, currentKinds: { messages: kind },

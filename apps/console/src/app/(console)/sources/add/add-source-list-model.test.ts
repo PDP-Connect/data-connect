@@ -556,6 +556,7 @@ test("two shipped ways retain the service name, browser-first order, search, and
   assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.title, "From your signed-in browser");
   assert.equal(byWay.find(row => row.connectorKey === "oura")?.collisionWay?.title, "With an access token");
   assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.accessibleName, "Oura, from your signed-in browser");
+  assert.deepEqual(byWay.map(row => row.connectorKey), ["oura-browser", "oura"], "browser way comes first in the returned rows");
   const found = searchAddSourceList(model, "oura");
   assert.equal(found.kind, "rows");
   if (found.kind === "rows") assert.deepEqual([...found.rows, ...found.blocked].map(row => row.connectorKey).sort(), ["oura", "oura-browser"]);
@@ -567,4 +568,23 @@ test("the visible browser way stays labeled when the other way is hidden or alre
   const browser = [...install.rows, ...install.blocked].find(row => row.connectorKey === "oura-browser");
   assert.equal(browser?.collisionWay?.title, "From your signed-in browser");
   assert.equal(browser?.accountCount, 0);
+});
+
+test("two rows with the same name and the same way show a label from the catalog, in text and accessible name", () => {
+  const entries = ["acme-alpha", "acme-beta"].map((connectorKey) => ({ ...chase, connectorKey, displayName: "Acme" }));
+  const model = build({}, entries);
+  const acme = [...model.rows, ...model.blocked].filter((row) => row.displayName === "Acme");
+  assert.equal(acme.length, 2);
+  const labels = acme.map((row) => row.collisionWay?.distinguisher);
+  assert.equal(new Set(labels).size, 2, "each row names itself differently");
+  const names = acme.map((row) => row.collisionWay?.accessibleName);
+  assert.equal(new Set(names).size, 2, "each accessible name differs");
+  for (const row of acme) assert.ok(row.collisionWay?.accessibleName.endsWith(row.collisionWay.distinguisher ?? "?"));
+});
+
+test("a way that is already unique gets no extra label", () => {
+  const api = { ...ynab, connectorKey: "acme-api", displayName: "Acme" };
+  const browser = { ...chase, connectorKey: "acme-web", displayName: "Acme" };
+  const model = build({}, [api, browser]);
+  for (const row of [...model.rows, ...model.blocked]) assert.equal(row.collisionWay?.distinguisher, undefined);
 });

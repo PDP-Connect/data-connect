@@ -23,13 +23,19 @@ import {
  */
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { defaultWindow } from "../../lib/timeline.ts";
 import { buttonVariants } from "../../ui/button.tsx";
 import { Input } from "../../ui/input.tsx";
 import { Timestamp } from "../../ui/timestamp.tsx";
 import { EmptyState } from "../empty-state.tsx";
 import { Callout, FilterSummary, PageHeader, Section, SplitLayout } from "../primitives.tsx";
 import type { Routes } from "./routes.ts";
+
+function defaultWindow(days = 7): { since: string; until: string } {
+  const now = Date.now();
+  const since = new Date(now - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const until = new Date(now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { since, until };
+}
 
 export type {
   ExploreBucketRequest,
