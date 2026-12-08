@@ -13,17 +13,10 @@
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
+import { personDayHeading } from "../history/day-cut.ts";
 import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
-
-const DAY_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-  weekday: "long",
-  year: "numeric",
-});
 
 export const MS_PER_DAY = 86_400_000;
 
@@ -33,14 +26,14 @@ export const MS_PER_DAY = 86_400_000;
  * - "Today"     — if `day` matches today in the viewer’s zone
  * - "Yesterday" — if `day` matches yesterday in the viewer’s zone
  * - "Tomorrow"  — if `day` matches tomorrow in the viewer’s zone (future groups)
- * - "Thursday, June 19, 2026" (full weekday+year+month+date) — any other day. The
- *   YEAR is included: this is a multi-year personal corpus, so an unqualified
- *   "Monday, April 20" is ambiguous across years.
+ * - "Thursday, June 19" (full weekday, month and date, in the person's language) — any other day in
+ *   the current year; another year adds the year ("Thursday, June 19, 2025"), so a multi-year
+ *   corpus is never ambiguous.
  * - "Undated"   — for empty or unparseable day strings
  *
  * The `nowMs` parameter (default `Date.now()`) lets tests pin the clock.
  */
-export function dayLabel(day: string, nowMs: number = Date.now(), offset: ViewerTimeZone = 0): string {
+export function dayLabel(day: string, nowMs: number, offset: ViewerTimeZone, language: string): string {
   if (!day) {
     return "Undated";
   }
@@ -61,7 +54,7 @@ export function dayLabel(day: string, nowMs: number = Date.now(), offset: Viewer
   if (day === tomorrowKey) {
     return "Tomorrow";
   }
-  return DAY_FMT.format(new Date(ms));
+  return personDayHeading(day, language, todayKeyValue.slice(0, 4));
 }
 
 /**
@@ -230,7 +223,7 @@ function orderDayUnits(units: DayRenderUnit[]): DayRenderUnit[] {
 }
 
 /** Split one day's entries into singles + burst groups (≥ BURST_THRESHOLD per partition). */
-function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts {
+function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts {
   const partitionCounts = new Map<string, number>();
   for (const e of entries) {
     partitionCounts.set(partitionKey(e), (partitionCounts.get(partitionKey(e)) ?? 0) + 1);
@@ -283,11 +276,11 @@ function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number
     }
   }
 
-  return { bursts, day, label: dayLabel(day, nowMs, offset), singles, units: orderDayUnits(orderedUnits) };
+  return { bursts, day, label: dayLabel(day, nowMs, offset, language), singles, units: orderDayUnits(orderedUnits) };
 }
 
 /** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
-function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts[] {
+function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
     const day = entryDay(entry, offset);
@@ -297,7 +290,7 @@ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: Vi
   }
   const days: DayGroupWithBursts[] = [];
   for (const [day, entries] of dayMap) {
-    days.push(splitDayBursts(day, entries, nowMs, offset));
+    days.push(splitDayBursts(day, entries, nowMs, offset, language));
   }
   return days;
 }
@@ -308,10 +301,11 @@ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: Vi
  */
 export function groupFeedWithBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now(),
-  offset: ViewerTimeZone = 0
+  nowMs: number,
+  offset: ViewerTimeZone,
+  language: string
 ): DayGroupWithBursts[] {
-  return groupDays(feed, nowMs, offset);
+  return groupDays(feed, nowMs, offset, language);
 }
 
 /**
@@ -323,8 +317,9 @@ export function groupFeedWithBursts(
  */
 export function groupFeedDaysNoBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now(),
-  offset: ViewerTimeZone = 0
+  nowMs: number,
+  offset: ViewerTimeZone,
+  language: string
 ): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
@@ -343,7 +338,7 @@ export function groupFeedDaysNoBursts(
       kind: "single",
       latestAt: entryLatestAt(entry),
     }));
-    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset), singles: entries, units });
+    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset, language), singles: entries, units });
   }
   return days;
 }
@@ -369,7 +364,7 @@ export interface PartitionedFeed {
  * rows move into a forward-chronological Upcoming bucket. Undated entries ("" day)
  * stay in `past` (they are not "future").
  */
-export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number = Date.now(), offset: ViewerTimeZone = 0): PartitionedFeed {
+export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): PartitionedFeed {
   const cutoff = todayKey(nowMs, offset);
   const futureEntries: ExplorerFeedEntry[] = [];
   const pastEntries: ExplorerFeedEntry[] = [];
@@ -388,8 +383,8 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
   const dayOf = (e: ExplorerFeedEntry): string => (typeof e.displayAt === "string" ? e.displayAt : "");
   const upcomingSorted = [...futureEntries].sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
 
-  const upcoming = groupDays(upcomingSorted, nowMs, offset);
-  const past = groupDays(pastEntries, nowMs, offset);
+  const upcoming = groupDays(upcomingSorted, nowMs, offset, language);
+  const past = groupDays(pastEntries, nowMs, offset, language);
   return { past, upcoming, upcomingCount: futureEntries.length };
 }
 

@@ -61,38 +61,38 @@ const YESTERDAY = "2026-06-18";
 // ─── dayLabel ─────────────────────────────────────────────────────────────────
 
 test("dayLabel returns 'Today' for today's UTC date", () => {
-  assert.equal(dayLabel(TODAY, NOW_MS), "Today");
+  assert.equal(dayLabel(TODAY, NOW_MS, 0, "en-US"), "Today");
 });
 
 test("dayLabel returns 'Yesterday' for the previous UTC date", () => {
-  assert.equal(dayLabel(YESTERDAY, NOW_MS), "Yesterday");
+  assert.equal(dayLabel(YESTERDAY, NOW_MS, 0, "en-US"), "Yesterday");
 });
 
 test("dayLabel returns full weekday+date for older days", () => {
   // 2026-06-17 is a Wednesday (UTC)
-  const label = dayLabel("2026-06-17", NOW_MS);
+  const label = dayLabel("2026-06-17", NOW_MS, 0, "en-US");
   assert.ok(label.includes("Wednesday"), `expected Wednesday in "${label}"`);
   assert.ok(label.includes("June"), `expected June in "${label}"`);
   assert.ok(label.includes("17"), `expected 17 in "${label}"`);
 });
 
 test("dayLabel returns 'Undated' for empty string", () => {
-  assert.equal(dayLabel("", NOW_MS), "Undated");
+  assert.equal(dayLabel("", NOW_MS, 0, "en-US"), "Undated");
 });
 
 test("dayLabel returns 'Undated' for unparseable string", () => {
-  assert.equal(dayLabel("not-a-date", NOW_MS), "Undated");
+  assert.equal(dayLabel("not-a-date", NOW_MS, 0, "en-US"), "Undated");
 });
 
 // ─── groupFeedWithBursts — basic grouping ─────────────────────────────────────
 
 test("groupFeedWithBursts: empty feed returns empty array", () => {
-  assert.deepEqual(groupFeedWithBursts([], NOW_MS), []);
+  assert.deepEqual(groupFeedWithBursts([], NOW_MS, 0, "en-US"), []);
 });
 
 test("groupFeedWithBursts: single entry produces one day group with one single", () => {
   const e = entry({ displayAt: `${TODAY}T10:00:00Z` });
-  const groups = groupFeedWithBursts([e], NOW_MS);
+  const groups = groupFeedWithBursts([e], NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.day, TODAY);
   assert.equal(groups[0]?.label, "Today");
@@ -105,7 +105,7 @@ test("groupFeedWithBursts: single entry produces one day group with one single",
 test("Explore keeps a written day but converts a zoned instant to the viewer’s day", () => {
   const written = entry({ displayAt: "2026-11-25T00:30:00", recordId: "written" });
   const zoned = entry({ displayAt: "2026-11-25T00:30:00+00:00", recordId: "instant" });
-  const groups = groupFeedDaysNoBursts([written, zoned], Date.UTC(2026, 11, 12), -360);
+  const groups = groupFeedDaysNoBursts([written, zoned], Date.UTC(2026, 11, 12), -360, "en-US");
   assert.deepEqual(groups.map(group => [group.day, group.singles[0]?.recordId]), [
     ["2026-11-25", "written"],
     ["2026-11-24", "instant"],
@@ -116,14 +116,14 @@ test("a zoned record uses Chicago’s offset on the record date", () => {
   const winter = entry({ displayAt: "2026-11-25T05:30:00Z" });
   const summer = entry({ displayAt: "2026-06-25T05:30:00Z" });
   const now = Date.UTC(2026, 11, 12);
-  assert.equal(groupFeedDaysNoBursts([winter], now, "America/Chicago")[0]?.day, "2026-11-24");
-  assert.equal(groupFeedDaysNoBursts([summer], now, "America/Chicago")[0]?.day, "2026-06-25");
+  assert.equal(groupFeedDaysNoBursts([winter], now, "America/Chicago", "en-US")[0]?.day, "2026-11-24");
+  assert.equal(groupFeedDaysNoBursts([summer], now, "America/Chicago", "en-US")[0]?.day, "2026-06-25");
 });
 
 test("groupFeedWithBursts: entries across two days produce two day groups", () => {
   const e1 = entry({ displayAt: `${TODAY}T10:00:00Z`, recordId: "r1" });
   const e2 = entry({ displayAt: `${YESTERDAY}T10:00:00Z`, recordId: "r2" });
-  const groups = groupFeedWithBursts([e1, e2], NOW_MS);
+  const groups = groupFeedWithBursts([e1, e2], NOW_MS, 0, "en-US");
   assert.equal(groups.length, 2);
   assert.equal(groups[0]?.day, TODAY);
   assert.equal(groups[1]?.day, YESTERDAY);
@@ -136,7 +136,7 @@ test("groupFeedWithBursts: exactly BURST_THRESHOLD-1 entries from one partition 
   const entries = Array.from({ length: n }, (_, i) =>
     entry({ displayAt: `${TODAY}T10:00:${String(i).padStart(2, "0")}Z`, recordId: `r${i}`, stream: "messages" })
   );
-  const groups = groupFeedWithBursts(entries, NOW_MS);
+  const groups = groupFeedWithBursts(entries, NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(groups[0]?.singles.length, n);
@@ -149,7 +149,7 @@ test("groupFeedWithBursts: exactly BURST_THRESHOLD entries from one partition =>
   const entries = Array.from({ length: n }, (_, i) =>
     entry({ displayAt: `${TODAY}T10:00:${String(i).padStart(2, "0")}Z`, recordId: `r${i}`, stream: "messages" })
   );
-  const groups = groupFeedWithBursts(entries, NOW_MS);
+  const groups = groupFeedWithBursts(entries, NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(groups[0]?.singles.length, 0);
@@ -171,7 +171,7 @@ test("groupFeedWithBursts: burst key uses connectionId when present", () => {
       stream: "messages",
     })
   );
-  const groups = groupFeedWithBursts(entries, NOW_MS);
+  const groups = groupFeedWithBursts(entries, NOW_MS, 0, "en-US");
   assert.equal(groups[0]?.bursts[0]?.key, "cin_abc::messages");
 });
 
@@ -186,7 +186,7 @@ test("groupFeedWithBursts: burst key falls back to connectorId when connectionId
       stream: "chats",
     })
   );
-  const groups = groupFeedWithBursts(entries, NOW_MS);
+  const groups = groupFeedWithBursts(entries, NOW_MS, 0, "en-US");
   assert.equal(groups[0]?.bursts[0]?.key, "whatsapp::chats");
 });
 
@@ -206,7 +206,7 @@ test("groupFeedWithBursts: burst partition is separated from singles in same day
     entry({ connectionId: "cin_gmail", displayAt: `${TODAY}T11:00:00Z`, recordId: "s1", stream: "emails" }),
     entry({ connectionId: "cin_gmail", displayAt: `${TODAY}T11:01:00Z`, recordId: "s2", stream: "emails" }),
   ];
-  const groups = groupFeedWithBursts([...burstEntries, ...singleEntries], NOW_MS);
+  const groups = groupFeedWithBursts([...burstEntries, ...singleEntries], NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(groups[0]?.bursts.length, 1);
@@ -225,7 +225,7 @@ test("groupFeedWithBursts: two burst partitions in same day produce two burst gr
         stream,
       })
     );
-  const groups = groupFeedWithBursts([...mkBurst("messages", "cin_wa"), ...mkBurst("calls", "cin_wa")], NOW_MS);
+  const groups = groupFeedWithBursts([...mkBurst("messages", "cin_wa"), ...mkBurst("calls", "cin_wa")], NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(groups[0]?.bursts.length, 2);
@@ -245,7 +245,7 @@ test("groupFeedWithBursts: bursts in one day, singles in another day", () => {
   const singles = [
     entry({ connectionId: "cin_gmail", displayAt: `${YESTERDAY}T09:00:00Z`, recordId: "y1", stream: "emails" }),
   ];
-  const groups = groupFeedWithBursts([...burstEntries, ...singles], NOW_MS);
+  const groups = groupFeedWithBursts([...burstEntries, ...singles], NOW_MS, 0, "en-US");
   assert.equal(groups.length, 2);
   const todayGroup = groups.find((g) => g.day === TODAY);
   const yestGroup = groups.find((g) => g.day === YESTERDAY);
@@ -261,13 +261,13 @@ const TOMORROW = "2026-06-20";
 
 test("dayLabel includes the YEAR for non-relative days (multi-year corpus disambiguation)", () => {
   // 2025-04-20 vs 2026-04-20 must be distinguishable.
-  const label = dayLabel("2025-04-20", NOW_MS);
+  const label = dayLabel("2025-04-20", NOW_MS, 0, "en-US");
   assert.ok(label.includes("2025"), `expected year 2025 in "${label}"`);
   assert.ok(label.includes("April"), `expected April in "${label}"`);
 });
 
 test("dayLabel returns 'Tomorrow' for the next UTC date", () => {
-  assert.equal(dayLabel(TOMORROW, NOW_MS), "Tomorrow");
+  assert.equal(dayLabel(TOMORROW, NOW_MS, 0, "en-US"), "Tomorrow");
 });
 
 // ─── isFutureDay ──────────────────────────────────────────────────────────────
@@ -291,7 +291,7 @@ test("partitionFeedByTime splits future records into Upcoming, leaving today/pas
     entry({ connectorId: "claude-code", displayAt: `${TODAY}T14:00:00Z`, recordId: "t1" }),
     entry({ connectorId: "gmail", displayAt: `${YESTERDAY}T09:00:00Z`, recordId: "y1", stream: "emails" }),
   ];
-  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS);
+  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS, 0, "en-US");
 
   assert.equal(upcomingCount, 2, "two future records");
   // Upcoming is FORWARD-chronological: July (soonest) before August.
@@ -315,7 +315,7 @@ test("partitionFeedByTime: no future records → empty Upcoming, full feed in pa
     entry({ displayAt: `${TODAY}T14:00:00Z`, recordId: "t1" }),
     entry({ displayAt: `${YESTERDAY}T09:00:00Z`, recordId: "y1" }),
   ];
-  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS);
+  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS, 0, "en-US");
   assert.equal(upcomingCount, 0);
   assert.equal(upcoming.length, 0);
   assert.equal(past.length, 2);
@@ -326,7 +326,7 @@ test("partitionFeedByTime: undated ('' day) records stay in past, never treated 
     { ...entry({ recordId: "u1" }), displayAt: "" } as ExplorerFeedEntry,
     entry({ displayAt: `${TODAY}T14:00:00Z`, recordId: "t1" }),
   ];
-  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS);
+  const { upcoming, upcomingCount, past } = partitionFeedByTime(feed, NOW_MS, 0, "en-US");
   assert.equal(upcomingCount, 0);
   assert.equal(upcoming.length, 0);
   assert.equal(past.length, 2, "today group + undated group both in past");
@@ -344,13 +344,13 @@ test("groupFeedDaysNoBursts: a same-partition day over the burst threshold stays
   );
 
   // Control: the normal grouping DOES burst (proving the input is burst-eligible).
-  const bursted = groupFeedWithBursts(feed, NOW_MS);
+  const bursted = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   assert.equal(bursted.length, 1, "one day group");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(bursted[0]?.bursts.length, 1, "control: normal grouping collapses into a burst");
 
   // The Upcoming variant: zero bursts, every record a flat single.
-  const flat = groupFeedDaysNoBursts(feed, NOW_MS);
+  const flat = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US");
   assert.equal(flat.length, 1, "one day group");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(flat[0]?.bursts.length, 0, "Upcoming body must NOT re-burst (no nested expand)");
@@ -364,7 +364,7 @@ test("groupFeedDaysNoBursts: still buckets by day, preserving order", () => {
     entry({ displayAt: `${TODAY}T11:00:00Z`, recordId: "b" }),
     entry({ displayAt: `${TOMORROW}T09:00:00Z`, recordId: "c" }),
   ];
-  const days = groupFeedDaysNoBursts(feed, NOW_MS);
+  const days = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US");
   assert.equal(days.length, 2, "two day buckets (today, tomorrow)");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   assert.equal(days[0]?.singles.length, 2);
@@ -393,7 +393,7 @@ test("8.1: every burst's preview length == min(entries.length, PREVIEW_COUNT) an
     ...mk("reactions", BURST_THRESHOLD + 1), // just over
     ...mk("media", 200), // far over
   ];
-  const days = groupFeedWithBursts(feed, NOW_MS);
+  const days = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   const bursts = days.flatMap((d) => d.bursts);
   assert.equal(bursts.length, 3, "three same-stream clusters each crossed BURST_THRESHOLD");
   for (const burst of bursts) {
@@ -420,7 +420,7 @@ test("8.2: a day-group that crosses BURST_THRESHOLD still yields visible content
   const feed = Array.from({ length: BURST_THRESHOLD + 86 }, (_, i) =>
     entry({ connectionId: "cin_wa", displayAt: day, recordId: `m${i}`, stream: "messages" })
   );
-  const days = groupFeedWithBursts(feed, NOW_MS);
+  const days = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   assert.equal(days.length, 1, "one day group");
   const burst = days[0]?.bursts[0];
   assert.ok(burst, "the over-threshold partition collapsed into a burst");
@@ -440,7 +440,7 @@ test("8.3: preview-reachability — the burst count label number == burst.entrie
   const feed = Array.from({ length: loaded }, (_, i) =>
     entry({ connectionId: "cin_wa", displayAt: day, recordId: `m${i}`, stream: "messages" })
   );
-  const burst = groupFeedWithBursts(feed, NOW_MS)[0]?.bursts[0];
+  const burst = groupFeedWithBursts(feed, NOW_MS, 0, "en-US")[0]?.bursts[0];
   assert.ok(burst, "burst exists");
   // The renderer labels the burst `loaded.toLocaleString()` where loaded =
   // burst.entries.length, and "Show all M" reveals exactly burst.entries. So the
@@ -506,7 +506,7 @@ test("burst order: three same-day bursts (newest members 23m/19m/31m ago) sort N
     ...burstNewestAt("codex_calls", "cin_codex2", ago19), // B
     ...burstNewestAt("cc_messages", "cin_cc", ago31), // C
   ];
-  const groups = groupFeedWithBursts(feed, NOW_MS);
+  const groups = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   assert.equal(groups.length, 1, "one day group");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   const units = groups[0]?.units ?? [];
@@ -538,7 +538,7 @@ test("burst latestAt = NEWEST member even when burst members arrive shuffled (no
     "2026-06-19T14:40:00Z",
   ];
   const feed = burstAt({ connectionId: "cin_shuffled", isos, stream: "messages" });
-  const groups = groupFeedWithBursts(feed, NOW_MS);
+  const groups = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   const units = groups[0]?.units ?? [];
   assert.equal(units.length, 1, "one burst unit");
@@ -565,7 +565,7 @@ test("burst order: a single interleaves with bursts by time (single at 25m betwe
     ...burstNewestAt("cc_messages", "cin_cc", ago31), // older burst
     ...burstNewestAt("codex_messages", "cin_codex", ago23), // newer burst
   ];
-  const groups = groupFeedWithBursts(feed, NOW_MS);
+  const groups = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
   const units = groups[0]?.units ?? [];
   assert.equal(units.length, 3, "two bursts + one single");
@@ -591,7 +591,7 @@ test("burst order: members within a burst stay newest-first (descending input pr
     "2026-06-19T14:32:00Z",
   ];
   const feed = burstAt({ connectionId: "cin_wa", isos: isosDesc, stream: "messages" });
-  const burst = groupFeedWithBursts(feed, NOW_MS)[0]?.units[0];
+  const burst = groupFeedWithBursts(feed, NOW_MS, 0, "en-US")[0]?.units[0];
   assert.ok(burst, "the over-threshold partition produced a unit");
   if (burst.kind !== "burst") {
     throw new Error("expected a burst unit");
@@ -614,14 +614,14 @@ test("burst order: equal-latestAt units keep deterministic ORIGINAL feed order (
     ...burstNewestAt("y", "cin_y", sameIso),
   ];
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
-  const units = groupFeedWithBursts(feed, NOW_MS)[0]?.units ?? [];
+  const units = groupFeedWithBursts(feed, NOW_MS, 0, "en-US")[0]?.units ?? [];
   assert.equal(units.length, 3);
   // All same time → original order preserved exactly.
   const shape = units.map((u) => (u.kind === "burst" ? u.burst.key : `single:${u.entry.recordId}`));
   assert.deepEqual(shape, ["cin_x::x", "single:tie-single", "cin_y::y"], "equal-time units keep first-seen order");
   // Run twice: deterministic (no Math.random / Date.now in the sort).
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
-  const again = groupFeedWithBursts(feed, NOW_MS)[0]?.units ?? [];
+  const again = groupFeedWithBursts(feed, NOW_MS, 0, "en-US")[0]?.units ?? [];
   assert.deepEqual(
     again.map((u) => (u.kind === "burst" ? u.burst.key : `single:${u.entry.recordId}`)),
     shape,
@@ -637,7 +637,7 @@ test("burst order: an undated unit sorts AFTER all dated units within the day (n
     ...burstNewestAt("dated", "cin_d", ago20),
     entry({ connectionId: "cin_ds", displayAt: ago20, recordId: "dated-single", stream: "emails" }),
   ];
-  const groups = groupFeedWithBursts(feed, NOW_MS);
+  const groups = groupFeedWithBursts(feed, NOW_MS, 0, "en-US");
   // The undated "" day buckets separately from the 2026-06-19 day. Within the DATED
   // day, the undated entry is absent; assert no crash + the dated day orders fine.
   const datedDay = groups.find((g) => g.day === "2026-06-19");
@@ -657,7 +657,7 @@ test("burst order: an undated unit sorts AFTER all dated units within the day (n
     } as ExplorerFeedEntry,
     entry({ connectionId: "cin_c", displayAt: "2026-06-19T14:41:00Z", recordId: "d2", stream: "c" }),
   ];
-  const mixedGroups = groupFeedWithBursts(mixed, NOW_MS);
+  const mixedGroups = groupFeedWithBursts(mixed, NOW_MS, 0, "en-US");
   const mixedDay = mixedGroups.find((g) => g.day === "2026-06-19");
   assert.ok(mixedDay, "dated same-day group exists");
   assert.deepEqual(
@@ -679,7 +679,7 @@ test("burst order SCOPE GUARD: groupFeedDaysNoBursts (Upcoming path) stays FLAT 
     entry({ connectorId: "ynab", displayAt: "2026-06-20T11:00:00Z", recordId: "later-same-day", stream: "months" }),
     entry({ connectorId: "ynab", displayAt: "2026-07-01T09:00:00Z", recordId: "next-month", stream: "months" }),
   ];
-  const days = groupFeedDaysNoBursts(feed, NOW_MS);
+  const days = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US");
   // Days stay in input (forward-chron) order, every unit a single, no bursts.
   assert.deepEqual(
     days.map((d) => d.day),
@@ -720,7 +720,7 @@ test("burst order INVARIANT: scanning units top-to-bottom, latestAt is monotonic
     ...entry({ connectionId: "cin_u", recordId: "u", stream: "u" }),
     displayAt: "2026-06-19Tnonsense",
   } as ExplorerFeedEntry;
-  const day = groupFeedWithBursts(feed, NOW_MS).find((g) => g.day === "2026-06-19");
+  const day = groupFeedWithBursts(feed, NOW_MS, 0, "en-US").find((g) => g.day === "2026-06-19");
   assert.ok(day, "the 2026-06-19 day group exists");
   const ats = unitLatestAts(day.units);
   let sawNull = false;
@@ -750,19 +750,19 @@ test("an evening record west of UTC sits under its local day, not the next UTC d
   const west = -7 * 60;
   const evening = entry({ displayAt: "2026-06-19T06:30:00Z" });
   const nowMs = Date.parse("2026-06-19T20:00:00Z"); // 13:00 on the 19th, local
-  for (const groups of [groupFeedWithBursts([evening], nowMs, west), groupFeedDaysNoBursts([evening], nowMs, west)]) {
+  for (const groups of [groupFeedWithBursts([evening], nowMs, west, "en-US"), groupFeedDaysNoBursts([evening], nowMs, west, "en-US")]) {
     assert.equal(groups.length, 1);
     assert.equal(groups[0]?.day, "2026-06-18");
     assert.equal(groups[0]?.label, "Yesterday");
   }
   // Cut in UTC (the old behavior) it would have been today.
-  assert.equal(groupFeedWithBursts([evening], nowMs)[0]?.day, "2026-06-19");
+  assert.equal(groupFeedWithBursts([evening], nowMs, 0, "en-US")[0]?.day, "2026-06-19");
 });
 
 test("a record just before local midnight is not 'Tomorrow' for a viewer west of UTC", () => {
   const west = -8 * 60;
   const nowMs = Date.parse("2026-06-19T07:45:00Z"); // 23:45 on the 18th, local
   const late = entry({ displayAt: "2026-06-19T07:30:00Z" }); // 23:30 local, same day as now
-  const groups = groupFeedDaysNoBursts([late], nowMs, west);
+  const groups = groupFeedDaysNoBursts([late], nowMs, west, "en-US");
   assert.equal(groups[0]?.label, "Today");
 });

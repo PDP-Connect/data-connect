@@ -11,7 +11,7 @@ import * as React from "react";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });

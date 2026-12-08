@@ -9,7 +9,7 @@ Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 // Every test runs as a person who never skipped setup, which is what an owner who just opened Home is: the skip cookie hides the first-paint state under test. Only the test of the skip itself sets it.
 let setupSkipped = false;
-mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
+mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
 
 // Each test sets what the server answers and which apps read stays open until `release()`.
 let sources: unknown[] = [];

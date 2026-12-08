@@ -11,7 +11,7 @@ mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,get
 mock.module("server-only",{namedExports:{}});
 import * as navigation from "next/navigation";
 mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});
-mock.module("../../history/server-day.ts",{exports:{readPersonOffset:async()=>120}});
+mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
 mock.module("../../history/load-sources.ts",{exports:{loadHistorySources:async()=>[{id:"mail-account",connector:"gmail",name:"Gmail (work)",interruptedRunId}],sourceName:()=>"Gmail (work)"}});
 test("an old sync remains readable without retained events and does not invent kinds or a trigger",async()=>{
   const {loadOneSync}=await import("./load-one-sync.ts");
@@ -45,7 +45,7 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   const text = async (id: string) => {
     const { model } = await loadOneSync(id, {});
     assert.ok(model);
-    return { model, text: renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") };
+    return { model, text: renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") };
   };
   status = { ...base, known_gaps: [setAside] } as unknown as RunStatusEnvelope;
   const empty = await text("gap-sync");

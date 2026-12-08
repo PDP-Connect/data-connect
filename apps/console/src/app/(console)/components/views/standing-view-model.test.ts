@@ -438,7 +438,7 @@ test("Home source labels use shared names and preserve all sources", () => {
 
 test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
   const damaged: PendingApproval = { approval_id: "a_damaged", batch: false, client_id: null, created_at: SUCCESS, damaged: true, grant_preview: { source: null, streams: [] }, kind: "consent", object: "approval" };
-  const home = buildHomeViewModel(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] }));
+  const home = buildHomeViewModel({ ...(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] })), language: "en-US" });
   assert.equal(home.needs.filter((need) => need.kind === "approval").length, 2);
   const row = home.needs.find((need) => need.id === "approval:a_damaged");
   assert.ok(row?.kind === "approval", "the damaged request is a Needs you row");
@@ -511,7 +511,7 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
     } as RefConnectorSummary;
   };
   const homeFor = (source: RefConnectorSummary) =>
-    buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }));
+    buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } })), language: "en-US" });
 
   const reasoned = gapSource(true);
   const [listed] = toSourcesView([reasoned], { now: NOW });
@@ -525,31 +525,29 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
 
 test("Home answers first run, one or many needs, and no need", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
-  const empty = buildHomeViewModel(base());
+  const empty = buildHomeViewModel({ ...(base()), language: "en-US" });
   assert.equal(empty.noSources || empty.firstRun, true);
   assert.equal(empty.needsVisible, false);
 
-  const oneNeed = buildHomeViewModel(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] }));
+  const oneNeed = buildHomeViewModel({ ...(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] })), language: "en-US" });
   assert.deepEqual(oneNeed.needs.map((need) => need.kind), ["approval"]);
-  const oneSource = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Library")] } }));
+  const oneSource = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Library")] } })), language: "en-US" });
   assert.equal(oneSource.needs.length, 1);
   // DIRECTION.md, Home § Needs you: each need is a row.
-  const multipleNeeds = buildHomeViewModel(
-    base({
+  const multipleNeeds = buildHomeViewModel({ ...(base({
       approvals: [approval("a1", "Atlas Mortgage", SUCCESS)],
       sourcePage: {
         hasMore: false,
         kind: "ok",
         sources: [statusSource(4, "Amazon")],
       },
-    }),
-  );
+    })), language: "en-US" });
   assert.equal(multipleNeeds.needs.length, 2);
 
   // DIRECTION.md, Home: states with no action are not needs.
   for (const row of [19, 20]) {
     assert.equal(
-      buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(row, "Oura")] } })).needsVisible,
+      buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(row, "Oura")] } })), language: "en-US" }).needsVisible,
       false,
     );
   }
@@ -561,11 +559,9 @@ test("the row-22 never-synced state does not create an alarm on Home", () => {
   assert.equal(sourceStatusWords(neverSynced, { now: NOW }).needsYou, false);
   // DIRECTION.md, Home: use the source status, not the server-wide alarm, for the heading.
   assert.equal(
-    buildHomeViewModel(
-      base({
+    buildHomeViewModel({ ...(base({
         sourcePage: { hasMore: false, kind: "ok", sources: [neverSynced] },
-      }),
-    ).needsVisible,
+      })), language: "en-US" }).needsVisible,
     false,
   );
 });
@@ -589,15 +585,13 @@ test("the prior fleet alarm maps never-synced rows into an audit failure, while 
   assert.match(fleetHealth, /streamHealthFailIsSystemCaused\(input\.streamHealth\)/);
 
   const ids = ["never-synced-a", "never-synced-b"];
-  const home = buildHomeViewModel(
-    base({
+  const home = buildHomeViewModel({ ...(base({
       sourcePage: {
         hasMore: false,
         kind: "ok",
         sources: ids.map((id) => statusSource(22, id)),
       },
-    }),
-  );
+    })), language: "en-US" });
   // DIRECTION.md, Home: never-synced rows are not an alarm.
   assert.equal(home.needsVisible, false);
 });
@@ -635,8 +629,7 @@ test("needs-you rows contain their source or request details and follow the requ
   const newerOther = statusSource(6, "Gmail", {
     owner_state: { ...HEALTHY_STATE, evidence_as_of: "2026-11-23T12:00:00Z" },
   });
-  const data = buildHomeViewModel(
-    base({
+  const data = buildHomeViewModel({ ...(base({
       approvals: [
         approval("a2", "Northstar HR", "2026-11-23T11:00:00Z"),
         approval("a1", "Atlas Mortgage", "2026-11-23T10:00:00Z"),
@@ -650,8 +643,7 @@ test("needs-you rows contain their source or request details and follow the requ
         kind: "ok",
         sources: [newerOther, newerWaiting, oldOther, oldWaiting],
       },
-    }),
-  );
+    })), language: "en-US" });
 
   // Home at scale groups the two waiting provider steps before the requests and repair work.
   assert.deepEqual(
@@ -700,7 +692,7 @@ test("a waiting request from an app that gave no name says who it is, and Review
     ...approval("a7", "cli_named", "2026-11-24T11:59:00Z"),
     client: { display_name: "Acme Notes", registered_at: null, return_host: null, verified_domain: null },
   };
-  const rows = buildHomeViewModel(base({ approvals: [nameless, verified, named] })).needs;
+  const rows = buildHomeViewModel({ ...(base({ approvals: [nameless, verified, named] })), language: "en-US" }).needs;
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
@@ -714,7 +706,7 @@ test("a waiting request from an app that gave no name says who it is, and Review
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
   const long = { ...approval("a6", "cli_long", "2026-11-24T11:57:00Z"), client: { display_name: "A".repeat(500), registered_at: null, return_host: null, verified_domain: null } };
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
-  const rows = buildHomeViewModel(base({ approvals: [long, blank] })).needs;
+  const rows = buildHomeViewModel({ ...(base({ approvals: [long, blank] })), language: "en-US" }).needs;
   const name = (id: string) => rows.find((need) => need.id === `approval:${id}`)?.name ?? "";
   assert.ok(name("a6").length <= 60 && name("a6").endsWith("…"), `shortened: ${name("a6").length}`);
   assert.equal(name("a5"), "An app that gave no name");
@@ -729,7 +721,7 @@ test("Needs you lists sources with a current action and leaves out retired setup
     statusSource(11, "Syncing"),
     statusSource(20, "Healthy"),
   ];
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.deepEqual(
     data.needs.map((need) => need.name).sort(),
     ["Needs install", "Setting up"],
@@ -738,7 +730,7 @@ test("Needs you lists sources with a current action and leaves out retired setup
 
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
-    const demo = buildHomeViewModel(inputs);
+    const demo = buildHomeViewModel({ ...(inputs), language: "en-US" });
     // Lead decision (home-pictures 5): the seeded samples obey the same rule.
     assert.deepEqual(
       demo.needingSources.map((source) => source.id).sort(),
@@ -756,9 +748,9 @@ test("a needs-you row shows age only after seven days", () => {
   const weekOld = statusSource(4, "Library", { connection_health: health({
     last_success_at: new Date(NOW.getTime() - 7 * 86_400_000).toISOString(),
   }) });
-  const weekly = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [weekOld] } }));
+  const weekly = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [weekOld] } })), language: "en-US" });
   assert.equal(weekly.needs[0]?.syncNote, null);
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [synced, neverSynced] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [synced, neverSynced] } })), language: "en-US" });
 
   // Lead decision (home-pictures 2): "last synced" appears only when the data source has a successful sync.
   assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("Last synced "));
@@ -769,8 +761,7 @@ test("a needs-you row shows age only after seven days", () => {
 
 test("Home names a waiting request from the app name in its grants read", () => {
   const clientId = "https://console.example/oauth/client-metadata/client-1";
-  const data = buildHomeViewModel(
-    base({
+  const data = buildHomeViewModel({ ...(base({
       approvals: [approval("approval-1", clientId, SUCCESS)],
       grants: [
         {
@@ -778,8 +769,7 @@ test("Home names a waiting request from the app name in its grants read", () => 
           client: { client_id: clientId, client_name: "Listening recap", registration_mode: "dynamic" },
         },
       ],
-    }),
-  );
+    })), language: "en-US" });
 
   // round5 item 1: Home uses the known app name from the data already read for Apps.
   assert.equal(data.needs.find((need) => need.kind === "approval")?.name, "Listening recap");
@@ -792,7 +782,7 @@ test("each seeded sample's counts agree with its own rows", () => {
     const records = rows.reduce((sum, source) => sum + (source.total_records ?? 0), 0);
     // Lead decision (home-pictures 6): "N data sources · N records" is made from the rows the sample shows.
     assert.equal(
-      buildHomeViewModel(inputs).subtitle,
+      buildHomeViewModel({ ...(inputs), language: "en-US" }).subtitle,
       `${rows.length} data sources · ${records.toLocaleString("en-US")} records`,
     );
   }
@@ -805,7 +795,7 @@ test("each seeded sample's counts agree with its own rows", () => {
   assert.ok(words.some((status) => status.row === 18));
   // Calm shows the calm title, so no calm row syncs; "Syncing <name>" stays pinned by its own test.
   assert.ok(words.every((status) => status.row !== 11));
-  assert.equal(buildHomeViewModel(buildDemoInputs("calm", HREFS)).needsVisible, false);
+  assert.equal(buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" }).needsVisible, false);
   // A paused row would stop the calm title, so calm has none.
   assert.ok(words.every((status) => status.row !== 10));
   assert.ok(words.every((status) => !status.needsYou));
@@ -819,7 +809,7 @@ test("archived, disconnected, setup-failed and needs-you rows stay out of the da
     statusSource(4, "Needs install"),
     statusSource(20, "Healthy"),
   ];
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
 
   // DIRECTION.md, Home § Data sources: rows 1–3 and needs-you sources remain off this list.
   assert.deepEqual(
@@ -834,96 +824,86 @@ test("archived, disconnected, setup-failed and needs-you rows stay out of the da
 
 test("bounded or failed source and approval reads cannot prove an all-clear", () => {
   const currentSources = [statusSource(18, "Pocket"), statusSource(19, "Spotify")];
-  const paged = buildHomeViewModel(
-    base({
+  const paged = buildHomeViewModel({ ...(base({
       sourcePage: { hasMore: true, kind: "ok", sources: currentSources },
-    }),
-  );
+    })), language: "en-US" });
   // DIRECTION.md, Home § Data sources: the continuation is discoverable.
   assert.equal(paged.showMoreSources, true);
 
-  const sourceFailed = buildHomeViewModel(
-    base({
+  const sourceFailed = buildHomeViewModel({ ...(base({
       sourcePage: {
         error: "private server detail",
         hasMore: false,
         kind: "error",
         sources: [],
       },
-    }),
-  );
+    })), language: "en-US" });
   // DIRECTION.md, Home: source failure gets a section-local error state.
   assert.equal(sourceFailed.dataSourceError, true);
   // DIRECTION.md, Home § First run: failed reads do not turn into the first-run page.
   assert.equal(sourceFailed.firstRun, false);
 
-  const approvalFailed = buildHomeViewModel(
-    base({
+  const approvalFailed = buildHomeViewModel({ ...(base({
       approvalsFailed: true,
       sourcePage: { hasMore: false, kind: "ok", sources: currentSources },
-    }),
-  );
+    })), language: "en-US" });
   // DIRECTION.md, Home: the needs-you section reports the failed read.
   assert.equal(approvalFailed.needsError, true);
 });
 
 test("summary totals stay honest when the summary is stale, unknown, or failed", () => {
-  const stale = buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "stale" } } }));
+  const stale = buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "stale" } } })), language: "en-US" });
   // DIRECTION.md, Home: stale record totals are omitted.
   assert.equal(stale.recordCount, "0");
   // A stale total with no error is normal after a sync; nothing failed, so no warning.
   assert.equal(stale.warning, false);
-  assert.equal(buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "stale", last_error: "rebuild stopped" } } })).warning, true);
-  assert.equal(buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "failed" } } })).warning, true);
+  assert.equal(buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "stale", last_error: "rebuild stopped" } } })), language: "en-US" }).warning, true);
+  assert.equal(buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "failed" } } })), language: "en-US" }).warning, true);
   // The connection count lives in the same projection as the record count, so a
   // stale summary's count is not trusted: a full source list is counted instead.
   assert.equal(stale.dataSourceCount, "0");
   const threeSources = { hasMore: false, kind: "ok" as const, sources: [statusSource(20, "GitHub"), statusSource(20, "Reddit"), statusSource(20, "Spotify")] };
-  const staleZero = buildHomeViewModel(
-    base({ sourcePage: threeSources, summary: { ...SUMMARY, connector_count: 0, projection: { state: "stale" } } }),
-  );
+  const staleZero = buildHomeViewModel({ ...(base({ sourcePage: threeSources, summary: { ...SUMMARY, connector_count: 0, projection: { state: "stale" } } })), language: "en-US" });
   assert.equal(staleZero.subtitle, "3 data sources · 60 records");
-  const stalePaged = buildHomeViewModel(
-    base({ sourcePage: { ...threeSources, hasMore: true }, summary: { ...SUMMARY, projection: { state: "stale" } } }),
-  );
+  const stalePaged = buildHomeViewModel({ ...(base({ sourcePage: { ...threeSources, hasMore: true }, summary: { ...SUMMARY, projection: { state: "stale" } } })), language: "en-US" });
   assert.equal(stalePaged.dataSourceCount, null);
 
-  const unknown = buildHomeViewModel(base({ summary: { ...SUMMARY, projection: undefined } }));
+  const unknown = buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: undefined } })), language: "en-US" });
   // DIRECTION.md, Home: unknown summary state does not prove a current record total.
   assert.equal(unknown.recordCount, "0");
 
   // An empty source list has no totals in Today.
-  assert.equal(buildHomeViewModel(base()).subtitle, null);
+  assert.equal(buildHomeViewModel({ ...(base()), language: "en-US" }).subtitle, null);
   assert.equal(
-    buildHomeViewModel(base({ summary: { ...SUMMARY, connector_count: 1, record_count: 1 } })).subtitle,
+    buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, connector_count: 1, record_count: 1 } })), language: "en-US" }).subtitle,
     null,
   );
   assert.equal(stale.subtitle, null);
   assert.equal(unknown.subtitle, null);
 
-  const failed = buildHomeViewModel(base({ summary: null, summaryFailed: true }));
+  const failed = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true })), language: "en-US" });
   // DIRECTION.md, Home: a failed summary has a local retry state.
   assert.equal(failed.summaryError, true);
 });
 
 test("Home avoids guessing a count from service-only permissions or event kinds", () => {
-  const data = buildHomeViewModel(base({
+  const data = buildHomeViewModel({ ...(base({
     grants: [
       { ...grant("g1", "Listening recap", ["token.issued"]), source: { id: "spotify", kind: "connector" } },
       { ...grant("g2", "Listening recap", ["read.success"]), source: { id: "github", kind: "connector" } },
     ],
-  }));
+  })), language: "en-US" });
   assert.equal(data.apps[0]?.reads, "Data source count unavailable");
 });
 
 test("Home does not show the page warning for failures in section-local reads", () => {
-  const data = buildHomeViewModel(base({
+  const data = buildHomeViewModel({ ...(base({
     approvalsFailed: true,
     grantsFailed: true,
     ownerClientsFailed: true,
     sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(19, "Spotify")] },
     tracesFailed: true,
-  }));
+  })), language: "en-US" });
   // DIRECTION.md, Home: optional failed reads use their affected section, not the page warning.
   assert.equal(data.warning, false);
   // DIRECTION.md, Home: a failed approval read remains visible in Needs you.
@@ -935,13 +915,13 @@ test("Home does not show the page warning for failures in section-local reads", 
 test("each read that no longer raises the page warning never reads as an empty fact", () => {
   const healthy = { hasMore: false, kind: "ok" as const, sources: [statusSource(19, "Spotify")] };
 
-  const approvals = buildHomeViewModel(base({ approvalsFailed: true, sourcePage: healthy }));
+  const approvals = buildHomeViewModel({ ...(base({ approvalsFailed: true, sourcePage: healthy })), language: "en-US" });
   // Intake round56 item 1: Needs you stays on screen and says it could not load.
   assert.equal(approvals.needsVisible, true);
   assert.equal(approvals.needsError, true);
 
   for (const failed of ["grantsFailed", "tracesFailed", "ownerClientsFailed"] as const) {
-    const apps = buildHomeViewModel(base({ [failed]: true, sourcePage: healthy }));
+    const apps = buildHomeViewModel({ ...(base({ [failed]: true, sourcePage: healthy })), language: "en-US" });
     // Intake round56 item 1: a failed app read does not claim that no app can read the data.
     assert.equal((apps.appsState === "empty"), false, failed);
     // Intake round56 item 1: the Apps section says it could not load.
@@ -949,7 +929,7 @@ test("each read that no longer raises the page warning never reads as an empty f
     assert.equal(apps.firstRun, false, failed);
   }
 
-  const sources = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } }));
+  const sources = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })), language: "en-US" });
   // Intake round56 item 1: a failed source read does not show first-run copy.
   assert.equal(sources.firstRun, false);
   assert.equal(sources.noSources, false);
@@ -966,8 +946,7 @@ test("apps group active grants, say what can be read, and include only matching 
       created_at: SUCCESS,
     },
   ];
-  const data = buildHomeViewModel(
-    base({
+  const data = buildHomeViewModel({ ...(base({
       grants: [
         { ...grant("g1", "Atlas", ["pay_statements"]), source: { id: "spotify", kind: "connector" } },
         { ...grant("g2", "Atlas", ["transactions"]), source: { id: "github", kind: "connector" } },
@@ -982,8 +961,7 @@ test("apps group active grants, say what can be read, and include only matching 
         trace("Atlas", "succeeded", "2026-11-24T10:00:00Z"),
         trace("Other app", "succeeded", "2026-11-24T11:00:00Z"),
       ],
-    }),
-  );
+    })), language: "en-US" });
 
   // DIRECTION.md, Home § Apps that can read your data: a client with multiple active permissions gets one row.
   assert.equal(data.apps.length, 1);
@@ -997,12 +975,11 @@ test("apps group active grants, say what can be read, and include only matching 
 });
 
 test("single app links, token links, and empty-state conditions are exact", () => {
-  const singleGrant = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")] }));
+  const singleGrant = buildHomeViewModel({ ...(base({ grants: [grant("g1", "Atlas")] })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: one permission uses the matching access page.
   assert.equal(singleGrant.apps[0]?.href, HREFS.grant("g1"));
 
-  const withTokens = buildHomeViewModel(
-    base({
+  const withTokens = buildHomeViewModel({ ...(base({
       ownerClients: [
         {
           active_token_count: 2,
@@ -1011,27 +988,26 @@ test("single app links, token links, and empty-state conditions are exact", () =
           created_at: SUCCESS,
         },
       ],
-    }),
-  );
+    })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: access tokens have their own management address.
   assert.equal(withTokens.tokensHref, HREFS.deploymentTokens);
   // DIRECTION.md, Home § Apps that can read your data: an active owner token prevents the no-app empty state.
   assert.equal((withTokens.appsState === "empty"), false);
 
-  const empty = buildHomeViewModel(base());
+  const empty = buildHomeViewModel({ ...(base()), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: the no-app message appears only when both access reads are complete.
   assert.equal((empty.appsState === "empty"), true);
-  const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
+  const grantsIncomplete = buildHomeViewModel({ ...(base({ grantsHaveMore: true })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
   assert.equal((grantsIncomplete.appsState === "empty"), false);
   // An incomplete read that listed no app is neither "some apps" nor "none": it has its own state.
   assert.equal(grantsIncomplete.appsState, "incomplete");
   assert.equal(grantsIncomplete.apps.length, 0);
-  const clientsIncomplete = buildHomeViewModel(base({ ownerClientsHaveMore: true }));
+  const clientsIncomplete = buildHomeViewModel({ ...(base({ ownerClientsHaveMore: true })), language: "en-US" });
   assert.equal(clientsIncomplete.appsState, "incomplete");
-  const incompleteWithApp = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true }));
+  const incompleteWithApp = buildHomeViewModel({ ...(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true })), language: "en-US" });
   assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
-  const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
+  const ownerClientsFailed = buildHomeViewModel({ ...(base({ ownerClientsFailed: true })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
   assert.equal((ownerClientsFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: affected app data carries a retry state.
@@ -1040,13 +1016,13 @@ test("single app links, token links, and empty-state conditions are exact", () =
 
 test("the apps section links to all apps at twelve permissions and suppresses false empty states", () => {
   const twelveGrants = Array.from({ length: 12 }, (_, index) => grant(`grant-${index}`, `App ${index}`));
-  const exactLimit = buildHomeViewModel(base({ grants: twelveGrants }));
+  const exactLimit = buildHomeViewModel({ ...(base({ grants: twelveGrants })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: reaching the permissions limit adds the all-apps link.
   assert.equal(exactLimit.allAppsLink, "All 12 apps");
   // DIRECTION.md, Home § Apps that can read your data: the all-apps link points to the full permissions page.
   assert.equal(exactLimit.allAppsHref, HREFS.grants);
 
-  const tracesFailed = buildHomeViewModel(base({ tracesFailed: true }));
+  const tracesFailed = buildHomeViewModel({ ...(base({ tracesFailed: true })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: incomplete reads suppress the no-app message.
   assert.equal((tracesFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: failed reads remain visible as a soft error.
@@ -1073,26 +1049,22 @@ test("every status fixture named after a row lands on that row", () => {
 });
 
 test("a read with more than it returned is not a failure: show what was read and link to the full list", () => {
-  const moreApprovals = buildHomeViewModel(
-    base({
+  const moreApprovals = buildHomeViewModel({ ...(base({
       approvals: [approval("a1", "Atlas Mortgage", SUCCESS)],
       approvalsHaveMore: true,
       sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(19, "Spotify")] },
-    }),
-  );
+    })), language: "en-US" });
   // Lead decision (deputy-fixes-1 E4): `has_more` on app requests shows the rows read, no failure line.
   assert.equal(moreApprovals.needs.length, 1);
   assert.equal(moreApprovals.needsError, false);
   assert.equal(moreApprovals.needsMore, true);
   assert.equal(moreApprovals.warning, false);
 
-  const moreClients = buildHomeViewModel(
-    base({
+  const moreClients = buildHomeViewModel({ ...(base({
       grants: [grant("g1", "Atlas")],
       ownerClients: [{ active_token_count: 2, client_id: "owner", client_name: "Owner tool", created_at: SUCCESS }],
       ownerClientsHaveMore: true,
-    }),
-  );
+    })), language: "en-US" });
   // Lead decision (deputy-fixes-1 E4): `has_more` on owner-made clients is not "This could not be loaded."
   assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
@@ -1102,21 +1074,19 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
 
-  const failedClients = buildHomeViewModel(base({ ownerClientsFailed: true }));
+  const failedClients = buildHomeViewModel({ ...(base({ ownerClientsFailed: true })), language: "en-US" });
   // A real failure still reports itself and gives no full-list link.
   assert.equal((failedClients.appsState === "failed"), true);
   assert.equal(failedClients.allTokensLink, false);
 });
 
 test("no data sources but an app: the top says so with the one filled button", () => {
-  const data = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")] }));
+  const data = buildHomeViewModel({ ...(base({ grants: [grant("g1", "Atlas")] })), language: "en-US" });
   // Lead decision (deputy-fixes-1 E5): not first run, and not "Nothing needs you".
   assert.equal(data.firstRun, false);
   assert.equal(data.noSources, true);
 
-  const withRequest = buildHomeViewModel(
-    base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)], grants: [grant("g1", "Atlas")] }),
-  );
+  const withRequest = buildHomeViewModel({ ...(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)], grants: [grant("g1", "Atlas")] })), language: "en-US" });
   // DIRECTION.md, Home: a thing that needs the person is a row of its own.
   assert.equal(withRequest.needs.length, 1);
   assert.equal(withRequest.noSources, false);
@@ -1126,11 +1096,11 @@ test("more than twelve data sources: a complete read names the total, a paged re
   const sources = Array.from({ length: 14 }, (_, index) =>
     statusSource(20, `Source ${String(index + 1).padStart(2, "0")}`),
   );
-  const complete = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const complete = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   // DIRECTION.md, Home § Data sources: "More than twelve: show twelve and 'All N data sources'."
   assert.equal(complete.sourceTotalLink, "All 14 data sources");
 
-  const paged = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources } }));
+  const paged = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: true, kind: "ok", sources } })), language: "en-US" });
   // DIRECTION.md, Home: a read with more than it read names no total.
   assert.equal(paged.sourceTotalLink, null);
   assert.equal(paged.showMoreSources, true);
@@ -1139,12 +1109,12 @@ test("more than twelve data sources: a complete read names the total, a paged re
 test("Today leaves out empty totals while the summary is refreshing or rebuilding", () => {
   // Today leaves out the totals while the source list is empty.
   assert.equal(
-    buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "refreshing" } } })).subtitle,
+    buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "refreshing" } } })), language: "en-US" }).subtitle,
     null,
   );
   // DIRECTION.md, Home: "Leave out the record total when the server marks it stale or unknown."
   assert.equal(
-    buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "rebuilding" } } })).subtitle,
+    buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "rebuilding" } } })), language: "en-US" }).subtitle,
     // The source list is empty, so Today leaves out the totals.
     null,
   );
@@ -1154,21 +1124,21 @@ test("Home names a connection by the shared rule: a saved connector key is not a
   // Round 3 brief item 2: one connection-name rule for the whole console.
   const keyNamed = statusSource(20, "Reddit", { connector_display_name: "Reddit", connector_id: "reddit", display_name: "reddit" });
   const syncing = statusSource(11, "GitHub", { connector_display_name: "GitHub", connector_id: "github", display_name: "GITHUB" });
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [keyNamed, syncing] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [keyNamed, syncing] } })), language: "en-US" });
 
   assert.deepEqual(data.dataSources.map((row) => row.name), ["GitHub", "Reddit"]);
 });
 
 
 test("Home counts the same Sources inventory as its All link", () => {
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: Array.from({ length: 13 }, (_, i) => statusSource(20, `Example ${i}`)) }, summary: { ...SUMMARY, connector_count: 66 } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: Array.from({ length: 13 }, (_, i) => statusSource(20, `Example ${i}`)) }, summary: { ...SUMMARY, connector_count: 66 } })), language: "en-US" });
   assert.match(data.subtitle ?? "", /^13 data sources/);
   assert.equal(data.sourceTotalLink, "All 13 data sources");
 });
 
 test("an owner-paused schedule is not in Needs you", () => {
   const off = statusSource(10, "Steam", { status: "active", owner_state: { ...HEALTHY_STATE, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict: verdict("Healthy", [requiredAction({ cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, target: undefined })]) });
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [off] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [off] } })), language: "en-US" });
   // Round 7 review B1: an owner-paused schedule offers an optional Resume, so it is not in Needs you.
   assert.equal(data.needs.find((need) => need.name === "Steam"), undefined);
 });
@@ -1180,7 +1150,7 @@ test("a failed source in Needs you says what happens next, with the same cause s
     owner_state: { ...HEALTHY_STATE, owner_of_state: "maintainer", resolver: "blocked_maintainer" },
     rendered_verdict: verdict("Can't collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
   });
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } })), language: "en-US" });
   const need = data.needs[0];
   assert.ok(need && need.kind !== "group");
   assert.equal(need.status?.words, "Steam was not available.");
@@ -1189,23 +1159,23 @@ test("a failed source in Needs you says what happens next, with the same cause s
 });
 
 test("a source that is only waiting for a sync has no next-step line", () => {
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Amazon")] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Amazon")] } })), language: "en-US" });
   assert.equal(data.needs[0]?.syncNote, null);
 });
 
 test("the first-run logo row shows only services this install's catalog offers, at most five", () => {
   const offered = ["amazon", "chase", "github", "steam", "venmo", "ynab"].map((key) => ({ connectorKey: key, displayName: key }));
-  const data = buildHomeViewModel(base({ offeredSources: offered, sourcePage: { hasMore: false, kind: "ok", sources: [] } }));
+  const data = buildHomeViewModel({ ...(base({ offeredSources: offered, sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" });
   assert.deepEqual(data.offeredSources.map((entry) => entry.iconId), ["amazon", "chase", "github", "steam", "venmo"]);
-  assert.deepEqual(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).offeredSources, []);
+  assert.deepEqual(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" }).offeredSources, []);
 });
 
 test("Home does not claim the totals could not be checked when they came from a complete source read", () => {
-  const complete = buildHomeViewModel(base({ summary: null, summaryFailed: true }));
+  const complete = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true })), language: "en-US" });
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
-  const paged = buildHomeViewModel(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } }));
+  const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
   assert.equal(paged.warning, true);
 });
@@ -1222,7 +1192,7 @@ test("the empty Data sources line agrees with what is listed above", async () =>
 
 test("one-time imports alone or beside current sources are not needs", () => {
   for (const sources of [[statusSource(18, "Pocket")], [statusSource(18, "Pocket"), statusSource(19, "Spotify")]]) {
-    assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } })).needsVisible, false);
+    assert.equal(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" }).needsVisible, false);
     assert.match(sourceStatusWords(sources[0]!, { now: NOW }).words, /Imported/);
     assert.equal(sources[0]!.total_records, 20);
   }
@@ -1235,14 +1205,14 @@ test("Home uses the successful app-scoped read time and gives denied-only apps n
     ...app,
     sources: app.sources.map((row) => ({ ...row, last_read_at: index === 0 ? SUCCESS : null })),
   }));
-  const data = buildHomeViewModel(withApps(inputs, {
+  const data = buildHomeViewModel({ ...(withApps(inputs, {
     appRegistrations: registrations,
     traces: [
       trace("Atlas", "succeeded", SUCCESS),
       trace("Atlas", "denied", "2026-11-24T11:59:00Z"),
       trace("Beacon", "denied", "2026-11-24T11:59:00Z"),
     ],
-  }));
+  })), language: "en-US" });
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
@@ -1254,7 +1224,7 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
   const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
   const app = projectedApps.find(row=>row.name==="Atlas")!;
-  const home = buildHomeViewModel(withApps(inputs,{projectedApps})).apps.find(row=>row.name==="Atlas")!;
+  const home = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
@@ -1273,7 +1243,7 @@ test("Home counts apps the way Apps does: each verified document is an app, and 
     named("https://chatgpt.com/metadata/c", "ChatGPT", true),
     named("cli_lookalike", "ChatGPT", false),
   ];
-  const home = buildHomeViewModel(withApps(inputs, { appRegistrations }));
+  const home = buildHomeViewModel({ ...(withApps(inputs, { appRegistrations })), language: "en-US" });
   const apps = groupGrantAccessByApp(appRegistrations, NOW.getTime()).filter((app) => app.state === "reading");
   assert.equal(apps.length, 4);
   assert.equal(home.apps.length, apps.length);
@@ -1287,15 +1257,15 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
       client_name_source: "client_id" as const,
       return_host: null,
     }));
-    const data = buildHomeViewModel(withApps(inputs, { appRegistrations: registrations }));
+    const data = buildHomeViewModel({ ...(withApps(inputs, { appRegistrations: registrations })), language: "en-US" });
     assert.ok(data.apps.every((app) => !app.name.includes(id)));
     assert.equal(
-      buildHomeViewModel(withApps(inputs, {
+      buildHomeViewModel({ ...(withApps(inputs, {
         appRegistrations: registrations.map((app) => ({
           ...app,
           sources: app.sources.map((row) => ({ ...row, in_force: false, active_grant_ids: [] })),
         })),
-      })).apps.length,
+      })), language: "en-US" }).apps.length,
       0,
     );
   }
@@ -1303,23 +1273,23 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
 
 test("pending Home records use available sizing counts without changing displayed facts", () => {
   for (const count of [0, 1, 3, 8, 20]) {
-    const data = buildHomeViewModel(base({ summary: null, sourcePage: { kind: "ok", hasMore: false, sources: [statusSource(19, "Steam", { total_records: count, total_records_state: "known", stream_records: [] })] } }));
+    const data = buildHomeViewModel({ ...(base({ summary: null, sourcePage: { kind: "ok", hasMore: false, sources: [statusSource(19, "Steam", { total_records: count, total_records_state: "known", stream_records: [] })] } })), language: "en-US" });
     assert.equal(data.recordPlaceholderRows, Math.min(8, count));
   }
   const unknown = statusSource(19, "Steam", { total_records: 0, total_records_state: "unknown", stream_records: [] });
   const sourcePage = { kind: "ok" as const, hasMore: false, sources: [unknown] };
-  assert.equal(buildHomeViewModel(base({ sourcePage, summary: null })).recordPlaceholderRows, 8);
-  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 3, projection: { state: "fresh" } } })).recordPlaceholderRows, 3);
-  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "stale" } } })).recordPlaceholderRows, 8);
-  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "refreshing" } } })).recordPlaceholderRows, 8);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage, summary: null })), language: "en-US" }).recordPlaceholderRows, 8);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage, summary: { ...SUMMARY, record_count: 3, projection: { state: "fresh" } } })), language: "en-US" }).recordPlaceholderRows, 3);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "stale" } } })), language: "en-US" }).recordPlaceholderRows, 8);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "refreshing" } } })), language: "en-US" }).recordPlaceholderRows, 8);
   const three = { ...sourcePage, sources: [statusSource(19, "Steam", { total_records: 3, total_records_state: "known" })] };
-  assert.equal(buildHomeViewModel(base({ sourcePage: three, summary: { ...SUMMARY, record_count: 0, projection: { state: "fresh" } } })).recordPlaceholderRows, 0);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage: three, summary: { ...SUMMARY, record_count: 0, projection: { state: "fresh" } } })), language: "en-US" }).recordPlaceholderRows, 0);
 });
 
 test("stale summary and unobserved source counts are sizing hints only", () => {
   const sourcePage = { kind: "ok" as const, hasMore: false, sources: [statusSource(19, "Steam", { total_records: 3, total_records_state: "unobserved", stream_records: [] })] };
   for (const summary of [null, { ...SUMMARY, record_count: 3, projection: { state: "stale" as const } }, { ...SUMMARY, record_count: 0, projection: { state: "stale" as const } }]) {
-    const data = buildHomeViewModel(base({ sourcePage, summary }));
+    const data = buildHomeViewModel({ ...(base({ sourcePage, summary })), language: "en-US" });
     assert.equal(data.recordPlaceholderRows, 3);
     assert.equal(data.recordCount, null, "a sizing hint never becomes a displayed record total");
   }
@@ -1352,7 +1322,7 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
   });
   const healthy = statusSource(20, "Healthy");
   const sources = [waiting, retrying, review, healthy];
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
 
   assert.deepEqual(
     toSourcesView(sources, { now: NOW }).filter(row => row.statusWords.needsYou).map(row => row.displayName),
@@ -1366,7 +1336,7 @@ test("Home groups multiple sources with the same action and keeps links to each 
   const sources = [statusSource(4, "Ava’s messages"), statusSource(4, "Old books", {
     connection_health: health({ last_success_at: "2026-09-01T12:00:00Z" }),
   })];
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.equal(data.needs.length, 1);
   assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
   const [group] = data.needs;
@@ -1386,7 +1356,7 @@ test("Home caps Sources at five and orders syncing, retrying and last synced", (
       connection_health: health({ last_success_at: "2026-11-18T12:00:00Z" }),
     })),
   ];
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.deepEqual(data.dataSources.map(row => row.name), ["Syncing", "Zulu", "A to Z", "C", "D"]);
   assert.equal(data.sourceTotalLink, "All 8 data sources");
 });
@@ -1402,12 +1372,12 @@ test("Home counts distinct readable data sources, including overlap with an all-
     { ...source, source: { ...source.source, connection_id: first.connection_id } },
     { ...source, source: { ...source.source, connection_id: null }, all_accounts: true, connection_ids: sources.map(row => row.connection_id) },
   ];
-  assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "2 data sources");
+  assert.equal(buildHomeViewModel({ ...(inputs), language: "en-US" }).apps[0]?.reads, "2 data sources");
   inputs.sourcePage.hasMore = true;
-  assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "2 data sources");
+  assert.equal(buildHomeViewModel({ ...(inputs), language: "en-US" }).apps[0]?.reads, "2 data sources");
   registration.sources = [{ ...source, kinds: ["messages"], source: { ...source.source, connection_id: first.connection_id } }];
   inputs.sourcePage.hasMore = false;
-  assert.match(buildHomeViewModel(inputs).apps[0]?.reads ?? "", /messages/i);
+  assert.match(buildHomeViewModel({ ...(inputs), language: "en-US" }).apps[0]?.reads ?? "", /messages/i);
 });
 
 test("Home uses the same app projection as Apps for counts and last read", async () => {
@@ -1416,7 +1386,7 @@ test("Home uses the same app projection as Apps for counts and last read", async
   const { formatAppLastRead } = await import("../../apps/app-access.ts");
   const app = buildAppPractice("five").apps[0]!;
   app.lastRead = "2026-11-21T00:00:00Z";
-  const home = buildHomeViewModel(base({ projectedApps: [app] }));
+  const home = buildHomeViewModel({ ...(base({ projectedApps: [app] })), language: "en-US" });
   assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
   assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
 });
@@ -1430,7 +1400,7 @@ test("Home and Syncs agree on unknown failure attention", () => {
       last_run: { event_count: 0, failure_reason: "unclassified_failure", finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "failed", started_at: SUCCESS, status: "failed" },
       schedule, scheduled_failure_streak: count, source_work: expected ? "needs_owner" : "system_issue", streams: ["messages"],
     });
-    const home = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }));
+    const home = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } })), language: "en-US" });
     const syncs = buildSyncsViewModel({ connectors: [source], runs: [] });
     assert.equal(home.needingSources.length, expected, `${name}: Home`);
     assert.equal(syncs.band.needYourHand, expected, `${name}: Syncs`);
@@ -1440,7 +1410,7 @@ test("Home and Syncs agree on unknown failure attention", () => {
 test("Home names the first two sources in a group, then how many more", () => {
   const sources = ["Ava’s messages", "Old books", "Library", "Photos"].map((name, index) =>
     statusSource(4, name, { connection_health: health({ last_success_at: `2026-09-0${index + 1}T12:00:00Z` }) }));
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
@@ -1452,17 +1422,17 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       connector_display_name: "Parcel service",
       source_kind: "local_device",
     }));
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
   const sources = [statusSource(20, "A"), statusSource(20, "B")];
-  const complete = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const complete = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.match(complete.sourcesSummary ?? "", /^2 data sources( · \d+ synced today)?$/);
-  const partial = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources } }));
+  const partial = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: true, kind: "ok", sources } })), language: "en-US" });
   assert.equal(partial.sourcesSummary, null);
-  const failed = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } }));
+  const failed = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })), language: "en-US" });
   assert.equal(failed.sourcesSummary, null);
 });
 
@@ -1481,7 +1451,7 @@ test("a source that needs you on a later page of the read is in Needs you, not l
   const read = await loadHomeSourcePages<RefConnectorSummary>({ cursor: undefined }, async ({ cursor }) => pages[cursor ?? "first"]!);
   assert.equal(read.kind, "ok");
   if (read.kind !== "ok") return;
-  const data = buildHomeViewModel(base({ sourcePage: { hasMore: read.hasMore, kind: "ok", sources: [...read.items] } }));
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: read.hasMore, kind: "ok", sources: [...read.items] } })), language: "en-US" });
   assert.equal(data.needsVisible, true);
   assert.equal(data.needs[0]?.name, "Late one");
   // The count comes from every source the fold read, not from the first page's length.
@@ -1508,10 +1478,10 @@ test("Home and Apps show active service access and omit removed connections", as
   for (const sources of [[service], [service, removed]]) {
     const projectedApps = groupGrantAccessByApp([{ ...registration, sources }], NOW.getTime(), [], inventory);
     const [app] = projectedApps;
-    const [home] = buildHomeViewModel(withApps(inputs, { projectedApps })).apps;
+    const [home] = buildHomeViewModel({ ...(withApps(inputs, { projectedApps })), language: "en-US" }).apps;
     assert.ok(app && home);
     assert.equal(home.reads, appReadsPhrase(app));
-    const second = appRowData(app, { now: NOW.getTime() }).second;
+    const second = appRowData(app, { language: "en-US", now: NOW.getTime() }).second;
     assert.ok((typeof second === "string" ? second : renderToStaticMarkup(second as never)).includes(home.reads));
     assert.equal(home.lastRead, "2 hours ago");
     assert.equal(app.sourceAccess.length, 1);
@@ -1520,23 +1490,23 @@ test("Home and Apps show active service access and omit removed connections", as
   }
   const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
   assert.equal(projectedApps[0]?.status, "Removed");
-  assert.equal(buildHomeViewModel(withApps(inputs, { projectedApps })).apps.length, 0);
+  assert.equal(buildHomeViewModel({ ...(withApps(inputs, { projectedApps })), language: "en-US" }).apps.length, 0);
 });
 
 test("Home waits for the apps reads only when the source read succeeded and shows no data source", () => {
-  const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
+  const some = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } })), language: "en-US" });
   assert.equal(some.needsApps, false);
   assert.equal(some.firstRun, false);
   assert.equal(some.noSources, false);
-  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" }).needsApps, true);
   // A failed source read rules setup out by itself, so Home does not wait on the apps for it.
-  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, false);
+  assert.equal(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })), language: "en-US" }).needsApps, false);
 });
 
 test("the stand-in for unread apps changes nothing Home says about sources, needs or its subtitle", () => {
   const sources = [statusSource(20, "Fine one"), statusSource(4, "Late one")];
-  const read = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] }));
-  const standIn = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const read = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] })), language: "en-US" });
+  const standIn = buildHomeViewModel({ ...(base({ apps: APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   for (const key of ["subtitle", "needs", "dataSources", "sourcesSummary", "firstRun", "noSources", "needsVisible", "recordCount"] as const) {
     assert.deepEqual(standIn[key], read[key], key);
   }
@@ -1545,9 +1515,9 @@ test("the stand-in for unread apps changes nothing Home says about sources, need
 test("unread apps are not read-and-empty: three distinct states, and unread apps state nothing", () => {
   const sources = [statusSource(20, "Fine one")];
   const sourcePage = { hasMore: false, kind: "ok" as const, sources };
-  const unread = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage }));
-  const empty = buildHomeViewModel(base({ sourcePage }));
-  const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
+  const unread = buildHomeViewModel({ ...(base({ apps: APPS_NOT_READ, sourcePage })), language: "en-US" });
+  const empty = buildHomeViewModel({ ...(base({ sourcePage })), language: "en-US" });
+  const failed = buildHomeViewModel({ ...(base({ sourcePage, grantsFailed: true })), language: "en-US" });
   assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
   assert.deepEqual(unread.apps, []);
   // Unread is not zero: a count Home has not read must not look like "no tokens".
@@ -1556,7 +1526,7 @@ test("unread apps are not read-and-empty: three distinct states, and unread apps
   assert.equal(unread.allAppsLink, null);
   assert.equal(unread.allTokensLink, false);
   // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
-  const noSource = buildHomeViewModel(base({ apps: APPS_NOT_READ }));
+  const noSource = buildHomeViewModel({ ...(base({ apps: APPS_NOT_READ })), language: "en-US" });
   assert.equal(noSource.firstRun, false);
   assert.equal(noSource.appsState, "not-read");
 });
@@ -1579,7 +1549,7 @@ function needSince(at: string, name: string, overrides: Partial<RefConnectorSumm
 }
 
 const homeOf = (sources: RefConnectorSummary[], extra: Partial<HomeInputs> = {}) =>
-  buildHomeViewModel({ ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }), ...extra } as HomeInputs);
+  buildHomeViewModel({ ...{ ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }), ...extra } as HomeInputs, language: "en-US" });
 
 test("a need from 3 days ago leads Home as a row, and the quiet line stays away", () => {
   const home = homeOf([needSince(ago(3), "Library")]);
@@ -1731,7 +1701,7 @@ test("a read dated in the future is not the newest activity, in either clock mod
 
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
   const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
   const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "1 data source has been waiting more than a week", "Data sources"].map((text) => html.indexOf(text));
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
