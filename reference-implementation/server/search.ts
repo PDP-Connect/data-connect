@@ -2914,7 +2914,9 @@ async function buildSnapshot({
     }) =>
       runFtsQueryForConnector({
         allowsSnippets,
-        connectorId: (connectorId || manifest.connector_id) as string,
+        // An app's plan has no connector id of its own (a source id is not a connector key); the binding
+        // manifest names it, as `storage_binding.connector_id` when the grant was approved for a source.
+        connectorId: (connectorId || manifest.storage_binding?.connector_id || manifest.connector_id) as string,
         ...(planEntries[0]?.connectorInstanceId ||
         manifest.storage_binding?.connector_instance_id ||
         manifest.connector_instance_id
