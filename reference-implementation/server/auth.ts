@@ -11732,28 +11732,81 @@ async function authorizationCodeBindingSupportsRefresh(
   return members.length > 0 && members.every((member) => member.grant_access_mode === "continuous");
 }
 
+interface OAuthCodeExchangeActivityRow extends DbRow {
+  readonly binding_status: string | null;
+  readonly grant_expires_at: string | null;
+  readonly token_expires_at: string | null;
+}
+
+/** An absent row means the exact issued token and current authorization did not match. */
+export function requireActiveOAuthCodeExchangeBinding(row: OAuthCodeExchangeActivityRow | null | undefined): void {
+  if (
+    row?.binding_status !== "active" ||
+    !tokenExpiryIsActive(row.token_expires_at) ||
+    !tokenExpiryIsActive(row.grant_expires_at)
+  ) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Issued grant token is no longer active");
+  }
+}
+
+const OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = `
+  SELECT t.expires_at AS token_expires_at, g.expires_at AS grant_expires_at,
+         COALESCE(g.status, gp.status) AS binding_status
+    FROM tokens t
+    LEFT JOIN grants g ON g.grant_id = t.grant_id AND g.subject_id = t.subject_id AND g.client_id = t.client_id
+    LEFT JOIN grant_packages gp
+      ON gp.package_id = t.package_id AND gp.subject_id = t.subject_id AND gp.client_id = t.client_id
+   WHERE t.token_id = $1 AND t.subject_id = $2 AND t.client_id = $3 AND t.token_kind = $4
+     AND COALESCE(t.grant_id, t.package_id) = $5 AND t.revoked = FALSE
+     AND ((t.token_kind = 'client' AND t.package_id IS NULL AND g.grant_id IS NOT NULL)
+       OR (t.token_kind = 'mcp_package' AND t.grant_id IS NULL AND gp.package_id IS NOT NULL))
+     AND NOT EXISTS (
+       SELECT 1 FROM people p
+        WHERE p.subject_id = t.subject_id AND (p.removed_at IS NOT NULL OR p.paused_at IS NOT NULL)
+     )
+     AND (t.refresh_family_id IS NULL OR EXISTS (
+       SELECT 1 FROM oauth_refresh_tokens r
+        WHERE r.family_id = t.refresh_family_id AND r.subject_id = t.subject_id AND r.client_id = t.client_id
+          AND r.status = 'active'
+     ))`;
+const SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = OAUTH_CODE_EXCHANGE_ACTIVITY_SQL.replace(/\$[1-5]/gu, "?");
+
 async function consumeOAuthAuthorizationCodeAtomically({
+  clientId,
   code,
   consumedAt,
+  grantId,
+  packageId,
   refresh,
+  subjectId,
   tokenId,
 }: {
+  clientId: string;
   code: string;
   consumedAt: string;
+  grantId: string | null;
+  packageId: string | null;
   refresh: PreparedInitialOAuthRefreshToken | null;
+  subjectId: string;
   tokenId: string;
 }): Promise<void> {
+  const bindingId = packageId ?? grantId;
+  if (!isNonEmptyString(bindingId) || (packageId !== null && grantId !== null)) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is missing its grant binding");
+  }
+  const activityParams = [tokenId, subjectId, clientId, packageId ? "mcp_package" : "client", bindingId];
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {
-      // A first refresh family is a new writer of this grant's (or package's) refresh rows, so it takes their keys
-      // before any row lock (`server/access-keys.ts`) and looks at the binding under them: a removal that committed
-      // first leaves the grant revoked and no family is made; one that comes after waits for this transaction and
-      // then sees the family.
+      // Both kinds of exchanges take the existing access locks before touching any rows.
+      // Also lock the token: a direct token-only revoke does not necessarily take those keys.
       const keyQuery: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
-      if (refresh) {
-        await lockPackageKeys(keyQuery, refresh.subjectId, refresh.packageId ? [refresh.packageId] : []);
-        await lockGrantKeys(keyQuery, refresh.grantId ? [refresh.grantId] : []);
-      }
+      await lockPackageKeys(keyQuery, subjectId, packageId ? [packageId] : []);
+      await lockGrantKeys(keyQuery, grantId ? [grantId] : []);
+      const activity = await client.query<OAuthCodeExchangeActivityRow>(
+        `${OAUTH_CODE_EXCHANGE_ACTIVITY_SQL} FOR UPDATE OF t`,
+        activityParams
+      );
+      requireActiveOAuthCodeExchangeBinding(activity.rows[0]);
       const consumed = await client.query(
         `UPDATE oauth_authorization_codes
             SET status = 'consumed', consumed_at = $1
@@ -11766,15 +11819,6 @@ async function consumeOAuthAuthorizationCodeAtomically({
       crashPoint("oauth-exchange:after-consume-update");
       if (!refresh) {
         return;
-      }
-      const bindingStatus = await client.query<{ status: string }>(
-        refresh.packageId
-          ? "SELECT status FROM grant_packages WHERE package_id = $1 AND subject_id = $2"
-          : "SELECT status FROM grants WHERE grant_id = $1 AND subject_id = $2",
-        [refresh.packageId ?? refresh.grantId, refresh.subjectId]
-      );
-      if (!bindingStatus.rows[0] || bindingStatus.rows[0].status === "revoked") {
-        throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code grant was revoked");
       }
       const accessTokenExpiresAt = refreshAccessTokenExpiresAt(refresh.createdAt, refresh.expiresAt);
       await client.query(
@@ -11797,8 +11841,8 @@ async function consumeOAuthAuthorizationCodeAtomically({
       const linked = await client.query(
         `UPDATE tokens
             SET refresh_family_id = $1, expires_at = $2
-          WHERE token_id = $3 AND refresh_family_id IS NULL`,
-        [refresh.familyId, accessTokenExpiresAt, tokenId]
+          WHERE token_id = $3 AND subject_id = $4 AND revoked = FALSE AND refresh_family_id IS NULL`,
+        [refresh.familyId, accessTokenExpiresAt, tokenId, subjectId]
       );
       if (linked.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code access token linkage failed");
@@ -11808,6 +11852,8 @@ async function consumeOAuthAuthorizationCodeAtomically({
   }
 
   writeTransaction(() => {
+    const activity = getDb().prepare(SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL).get<OAuthCodeExchangeActivityRow>(...activityParams);
+    requireActiveOAuthCodeExchangeBinding(activity);
     const consumed = exec(referenceQueries.authOauthAuthorizationCodesConsumeCode, [consumedAt, code]);
     if (!consumed.changes) {
       throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
@@ -11930,9 +11976,13 @@ export async function exchangeOAuthAuthorizationCode({
       ? prepareOAuthRefreshTokenForAuthorizationCode(row, normalized.clientId, tokenInfo)
       : null;
   await consumeOAuthAuthorizationCodeAtomically({
+    clientId: normalized.clientId,
     code: normalized.code,
     consumedAt: nowIso(),
+    grantId: row.grant_id,
+    packageId: row.package_id,
     refresh,
+    subjectId: tokenInfo.subject_id,
     tokenId: row.token_id,
   });
   crashPoint("oauth-exchange:after-consume-commit");
