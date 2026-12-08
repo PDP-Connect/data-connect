@@ -203,6 +203,10 @@ export interface ExplorerPeekField {
   state: "visible" | "withheld";
   /** = capabilityByName(...).get(name)?.type — a plain optional-chain read. */
   type?: string | undefined;
+  /** Declared fixed currency (field_capabilities[].currency), carried so the inspector reads money like the card does. */
+  currency?: string | undefined;
+  /** Declared sibling field holding the currency (field_capabilities[].currency_field). */
+  currencyField?: string | undefined;
   valueJson: string | null;
 }
 
@@ -792,6 +796,8 @@ export function buildPeekFields(
   for (const name of stableFieldNames(data, capabilities)) {
     const cap = caps.get(name);
     const type = cap?.type;
+    const currency = cap?.currency ? { currency: cap.currency } : {};
+    const currencyField = cap?.currency_field ? { currencyField: cap.currency_field } : {};
     if (cap && !cap.granted) {
       fields.push({
         blobAffordance: blob?.fieldName === name ? blob : undefined,
@@ -810,6 +816,8 @@ export function buildPeekFields(
       name,
       state: "visible",
       type,
+      ...currency,
+      ...currencyField,
       valueJson: prettyFieldValue(data[name]),
     });
   }

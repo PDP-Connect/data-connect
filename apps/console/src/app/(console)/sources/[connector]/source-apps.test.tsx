@@ -83,14 +83,18 @@ test("a same-name registration returning elsewhere gets its own row and the warn
   assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
 });
 
-test("the data source page previews the three most recent apps and links to the Apps page, which lists all rows from the same inventory", async () => {
+test("the data source page previews the three most recent apps and links to the Apps page filtered to this data source, which lists all rows from the same inventory", async () => {
   // Issued dates set the recency order: Claude Code, Claude, the unconfirmed
-  // registrations (2026-11-01, the fixture default), then the lookalike.
+  // registrations (2026-11-01, the fixture default), then the lookalike and Archive Reader.
   const inventory = [
     claude("claude-code-client-metadata", "Claude Code", { sources: [grant("claude-code-grant", "2026-11-04T00:00:00Z")] }),
     claude("mcp-oauth-client-metadata", "Claude", { sources: [grant("claude-grant", "2026-11-03T00:00:00Z")] }),
     ...unconfirmedClaude(14),
     registration("cli_other", { return_host: "lookalike.example", sources: [grant("other-grant", "2026-10-31T00:00:00Z")] }),
+    registration("https://archive.example/client.json", {
+      client_name: "Archive Reader", return_host: "archive.example", domain_control_verified: true,
+      sources: [grant("archive-grant", "2026-10-30T00:00:00Z")],
+    }),
   ];
   const apps = groupGrantAccessByApp(inventory).filter((app) => app.state === "reading");
   const { SourceAppsList } = await import("./source-apps.tsx");
@@ -98,21 +102,20 @@ test("the data source page previews the three most recent apps and links to the 
   const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
   const read = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.textContent);
   const hrefs = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.getAttribute("href"));
-  // The source page previews only the first three apps; the Apps page lists all four.
   assert.equal(read(source).length, 3);
-  assert.equal(read(list).length, 4);
-  // The row's label promises the account-wide Apps page, not a filtered list:
-  // "See all apps" with this source's count as context.
-  const allApps = [...source.querySelectorAll('a[href="/apps"]')];
+  assert.equal(read(list).length, 5);
+  const allApps = source.querySelectorAll('a[href="/apps?source=mail"]');
   assert.equal(allApps.length, 1);
-  assert.equal(allApps[0]?.getAttribute("href"), "/apps");
-  assert.equal(allApps[0]?.textContent, "See all apps4 apps can read this");
-  assert.doesNotMatch(allApps[0]?.textContent ?? "", /All 4 apps/);
-  // The preview rows are Apps rows from the same inventory, with exactly one
-  // Apps row (the oldest, the lookalike) left to the full list. The two pages
+  assert.equal(allApps[0]?.textContent, "All 5 apps");
+  assert.equal(allApps[0]?.querySelector(".rr-g-row__second"), null);
+  const exactlyThree = new JSDOM(await render(inventory.slice(0, -2))).window.document;
+  assert.equal(read(exactlyThree).length, 3);
+  assert.equal(exactlyThree.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
+  // The preview rows are Apps rows from the same inventory, with two
+  // older apps left to the full list. The two pages
   // order rows by different rules, so this is a set relation, not a prefix.
   assert.ok(hrefs(source).every((href) => hrefs(list).includes(href)));
-  assert.equal(hrefs(list).filter((href) => !hrefs(source).includes(href)).length, 1);
+  assert.equal(hrefs(list).filter((href) => !hrefs(source).includes(href)).length, 2);
   // Each line below is decided by the shared row rules: a page may add its own detail after them but not change them.
   // The lookalike's lines appear only on the Apps page, because its row is
   // the one the preview leaves out.
@@ -125,10 +128,25 @@ test("the data source page previews the three most recent apps and links to the 
     assert.equal(source.body.textContent?.match(phrase)?.length ?? 0, sourceCount, String(phrase));
     assert.equal(list.body.textContent?.match(phrase)?.length ?? 0, listCount, String(phrase));
   }
-  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code"))));
-  // The preview is in recency order; the Apps page holds the same names plus the lookalike.
+  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude", "Archive Reader"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code"))));
+  // The preview is in recency order; the Apps page adds the lookalike and Archive Reader.
   assert.deepEqual(names(read(source)), ["Claude Code", "Claude", "Claude"]);
-  assert.deepEqual([...names(read(list))].sort(), ["Claude", "Claude", "Claude", "Claude Code"]);
+  assert.deepEqual([...names(read(list))].sort(), ["Archive Reader", "Claude", "Claude", "Claude", "Claude Code"]);
+});
+
+test("the source preview and its All apps link count verified sign-ins as one app", async () => {
+  const source = new JSDOM(await render([
+    claude("first-sign-in", "Claude"),
+    claude("second-sign-in", "Claude"),
+    registration("weather", { client_name: "Weather Reader", return_host: "weather.example" }),
+    registration("archive", { client_name: "Archive Reader", return_host: "archive.example" }),
+  ])).window.document;
+  const rows = [...source.querySelectorAll('a[href^="/apps/"]')];
+  assert.equal(rows.length, 3);
+  for (const name of ["Claude", "Weather Reader", "Archive Reader"]) {
+    assert.equal(rows.filter((row) => row.textContent?.startsWith(name)).length, 1, name);
+  }
+  assert.equal(source.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
 });
 
 test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {

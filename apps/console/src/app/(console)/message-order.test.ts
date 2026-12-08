@@ -6,6 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { buildDemoInputs, demoAppsReads } from "./components/views/standing-demo-data.ts";
 import { buildHomeViewModel } from "./components/views/standing-view-model.ts";
 Object.assign(globalThis, { React });
@@ -18,7 +19,19 @@ test("Explore opens ordinary record rows without a Details fold or boxed chevron
 });
 
 test("source list uses the shared row and breadcrumb keeps its full trail", () => {
-  assert.ok(read("./sources/sources-view.tsx").includes("<Row href={instance.detailHref}"));
+  const source = ts.createSourceFile("sources-view.tsx", read("./sources/sources-view.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const isSourceDetailRow = (node: ts.Node): boolean => {
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && ts.isIdentifier(node.tagName) && node.tagName.text === "Row") {
+      const href = node.attributes.properties.find(
+        (attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "href"
+      );
+      const value = href?.initializer && ts.isJsxExpression(href.initializer) ? href.initializer.expression : undefined;
+      if (value && ts.isPropertyAccessExpression(value) && ts.isIdentifier(value.expression) &&
+          value.expression.text === "instance" && value.name.text === "detailHref") return true;
+    }
+    return ts.forEachChild(node, (child) => isSourceDetailRow(child) || undefined) === true;
+  };
+  assert.ok(isSourceDetailRow(source), "the shared Row must link to its own instance detail");
   assert.ok(read("./components/page-kinds.tsx").includes("items.map"));
 });
 

@@ -23,7 +23,7 @@ test("formats a negative declared currency amount with a leading minus", () => {
 });
 
 test("a declared currency amount formats as cents regardless of magnitude", () => {
-  assert.deepEqual(formatDeclaredAmount(438_120, "currency"), { positive: true, text: "4381.20" });
+  assert.deepEqual(formatDeclaredAmount(438_120, "currency"), { positive: true, text: "4,381.20" });
 });
 
 test("a declared milliunits type divides by 1000", () => {
