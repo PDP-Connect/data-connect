@@ -11,9 +11,11 @@
 // Runs of the same workflow for the same commit (a reopened pull request, a
 // re-run) are reduced to the newest one. Runs of this workflow are ignored.
 //
-// MERGE_GATE_EXPECT names workflows that run on every pull request. The gate
-// keeps waiting until each of them has a run, so a run that GitHub creates late
-// cannot be missed. A renamed workflow makes the gate time out, not pass.
+// MERGE_GATE_EXPECT names workflows that run on every pull request, and
+// MERGE_GATE_EXPECT_MERGE_QUEUE every workflow that runs on a merge-queue
+// build. The gate keeps waiting until each of them has a run, so a run that
+// GitHub creates late cannot be missed. A renamed workflow makes the gate time
+// out, not pass.
 
 import { pathToFileURL } from "node:url"
 
@@ -92,6 +94,14 @@ async function listRuns({ repo, headSha, event, token }) {
   }
 }
 
+export function expectedWorkflows(event, env) {
+  const list = event === "merge_group" ? env.MERGE_GATE_EXPECT_MERGE_QUEUE : env.MERGE_GATE_EXPECT
+  return (list ?? "")
+    .split("\n")
+    .map((name) => name.trim())
+    .filter(Boolean)
+}
+
 // The runs list can lag behind a run that just started, so the gate's own run
 // may be missing from the first lists. Wait for it instead of failing.
 export async function findOwnRun(listOnce, runId, { attempts = 10, intervalMs = 30_000, wait = sleep, log = console.log } = {}) {
@@ -110,10 +120,7 @@ async function main() {
     process.env
   const runId = Number(GITHUB_RUN_ID)
   const intervalMs = Number(process.env.MERGE_GATE_INTERVAL_MS ?? 30_000)
-  const expected = (process.env.MERGE_GATE_EXPECT ?? "")
-    .split("\n")
-    .map((name) => name.trim())
-    .filter(Boolean)
+  const expected = expectedWorkflows(event, process.env)
   if (!repo || !headSha || !event || !runId || !token) {
     throw new Error("Needs GITHUB_REPOSITORY, HEAD_SHA, GITHUB_EVENT_NAME, GITHUB_RUN_ID and GH_TOKEN.")
   }
