@@ -1,0 +1,2 @@
+# Files in vendor-server that still break "pill-code". Delete a line when its file is fixed; never add one.
+reference-implementation/scripts/stream-health-audit/authority.ts
