@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 
 import {
+  __testOnlyDeleteOwnedRepairChunk,
   __testOnlyRepairWithDiscoveredRow,
   reconcileConnectorSummaryEvidence,
 } from "../server/connector-summary-evidence-engine.ts";
@@ -87,22 +88,41 @@ eachBackend("repairing one person's connection leaves the other person's evidenc
   await markAllConnectorSummaryEvidenceDirty(install(), "test: both people's evidence needs repair");
   const rowOf = async (id: string) =>
     JSON.stringify(await query("SELECT * FROM connector_summary_evidence WHERE connector_instance_id = ?", [id]));
+  const chunkOf = async (id: string) =>
+    JSON.stringify(await query("SELECT * FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ?", [id]));
   const isDirty = async (id: string) =>
     Number((await query("SELECT dirty FROM connector_summary_evidence WHERE connector_instance_id = ?", [id]))[0]?.dirty);
+  // B has a half-finished scan on record: the repair's own checkpoint.
+  await query(
+    `INSERT INTO connector_summary_evidence_repair_chunk(
+       connector_instance_id, resume_after_id, accumulator_json, source_revision, started_at, updated_at)
+     VALUES(?, 5, '{}', '1', '2026-01-01', '2026-01-01')`,
+    [B_CONNECTION]
+  );
   const aBefore = await rowOf(A_CONNECTION);
   const bBefore = await rowOf(B_CONNECTION);
+  const bChunkBefore = await chunkOf(B_CONNECTION);
   assert.equal(await isDirty(A_CONNECTION), 1, "premise: A's evidence needs repair");
   assert.equal(await isDirty(B_CONNECTION), 1, "premise: B's evidence needs repair");
+  assert.notEqual(bChunkBefore, "[]", "premise: B has a scan checkpoint");
 
   // The install-wide repair acts on A's connection as A.
   await reconcileConnectorSummaryEvidence(install(), [A_CONNECTION]);
   assert.notEqual(await rowOf(A_CONNECTION), aBefore, "A's evidence was repaired");
   assert.equal(await isDirty(A_CONNECTION), 0);
   assert.equal(await rowOf(B_CONNECTION), bBefore, "B's evidence rows are byte for byte unchanged");
+  assert.equal(await chunkOf(B_CONNECTION), bChunkBefore, "B's scan checkpoint is unchanged");
 
   // A repair that acts for A but is pointed at B's connection finds it is not A's and writes nothing.
   await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION, "person_a");
   assert.equal(await rowOf(B_CONNECTION), bBefore, "a repair acting for A leaves B's connection alone");
+  assert.equal(await chunkOf(B_CONNECTION), bChunkBefore, "a repair acting for A leaves B's scan checkpoint alone");
+
+  // The scan-state delete's own owner filter, past the owner lookup that runs first in a repair.
+  await __testOnlyDeleteOwnedRepairChunk(person("person_a"), B_CONNECTION);
+  assert.equal(await chunkOf(B_CONNECTION), bChunkBefore, "the person filter keeps A from deleting B's checkpoint");
+  await __testOnlyDeleteOwnedRepairChunk(person("person_b"), B_CONNECTION);
+  assert.equal(await chunkOf(B_CONNECTION), "[]", "the same delete acting for B removes B's checkpoint");
 
   // The same repair acting for B, who owns the connection, does repair it: the check above can fail.
   await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION, "person_b");

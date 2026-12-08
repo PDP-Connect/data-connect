@@ -1635,6 +1635,18 @@ export async function __testOnlyRepairWithDiscoveredRow(
 }
 
 /**
+ * Test only: run the person-filtered scan-state delete on its own, past the owner lookup that comes before it in a
+ * repair, so a test can show the SQL owner filter by itself keeps one person from deleting another person's scan state.
+ */
+export async function __testOnlyDeleteOwnedRepairChunk(scope: PersonScope, connectorInstanceId: string): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await withPostgresTransaction((client: Db) => deleteOwnedPostgresRepairChunk(scope, connectorInstanceId, client));
+    return;
+  }
+  deleteOwnedSqliteRepairChunk(getDb(), scope, connectorInstanceId);
+}
+
+/**
  * A connection with no live owner on record: drop its leftover evidence if the
  * connection is really gone, else leave it dirty for the next pass.
  */
