@@ -79,3 +79,13 @@ test("zone-free timestamps use absolute civil text, even inside the minute windo
   assert.equal(relativeTime(at, { ...options, zone }), personDateTime(at, zone, options.language, now));
   assert.equal(relativeTime(now, { ...options, zone: "Not/A_Zone" }), TIME_NOT_AVAILABLE);
 });
+
+test("midnight rollover is exact, and a bad zone keeps a written date", () => {
+  const utc = { now: Date.parse("2026-03-15T00:05:00Z"), zone: "UTC", language: "en-US" };
+  assert.equal(relativeTime("2026-03-14T23:06:00Z", utc), "59 minutes ago");
+  assert.equal(relativeTime("2026-03-14T23:05:00Z", utc), "yesterday");
+  assert.equal(relativeTime("2026-03-13T23:05:00Z", utc), "2 days ago");
+  assert.equal(relativeTime("2026-03-08T12:20:00", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 12:20 PM");
+  assert.equal(relativeTime("2026-03-08", { ...utc, zone: "Not/A_Zone" }), "Mar 8");
+  assert.equal(relativeTime(" 2026-03-08T12:20:00 ", { ...utc, now: NaN }), "Mar 8, 2026, 12:20 PM");
+});

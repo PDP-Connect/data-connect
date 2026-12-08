@@ -6,9 +6,12 @@ import { isCalendarDay, isCivilDateTime, isValidPersonZone, personDate, personDa
 type RelativeTimeOptions = { now: number; language: string; zone: PersonZone };
 
 /** The phrase only. The caller supplies any lead-in, e.g. “Updated”. */
-export function relativeTime(at: PersonTimeValue, { now, language, zone }: RelativeTimeOptions): string {
-  if (!isValidPersonZone(zone)) return TIME_NOT_AVAILABLE;
+export function relativeTime(value: PersonTimeValue, { now, language, zone }: RelativeTimeOptions): string {
+  const at = typeof value === "string" ? value.trim() : value;
+  // A written wall time or calendar day is readable without a zone or a clock.
   if (isCivilDateTime(at)) return personDateTime(at, zone, language, now);
+  if (isCalendarDay(at) && (!isValidPersonZone(zone) || !Number.isFinite(new Date(now).getTime()))) return personDate(at, zone, language, now);
+  if (!isValidPersonZone(zone)) return TIME_NOT_AVAILABLE;
   const instant = personInstant(at);
   if (at == null || instant === null || !Number.isFinite(new Date(now).getTime())) return TIME_NOT_AVAILABLE;
   const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
