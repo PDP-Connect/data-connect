@@ -13,6 +13,7 @@
     "./product-identity": "./src/product-identity.ts",
     "./sanitize-svg": "./src/sanitize-svg.ts",
     "./shell.css": "./src/shell.css",
+    "./status-badge": "./src/status-badge.tsx",
     "./pending-submit": "./src/pending-submit.tsx",
     "./navigation": "./src/navigation.ts"
   },
