@@ -64,7 +64,7 @@ import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, senderNotInTitle, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
@@ -409,7 +409,7 @@ export default async function RecordDetailPage({
       </TechnicalPage> : <RecordPage
         title={detailPreview.title ?? "Record"}
         origin={updatedAt}
-        sender={sender && detailPreview.title?.toLowerCase() !== `from ${sender}`.toLowerCase() ? sender : undefined}
+        sender={senderNotInTitle(detailPreview.title, sender)}
         body={ownBody}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
