@@ -345,8 +345,10 @@ test("a true/false field on a record page reads Yes or No under a label without 
 test("a message page off the path reads its sender through the author rule: a word is tidied, an address or hidden mark stays out", async () => {
   const record = messages.find((m) => m.id === "conv-big:alt-1") as { data: Record<string, unknown> };
   const original = record.data.role;
+  manifestStreams = chatgptStreams({ actorValues: false });
   try {
-    assert.ok((await render("messages", "conv-big:alt-1")).includes(">Assistant<"));
+    const first = await render("messages", "conv-big:alt-1");
+    assert.ok(first.includes(">Assistant<"), first);
     assert.ok(!(await render("messages", "conv-big:alt-1")).includes(">assistant<"));
     for (const role of ["name@example.test", "\uFEFFassistant", "aGVsbG8gd29ybGQ", "https://example.invalid/a"]) {
       record.data.role = role;
@@ -356,6 +358,7 @@ test("a message page off the path reads its sender through the author rule: a wo
     }
   } finally {
     record.data.role = original;
+    manifestStreams = manifest.streams;
   }
 });
 

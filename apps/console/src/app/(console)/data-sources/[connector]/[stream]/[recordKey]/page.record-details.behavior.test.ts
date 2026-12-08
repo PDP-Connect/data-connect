@@ -185,7 +185,7 @@ test("a sender the title already names is not named again, whatever its capitals
   data.from_name = "ada";
   try {
     const html = await withOnlyActor("from_name", () => render());
-    assert.equal((html.match(/from ada/gi) ?? []).length, 1);
+    assert.equal((html.match(/from ada/gi) ?? []).length, 1, html);
   } finally {
     data.subject = "Lease renewal";
     data.from_name = "Alex Rivera";
