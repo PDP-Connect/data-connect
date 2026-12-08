@@ -64,8 +64,8 @@ import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, senderNotInTitle, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
-import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
+import { type ReadingStream, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+import { declaredIdentifiers, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 import { recordReadingQuery, recordRetryHref, type RecordRetryQuery } from "./record-retry-link.ts";
@@ -266,9 +266,11 @@ export default async function RecordDetailPage({
   const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
   const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+  const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
     { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes,
+    { fieldLabels, identifiers: declaredIdentifiers(childManifestStream), reading: Boolean(reading), serviceName },
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
@@ -328,7 +330,6 @@ export default async function RecordDetailPage({
   const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
 
-  const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   const renderField = ([name, value]: readonly [string, unknown]) => {
     // A true/false value reads Yes or No, under a label that does not start with "Is".
     if (typeof value === "boolean") {
@@ -342,34 +343,17 @@ export default async function RecordDetailPage({
     );
   };
   const fieldEntries = recordFieldEntries(detail.visible, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
-  // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
-  // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
-  // manifest names show in the open, and dates and yes/no values sit under one fold.
-  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
-  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
-  // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
-  // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
-  // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
-  const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
-    if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
-    const property = fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined;
-    const classes = declaredActorValues(property?.x_pdpp_actor_values);
-    const declared = property !== undefined && Object.hasOwn(property, "x_pdpp_actor_values");
-    const by = readingAuthorOf(classes, value, declared);
-    return by ? readingAuthorLabel(by, serviceName) : undefined;
-  };
-  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
-  const chosen = authors.find(candidate => candidate.label);
   const ownBody = !reading && textPartCount === 0 ? detail.body : undefined;
-  const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
-  const sender = senderValue && detail.sender ? senderValue : undefined;
-  const author = chosen?.label;
-  const promoted = new Set([chosen?.name, ownBody ? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
-  // An actor field that stays a row reads through the same author rule; a value it refuses stays in Technical details.
-  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical").flatMap((entry): (readonly [string, unknown])[] => {
-    if (typeof entry[1] !== "string" || fieldCapabilities.find(field => field.name === entry[0])?.role !== "actor") return [entry];
-    const label = authorOf(entry);
-    return label ? [[entry[0], label]] : [];
+  // The heading or the byline can carry attribution. Keep that field out of the detail rows.
+  const attributed = (ownBody || textPartCount > 0) && detail.sender?.displayName ? detail.sender : undefined;
+  const byline = attributed?.field === detailPreview.titleSenderField ? undefined : attributed?.displayName;
+  const promoted = new Set([detailPreview.titleSenderField, attributed?.field, ownBody ? detail.bodyField : undefined]);
+  const shown = fieldEntries.flatMap((entry): (readonly [string, unknown])[] => {
+    const [name] = entry;
+    if (promoted.has(name)) return [];
+    if (!detail.undeclaredActorNames.has(name)) return detail.placeField(entry) === "technical" ? [] : [entry];
+    const label = detail.undeclaredActorNames.get(name);
+    return label ? [[name, label]] : [];
   });
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
@@ -409,12 +393,12 @@ export default async function RecordDetailPage({
       </TechnicalPage> : <RecordPage
         title={detailPreview.title ?? "Record"}
         origin={updatedAt}
-        sender={senderNotInTitle(detailPreview.title, sender)}
+        sender={ownBody ? byline : undefined}
         body={ownBody}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
         foldFields={Boolean(ownBody) || textPartCount > 0 || Boolean(reading)}
-        author={author}
+        author={textPartCount > 0 ? byline : undefined}
         named={namedRows.length ? namedRows : undefined}
         text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(body => <RecordBodyText key={body.text} {...body} />)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}

@@ -36,7 +36,7 @@ function render(data: Record<string, unknown>, properties?: Record<string, unkno
     return renderToStaticMarkup(React.createElement(RecordPage, { title: preview.title ?? "Record", origin: [second, written].join(" · "), trail, technical: "/details", foldFields: false, fields: React.createElement("p", null, String(data.snippet ?? "")) }));
   }
   return renderToStaticMarkup(React.createElement(RecordPage, {
-    title: model.preview.title ?? "Record", origin: written, sender: model.sender, body: model.body,
+    title: model.preview.title ?? "Record", origin: written, sender: model.sender?.displayName, body: model.body,
     trail, technical: "/details", foldFields: false,
   }));
 }

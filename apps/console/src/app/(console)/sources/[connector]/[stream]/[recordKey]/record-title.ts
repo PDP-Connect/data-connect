@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
-import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
+import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { type RecordTitleAttribution, resolveRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
+import { fieldPlacement } from "../../../lib/reading-details.ts";
+import { declaredActorValues, readingAuthorLabel, readingAuthorOf } from "../../../lib/reading-view.ts";
 
 /**
  * The preview the record page's title is drawn from, using the exact title rule
@@ -15,13 +17,19 @@ export function recordTitlePreview(
   streamName: string,
   recordLabel: string | undefined,
   /** What a record with no text of its own is named from: the date it is from, else its source. */
-  from: { displayAt?: string | undefined; language: string; now?: number | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
-): RecordPreview {
-  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone, language: from.language, now: from.now });
+  from: { displayAt?: string | undefined; language: string; now?: number | undefined; sourceName?: string | undefined; zone: ViewerTimeZone },
+  attribution?: RecordTitleAttribution,
+): RecordPreview & { titleSenderField: string | undefined } {
+  const { title, senderField } = resolveRecordTitle(
+    { connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone },
+    from,
+    attribution,
+  );
   return {
     ...preview,
     kind,
     title,
+    titleSenderField: senderField,
   };
 }
 
@@ -33,6 +41,37 @@ export function recordCrumbLabel(titlePreview: RecordPreview, streamName: string
 
 
 type DetailCapability = { granted?: boolean | undefined; role?: unknown; schema?: unknown; type?: unknown };
+type DetailPresentation = {
+  fieldLabels: Record<string, string>;
+  identifiers: ReadonlySet<string>;
+  reading: boolean;
+  serviceName: string;
+};
+
+/** The first actor we can name, and the names (if any) for undeclared actor rows. */
+function recordSenderDecision(
+  actorFields: readonly string[],
+  data: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined,
+  placeField: (entry: readonly [string, unknown]) => ReturnType<typeof fieldPlacement>,
+  serviceName: string,
+) {
+  let sender: RecordTitleAttribution["sender"];
+  const undeclaredActorNames = new Map<string, string | undefined>();
+  for (const field of actorFields) {
+    const value = data[field];
+    if (typeof value !== "string" || !/\S/u.test(value)) continue;
+    const property = properties?.[field] as { x_pdpp_actor_values?: unknown } | null | undefined;
+    const declared = property != null && Object.hasOwn(property, "x_pdpp_actor_values");
+    const by = placeField([field, value]) === "technical"
+      ? null
+      : readingAuthorOf(declaredActorValues(property?.x_pdpp_actor_values), value, declared);
+    const displayName = by ? readingAuthorLabel(by, serviceName) : undefined;
+    if (!declared) undeclaredActorNames.set(field, displayName);
+    if (!sender || (!sender.displayName && displayName)) sender = { field, displayName };
+  }
+  return { sender, undeclaredActorNames };
+}
 
 /**
  * The detail route receives both live access metadata and the connector's
@@ -47,6 +86,7 @@ export function recordDetailModel(
   recordLabel: string | undefined,
   from: Parameters<typeof recordTitlePreview>[4],
   fieldTypes?: Parameters<typeof buildRecordPreview>[2],
+  presentation?: DetailPresentation,
 ) {
   const fieldCapabilities = [...new Set([...Object.keys(live ?? {}), ...Object.keys(properties ?? {})])].map(name => {
     const capability = live?.[name];
@@ -65,6 +105,20 @@ export function recordDetailModel(
     const parsed = granted ? parseFieldRole(role) : null;
     return parsed ? [[name, parsed]] : [];
   }));
+  const rolesByField = new Map(fieldCapabilities.map(({ name, role }) => [name, role]));
+  const identifiers = presentation?.identifiers ?? new Set<string>();
+  // Identifiers, structured values and unlabelled conversation fields stay in Technical details.
+  const placeField = ([name, value]: readonly [string, unknown]) => fieldPlacement({
+    identifiers,
+    label: presentation?.fieldLabels[name],
+    leftoverIsTechnical: presentation?.reading ?? false,
+    name,
+    role: rolesByField.get(name),
+    schema: live?.[name]?.schema ?? properties?.[name],
+    value,
+  });
+  const actorFields = Object.keys(declaredRoles).filter(name => declaredRoles[name] === "actor");
+  const { sender, undeclaredActorNames } = recordSenderDecision(actorFields, visible, properties, placeField, presentation?.serviceName ?? from.sourceName ?? "");
   const kind = classifyRecordKind(stream, visible, fieldTypes, undefined, declaredRoles).kind;
   const attachments = declaredAttachmentsFromMetadata({ field_capabilities: Object.fromEntries(
     fieldCapabilities.map((field) => [field.name, {
@@ -73,14 +127,18 @@ export function recordDetailModel(
       schema: live?.[field.name]?.schema ?? properties?.[field.name],
     }]),
   ) });
-  const preview = recordTitlePreview(buildRecordPreview(kind, visible, fieldTypes, declaredRoles, attachments), kind, stream, recordLabel, from);
-  const firstText = (role: string) => fieldCapabilities.find(field => field.granted && field.role === role &&
-    typeof visible[field.name] === "string" && Boolean((visible[field.name] as string).trim()));
-  const bodyField = firstText("secondary")?.name;
-  const senderField = firstText("actor")?.name;
-  // A declared actor with readable content is attribution. Other records' grey
-  // line does not repeat the breadcrumb, title, or a snippet of the body.
-  const body = bodyField && senderField ? (visible[bodyField] as string).trim() : undefined;
-  const sender = body && senderField ? humanRecordTitle((visible[senderField] as string).trim()) : undefined;
-  return { preview, fieldCapabilities, declaredRoles, visible, body, bodyField, sender, senderField };
+  // The title sees actors only through the decision above, including when a generic field could otherwise supply a name.
+  const previewData = actorFields.length
+    ? Object.fromEntries(Object.entries(visible).filter(([name]) => declaredRoles[name] !== "actor"))
+    : visible;
+  const preview = recordTitlePreview(
+    buildRecordPreview(kind, previewData, fieldTypes, declaredRoles, attachments),
+    kind, stream, recordLabel, from,
+    { sender, titleRoleDeclared: Object.values(declaredRoles).includes("primary-title") },
+  );
+  const bodyField = fieldCapabilities.find(field => field.granted && field.role === "secondary" &&
+    typeof visible[field.name] === "string" && Boolean((visible[field.name] as string).trim()))?.name;
+  // A declared actor with readable content is attribution, even if the sender has no display name.
+  const body = bodyField && sender ? (visible[bodyField] as string).trim() : undefined;
+  return { preview, fieldCapabilities, declaredRoles, visible, body, bodyField, sender, undeclaredActorNames, placeField };
 }

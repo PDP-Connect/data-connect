@@ -84,12 +84,17 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
   zone?: ViewerTimeZone;
 };
 
-/** The record's name, and whether it was built from the record's kind (the last resort). */
-function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
+export type RecordTitleAttribution = {
+  sender: { field: string; displayName: string | undefined } | undefined;
+  titleRoleDeclared: boolean;
+};
+
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"], attribution?: RecordTitleAttribution): { title: string; senderField?: string } | undefined {
   const named = humanTitleText(preview?.title);
   const fallback = preview?.titleFallback;
-  const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
-  const fromActor = actor ? `From ${actor}` : undefined;
+  const actor = attribution
+    ? attribution.sender?.displayName
+    : fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
   const fieldText = firstHumanField(preview);
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
@@ -97,15 +102,25 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   // Explicit title/body keeps the existing ordering. Files replace only the
   // synthetic actor name when the record contains no readable text of its own.
   const files = preview?.hasDeclaredText === false ? preview.attachments : undefined;
-  return named ?? fieldText ?? files ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
+  const title = named ?? fieldText ?? files;
+  if (title) return { title };
+  if (bodyText && !(attribution?.titleRoleDeclared ?? fallback?.titleRoleDeclared)) return { title: bodyText };
+  if (actor) {
+    return attribution?.sender
+      ? { title: `From ${actor}`, senderField: attribution.sender.field }
+      : { title: `From ${actor}` };
+  }
+  return bodyText ? { title: bodyText } : undefined;
 }
 
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number };
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
-  if (named) return { fromKind: false, title: named };
+export function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates, attribution?: RecordTitleAttribution): { fromKind: boolean; title: string; senderField?: string } {
+  const named = namedRecordTitle(preview, attribution);
+  if (named) return { fromKind: false, ...named };
+  const parentTitle = humanTitleText(parentFacts?.title);
+  if (parentTitle) return { fromKind: false, title: parentTitle };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };

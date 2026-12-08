@@ -221,11 +221,6 @@ export function undeclaredActorDisplayName(value: unknown): string | undefined {
   return first ? first.toUpperCase() + rest.join("") : undefined;
 }
 
-/** The sender line, unless the title already reads "From <sender>" (compared without regard to capitals). */
-export function senderNotInTitle(title: string | undefined, sender: string | undefined): string | undefined {
-  return sender && title?.toLowerCase() !== `from ${sender}`.toLowerCase() ? sender : undefined;
-}
-
 /** Use a declared class when available; only an absent declaration permits a plain sender name. */
 export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown, actorValuesDeclared = false): ReadingAuthor | null {
   if (!actorValues && !actorValuesDeclared) {

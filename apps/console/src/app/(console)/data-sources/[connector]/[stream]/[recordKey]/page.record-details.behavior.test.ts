@@ -35,6 +35,7 @@ const streams = [
         sender_ref: { type: "string" },
         sender_uuid: { format: "uuid", type: "string" },
         size_bytes: { type: "integer" },
+        snippet: { type: "string", x_pdpp_role: "secondary" },
         subject: { type: "string", x_pdpp_role: "primary-title" },
         thread_ref: { format: "uuid", type: "string" },
       },
@@ -129,6 +130,7 @@ test("a record with a body keeps plain values and dates under Details, reads yes
   assert.ok(html.includes(">Details<") && !html.includes("Other details"));
   assert.ok(html.indexOf("Alex Rivera") > -1 && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"), "the author is above the body");
   assert.ok(!details.includes("Alex Rivera") && !details.includes("From name"), "and not in the fold");
+  assert.match(details, /Author kind<\/span><p[^>]*>user<\/p>/);
   assert.match(details, /Read<[\s\S]*?>No</);
   assert.match(details, /Starred<[\s\S]*?>Yes</);
   assert.ok(!html.includes("Is read") && !html.includes("Is starred") && !html.includes(">true<") && !html.includes(">false<"));
@@ -139,6 +141,64 @@ test("the page's title is the record's own subject, not its kind", async () => {
   withBody = true;
   const html = await render();
   assert.match(html, /<h1 class="rr-g-page__title">Lease renewal<\/h1>/);
+});
+
+const senderCases = [
+  { kind: "plain", stored: "ada", shown: "Ada" },
+  { kind: "BOM-prefixed", stored: "\uFEFFada", shown: null },
+  { kind: "address", stored: "ada@example.test", shown: null },
+  { kind: "opaque id", stored: "aGVsbG8gd29ybGQ", shown: null },
+  { kind: "link", stored: "https://example.invalid/a", shown: null },
+  { kind: "dotless i", stored: "ışık", shown: "Işık" },
+] as const;
+
+for (const { kind, stored, shown } of senderCases) {
+  for (const subject of ["Lease renewal", ""]) {
+    for (const expanded of [false, true]) {
+      test(`shows a ${kind} sender with a ${subject ? "present" : "blank"} subject and ${expanded ? "an expanded body" : "a snippet"}`, async () => {
+        withBody = expanded;
+        data.subject = subject;
+        data.snippet = "Hello there";
+        data.from_name = stored;
+        try {
+          const html = await withOnlyActor("from_name", render);
+          const heading = subject || (shown ? `From ${shown}` : data.snippet);
+          assert.equal(/<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1], heading);
+          assert.ok(html.includes(expanded ? "Hello, the renewal is attached." : "Hello there"));
+          if (shown) {
+            assert.equal(html.split(shown).length - 1, 1, "one attribution across heading, byline and rows");
+            if (subject) assert.ok(html.includes(expanded ? `>${shown}</p>` : `From ${shown} · `));
+          } else {
+            assert.ok(!html.includes(stored) && !html.includes("From Ada") && !html.includes("From ada"));
+            assert.ok(!html.includes("rr-g-record-author"));
+          }
+          assert.ok(!html.includes(">From name<"), "the sender has no field row");
+          assert.ok(html.includes(">Inbox<"), "the ordinary field rows still render");
+          assert.equal(html.includes(">Snippet<"), expanded && heading !== data.snippet);
+        } finally {
+          data.subject = "Lease renewal";
+          data.from_name = "Alex Rivera";
+          delete data.snippet;
+        }
+      });
+    }
+  }
+}
+
+test("a subject that says From Ada still has its own sender line", async () => {
+  withBody = false;
+  data.subject = "From Ada";
+  data.snippet = "Hello there";
+  data.from_name = "ada";
+  try {
+    const html = await withOnlyActor("from_name", render);
+    assert.match(html, /<h1[^>]*>From Ada<\/h1>/);
+    assert.match(html, /From Ada · /);
+  } finally {
+    data.subject = "Lease renewal";
+    data.from_name = "Alex Rivera";
+    delete data.snippet;
+  }
 });
 
 test("the page title is the declared title field verbatim: a mail record's subject becomes the page's title", async () => {
@@ -270,7 +330,9 @@ test("an author value the manifest does not list, or lists as a step, names nobo
   try {
     for (const value of ["robot", "tool"]) {
       data.author_kind = value;
-      assert.ok(!(await withOnlyActor("author_kind", render)).includes("rr-g-record-author"), value);
+      const html = await withOnlyActor("author_kind", render);
+      assert.ok(!html.includes("rr-g-record-author"), value);
+      assert.match(html, new RegExp(`Author kind</span><p[^>]*>${value}</p>`));
     }
   } finally {
     actorNames = ["from_name"];

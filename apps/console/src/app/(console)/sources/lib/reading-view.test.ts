@@ -13,7 +13,6 @@ import {
   readingViewEdge,
   singularKind,
   validReadingBound,
-  senderNotInTitle,
 } from "./reading-view.ts";
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add (see
@@ -168,14 +167,6 @@ test("without declared author values, safe sender words are tidied (hidden marks
   assert.deepEqual(items.map((item) => item.kind), values.map(() => "message"));
   assert.deepEqual(items.map((item) => item.kind === "message" ? item.by : null),
     names.map((name) => name === null ? null : { name, who: "other" }));
-});
-
-test("a sender the title already names is not named again, whatever its capitals", () => {
-  assert.equal(senderNotInTitle("From ada", "Ada"), undefined);
-  assert.equal(senderNotInTitle("From Ada", "Ada"), undefined);
-  assert.equal(senderNotInTitle("Lease renewal", "Ada"), "Ada");
-  assert.equal(senderNotInTitle(undefined, "Ada"), "Ada");
-  assert.equal(senderNotInTitle("From ada", undefined), undefined);
 });
 
 test("an ineffective author declaration does not expose an unclassified value", () => {
