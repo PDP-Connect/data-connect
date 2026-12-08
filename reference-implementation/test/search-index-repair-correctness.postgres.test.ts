@@ -279,15 +279,26 @@ if (POSTGRES_URL) {
     await registerConnector(manifestFor(connectorId));
     const TOTAL = 20_000;
     const medium = "lorem ipsum dolor sit amet ".repeat(8);
-    for (let start = 0; start < TOTAL; start += 500) {
-      const batch = Array.from({ length: 500 }, (_, i) =>
-        rec(`k${String(start + i).padStart(6, "0")}`, { subject: `${medium}${start + i}` })
-      );
-      // biome-ignore lint/performance/noAwaitInLoops: sequential fixture ingest in batches.
-      await ingestRecords(target(connectorId, instance), batch);
-    }
-    // 20k records of deferred index work can outlast the 5 s default on a busy runner.
-    await drainConnectorInstanceIndexWork(60_000);
+    // Ingest the first record through the product path, so the instance and its
+    // dirty scope exist. Ingesting all 20k that way takes minutes on Postgres
+    // (one transaction per record), and this test measures repair, not ingest.
+    // The other rows copy that row's columns in one statement; the converging
+    // reconcile below then builds their index rows from canonical content.
+    await ingestRecords(target(connectorId, instance), [rec("k000000", { subject: `${medium}0` })]);
+    await drainConnectorInstanceIndexWork();
+    await postgresQuery(
+      `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at,
+                            semantic_time, version, deleted, primary_key_text)
+       SELECT r.connector_id, r.connector_instance_id, r.stream, k.key,
+              jsonb_build_object('id', k.key, 'subject', $3::text || g), r.emitted_at, r.semantic_time, r.version,
+              FALSE, k.key
+         FROM records r
+        CROSS JOIN generate_series(1, $2::int - 1) g
+        CROSS JOIN LATERAL (SELECT 'k' || lpad(g::text, 6, '0') AS key) k
+        WHERE r.connector_instance_id = $1 AND r.stream = 'alpha' AND r.record_key = 'k000000'`,
+      [instance, TOTAL, medium]
+    );
+    await postgresQuery("ANALYZE records");
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
     const indexFingerprint = async () =>
