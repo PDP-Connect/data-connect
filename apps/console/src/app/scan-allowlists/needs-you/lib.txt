@@ -1,0 +1,4 @@
+# Files in lib that still break "needs-you". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/enum-labels.ts
+apps/console/src/app/(console)/lib/source-actionability.ts
+apps/console/src/app/(console)/lib/source-status-words.ts
