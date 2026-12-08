@@ -546,7 +546,8 @@
   },
   "serverWorkOwnerScopes": {
     "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.acquireManagedBrowserSurfaceForRun": 1,
-    "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.promoteBrowserSurfaceLease": 1,
+    "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.cancelBrowserSurfaceRun": 1,
+    "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.releaseBrowserSurfaceLease": 1,
     "runtime/controller.ts#createController.resolveRunScopeForConnectorInstance": 1,
     "runtime/controller.ts#createController.runNowUnlocked": 1,
     "server/index.ts#createReferenceSchedulerManager.buildConnectors": 1,
