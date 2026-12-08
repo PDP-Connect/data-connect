@@ -49,8 +49,8 @@
     "actions.ts": "4f9c68f5e288ea7b3daf977f8ae7970c929b423b80588df1c895e72600fbabcb",
     "confirmation-actions.ts": "dd711c6737b01c08d9ea329b0deb194ae38c4d6d66b068fc0e886df2e74bcc08",
     "config-actions.ts": "f93843b2793571714bbbc04eac3b4ad645e8f224c16fa343ce5fbecf754ed2ff",
-    "install-connector-action.ts": "023bdb501a07572426bd39c595a5b542f0f94e4ef6144f956c1ffaf2af055894",
+    "install-connector-action.ts": "77d7a438f90dedf964c979f33567bbf65add5f7eb571ee9553db1363790af356",
     "../actions.ts": "d6f426fcf91a36cfc0aad196b1e8c00c3ed6829a923b144af670dec0d6f0660c",
-    "../add/connector-install-actions.ts": "6121b61b6be90da92951d41ec25a4fd81efb678d4b12ccb0386d9476d53e4c80"
+    "../add/connector-install-actions.ts": "9fe0f8cf40d798ca4d8993664c3671a9445ca0abf68d1efaee24c02dfda5e2be"
   }
 }
