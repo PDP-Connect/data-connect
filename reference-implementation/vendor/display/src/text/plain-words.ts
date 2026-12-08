@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+/** Keep the runtime's existing number format when a caller has no reader locale. */
+export const COUNT_LANGUAGE = new Intl.NumberFormat().resolvedOptions().locale;
+
 export function formatCount(count: number, language: string): string {
   return new Intl.NumberFormat(language).format(count);
 }

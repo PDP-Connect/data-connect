@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 /**
  * Centralized state-aware count/label primitives for a reference-server
  * `total_records`/`totalRecords` value (Sol fourth-verdict P1.3, "Health
@@ -46,10 +47,10 @@ export function formatTotalRecordsLabel(
   unit: string
 ): string {
   if (totalRecordsState === "stale") {
-    return `${totalRecords.toLocaleString()} ${unit} (being recounted)`;
+    return `${formatCount(totalRecords, COUNT_LANGUAGE)} ${unit} (being recounted)`;
   }
   if (totalRecordsState === "unobserved" || totalRecordsState === "unknown") {
     return `${unit} unavailable`;
   }
-  return `${totalRecords.toLocaleString()} ${unit}`;
+  return `${formatCount(totalRecords, COUNT_LANGUAGE)} ${unit}`;
 }

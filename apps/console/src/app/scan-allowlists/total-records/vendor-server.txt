@@ -1,2 +1,0 @@
-# Files in vendor-server that still break "total-records". Delete a line when its file is fixed; never add one.
-reference-implementation/vendor/operator-ui/src/lib/source-storage.ts
