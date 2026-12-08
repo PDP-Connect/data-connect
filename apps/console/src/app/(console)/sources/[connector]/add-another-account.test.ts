@@ -33,8 +33,8 @@ test("an addable service offers the second-account connect page with the service
   const { AddAnotherAccount } = await component;
   const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
   // GRAMMAR.md 4: a Manage row: the action as its name, "This one stays as it is." as its second line.
-  assert.match(html, /<a class="rr-g-row"[^>]*href="\/sources\/add\/amazon">[\s\S]*?>Add another Amazon account<\/span>/);
-  assert.match(html, /href="\/sources\/add\/amazon"/);
+  assert.match(html, /<a class="rr-g-row"[^>]*href="\/data-sources\/add\/amazon">[\s\S]*?>Add another Amazon account<\/span>/);
+  assert.match(html, /href="\/data-sources\/add\/amazon"/);
 });
 
 test("a service that cannot add another account offers no action", async () => {

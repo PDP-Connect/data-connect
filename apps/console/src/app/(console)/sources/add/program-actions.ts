@@ -29,7 +29,7 @@ export type ProgramProgress =
 
 /** Mints a short-lived code and returns the one command to run on the computer that has the data. */
 export async function createProgramCommandAction(connectorKey: string, allowLocal = false): Promise<ProgramCommandResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     const browserOrigin = await getReferencePublicOrigin();
     const browserReach = addressReach(browserOrigin).kind;
@@ -79,7 +79,7 @@ async function publishedCollectorOrigin(): Promise<string | null> {
 
 /** Look up the enrolled binding, then read the same source summary as Home and Data sources. */
 export async function readProgramProgressAction(connectorKey: string, since: string): Promise<ProgramProgress> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const wanted = canonicalConnectorKey(connectorKey);
   const sinceMs = Date.parse(since);
   const { data } = await listDeviceExporterSourceInstances();

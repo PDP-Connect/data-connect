@@ -23,8 +23,9 @@ export interface StreamRequest {
   time_range?: TimeRange;
 }
 
-const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
-const TRAILING_ZEROS_PATTERN = /0+$/;
+const ISO_TIMESTAMP_PATTERN =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d+))?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
+const TRAILING_ZEROS_PATTERN = /0+$/u;
 
 interface ParsedTimestamp {
   epochSecond: number;

@@ -295,7 +295,7 @@ test("a service that cannot be connected shows its sentence, an acted-on reason,
   assertClean(plain, "cannot be added here");
   const text = visibleText(plain).replace(/\s+/g, " ");
   assert.match(text, /This version of DataConnect can't add WHOOP\./);
-  assert.match(plain, /href="\/sources\/add"[^>]*>Choose another service</);
+  assert.match(plain, /href="\/data-sources\/add"[^>]*>Choose another service</);
   const withReason = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "host"), name: "WHOOP" }));
   assertClean(withReason, "cannot be added here with reason");
 });

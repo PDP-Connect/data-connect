@@ -32,7 +32,7 @@ const SNAKE = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
 
 const fact = { id: "Cost", group: "cost", label: "Cost", known: true, value: "free", source: "provider", asOf: null };
 const candidate = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   display: { label: "Tunnel service", description: "", needs: "" },
   consentFactsDigest: "digest-1",
   expiresAt: "2999-01-01T00:00:00.000Z",
@@ -47,7 +47,7 @@ const candidate = {
 };
 const review = { id: "rev-1", kind: "route", candidate };
 const provider = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -66,7 +66,7 @@ function host(over: Record<string, Result | Handler> = {}): Handler {
     "/catalog": ok(catalog),
     "/state": ok(idleState),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draft),
     "/drafts/d-1/commit": ok(draft.configuration),
     "/drafts/d-1/review": ok(review),
@@ -144,47 +144,42 @@ async function withScreen<T>(
 
 const UNSAFE_WORDS = /A DataConnect folder can be changed by other accounts on this computer\./;
 
-test("unsafe folder permissions offer a fix, and after it the card moves on with no reload", async () => {
+test("a folder the app made is repaired on its own, with no click and no command, and the card moves on", async () => {
   let fixed = false;
   const handler = host({
     "/catalog": () => (fixed ? ok(catalog) : fail("unsafe_state_path")),
-    "/state-paths": ok({ paths: [{ path: "/data", reason: "writable-by-others", fixable: true }], command: null }),
+    "/state-paths": ok({ paths: [{ path: "/data", reason: "writable-by-others", fixable: true }], command: "chmod go-w -- '/data'" }),
     "/state-paths/fix": () => {
       fixed = true;
       return ok({ paths: [], command: null });
     },
   });
-  await withScreen(handler, async ({ calls, press, mainText, text, buttons }) => {
-    // RAISE rule 6: the failed sentence and its one next step are separate.
-    assert.match(mainText(), UNSAFE_WORDS);
-    assert.doesNotMatch(mainText(), /Needs your action/);
-    assert.doesNotMatch(mainText(), SNAKE);
-    assert.ok(buttons().includes("Fix permissions"));
-    assert.equal(calls.filter((call) => call.url === "/state-paths/fix").length, 0, "nothing is changed before the click");
-    await press(/^Fix permissions$/);
-    assert.deepEqual(calls.filter((call) => call.url === "/state-paths/fix").map((call) => call.body), [{}]);
+  await withScreen(handler, async ({ calls, mainText, text, buttons }) => {
+    assert.equal(calls.filter((call) => call.url === "/state-paths/fix").length, 1, "repaired once, without a click");
     assert.doesNotMatch(text(), UNSAFE_WORDS);
-    assert.match(text(), /Turn on remote access/, "step 2 shows without a reload");
+    assert.doesNotMatch(text(), /chmod|Copy command|Run this command/);
+    assert.ok(!buttons().includes("Fix permissions"));
+    assert.match(mainText(), /Turn on remote access/, "step 2 shows without a reload");
   });
 });
 
-test("a folder outside DataConnect's own directory shows the command to copy and sends no change", async () => {
+test("a folder the app cannot change is named on the page, with no command", async () => {
   const command = "chmod go-w -- '/home/someone'";
   const handler = host({
     "/catalog": fail("unsafe_state_path"),
     "/state-paths": ok({ paths: [{ path: "/home/someone", reason: "writable-by-others", fixable: false }], command }),
   });
-  await withScreen(handler, async ({ calls, mainText, buttons }) => {
+  await withScreen(handler, async ({ calls, mainText, text, buttons }) => {
     assert.match(mainText(), UNSAFE_WORDS);
-    assert.ok(!mainText().includes(command));
-    assert.match(mainText(), /Remove write access for other accounts from the affected folder, then try again\./);
-    assert.ok(!buttons().includes("Fix permissions"));
-    assert.ok(!buttons().includes("Copy command"));
-    assert.ok(!calls.some((call) => call.url === "/state-paths/fix"));
+    assert.match(mainText(), /DataConnect can't change who can write to this folder\./);
+    assert.match(mainText(), /\/home\/someone/);
+    assert.doesNotMatch(text(), /chmod|Copy command|Run this command/);
+    assert.ok(buttons().includes("Try again"));
+    assert.ok(!calls.some((call) => call.url === "/state-paths/fix"), "nothing outside the data directory is changed");
   });
 });
 
-test("when the fix leaves a folder outside the data directory, the card shows its command", async () => {
+test("when the repair leaves a folder outside the data directory, that folder is named and no command shows", async () => {
   const command = "chmod go-w -- '/home/someone'";
   const handler = host({
     "/catalog": fail("unsafe_state_path"),
@@ -197,51 +192,23 @@ test("when the fix leaves a folder outside the data directory, the card shows it
     }),
     "/state-paths/fix": ok({ paths: [{ path: "/home/someone", reason: "writable-by-others", fixable: false }], command }),
   });
-  await withScreen(handler, async ({ press, mainText, buttons }) => {
-    await press(/^Fix permissions$/);
-    assert.match(mainText(), UNSAFE_WORDS);
-    assert.ok(!mainText().includes(command));
-    assert.ok(!buttons().includes("Fix permissions"));
+  await withScreen(handler, async ({ mainText, text, buttons }) => {
+    assert.match(mainText(), /\/home\/someone/);
+    assert.doesNotMatch(text(), /chmod|Copy command/);
+    assert.ok(!mainText().includes("/data "));
+    assert.ok(buttons().includes("Try again"));
   });
 });
 
-test("when every reported path is fixable, only the Fix action shows and no command", async () => {
-  const command = "chmod go-w -- '/data'";
+test("a repair that fails says so and offers Try again", async () => {
   const handler = host({
     "/catalog": fail("unsafe_state_path"),
-    "/state-paths": ok({
-      paths: [{ path: "/data", reason: "writable-by-others", fixable: true }],
-      command,
-    }),
+    "/state-paths": ok({ paths: [{ path: "/data", reason: "writable-by-others", fixable: true }] }),
+    "/state-paths/fix": fail("internal_error"),
   });
   await withScreen(handler, async ({ mainText, buttons }) => {
-    assert.match(mainText(), UNSAFE_WORDS);
-    assert.ok(buttons().includes("Fix permissions"));
-    assert.ok(!buttons().includes("Copy command"));
-    assert.ok(!mainText().includes(command), "command is suppressed when all paths are fixable");
-    assert.doesNotMatch(mainText(), /Run this command|Others need a command/);
-  });
-});
-
-test("when some paths are not fixable, the command shows once with one sentence", async () => {
-  const command = "chmod go-w -- '/home/someone'";
-  const handler = host({
-    "/catalog": fail("unsafe_state_path"),
-    "/state-paths": ok({
-      paths: [
-        { path: "/data", reason: "writable-by-others", fixable: true },
-        { path: "/home/someone", reason: "writable-by-others", fixable: false },
-      ],
-      command,
-    }),
-  });
-  await withScreen(handler, async ({ mainText, buttons }) => {
-    assert.match(mainText(), UNSAFE_WORDS);
-    assert.ok(buttons().includes("Fix permissions"));
-    assert.ok(!buttons().includes("Copy command"));
-    assert.ok(!mainText().includes(command));
-    assert.match(mainText(), /Remove write access for other accounts/);
-    assert.doesNotMatch(mainText(), /Others need a command/);
+    assert.match(mainText(), /Couldn't change the permissions\./);
+    assert.ok(buttons().includes("Try again"));
   });
 });
 
@@ -261,7 +228,7 @@ test("a background service that is down says so, copies diagnostics, and shows n
 
 test("a path that is too long says so and copies diagnostics", async () => {
   await withScreen(host({ "/catalog": fail("host_path_too_long") }), async ({ mainText, buttons }) => {
-    assert.match(mainText(), /data folder path is too long for remote access\./);
+    assert.match(mainText(), /has a path that is too long\./);
     assert.doesNotMatch(mainText(), SNAKE);
     assert.ok(buttons().includes("Copy details for support"));
   });
@@ -377,17 +344,18 @@ test("a confirmed cleanup returns to Off", async () => {
 });
 
 // The error the real host throws, through the server's own mapping, reaches the card as the fix.
-test("the real host's unsafe-folder error becomes the permissions card with its fix button", async () => {
+test("the real host's unsafe-folder error becomes the permissions card, repaired on its own", async () => {
   const code = publicReachabilityError(unsafeStateFolderError).code;
   assert.equal(code, "unsafe_state_path");
   const handler = host({
     "/catalog": fail(code),
     "/state-paths": ok({ paths: [{ path: "/data", reason: "writable-by-others", fixable: true }], command: null }),
+    "/state-paths/fix": fail("internal_error"),
   });
-  await withScreen(handler, async ({ mainText, buttons }) => {
+  await withScreen(handler, async ({ calls, mainText }) => {
     assert.match(mainText(), UNSAFE_WORDS);
     assert.doesNotMatch(mainText(), /setup required|A step is needed/);
-    assert.ok(buttons().includes("Fix permissions"));
+    assert.ok(calls.some((call) => call.url === "/state-paths/fix"), "the app tried the repair itself");
   });
 });
 
@@ -429,7 +397,7 @@ test("an empty journal during startup checking does not imply an earlier address
   });
 });
 
-test("a fresh server with a timed-out startup check offers to check remote access before setup", async () => {
+test("a fresh server with a timed-out startup check runs that check itself, then sets up", async () => {
   let checked = false;
   await withScreen(host({
     "/host-settings": headlessHostSettings,
@@ -441,16 +409,39 @@ test("a fresh server with a timed-out startup check offers to check remote acces
     }),
     "/drafts/d-1/commit": () => checked ? ok(draft.configuration) : fail("configuration_in_use"),
     "/recovery/check": () => { checked = true; return ok({ closed: 0, failed: 0, reproved: 0 }); },
-  }), async ({ calls, mainText, press }) => {
+  }), async ({ calls, mainText, buttons, settle }) => {
+    await settle();
     assert.doesNotMatch(mainText(), /already changing|earlier address|possibly live|couldn't confirm that your address closed/i);
     assert.match(mainText(), /This server has no address yet\./);
-    assert.ok(!calls.some((call) => call.url === "/drafts"));
-    await press(/^Check remote access$/);
+    assert.ok(!buttons().includes("Check remote access"), "nothing to press");
+    assert.equal(calls.filter((call) => call.url === "/recovery/check").length, 1);
     assert.ok(calls.some((call) => call.url === "/drafts/d-1/commit"));
   });
 });
 
-test("an unsafe folder on a headless server explains how to fix it without a repair button", async () => {
+test("an install where no address was ever set up reads Off and the way to turn it on, with no check history", async () => {
+  await withScreen(host({
+    "/state": ok({
+      ...idleState,
+      journalScan: "ok",
+      journalUnreadable: 0,
+      hasAddressHistory: false,
+      recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] },
+    }),
+    "/catalog": ok({ ...catalog, providers: [{ ...provider, detection: { checkedAt: "2026-12-08T19:15:00.000Z", fresh: false, refreshing: false } }] }),
+    "/recovery/check": ok({ closed: 0, failed: 0, reproved: 0 }),
+  }), async ({ mainText, buttons, calls, settle }) => {
+    await settle();
+    const text = mainText();
+    assert.match(text, /\bOff\b/);
+    assert.match(text, /Choose whether to use DataConnect from your phone or with an app\./);
+    assert.doesNotMatch(text, /Checked at|Not checked yet|before the restart|Check again before setting up|took too long/);
+    assert.ok(!buttons().includes("Check remote access") && !buttons().includes("Check earlier addresses"));
+    assert.equal(calls.filter((call) => call.url === "/recovery/check").length, 1, "the page ran the check itself, once");
+  });
+});
+
+test("an unsafe folder on a headless server says where to look when the folder cannot be read", async () => {
   await withScreen(host({
     "/catalog": fail("unsafe_state_path"),
     "/host-settings": headlessHostSettings,
@@ -462,7 +453,7 @@ test("an unsafe folder on a headless server explains how to fix it without a rep
     "/state-paths": fail("host_runtime_unavailable"),
   }), async ({ mainText, buttons }) => {
     assert.match(mainText(), UNSAFE_WORDS);
-    assert.match(mainText(), /Check the DataConnect data folder and the folders above it\./);
+    assert.match(mainText(), /Check the DataConnect data folder and the folders above it/);
     assert.ok(!buttons().includes("Fix permissions"));
     assert.ok(!buttons().includes("Check remote access"));
     assert.ok(buttons().includes("Try again"));
@@ -548,14 +539,14 @@ test("earlier draft card requires confirmation for the exact draft and refreshes
   let discarded = false;
   await withScreen(host({
     "/catalog": () => ok({ ...catalog, providers: [{ ...provider, configuration: discarded ? provider.configuration : earlierConfiguration() }] }),
-    "/providers/p-tunnel/earlier-drafts/earlier-draft/discard": ({ body }) => {
+    "/providers/localhost-run/earlier-drafts/earlier-draft/discard": ({ body }) => {
       assert.deepEqual(body, { fromRegistryId: "earlier-registry" });
       discarded = true;
       return ok({ discarded: true });
     },
   }), async ({ mainText, calls, press }) => {
     assert.match(mainText(), /Earlier setup needs attention/);
-    assert.match(mainText(), /Tunnel service/);
+    assert.match(mainText(), /Temporary address/);
     assert.match(mainText(), /earlier-draft/);
     await press(/^Discard draft earlier-draft$/);
     assert.equal(calls.some(call => call.url.endsWith("/discard")), false);
@@ -582,24 +573,25 @@ test("a blocked provider does not prevent preparing a clean provider", async () 
   await withScreen(host({
     "/catalog": ok({ ...catalog, providers: [
       { ...provider, configuration: earlierConfiguration() },
-      { ...provider, providerId: "clean-provider", label: "Clean service" },
+      { ...provider, providerId: "tunnl-gg", label: "Clean service" },
     ] }),
   }), async ({ calls }) => {
     assert.equal(document.querySelectorAll('section[aria-label$="Earlier setup needs attention"]').length, 1);
     const drafts = calls.filter(call => call.url === "/drafts");
     assert.ok(drafts.length > 0);
-    assert.ok(drafts.every(call => call.body?.providerId === "clean-provider"));
+    assert.ok(drafts.every(call => call.body?.providerId === "tunnl-gg"));
   });
 });
 
-test("folder repair commands remain available on Settings technical details", async () => {
+test("Settings technical details name the folder too, and show no command", async () => {
   const command = "chmod go-w -- '/home/someone'";
   await withScreen(host({
     "/catalog": fail("unsafe_state_path"),
     "/state-paths": ok({ paths: [{ path: "/home/someone", fixable: false }], command }),
   }), async ({ text, buttons, calls }) => {
-    assert.ok(text().includes(command));
-    assert.ok(buttons().includes("Copy command"));
+    assert.match(text(), /\/home\/someone/);
+    assert.ok(!text().includes(command));
+    assert.ok(!buttons().includes("Copy command"));
     assert.ok(!calls.some(call => call.url === "/state-paths/fix"));
   }, true);
 });

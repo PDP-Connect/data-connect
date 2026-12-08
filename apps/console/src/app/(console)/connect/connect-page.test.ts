@@ -9,7 +9,7 @@ import { mcpEndpoint } from "./remote-access.ts";
 import { classifyServerAddress } from "./server-address.ts";
 import { ConnectView } from "./connect-page.tsx";
 import { assistants, assistantNeedsAddress } from "./assistants.ts";
-import { buildAppPractice } from "../grants/app-practice.ts";
+import { buildAppPractice } from "../apps/app-practice.ts";
 Object.assign(globalThis, { React });
 type ViewProps = Parameters<typeof ConnectView>[0];
 function render({ origin, serverAddress, ...props }: Omit<ViewProps, "serverAddress"> & {
@@ -23,7 +23,7 @@ function render({ origin, serverAddress, ...props }: Omit<ViewProps, "serverAddr
 }
 test("chooser puts assistant selection in the URL and does not offer an address", () => {
   const html = render({ origin: "bad", apps: [] });
-  for (const app of assistants) assert.ok(html.includes(`/connect?app=${app.id}`));
+  for (const app of assistants) assert.ok(html.includes(`/connect-an-app?app=${app.id}`));
   assert.doesNotMatch(html, /Server address|Waiting for/);
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
@@ -55,6 +55,56 @@ test("an unknown server address leaves setup help with no address or local avail
   }
 });
 
+// A member of someone else's server cannot set up its address; that is the person who runs it.
+test("a member whose server has no usable address is told to ask the person who runs it, never to check or set it up", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, member: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", member: true as const },
+  ]) {
+    // The chooser has nothing to ask about an address that works on this computer; each assistant page does.
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      assert.match(html, /Ask the person who runs this server/);
+      assert.doesNotMatch(html, /Check the server address|Get an address|could not check how this server is reached|Server setup guide|give this server an address|Other ways/);
+    }
+  }
+  const admin = render({ apps: [], appId: "chatgpt", origin: "http://127.0.0.1:18700", serverAddress: { kind: "unknown" } });
+  assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin's steps");
+});
+
+// The read that says whether this person runs the server failed: it is a member's page or an admin's, nobody knows.
+test("a page that could not tell who is asking gives owner setup advice to no one, and offers a retry", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, unread: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", unread: true as const },
+  ]) {
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      // The chooser has no heading, so its sentence says what failed; an assistant page's heading says it and a body would repeat it.
+      if (appId) {
+        assert.match(html, /Couldn’t check how this server is reached/);
+        assert.doesNotMatch(html, /could not check how this server is reached/);
+      } else {
+        assert.match(html, /DataConnect could not check how this server is reached\./);
+      }
+      assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
+      assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
+    }
+  }
+});
+
+test("a member whose server has a public address connects exactly as an admin does", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp", member: true },
+  });
+  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, /Ask the person who runs this server|Check the server address/);
+});
+
 const localOrigin = "http://127.0.0.1:17842";
 const loopbackServer = classifyServerAddress({ mcp_resource: mcpEndpoint(localOrigin) });
 const loopbackDesktop = classifyServerAddress({ mcp_resource: "http://127.0.0.1:7665/mcp" });
@@ -63,7 +113,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
   assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Works with this address"));
   for (const assistant of assistants) {
-    const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
     assert.equal(row.includes("Works with this address"), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
   }
@@ -145,11 +195,11 @@ test("pending requests link to approval; failed reads are distinct from waiting"
   const app = { ...base, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1" };
   assert.match(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt" }),
-    /href="\/grants\/approvals\/request-1"/
+    /href="\/apps\/approvals\/request-1"/
   );
   const failure = render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true });
   assert.ok(failure.includes('Couldn’t load app requests'));
-  assert.ok(failure.includes('<form action="/connect" method="get">'));
+  assert.ok(failure.includes('<form action="/connect-an-app" method="get">'));
   assert.ok(failure.includes('name="app" value="chatgpt"'));
   assert.ok(failure.includes('>Reload</button>'));
   assert.ok(!failure.includes("This page updates when"));
@@ -168,7 +218,7 @@ test("an unverified pending request leads with review and offers setup steps", (
   assert.doesNotMatch(html, /aria-label="Server address"|Add DataConnect in ChatGPT/);
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
-  assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
+  assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/apps\/approvals\/request-1"/);
 });
 
 test("a verified pending request shows the verified address and offers setup steps", () => {
@@ -183,7 +233,7 @@ test("a verified pending request shows the verified address and offers setup ste
 test("a request is shown as it describes itself, not matched to the chosen assistant", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ name: "Claude" })], appId: "chatgpt" });
   assert.match(html, /says it is Claude · not verified/);
-  assert.match(html, /href="\/grants\/approvals\/request-1"/);
+  assert.match(html, /href="\/apps\/approvals\/request-1"/);
 });
 
 test("a request approved from this page's wait finishes the setup", () => {
@@ -208,7 +258,7 @@ test("same-label pending clients each show their verified address and their own 
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.match(html, /ChatGPT · verified at real\.example/);
   assert.match(html, /ChatGPT · verified at other\.example/);
-  for (let index = 0; index < 2; index++) assert.ok(html.includes(`/grants/approvals/request-${index}`));
+  for (let index = 0; index < 2; index++) assert.ok(html.includes(`/apps/approvals/request-${index}`));
 });
 
 test("same-label connected clients each show their host and access link", () => {
@@ -219,14 +269,14 @@ test("same-label connected clients each show their host and access link", () => 
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   for (const app of apps) {
     assert.ok(html.includes(app.place));
-    assert.ok(html.includes(`/grants/${app.hrefId}`));
+    assert.ok(html.includes(`/apps/${app.hrefId}`));
   }
 });
 
 test("remaining pending requests link to the Apps list", () => {
   const app = { ...buildAppPractice("several").apps[0]!, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1" };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", moreApprovals: 3 });
-  assert.match(html, /href="\/grants"/);
+  assert.match(html, /href="\/apps"/);
   assert.match(html, /3 more requests/);
 });
 
@@ -249,7 +299,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   assert.match(html, /Apps listed as ChatGPT/);
   assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
-    assert.ok(html.includes(`/grants/${app.hrefId}`));
+    assert.ok(html.includes(`/apps/${app.hrefId}`));
     assert.ok(html.includes(app.place));
   }
 });
@@ -261,7 +311,7 @@ test("an unrelated unverified same-name grant leaves the assistant setup entry p
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /aria-label="Server address"/);
   assert.ok(!html.includes("This page will show what it reads"));
-  assert.match(html, /href="\/grants\/unrelated-grant"/);
+  assert.match(html, /href="\/apps\/unrelated-grant"/);
 });
 
 const [assistant] = assistants;
@@ -306,7 +356,7 @@ test("a read of three records shows three Home rows and links to Activity", () =
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.equal(html.split("rr-g-record-name").length - 1, 3);
-  assert.ok(html.includes('href="/audit">Activity<'));
+  assert.ok(html.includes('href="/activity">Activity<'));
   assert.ok(html.includes(">Done<"));
 });
 
@@ -353,7 +403,7 @@ test("listed and recently approved grants show the same capped source summary", 
   for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
     assert.ok(html.includes("Steam, Gmail and 2 more data sources"));
     assert.ok(!html.includes("Calendar, Photos"));
-    assert.ok(html.includes('href="/grants/grant-summary"'));
+    assert.ok(html.includes('href="/apps/grant-summary"'));
   }
 });
 
@@ -365,7 +415,7 @@ test("Connect keeps the first-read count and links to Activity when record looku
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.ok(!html.includes("rr-g-record-name"));
-  assert.match(html, /role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
+  assert.match(html, /role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/activity">Activity</);
 });
 
 test("Connect keeps previously loaded rows and reports a failed refresh", () => {
@@ -376,7 +426,7 @@ test("Connect keeps previously loaded rows and reports a failed refresh", () => 
   });
   assert.ok(html.includes("It read 1 record from Field journal."));
   assert.ok(html.includes("/note-1"));
-  assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
+  assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/activity">Activity</);
 });
 
 test("an app verified at the assistant's address names the assistant and the sources it can read", () => {
@@ -402,7 +452,7 @@ test("a local return address is omitted from the access row while its identity w
   assert.ok(readingApp);
   const app = { ...readingApp, name: "ChatGPT", place: "this computer", verified: false };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
-  const row = html.match(new RegExp(`<a[^>]+href="/grants/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
+  const row = html.match(new RegExp(`<a[^>]+href="/apps/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
   assert.ok(row);
   assert.ok(row.includes("Identity not verified"));
   assert.ok(!row.includes("this computer"));
@@ -440,6 +490,26 @@ test("same-computer assistants copy the declared self-hosted address through eit
   }
 });
 
+// "Another app" is the picker's label. Inside a sentence it would read as a name, so the sentences say "your app".
+test("with Another app chosen, every sentence that names the app says your app", () => {
+  const html = render({ origin: "http://localhost:17842", apps: [], appId: "other", serverAddress: loopbackServer });
+  for (const line of [
+    "Add DataConnect in your app",
+    "Choose what your app may read",
+    "Waiting for your app to ask to read your data.",
+    "This page updates when your app asks.",
+    "Give your app the address below.",
+  ]) {
+    assert.ok(html.includes(line), line);
+  }
+  assert.doesNotMatch(html, /in Another app|what Another app|for Another app|when Another app|the app /);
+  const member = render({ origin: "http://127.0.0.1:18700", apps: [], appId: "other", serverAddress: { kind: "unknown", member: true } });
+  assert.ok(!member.includes("Another app can"), "no sentence starts with the picker label");
+  const named = render({ origin: "http://localhost:17842", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
+  assert.match(named, /Add DataConnect in ChatGPT/);
+  assert.match(named, /Choose what ChatGPT may read/);
+});
+
 test("an internet assistant keeps its address guidance and links to the local choices", () => {
   const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
   assert.match(named, /Connect ChatGPT/);
@@ -448,7 +518,7 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
-  assert.ok(named.includes('href="/connect">Claude Code and other apps on this computer can connect now.</a>'));
+  assert.ok(named.includes('href="/connect-an-app">Claude Code and other apps on this computer can connect now.</a>'));
   assert.doesNotMatch(named, /localhost:18700|aria-label="Server address"/);
   assert.doesNotMatch(named, /Other ways/);
 });
@@ -457,7 +527,7 @@ test("desktop keeps its address options and public or unknown addresses omit the
   const base = { apps: [] };
   const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", serverAddress: loopbackDesktop, remoteAccess: "Desktop address options" });
   assert.match(desktop, /Desktop address options/);
-  assert.match(desktop, /Other ways/);
+  assert.doesNotMatch(desktop, /Other ways/, "More ways is part of the list; it no longer links away");
   assert.ok(desktop.includes("Claude Code and other apps on this computer can connect now."));
   for (const html of [
     render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),
@@ -472,7 +542,7 @@ test("a waiting request does not expose unreachable address instructions", () =>
     const html = render({ origin: "http://localhost:18700", apps: [waiting({})], appId });
     assert.match(html, /Show setup steps/);
     assert.doesNotMatch(html, /Get an address/);
-    assert.match(html, /href="\/grants\/approvals\/request-1"/);
+    assert.match(html, /href="\/apps\/approvals\/request-1"/);
     assert.doesNotMatch(html, /aria-label="Server address"|paste/i);
   }
 });

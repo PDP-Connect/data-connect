@@ -14,7 +14,7 @@ Object.assign(globalThis, { React });
 
 mock.module("next/navigation", {
   namedExports: {
-    usePathname: () => "/sources",
+    usePathname: () => "/data-sources",
     useRouter: () => ({ refresh() {} }),
   },
 });
@@ -167,4 +167,24 @@ test("the page names this data source by the shared rule, so it is never listed 
   );
   assert.ok(model && model !== "unavailable");
   assert.deepEqual(model.otherSources, ["Work laptop"]);
+});
+
+test("when the last sync could not run because of the connector, an available update is offered as the possible fix, from the same read", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () => updateRead());
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", mayFix: true, version: null }));
+  assert.match(html, /An update for Northwind is available and may fix this\./);
+  assert.doesNotMatch(html, /is ready\./);
+  assert.match(html, /aria-label="Update Northwind"[^>]*>Update Northwind<\/button>/);
+});
+
+test("with no update available, or no way to check, the page promises no fix and offers no update", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const none = await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({ snapshot: null }));
+  assert.equal(none, null);
+  const noneHtml = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: none, displayName: "Northwind", mayFix: true, version: null }));
+  assert.doesNotMatch(noneHtml, /may fix|Update Northwind/);
+  const unavailable = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
+  const unavailableHtml = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: unavailable, displayName: "Northwind", mayFix: true, version: null }));
+  assert.doesNotMatch(unavailableHtml, /may fix|Update Northwind/);
 });

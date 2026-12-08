@@ -359,7 +359,7 @@ test("service env preflight rejects explicit reference PORT because Railway inje
   );
 });
 
-test("service env preflight requires reference hosted-MCP self-calls to stay loopback", () => {
+test("service env preflight requires reference PDPP_RS_URL to stay loopback", () => {
   const violations = evaluateRailwayServiceEnvs({
     consoleEnv: validConsoleServiceEnv(),
     referenceEnv: validReferenceServiceEnv({ PDPP_RS_URL: "http://reference.railway.internal:7663" }),

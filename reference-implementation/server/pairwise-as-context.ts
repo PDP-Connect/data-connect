@@ -5,6 +5,7 @@ import { execDynamicSqlAcknowledged } from "../lib/db.ts";
 import { getDb } from "./db.ts";
 import {
 	completePairwiseIdentityLegacyBackfill,
+	readPairwiseDeploymentIssuer,
 	initializePairwiseIdentityRootKey,
 	lookupPairwiseInstanceMapping,
 	type PairwiseGrant,
@@ -44,15 +45,70 @@ export interface PairwiseAsIdentityContext
 		| Promise<PairwiseAsSourceAuthority | null>;
 }
 
-export async function initializePairwiseAsContextAfterListen(
-	context: { initializeFromStorage(issuer: string): Promise<void> },
-	issuer: string,
-	closeListener: () => Promise<void>,
-): Promise<void> {
+/**
+ * The issuer every per-app handle of this deployment is namespaced under. The issuer a deployment first recorded
+ * wins over a configured one: the handles an app already holds are derived from it, so starting the same install
+ * with a different configured issuer must not change them. Only an explicit issuer migration moves a recorded issuer.
+ * Before anything is recorded, the configured issuer, then the configured public URL, then the listener this boot
+ * bound (an ephemeral localhost port) name it.
+ */
+export async function resolvePairwiseDeploymentIssuer(sources: {
+	configuredIssuer?: string | null;
+	configuredPublicUrl?: string | null;
+	ephemeralIssuer: string;
+	/** Told when the configured issuer (or, with none, the configured public URL) differs from the recorded one, which then wins. */
+	onIssuerMismatch?: (mismatch: { configured: string; recorded: string }) => void;
+}): Promise<string> {
+	const recorded = await readPairwiseDeploymentIssuer();
+	// What a first boot would record, so drift is judged against the same candidate.
+	const configured = sources.configuredIssuer || sources.configuredPublicUrl;
+	if (recorded) {
+		if (configured && configured !== recorded) {
+			// Told as a diagnostic: a notifier that throws must not fail a start that can use the recorded issuer.
+			try {
+				sources.onIssuerMismatch?.({ configured, recorded });
+			} catch {
+				// the message is lost; the recorded issuer is still the one used
+			}
+		}
+		return recorded;
+	}
+	return configured || sources.ephemeralIssuer;
+}
+
+/**
+ * The start-up message for a configured issuer that differs from the recorded one. The only issuer migration in
+ * the code is `migratePairwiseIdentityIssuer` (pairwise-identity.ts), a function exercised by tests and not wired to
+ * any operator command, so the message says that rather than naming one.
+ */
+export function describePairwiseIssuerMismatch(mismatch: { configured: string; recorded: string }): string {
+	return (
+		`Pairwise identity: this install recorded the issuer ${mismatch.recorded}, but ${mismatch.configured} is configured. ` +
+		"Keeping the recorded issuer, so the person ids apps already hold do not change. " +
+		"Moving to the configured issuer needs an explicit issuer migration (migratePairwiseIdentityIssuer), which keeps every stored id; " +
+		"there is no operator command for it yet, so until one exists the configured issuer has no effect on ids."
+	);
+}
+
+/**
+ * Everything the AS does after it binds and before startup completes: read the recorded issuer, initialise the
+ * identity context, backfill the bindings. It is one block, so a failure in any step closes the listener when the
+ * caller gave one (a half started AS must not stay bound while startup fails) and the error goes on. A caller that
+ * wants the AS to keep serving through a failed step gives no listener and catches the error. Returns the issuer.
+ */
+export async function startPairwiseAfterListen(steps: {
+	backfill: () => Promise<void>;
+	closeListener?: () => Promise<void>;
+	context: { initializeFromStorage(issuer: string): Promise<void> };
+	resolveIssuer: () => Promise<string>;
+}): Promise<string> {
 	try {
-		await context.initializeFromStorage(issuer);
+		const issuer = await steps.resolveIssuer();
+		await steps.context.initializeFromStorage(issuer);
+		await steps.backfill();
+		return issuer;
 	} catch (error) {
-		await closeListener().catch(() => undefined);
+		await steps.closeListener?.().catch(() => undefined);
 		throw error;
 	}
 }
@@ -162,6 +218,12 @@ export class PairwiseAsIdentityContextSlot
 			issuer: current.issuer,
 		});
 		this.sectors.set(clientId, sector);
+	}
+
+	/** Register a client the first time one of its tokens is introspected; a no-op afterwards. */
+	async ensureClientSector(clientId: string): Promise<void> {
+		this.requireCurrent();
+		if (!this.sectors.has(clientId)) await this.registerOAuthClient(clientId);
 	}
 
 	private requireCurrent(): PairwiseAsIdentityContext {

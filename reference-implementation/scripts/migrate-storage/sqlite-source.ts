@@ -15,10 +15,12 @@ interface DatabaseHandle {
   close: () => void;
   key: (key: Buffer) => number;
   loadExtension: (path: string) => void;
+  pragma: (source: string) => unknown;
   prepare: (sql: string) => {
     all: () => unknown[];
     get: () => unknown;
     iterate: () => IterableIterator<Record<string, RawValue>>;
+    run: (...values: unknown[]) => { changes: number | bigint };
   };
 }
 type DatabaseConstructor = new (path: string, options: { fileMustExist: boolean; readonly: boolean }) => DatabaseHandle;
@@ -35,13 +37,17 @@ function hasPlaintextSqliteHeader(filepath: string): boolean {
 }
 
 /**
- * Opens a read-only handle to a SQLite database.
+ * Opens a handle to an existing SQLite database: read-only unless `writable` is set. Either way it never creates the
+ * file and never builds or migrates a schema, so a caller that writes must check for what it needs first.
  * Accepts "sqlite:///abs/path", "sqlite://./relative", or a plain file path.
- * Attempts to load sqlite-vec extension; if it fails, vecLoaded is set to false.
+ * Attempts to load sqlite-vec extension (read-only opens only); if it fails, vecLoaded is set to false.
  * @param url - SQLite URL or file path
+ * @param options - `writable` opens read-write (a short busy timeout is set so a running server's writes are waited for).
+ *   `requireTable` (with `writable`) is checked on a read-only handle first: when the table is missing this throws without
+ *   a read-write handle ever having been opened, so a file that cannot be written usefully is not touched.
  * @returns
  */
-export function openSqliteSource(url: string): {
+export function openSqliteSource(url: string, options: { requireTable?: string; writable?: boolean } = {}): {
   handle: DatabaseHandle;
   filepath: string;
   vecLoaded: boolean;
@@ -71,22 +77,39 @@ export function openSqliteSource(url: string): {
     );
   }
 
-  const handle = new Database(filepath, { fileMustExist: true, readonly: true });
-  if (encrypted && encryptionKey) {
-    handle.key(Buffer.from(encryptionKey, "utf8"));
+  const open = (readonly: boolean): DatabaseHandle => {
+    const opened = new Database(filepath, { fileMustExist: true, readonly });
+    if (encrypted && encryptionKey) {
+      opened.key(Buffer.from(encryptionKey, "utf8"));
+      try {
+        opened.prepare("SELECT COUNT(*) AS count FROM sqlite_master").get();
+      } catch (error) {
+        opened.close();
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `Could not open the encrypted SQLite source at ${filepath} with ${DATABASE_ENCRYPTION_KEY_ENV}. ` +
+            "Restore the database key and retry. " +
+            detail,
+          { cause: error }
+        );
+      }
+    }
+    return opened;
+  };
+  if (options.writable && options.requireTable) {
+    const probe = open(true);
     try {
-      handle.prepare("SELECT COUNT(*) AS count FROM sqlite_master").get();
-    } catch (error) {
-      handle.close();
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `Could not open the encrypted SQLite source at ${filepath} with ${DATABASE_ENCRYPTION_KEY_ENV}. ` +
-          "Restore the database key and retry. " +
-          detail,
-        { cause: error }
-      );
+      const present = probe.prepare(`SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = '${options.requireTable.replaceAll("'", "''")}'`).all().length > 0;
+      if (!present) {
+        throw new Error(
+          `${options.requireTable} does not exist in the database at ${filepath}; start the server once so it creates the table, then rerun. Nothing was opened for writing.`
+        );
+      }
+    } finally {
+      probe.close();
     }
   }
+  const handle = open(!options.writable);
 
   let vecLoaded = false;
   try {

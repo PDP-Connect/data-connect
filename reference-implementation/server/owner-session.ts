@@ -11,9 +11,11 @@ export {
   OWNER_SESSION_DEFAULT_TTL_SECONDS,
 } from "./owner-session-constants.ts";
 import {
+  OWNER_SESSION_ABSOLUTE_MAX_SECONDS,
   OWNER_SESSION_COOKIE_NAME,
   OWNER_SESSION_DEFAULT_SUBJECT_ID,
   OWNER_SESSION_DEFAULT_TTL_SECONDS,
+  OWNER_SESSION_ROLLING_IDLE_SECONDS,
 } from "./owner-session-constants.ts";
 
 export type OwnerSessionSecret = string | Uint8Array;
@@ -53,24 +55,43 @@ export interface OwnerBearerSummary {
 
 type MaybePromise<T> = T | Promise<T>;
 
+/** How far a used session's expiry may be pushed out. See `OWNER_SESSION_ROLLING_IDLE_SECONDS`. */
+export interface OwnerSessionRollingWindow {
+  readonly absoluteMaxSeconds: number;
+  readonly idleSeconds: number;
+}
+
+export interface OwnerSessionProviderProof {
+  readonly issuer: string;
+  readonly subject: string;
+  readonly revision: string;
+}
+
 export interface OwnerSessionStore {
-  createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string) => MaybePromise<boolean | void>;
+  createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string, providerProof?: OwnerSessionProviderProof) => MaybePromise<boolean | void>;
   readSession: (idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
   revokeSession: (idHash: string, nowSeconds: number) => MaybePromise<void>;
-  touchSession: (idHash: string, nowSeconds: number) => MaybePromise<void>;
+  touchSession: (idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow) => MaybePromise<void>;
   listSessions: (subjectId: string, nowSeconds: number) => MaybePromise<readonly OwnerSessionRecord[]>;
   revokeOtherSessions: (subjectId: string, keepIdHash: string, nowSeconds: number) => MaybePromise<void>;
   revokeAllSessions: (subjectId: string, nowSeconds: number) => MaybePromise<void>;
   revokeByPublicId: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
-  listOwnerBearers: (subjectId: string, nowSeconds: number) => MaybePromise<readonly OwnerBearerSummary[]>;
+  listOwnerBearers: (
+    subjectId: string,
+    nowSeconds: number,
+    requireConsoleOwnerSessionBinding?: boolean
+  ) => MaybePromise<readonly OwnerBearerSummary[]>;
   revokeOwnerBearer: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
 }
 
 export interface OwnerSessionIssueMetadata {
   readonly credentialRevision?: string;
+  readonly providerProof?: OwnerSessionProviderProof;
   readonly deviceKey?: string | null;
   readonly ipAddress?: string | null;
   readonly label?: string | null;
+  /** The person this session belongs to. Defaults to the install's configured subject. */
+  readonly subjectId?: string;
   readonly userAgent?: string | null;
 }
 
@@ -110,8 +131,8 @@ export interface OwnerSessionController {
    * outside a cookie. Null when owner auth is disabled or the store refuses.
    */
   issueSessionToken: (metadata: OwnerSessionIssueMetadata, ttlSeconds: number) => Promise<OwnerSessionToken | null>;
-  /** True while the session keyed by `idHash` exists, is unexpired and unrevoked. Does not touch last-seen. */
-  isSessionLive: (idHash: string) => Promise<boolean>;
+  /** The subject of a live (not revoked, not expired) session, or null. Does not touch last-seen. */
+  liveSessionSubject: (idHash: string) => Promise<string | null>;
   readSessionFromCookieValue: (raw?: string | null) => Promise<OwnerSessionPayload | null>;
   readSessionFromCookieHeader: (header?: string | null) => Promise<OwnerSessionPayload | null>;
   readSessionRecordFromCookieHeader: (header?: string | null) => Promise<OwnerSessionRecord | null>;
@@ -253,19 +274,27 @@ function generateOwnerSessionId(): string {
   return crypto.randomBytes(32).toString("base64url");
 }
 
+/**
+ * Test-only. No server code builds this store: the server always uses
+ * `getOwnerSessionStore()` (stores/owner-session-store.ts), which refuses a
+ * removed person's sessions. This one holds sessions in a map and knows no
+ * people, so it must never back a real install.
+ */
 export function createMemoryOwnerSessionStore(): OwnerSessionStore {
   const sessions = new Map<string, OwnerSessionRecord>();
   return {
-    createSession(record: OwnerSessionRecord): void {
+    createSession(record, _expectedCredentialRevision, providerProof) {
+      if (providerProof) return false;
       const reusable = record.deviceKey
         ? [...sessions.entries()].find(([, existing]) => existing.sub === record.sub && existing.deviceKey === record.deviceKey)
         : undefined;
       if (reusable) {
         sessions.delete(reusable[0]);
         sessions.set(record.idHash, { ...record, publicId: reusable[1].publicId });
-        return;
+        return undefined;
       }
       sessions.set(record.idHash, record);
+      return undefined;
     },
     readSession(idHash: string, nowSeconds: number): OwnerSessionRecord | null {
       const record = sessions.get(idHash) ?? null;
@@ -281,12 +310,15 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
       }
       sessions.set(idHash, { ...record, revokedAt: nowSeconds });
     },
-    touchSession(idHash: string, nowSeconds: number): void {
+    touchSession(idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow): void {
       const record = sessions.get(idHash);
       if (!record || record.revokedAt !== null || record.exp <= nowSeconds) {
         return;
       }
-      sessions.set(idHash, { ...record, lastSeenAt: nowSeconds });
+      const exp = rolling
+        ? Math.max(record.exp, Math.min(nowSeconds + rolling.idleSeconds, record.iat + rolling.absoluteMaxSeconds))
+        : record.exp;
+      sessions.set(idHash, { ...record, exp, lastSeenAt: nowSeconds });
     },
     listSessions(subjectId: string, nowSeconds: number): readonly OwnerSessionRecord[] {
       return [...sessions.values()].filter((record) => record.sub === subjectId && record.revokedAt === null && record.exp > nowSeconds);
@@ -383,10 +415,18 @@ export function createOwnerSessionController({
   password,
   subjectId,
   sessionStore,
-  sessionTtlSeconds = OWNER_SESSION_DEFAULT_TTL_SECONDS,
+  sessionTtlSeconds: configuredTtlSeconds,
   sameSite = "lax",
   forceSecureCookies = false,
 }: OwnerSessionControllerOptions): OwnerSessionController {
+  const sessionTtlSeconds = configuredTtlSeconds ?? OWNER_SESSION_DEFAULT_TTL_SECONDS;
+  // An operator who set their own lifetime gets exactly that; otherwise a used
+  // session rolls forward and the cookie lives as long as the longest session.
+  const rolling: OwnerSessionRollingWindow | undefined =
+    configuredTtlSeconds === undefined
+      ? { absoluteMaxSeconds: OWNER_SESSION_ABSOLUTE_MAX_SECONDS, idleSeconds: OWNER_SESSION_ROLLING_IDLE_SECONDS }
+      : undefined;
+  const cookieMaxAgeSeconds = rolling ? rolling.absoluteMaxSeconds : sessionTtlSeconds;
   const enabled = enabledOverride ?? (typeof password === "string" && password.length > 0);
   const resolvedSubjectId = typeof subjectId === "string" && subjectId ? subjectId : OWNER_SESSION_DEFAULT_SUBJECT_ID;
   const store = sessionStore;
@@ -413,7 +453,7 @@ export function createOwnerSessionController({
     if (!record) {
       return null;
     }
-    await store.touchSession(record.idHash, nowSeconds);
+    await store.touchSession(record.idHash, nowSeconds, rolling);
     return { ...record, lastSeenAt: nowSeconds };
   }
 
@@ -432,11 +472,11 @@ export function createOwnerSessionController({
     return record ? { exp: record.exp, iat: record.iat, sub: record.sub } : null;
   }
 
-  async function isSessionLive(idHash: string): Promise<boolean> {
+  async function liveSessionSubject(idHash: string): Promise<string | null> {
     if (!enabled) {
-      return false;
+      return null;
     }
-    return (await store.readSession(idHash, Math.floor(Date.now() / 1000))) !== null;
+    return (await store.readSession(idHash, Math.floor(Date.now() / 1000)))?.sub ?? null;
   }
 
   async function issueSessionToken(
@@ -461,9 +501,9 @@ export function createOwnerSessionController({
       deviceKey: metadata.deviceKey?.slice(0, 80) || null,
       lastSeenAt: now,
       revokedAt: null,
-      sub: resolvedSubjectId,
-    }, metadata.credentialRevision);
-    if (created === false) return null;
+      sub: metadata.subjectId ?? resolvedSubjectId,
+    }, metadata.credentialRevision, metadata.providerProof);
+    if (created === false || (metadata.providerProof && created !== true)) return null;
     return { expiresAtSeconds, sessionId };
   }
 
@@ -475,7 +515,7 @@ export function createOwnerSessionController({
     if (!token) return null;
     const flags = resolveCookieFlags(opts);
     return buildOwnerSessionSetCookie(token.sessionId, {
-      maxAgeSeconds: sessionTtlSeconds,
+      maxAgeSeconds: cookieMaxAgeSeconds,
       sameSite: flags.sameSite,
       secure: flags.secure,
     });
@@ -529,7 +569,7 @@ export function createOwnerSessionController({
   }
 
   async function listOwnerBearers(subjectId: string): Promise<readonly OwnerBearerSummary[]> {
-    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000));
+    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000), enabled);
   }
 
   async function revokeOwnerBearer(subjectId: string, publicId: string): Promise<boolean> {
@@ -548,7 +588,7 @@ export function createOwnerSessionController({
     listOwnerBearers,
     issueSessionCookieHeader,
     issueSessionToken,
-    isSessionLive,
+    liveSessionSubject,
     readSessionFromCookieValue,
     readSessionFromCookieHeader,
     readSessionRecordFromCookieHeader,

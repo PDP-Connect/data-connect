@@ -31,6 +31,7 @@
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
+import { runRecordLiveCountSeedRound } from "./record-live-count-seeding.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { createConsentChallengeStore } from "./stores/consent-challenge-store.ts";
@@ -99,6 +100,7 @@ export interface ConnectorMaintenanceSweepOptions {
       | "evidence"
       | "recount_overdue"
       | "record_derived_repair"
+      | "record_live_counts"
       | "run_history_backfill"
       | "search_snapshots"
       | "search_index_dirty"
@@ -132,6 +134,7 @@ export interface ConnectorMaintenanceSweepOptions {
    */
   readonly runHistoryBackfillStage?: ResumableRunHistoryBackfillStage;
   readonly recordDerivedRepairMaxDurationMs?: number;
+  readonly recordLiveCountSeedMaxDurationMs?: number;
   readonly searchIndexDirtyReconcileMaxDurationMs?: number;
   readonly searchIndexDirtyReconcilePageSize?: number;
 }
@@ -545,6 +548,10 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     // example after the server stopped mid-repair), one bounded slice a tick.
     phase("record_derived_repair", () =>
       runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 })
+    ),
+    // Seeds live record counts for connections that have none trusted yet.
+    phase("record_live_counts", () =>
+      runRecordLiveCountSeedRound({ maxDurationMs: options.recordLiveCountSeedMaxDurationMs ?? 2000, nowIso })
     ),
   ]);
 }

@@ -17,7 +17,7 @@ const rows = import("./assistant-rows.tsx");
 test("assistant setup choices wait for a click before requesting their page", async () => {
   const { AssistantRows } = await rows;
   renderToStaticMarkup(React.createElement(AssistantRows));
-  const choices = links.filter((link) => link.href.startsWith("/connect?app="));
+  const choices = links.filter((link) => link.href.startsWith("/connect-an-app?app="));
   assert.equal(choices.length, 4);
   for (const choice of choices) {
     assert.equal(choice.prefetch, false, choice.href);

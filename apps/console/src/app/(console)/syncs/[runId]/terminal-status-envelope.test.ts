@@ -58,6 +58,7 @@ test("run-status handle treats browser-surface failed setup as terminal, not can
 
 test("run-status handle treats browser-capacity deferral as terminal but not failed", () => {
   assert.equal(isRunHandleActive("deferred"), false);
+  assert.equal(isRunHandleActive("unknown"), false, "an unknown end is not a run still in progress");
   assert.equal(mapRunHandleStatusToDisplay("deferred"), "deferred");
 });
 

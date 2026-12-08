@@ -23,7 +23,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../data-sources/page.tsx`;
 
 const LOADS_ONE_BOUNDED_PAGE = /loadConnectorSummaryPage\(/;
 const NEVER_EXHAUSTS_ALL_PAGES = /listAllConnectorSummaries\(\)/;

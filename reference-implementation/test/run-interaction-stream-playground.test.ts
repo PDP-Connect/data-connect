@@ -48,8 +48,18 @@ const TOP_LEVEL_REGEX_44 = /calibration:\s*calibration/;
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
+import { closeDb, initDb } from "../server/db.ts";
+import { buildAsApp } from "../server/index.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loadBrowserHelpers } from "../server/polyfill-connectors-runtime.ts";
 import { createPlayground } from "../server/streaming/playground.ts";
 import { createRunTargetRegistry, type RunTargetRegistry } from "../server/streaming/run-target-registry.ts";
 
@@ -61,6 +71,433 @@ function requireNekoTarget(target: RegistryTarget): NekoRegistryTarget {
   assert.ok(typeof target.start_url === "string");
   return { ...target, start_url: target.start_url };
 }
+
+async function localBrowserFixture() {
+  const profileRoot = await mkdtemp(join(tmpdir(), "playground-profile-test-"));
+  const priorProfileRoot = process.env.PDPP_BROWSER_PROFILE_ROOT;
+  process.env.PDPP_BROWSER_PROFILE_ROOT = profileRoot;
+  const acquired: { profileName: string; port: number; released: boolean }[] = [];
+  const packaged = await loadBrowserHelpers();
+  const resolvePageTargetWsUrl = packaged.resolvePageTargetWsUrl;
+  assert.ok(resolvePageTargetWsUrl, "the production loader must expose the packaged endpoint helper");
+  const browserHelpers: typeof loadBrowserHelpers = () => Promise.resolve({
+    async acquireIsolatedBrowser(options) {
+      const { profileName } = options as { profileName: string };
+      const port = 45101 + acquired.length;
+      const item = { profileName, port, released: false };
+      acquired.push(item);
+      const profileDir = join(profileRoot, profileName);
+      await mkdir(profileDir);
+      await writeFile(join(profileDir, "DevToolsActivePort"), `${port}\n/devtools/browser/fixture\n`);
+      const page = {
+        port,
+        close: () => Promise.resolve(),
+        exposeBinding: () => Promise.resolve(),
+        goto: () => Promise.resolve(),
+      };
+      return {
+        context: { pages: () => [page], newPage: () => Promise.resolve(page) },
+        release: () => {
+          item.released = true;
+          return Promise.resolve();
+        },
+      };
+    },
+    resolvePageTargetWsUrl: (options) => resolvePageTargetWsUrl({
+      ...options,
+      fetchImpl: (input) => {
+        const endpoint = new URL(String(input));
+        assert.equal(endpoint.origin, `http://127.0.0.1:${endpoint.port}`);
+        assert.equal(endpoint.pathname, "/json");
+        return Promise.resolve(Response.json([{
+          type: "page",
+          webSocketDebuggerUrl: `ws://127.0.0.1:${endpoint.port}/devtools/page/decoy`,
+        }]));
+      },
+    }),
+    resolveWsUrlForExactPage: (...args) => {
+      const [page, endpoint] = args as [{ port: number }, { host: string; port: number }];
+      assert.equal(endpoint.host, "127.0.0.1");
+      assert.equal(endpoint.port, page.port);
+      return `ws://127.0.0.1:${endpoint.port}/devtools/page/owned`;
+    },
+  });
+  return {
+    acquired, browserHelpers, profileRoot,
+    async cleanup() {
+      if (priorProfileRoot === undefined) delete process.env.PDPP_BROWSER_PROFILE_ROOT;
+      else process.env.PDPP_BROWSER_PROFILE_ROOT = priorProfileRoot;
+      await rm(profileRoot, { force: true, recursive: true });
+    },
+  };
+}
+
+test("local playground tracks two administrators on the same server independently", async () => {
+  const { acquired, browserHelpers, cleanup, profileRoot } = await localBrowserFixture();
+  const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
+  const getPendingInteraction: (runId: string) => null = () => null;
+  const respondToInteraction: (runId: string, input: { interaction_id: string; status: string }) => Promise<null> = async () => null;
+  const controller = { getPendingInteraction, respondToInteraction };
+  const collector = { runId: "fixture-ordinary-collector-run", interactionId: "fixture-collector-interaction" };
+  const collectorUrl = "ws://127.0.0.1:45203/devtools/page/ordinary-collector";
+  runTargetRegistry.register({ ...collector, deviceId: "fixture-collector", wsUrl: collectorUrl });
+  const liveAdmins = new Set(["admin-a", "admin-b"]);
+  const playground = createPlayground({
+    runTargetRegistry, controller, browserHelpers,
+    isLiveLocalAdmin: (subjectId) => Promise.resolve(liveAdmins.has(subjectId)),
+  });
+  try {
+    const [first, oneMore, second] = await Promise.all([
+      playground.getOrCreatePlaygroundSession({ backend: "cdp", ownerSubjectId: "admin-a" }),
+      playground.getOrCreatePlaygroundSession({ backend: "cdp", ownerSubjectId: "admin-a" }),
+      playground.getOrCreatePlaygroundSession({ backend: "cdp", ownerSubjectId: "admin-b" }),
+    ]);
+    assert.equal(first.runId, oneMore.runId, "the same administrator reuses its in-flight launch");
+    assert.notEqual(first.runId, second.runId, "each administrator needs an independent local run");
+    const [firstBrowser, secondBrowser] = acquired;
+    assert.equal(acquired.length, 2);
+    assert.ok(firstBrowser && secondBrowser);
+    assert.notEqual(firstBrowser.profileName, secondBrowser.profileName);
+    assert.equal(runTargetRegistry.get(first), "ws://127.0.0.1:45101/devtools/page/owned");
+    assert.equal(runTargetRegistry.get(second), "ws://127.0.0.1:45102/devtools/page/owned");
+    assert.equal(await playground.canAccessLocalRun(first.runId, "admin-a"), true);
+    assert.equal(await playground.canAccessLocalRun(first.runId, "admin-b"), false);
+    assert.equal(await playground.canAccessLocalRun(second.runId, "admin-b"), true);
+
+    const alias = await playground.getOrCreatePlaygroundSession({ backend: "cdp", ownerSubjectId: "admin-a", fresh: true });
+    assert.notEqual(alias.runId, first.runId);
+    assert.equal(runTargetRegistry.get(alias), runTargetRegistry.get(first));
+    await controller.respondToInteraction(alias.runId, { interaction_id: alias.interactionId, status: "cancelled" });
+    assert.equal(firstBrowser.released, true);
+    await assert.rejects(stat(join(profileRoot, firstBrowser.profileName)), { code: "ENOENT" });
+    assert.equal(secondBrowser.released, false);
+    assert.equal(runTargetRegistry.get(alias), null);
+    assert.equal(runTargetRegistry.get(first), null);
+    assert.equal(await playground.canAccessLocalRun(second.runId, "admin-b"), true);
+    assert.equal(runTargetRegistry.get(collector), collectorUrl);
+
+    liveAdmins.delete("admin-b");
+    assert.equal(await playground.canAccessLocalRun(second.runId, "admin-b"), false);
+    assert.equal(secondBrowser.released, true);
+    assert.equal(runTargetRegistry.get(second), null);
+    assert.equal(runTargetRegistry.get(collector), collectorUrl);
+
+    const assistance = await playground.getOrCreatePlaygroundSession({
+      backend: "cdp", ownerSubjectId: "admin-a", assistance: true,
+    });
+    assert.equal(controller.getPendingInteraction(assistance.runId), null);
+    assert.equal(playground.hasLocalInteraction(assistance.runId, assistance.interactionId), true);
+    await playground.releaseLocalAdmin("admin-a");
+    assert.equal(playground.hasLocalInteraction(assistance.runId, assistance.interactionId), false);
+  } finally {
+    await playground.closeLocalSessions();
+    await cleanup();
+  }
+});
+
+test("a concurrent local launch cannot redirect the selected remote CDP playground", async (t) => {
+  const { acquired, browserHelpers, cleanup } = await localBrowserFixture();
+  const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
+  let enterRemote!: () => void;
+  let resumeRemote!: () => void;
+  const remoteEntered = new Promise<void>((resolve) => { enterRemote = resolve; });
+  const remoteMayContinue = new Promise<void>((resolve) => { resumeRemote = resolve; });
+  const remotePage = {
+    close: () => Promise.resolve(),
+    exposeBinding: () => Promise.resolve(),
+    async goto() {
+      enterRemote();
+      await remoteMayContinue;
+    },
+  };
+  let remoteReleased = false;
+  const previousHost = process.env.PDPP_BROWSER_CDP_HOST;
+  const previousPort = process.env.PDPP_BROWSER_CDP_PORT;
+  t.after(async () => {
+    if (previousHost === undefined) delete process.env.PDPP_BROWSER_CDP_HOST;
+    else process.env.PDPP_BROWSER_CDP_HOST = previousHost;
+    if (previousPort === undefined) delete process.env.PDPP_BROWSER_CDP_PORT;
+    else process.env.PDPP_BROWSER_CDP_PORT = previousPort;
+    await cleanup();
+  });
+  const playground = createPlayground({
+    runTargetRegistry,
+    controller: { getPendingInteraction: () => null },
+    env: { PDPP_STREAM_PLAYGROUND_NEKO_CDP_HTTP_URL: "https://neko" },
+    isLiveLocalAdmin: () => Promise.resolve(true),
+    async browserHelpers() {
+      const local = await browserHelpers();
+      return {
+        ...local,
+        async acquireIsolatedBrowser(...options) {
+          const handle = await local.acquireIsolatedBrowser?.(...options);
+          process.env.PDPP_BROWSER_CDP_HOST = "127.0.0.1";
+          process.env.PDPP_BROWSER_CDP_PORT = String(acquired[0]?.port);
+          return handle;
+        },
+        acquireBrowserForConnector(options) {
+          assert.equal((options as { remoteCdpUrl: string }).remoteCdpUrl, "https://neko");
+          process.env.PDPP_BROWSER_CDP_HOST = "neko";
+          process.env.PDPP_BROWSER_CDP_PORT = "443";
+          return Promise.resolve({
+            context: { pages: () => [], newPage: () => Promise.resolve(remotePage) },
+            release: () => { remoteReleased = true; return Promise.resolve(); },
+          });
+        },
+        resolveWsUrlForExactPage(...args) {
+          if (args[0] === remotePage) {
+            const { host, port } = args[1] as { host: string; port: number };
+            return `ws://${host}:${port}/devtools/page/remote`;
+          }
+          return local.resolveWsUrlForExactPage?.(...args) ?? "";
+        },
+      };
+    },
+  });
+  const remote = playground.getOrCreatePlaygroundSession({ backend: "neko-remote-cdp" });
+  try {
+    await Promise.race([remoteEntered, remote.then(() => assert.fail("expected the remote page to be waiting"))]);
+    const local = await playground.getOrCreatePlaygroundSession({ backend: "cdp", ownerSubjectId: "admin-a" });
+    assert.equal(process.env.PDPP_BROWSER_CDP_PORT, "45101");
+    assert.equal(runTargetRegistry.get(local), "ws://127.0.0.1:45101/devtools/page/owned");
+    resumeRemote();
+    const remoteSession = await remote;
+    assert.equal(runTargetRegistry.get(remoteSession), "ws://neko:443/devtools/page/remote");
+    await playground.closeLocalSessions();
+    assert.equal(acquired[0]?.released, true);
+    assert.equal(remoteReleased, false);
+    assert.equal(runTargetRegistry.get(remoteSession), "ws://neko:443/devtools/page/remote");
+  } finally {
+    resumeRemote();
+    await remote.catch(() => undefined);
+    await playground.closeLocalSessions();
+  }
+});
+
+test("remote CDP playground accepts WebSocket endpoints with their HTTP transport ports", async (t) => {
+  for (const [url, port] of [
+    ["ws://neko/devtools/browser/example", 80],
+    ["wss://neko/devtools/browser/example", 443],
+    ["ws://neko:9223/devtools/browser/example", 9223],
+    ["wss://neko:9443/devtools/browser/example", 9443],
+  ] as const) {
+    await t.test(url, async () => {
+      const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
+      const playground = createPlayground({
+        runTargetRegistry,
+        controller: { getPendingInteraction: () => null },
+        env: { PDPP_STREAM_PLAYGROUND_NEKO_CDP_HTTP_URL: url },
+        browserHelpers: async () => ({
+          acquireBrowserForConnector(options) {
+            assert.equal((options as { remoteCdpUrl: string }).remoteCdpUrl, url);
+            return Promise.resolve({
+              context: { newPage: () => Promise.resolve({ goto: () => Promise.resolve() }) },
+              release: () => Promise.resolve(),
+            });
+          },
+          resolveWsUrlForExactPage(_page, endpoint) {
+            assert.deepEqual(endpoint, { host: "neko", port });
+            return `ws://neko:${port}/devtools/page/remote`;
+          },
+        }),
+      });
+      const session = await playground.getOrCreatePlaygroundSession({ backend: "neko-remote-cdp" });
+      assert.equal(runTargetRegistry.get(session), `ws://neko:${port}/devtools/page/remote`);
+    });
+  }
+});
+
+test("remote CDP playground refuses unrelated transports before acquiring a browser", async () => {
+  const playground = createPlayground({
+    runTargetRegistry: createRunTargetRegistry({ sweepIntervalMs: 0 }),
+    controller: { getPendingInteraction: () => null },
+    env: { PDPP_STREAM_PLAYGROUND_NEKO_CDP_HTTP_URL: "ftp://neko:9223" },
+    browserHelpers: async () => assert.fail("must reject before loading the browser helpers"),
+  });
+  await assert.rejects(
+    playground.getOrCreatePlaygroundSession({ backend: "neko-remote-cdp" }),
+    /requires an HTTP\(S\) or WebSocket endpoint/,
+  );
+});
+
+test("local playground requires a live owning admin for production mint and attach", { timeout: 15_000 }, async () => {
+  initDb(":memory:");
+  const { acquired, browserHelpers, cleanup } = await localBrowserFixture();
+  const people = createPeopleStore();
+  const firstSubject = "playground-test-admin-a";
+  const firstPassword = "synthetic-playground-password-a";
+  const secondPassword = "synthetic-playground-password-b";
+  await people.adoptInstallOwner(firstSubject);
+  await people.setSignInName(firstSubject, "admin-a");
+  const second = await people.createPerson({
+    isAdmin: true, name: "Administrator B", signInName: "admin-b",
+    subjectId: "playground-test-admin-b", verifier: await createOwnerPasswordVerifier(secondPassword),
+  });
+  const controller = {
+    getPendingInteraction: () => null,
+    respondToInteraction: async () => ({ status: "unused" }),
+  } as unknown as NonNullable<NonNullable<Parameters<typeof buildAsApp>[0]>["controller"]>;
+  const started = new Set<string>();
+  let resumeStart!: () => void;
+  let markStartEntered!: () => void;
+  const holdStart = new Promise<void>((resolve) => { resumeStart = resolve; });
+  const startEntered = new Promise<void>((resolve) => { markStartEntered = resolve; });
+  let heldRunId: string | undefined;
+  const viewers = new AbortController();
+  const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
+  const collector = { runId: "ordinary-collector", interactionId: "collector-interaction" };
+  const collectorTarget = "ws://127.0.0.1:45299/devtools/page/collector";
+  runTargetRegistry.register({ ...collector, deviceId: "collector-device", wsUrl: collectorTarget });
+  const app = buildAsApp({
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+    controller,
+    localPlaygroundBrowserHelpers: browserHelpers,
+    ownerAuthSubjectId: firstSubject,
+    ownerAuthPassword: firstPassword,
+    ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(firstSubject),
+    runTargetRegistry,
+    streamingCompanionFactory: ({ run_id }) => {
+      const runId = String(run_id);
+      return {
+        _internal: {
+          getBackend: () => "cdp",
+          hasInner: () => started.has(runId),
+          isClosed: () => !started.has(runId),
+        },
+        ackFrame: () => Promise.resolve(),
+        backend: "cdp",
+        browser_session_id: run_id,
+        dispatch: () => Promise.resolve(),
+        getNekoProxyTarget: () => null,
+        onEvent: () => () => undefined,
+        onFrame: () => () => undefined,
+        queryNekoStatus: () => Promise.resolve(null),
+        readRemoteSelection: () => Promise.resolve(""),
+        resolveBackend: () => Promise.resolve("cdp"),
+        async start() {
+          if (runId === heldRunId) {
+            markStartEntered();
+            await holdStart;
+          }
+          started.add(runId);
+        },
+        stop: () => {
+          started.delete(runId);
+          return Promise.resolve();
+        },
+      };
+    },
+  });
+
+  async function signIn(signInName: string, password: string) {
+    const response = await app.fastify.inject({
+      method: "POST", url: "/owner/login", payload: { signInName, password },
+      headers: { accept: "application/json", "content-type": "application/json" },
+    });
+    const session = response.cookies.find((cookie) => cookie.name === "pdpp_owner_session");
+    assert.ok(session, `expected sign-in to succeed (${response.statusCode})`);
+    return `${session.name}=${session.value}`;
+  }
+  const send = (url: string, cookie: string, payload: object) => app.fastify.inject({
+    method: "POST", url, payload, headers: { cookie, accept: "application/json", "content-type": "application/json" },
+  });
+  async function launch(cookie: string) {
+    const response = await send("/_ref/dev/playground/session", cookie, { backend: "cdp" });
+    assert.equal(response.statusCode, 200);
+    return response.json() as { run_id: string; interaction_id: string };
+  }
+  const mint = (run: Awaited<ReturnType<typeof launch>>, cookie: string) =>
+    send(`/_ref/runs/${run.run_id}/run-interaction-stream`, cookie, { interaction_id: run.interaction_id });
+
+  try {
+    const asUrl = await app.fastify.listen({ host: "127.0.0.1", port: 0 });
+    async function openViewer(path: string, cookie: string) {
+      const response = await fetch(new URL(path, asUrl), {
+        headers: { cookie }, signal: AbortSignal.any([viewers.signal, AbortSignal.timeout(8_000)]),
+      });
+      assert.equal(response.status, 200);
+      assert.ok(response.body);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let received = "";
+      return async (until?: string) => {
+        while (!until || !received.includes(until)) {
+          const next = await reader.read();
+          if (next.done) {
+            assert.equal(until, undefined, `viewer closed before ${until}`);
+            break;
+          }
+          received += decoder.decode(next.value, { stream: true });
+        }
+        return received;
+      };
+    }
+    const a = await signIn("admin-a", firstPassword);
+    const b = await signIn("admin-b", secondPassword);
+    const aRun = await launch(a);
+    const bRun = await launch(b);
+    assert.notEqual(aRun.run_id, bRun.run_id);
+    const aMinted = await mint(aRun, a);
+    const bMinted = await mint(bRun, b);
+    assert.equal(aMinted.statusCode, 201);
+    assert.equal(bMinted.statusCode, 201);
+    assert.equal((await mint(aRun, b)).statusCode, 409);
+    const aPath = aMinted.json().viewer_path as string;
+    assert.equal((await app.fastify.inject({ url: aPath, headers: { cookie: b } })).statusCode, 401);
+
+    const bPath = bMinted.json().viewer_path as string;
+    const aViewer = await openViewer(aPath, a);
+    const bViewer = await openViewer(bPath, b);
+    assert.ok((await aViewer("event: backend_ready")).includes(aRun.run_id));
+    assert.ok((await bViewer("event: backend_ready")).includes(bRun.run_id));
+    const role = `/owner/people/${second.personId}/role`;
+    assert.equal((await send(role, a, { role: "person" })).statusCode, 204);
+    await bViewer();
+    assert.deepEqual([...started], [aRun.run_id]);
+    assert.equal(acquired[1]?.released, true, "demotion releases the browser without another viewer request");
+    assert.equal((await app.fastify.inject({ url: bPath, headers: { cookie: b } })).statusCode, 401);
+    assert.equal((await mint(bRun, b)).statusCode, 409);
+    assert.equal(acquired[0]?.released, false);
+
+    assert.equal((await send(role, a, { role: "admin" })).statusCode, 204);
+    const raced = await launch(b);
+    heldRunId = raced.run_id;
+    const racedMint = await mint(raced, b);
+    assert.equal(racedMint.statusCode, 201);
+    const racedViewer = await openViewer(racedMint.json().viewer_path as string, b);
+    await startEntered;
+    const demotion = send(role, a, { role: "person" });
+    const racedEvents = await racedViewer();
+    assert.ok(racedEvents.includes("event: attached"));
+    assert.ok(!racedEvents.includes("event: backend_ready"));
+    resumeStart();
+    assert.equal((await demotion).statusCode, 204);
+    assert.deepEqual([...started], [aRun.run_id]);
+    assert.equal(acquired[2]?.released, true);
+    assert.equal(runTargetRegistry.get({ runId: raced.run_id, interactionId: raced.interaction_id }), null);
+    assert.equal(runTargetRegistry.get(collector), collectorTarget);
+
+    assert.equal((await send(role, a, { role: "admin" })).statusCode, 204);
+    const removed = await launch(b);
+    const removedMint = await mint(removed, b);
+    assert.equal(removedMint.statusCode, 201);
+    const removedViewer = await openViewer(removedMint.json().viewer_path as string, b);
+    await removedViewer("event: backend_ready");
+    const access = `/owner/people/${second.personId}/access`;
+    assert.equal((await send(access, a, { action: "remove" })).statusCode, 204);
+    await removedViewer();
+    assert.deepEqual([...started], [aRun.run_id]);
+    assert.equal(acquired[3]?.released, true);
+    assert.equal(runTargetRegistry.get(collector), collectorTarget);
+    assert.equal((await mint(aRun, a)).statusCode, 201);
+  } finally {
+    resumeStart();
+    viewers.abort();
+    await app.fastify.close();
+    await cleanup();
+    closeDb();
+  }
+});
 
 test("stream playground n.eko backend mints a fresh session per call (never cached)", async () => {
   // SLVP fidelity: a real connector's manual_action interactions each get a

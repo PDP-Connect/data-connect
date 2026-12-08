@@ -24,6 +24,7 @@
 import { statfs } from "node:fs/promises";
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
+import type { RelationKeyIndexReport } from "./postgres-relation-key-indexes.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
 import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
 
@@ -252,6 +253,9 @@ export interface DeploymentDiagnosticsInput {
   // both surface as unmeasured.
   readonly physicalFootprint?: PhysicalFootprint | null;
   readonly postgresDerivedIndexMaintenanceReceipt?: PostgresDerivedIndexMaintenanceReceipt | null;
+  // Declared relationship-key indexes on `records` that are missing, read from the catalog. Absent/null = not
+  // PostgreSQL, or the read failed.
+  readonly postgresRelationKeyIndexReport?: RelationKeyIndexReport | null;
   readonly runtimeCapabilities?: RuntimeCapabilityPosture | null;
 }
 
@@ -343,7 +347,8 @@ export type DiagnosticsWarningCode =
   | "vector_index_fallback"
   | "browser_connectors_need_collector"
   | "collector_protocol_outdated"
-  | "low_disk_headroom";
+  | "low_disk_headroom"
+  | "relation_key_indexes_missing";
 
 export interface DiagnosticsWarning {
   readonly code: DiagnosticsWarningCode;
@@ -393,6 +398,8 @@ export interface DeploymentDiagnosticsReport {
   readonly mcp_resource: string | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
+  // Null means this deployment is not PostgreSQL, or the catalog read failed.
+  readonly postgres_relation_key_indexes: RelationKeyIndexReport | null;
   readonly runtime_capabilities: {
     readonly bindings: {
       readonly browser: boolean;
@@ -702,6 +709,7 @@ function buildWarnings(
   warnings.push(...buildRuntimeCapabilityWarnings(input.runtimeCapabilities ?? null));
 
   warnings.push(...buildDiskHeadroomWarnings(input));
+  warnings.push(...buildRelationKeyIndexWarnings(input.postgresRelationKeyIndexReport ?? null));
 
   // Backend-specific cache/download warnings. Only surfaced when the
   // backend reports these fields — the stub backend does not.
@@ -723,6 +731,33 @@ function buildWarnings(
   }
 
   return warnings;
+}
+
+// Relationship-key indexes: the server builds them in the background. When some are still missing after that pass has
+// finished (it skipped one for disk space or open transactions, or failed), opening a record that expands related
+// records scans the whole child stream. Say why, and name the command that builds them now.
+const RELATION_KEY_INDEX_COMMAND = "npm run build:relation-key-indexes --workspace=reference-implementation";
+
+function buildRelationKeyIndexWarnings(report: RelationKeyIndexReport | null): readonly DiagnosticsWarning[] {
+  if (!report || report.missing.length === 0 || report.maintenance?.state === "building") {
+    return [];
+  }
+  const shown = report.missing.slice(0, 5).map((entry) => entry.field);
+  const more = report.missing.length > shown.length ? ` and ${report.missing.length - shown.length} more` : "";
+  const reason = report.maintenance?.skipped[0]?.reason ?? report.maintenance?.failed[0]?.error ?? null;
+  const retry = report.maintenance?.retry;
+  const retryNote =
+    retry?.state === "scheduled"
+      ? ` DataConnect tries again by itself${retry.next_attempt_at ? ` (next attempt ${retry.next_attempt_at})` : ""}.`
+      : retry?.state === "exhausted"
+        ? " DataConnect has used its quick retries and keeps checking about every 30 minutes."
+        : "";
+  return [
+    {
+      code: "relation_key_indexes_missing",
+      message: `Opening a record that expands related records can be slow: ${report.missing.length} relationship-key indexes are missing (${shown.join(", ")}${more}).${reason ? ` The background build did not finish them: ${reason}.` : ""}${retryNote} Run \`${RELATION_KEY_INDEX_COMMAND}\` to see them, and add \`-- --apply\` to build them now.`,
+    },
+  ];
 }
 
 // Disk headroom: warn when free space is low enough that a restart or
@@ -1106,6 +1141,7 @@ export interface DeploymentDiagnosticsRuntimeDeps {
     | PostgresDerivedIndexMaintenanceReceipt
     | Promise<PostgresDerivedIndexMaintenanceReceipt>
     | null;
+  readonly getPostgresRelationKeyIndexReport?: () => RelationKeyIndexReport | Promise<RelationKeyIndexReport> | null;
   readonly getRuntimeCapabilityPosture?: () => RuntimeCapabilityPosture | Promise<RuntimeCapabilityPosture> | null;
   readonly listRegisteredConnectorIds: () => Promise<readonly string[]>;
 }
@@ -1165,6 +1201,7 @@ export async function collectDeploymentDiagnostics(
   const postgresDerivedIndexMaintenanceReceipt = await resolveOptionalDep(
     deps.getPostgresDerivedIndexMaintenanceReceipt
   );
+  const postgresRelationKeyIndexReport = await resolveOptionalDep(deps.getPostgresRelationKeyIndexReport);
   const diskHeadroom = await resolveOptionalDep(deps.getDiskHeadroom);
   const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom);
 
@@ -1184,6 +1221,7 @@ export async function collectDeploymentDiagnostics(
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
+    postgresRelationKeyIndexReport,
     runtimeCapabilities,
   });
 }
@@ -1246,6 +1284,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
     manifests: summarizeManifests(input.manifests),
     mcp_resource: input.mcpResource ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
+    postgres_relation_key_indexes: input.postgresRelationKeyIndexReport ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),
     semantic: {
       backend: {

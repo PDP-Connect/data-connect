@@ -43,7 +43,7 @@ function asString(value: FormDataEntryValue | null): string {
 }
 
 function connectorHref(connectorId: string, message?: string, error?: string) {
-  const base = `/sources/${encodeURIComponent(connectorId)}`;
+  const base = `/data-sources/${encodeURIComponent(connectorId)}`;
   const params = new URLSearchParams();
   if (message) {
     params.set("message", message);
@@ -90,7 +90,7 @@ export async function resetAndSyncConnectionAction(connectionId: string): Promis
   await requireDashboardAccess(connectorHref(connectionId));
   try {
     const result = await resetConnectionState(connectionId);
-    revalidatePath(`/sources/${encodeURIComponent(connectionId)}`);
+    revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
     return { ok: true, run_id: result.run_id };
   } catch (err) {
     return { message: errorMessage(err), ok: false };
@@ -122,8 +122,8 @@ export async function renameConnectionAction(
   }
   try {
     await setConnectionDisplayName(connectionId, trimmed);
-    revalidatePath("/sources");
-    revalidatePath(`/sources/${encodeURIComponent(connectionId)}`);
+    revalidatePath("/data-sources");
+    revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
     return { ok: true, display_name: trimmed };
   } catch (err) {
     return { message: errorMessage(err), ok: false };
@@ -239,8 +239,8 @@ export async function pauseConnectionAction(formData: FormData) {
     error = errorMessage(err);
   }
 
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(routeId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
   redirect(connectorHref(routeId, message, error));
 }
 
@@ -278,15 +278,15 @@ export async function resumeConnectionAction(formData: FormData) {
     error = errorMessage(err);
   }
 
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(routeId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
   redirect(connectorHref(routeId, message, error));
 }
 
 // Danger-zone anchor on the connection detail page. The revoke/delete forms
 // scroll here after a redirect so the operator lands on the result banner.
 function dangerZoneHref(routeId: string, message?: string, error?: string, activeRunId?: string): string {
-  const base = `/sources/${encodeURIComponent(routeId)}`;
+  const base = `/data-sources/${encodeURIComponent(routeId)}`;
   const params = new URLSearchParams();
   if (activeRunId) {
     params.set("active_run_id", activeRunId);
@@ -315,7 +315,7 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
     params.set("purge_retry", purgeRetryId);
   }
   const query = params.toString();
-  return `/sources${query ? `?${query}` : ""}`;
+  return `/data-sources${query ? `?${query}` : ""}`;
 }
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
@@ -377,8 +377,8 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
   } catch (err) {
     error = errorMessage(err);
   }
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(routeId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
   if (error) {
     redirect(dangerZoneHref(routeId, message, error));
   }
@@ -421,7 +421,7 @@ export async function purgeBrowserProfileAction(formData: FormData) {
     error = errorMessage(err);
     retryId = connectionId;
   }
-  revalidatePath("/sources");
+  revalidatePath("/data-sources");
   redirect(recordsListHref(message, error, retryId));
 }
 
@@ -460,8 +460,8 @@ export async function reactivateConnectionAction(formData: FormData) {
     error = errorMessage(err);
   }
 
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(routeId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
   redirect(error ? recordsListHref(message, error) : recordsListHref(message));
 }
 
@@ -475,7 +475,7 @@ export async function resumeSetupConnectionAction(formData: FormData) {
   const connectionId = asString(formData.get("connection_id"));
   await requireDashboardAccess(connectorHref(connectionId));
   if (!connectionId) {
-    redirect("/sources");
+    redirect("/data-sources");
   }
 
   const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(
@@ -494,8 +494,8 @@ export async function resumeSetupConnectionAction(formData: FormData) {
   if (result.status !== "reactivated") {
     redirect(connectorHref(connectionId, undefined, "This setup attempt is no longer available."));
   }
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(connectionId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
 
   redirect(`/connect/status/${encodeURIComponent(connectionId)}`);
 }
@@ -592,7 +592,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
     error = errorMessage(err);
   }
 
-  revalidatePath("/sources");
+  revalidatePath("/data-sources");
   // A successful delete removes the connection: send the operator back to the
   // connections list, where the deleted row is now absent. A refusal stays on
   // the detail page with the typed banner.

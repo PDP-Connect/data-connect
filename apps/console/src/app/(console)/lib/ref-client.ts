@@ -83,6 +83,8 @@ export type RunHandleStatus =
   | "leased"
   | "released"
   | "starting_surface"
+  /** The server could not tell whether the run finished (an older run whose end event names no connection). */
+  | "unknown"
   | "surface_failed"
   | "waiting_for_browser_surface";
 
@@ -182,6 +184,7 @@ const CONTROLLER_RUN_STATUSES = new Set([
   "released",
   "starting_surface",
   "surface_failed",
+  "unknown",
   "waiting_for_browser_surface",
 ]);
 
@@ -372,11 +375,15 @@ export interface RefConnectorRunSummary {
   first_at: string;
   known_gaps?: unknown[];
   last_at: string;
+  /** Records the server saved before the run ended; a floor for a run that stopped. */
+  records_accepted?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;
   started_at: string;
   status: string;
+  /** What started the run: manual, scheduled, retry or webhook. */
+  trigger_kind?: string;
   yield_counts_present?: boolean;
 }
 
@@ -606,6 +613,20 @@ export interface RefCollectionReportEntry {
     | null;
   /** Current durable retry state for older items, when measured. */
   detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
+  set_aside_items?: number;
+  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none. */
+  permanent_items?: number;
+  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
+  permanent_reasons?: readonly { count: number; reason: string | null }[];
+  /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
+  permanent_items_is_floor?: boolean;
+  /**
+   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
+   * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
+   */
+  waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
+  waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -740,6 +761,8 @@ export interface RefConnectorSummary {
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
+  scheduled_failure_streak_since?: string | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -1444,6 +1467,7 @@ export type WebPushServerUnavailableCause =
   | "stored_keys_unreadable";
 
 export interface WebPushConfig {
+  current_web_origin?: string;
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
@@ -1466,6 +1490,7 @@ export interface WebPushSubscriptionSummary {
   revoked_at: string | null;
   updated_at: string;
   user_agent: string | null;
+  web_origin?: string | null;
 }
 
 class RefNotFoundError extends Error {
@@ -1858,7 +1883,7 @@ export async function listExploreTimeline(
       limit: opts.limit,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
-    })) as ExploreTimelinePage;
+    }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
   }
   const connection = opts.connectionIds?.filter((v) => typeof v === "string" && v.length > 0).join(",");
   const stream = opts.streams?.filter((v) => typeof v === "string" && v.length > 0).join(",");
@@ -1875,7 +1900,7 @@ export async function listExploreTimeline(
     upcoming_limit: opts.upcomingLimit,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
-  })) as ExploreTimelinePage;
+  }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
 }
 
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */
@@ -2123,11 +2148,9 @@ export async function getDatasetSummary(): Promise<DatasetSummary> {
 /**
  * Force a synchronous rebuild of the dataset-summary projection via the
  * existing owner-authenticated `POST /_ref/dataset/summary/rebuild` route.
- * This is the owner recovery path for a projection auto-heal has given up
- * on (`failed` after exhausting its bounded consecutive-failure cap in
- * `dataset-summary-read-model.ts`) — it calls the same bounded-retry
- * rebuild directly, independent of the read path's own cooldown/cap, so an
- * owner is never blocked from trying again immediately.
+ * This is the owner recovery path for a projection the read path's retained-size
+ * auto-reconcile has not repaired — it rebuilds directly, independent of the
+ * read path's own cooldown, so an owner is never blocked from trying again.
  */
 export async function rebuildDatasetSummary(): Promise<DatasetSummary> {
   return (await refFetch("/_ref/dataset/summary/rebuild", undefined, {
@@ -2386,9 +2409,23 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
+}
+
+/** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
+export const SERVER_ADDRESS_READ_MS = 5000;
+
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
+ * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
+ * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
+ */
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
@@ -2861,6 +2898,8 @@ export interface ManualUploadSetup {
   large_file_fallback: string | null;
   max_file_bytes: number | null;
   object: "manual_upload_setup";
+  /** The service as the manifest names it, apart from the connector's label in `display_name`. Absent from older servers. */
+  service_name?: string | null;
   validation_expectations: string[];
 }
 
@@ -3825,9 +3864,9 @@ export async function abandonBrowserEnrollmentShell(
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
 }
 
-export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
 export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
-export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {

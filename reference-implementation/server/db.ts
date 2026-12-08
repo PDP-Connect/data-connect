@@ -37,6 +37,8 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { systemScope } from "./person-scope.ts";
+import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -66,11 +68,13 @@ interface SqliteStatement {
 interface SqliteDatabase {
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
+  function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
   loadExtension: (file: string, entrypoint?: string) => void;
   pragma: (source: string, options?: { simple?: boolean }) => unknown;
   prepare: (sql: string) => SqliteStatement;
   transaction: <T>(fn: () => T) => (() => T) & { immediate: () => T };
   serialize: () => Buffer;
+  readonly inTransaction: boolean;
 }
 type VectorIndexKind = "sqlite-vec" | "blob-flat";
 type DatabaseHandle = SqliteDatabase & { vectorIndexKind: VectorIndexKind };
@@ -706,6 +710,22 @@ CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_owner
 CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_canonical
   ON connector_instance_groups(canonical_connector_instance_id);
 
+-- A point-in-time fact about one client: the server re-ran the client-metadata
+-- validation (server/cimd.ts) for an https client ID and it passed. It exists
+-- for clients whose grants predate grants.trust_signal_json, which a grant
+-- cannot honestly carry: a grant's signal is what the server relied on when it
+-- issued that grant, and is shown to relying parties by token introspection.
+-- Rows are written only by scripts/repair/verify-client-domains.ts (no runtime
+-- path writes them, and none infers a row from the shape of a client ID).
+-- Deleting a row is the complete rollback.
+CREATE TABLE IF NOT EXISTS client_domain_verifications (
+  client_id   TEXT PRIMARY KEY,
+  status      TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+  method      TEXT NOT NULL,
+  issuer      TEXT NOT NULL,
+  verified_at TEXT NOT NULL
+);
+
 -- Per-connection encrypted static-secret credential store. A peer of the
 -- instance-scoped storage / schedule state: a single connector-declared static
 -- provider secret sealed at rest under the owner/operator key and keyed to
@@ -1020,6 +1040,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   grant_id      TEXT,
   package_id    TEXT,
   refresh_family_id TEXT,
+  owner_session_id_hash TEXT,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -1129,6 +1150,9 @@ CREATE TABLE IF NOT EXISTS owner_device_auth (
   request_id         TEXT,
   trace_id           TEXT,
   scenario_id        TEXT,
+  -- Wrong user codes typed against this request. The limit-th one moves the row
+  -- to 'expired' in the same statement (see record-wrong-code.sql).
+  wrong_attempts     INTEGER NOT NULL DEFAULT 0,
   -- approval_id mirrors the column on pending_consents — see comment there.
   -- The owner-device flow's device_code is the literal bearer for
   -- POST /oauth/token; projecting it to operator surfaces is a
@@ -1165,9 +1189,9 @@ CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
   PRIMARY KEY (owner_subject_id, connection_id, stream)
 );
 
--- The single app-managed owner password is stored as a salted scrypt verifier.
--- The verifier JSON contains no plaintext password; singleton=1 keeps this
--- table intentionally limited to one owner credential.
+-- Legacy single-owner password verifier. Read once by adoptInstallOwner, which
+-- moves it into people.verifier_json and empties this table; nothing writes it
+-- after that. Kept so an install from before several people can still upgrade.
 CREATE TABLE IF NOT EXISTS owner_password_verifier (
   singleton      INTEGER PRIMARY KEY CHECK (singleton = 1),
   verifier_json  TEXT NOT NULL,
@@ -1175,13 +1199,85 @@ CREATE TABLE IF NOT EXISTS owner_password_verifier (
   updated_at     INTEGER NOT NULL
 );
 
+-- One row per person who signs in to this install. subject_id is the
+-- identity everything a person owns hangs off (sources, grants, tokens,
+-- sessions), so the install owner keeps the subject they already had.
+-- verifier_json is the person's own salted password verifier. NULL means the
+-- install's environment password (or the desktop app) is the authority for
+-- the install owner. recovery_code_hash is the SHA-256 of the one-time
+-- recovery code; the code itself is shown once and never stored.
+CREATE TABLE IF NOT EXISTS people (
+  person_id          TEXT PRIMARY KEY,
+  subject_id         TEXT NOT NULL UNIQUE,
+  name               TEXT NOT NULL,
+  sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
+  verifier_json      TEXT,
+  recovery_code_hash TEXT,
+  is_admin           INTEGER NOT NULL DEFAULT 0,
+  created_at         INTEGER NOT NULL,
+  last_signed_in_at  INTEGER,
+  removed_at         INTEGER,
+  paused_at          INTEGER,
+  purged_at          INTEGER
+);
+
+-- A pause has no deletion date. Removal starts the seven-day retention window.
+
+-- What this install is, decided once. adopted_subject_id is the subject of the
+-- install owner (person #1); startup refuses to run under a different one.
+-- inviting_allowed_at is written once, only after the ownership check passes
+-- (see people-upgrade.ts).
+CREATE TABLE IF NOT EXISTS people_install_state (
+  singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
+  adopted_subject_id  TEXT,
+  inviting_allowed_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS people_oidc_config (
+  slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+  revision TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  sealed_client_secret TEXT,
+  label TEXT NOT NULL,
+  tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+  tested_oidc_subject TEXT,
+  tested_session_id_hash TEXT,
+  tested_until BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS people_oidc_identities (
+  issuer TEXT NOT NULL,
+  oidc_subject TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  PRIMARY KEY (issuer, oidc_subject),
+  UNIQUE (issuer, person_id)
+);
+
+CREATE TABLE IF NOT EXISTS people_invites (
+  invite_id  TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
+
+-- One window per owner for device user codes typed with no approval_id (they name no request when wrong, so
+-- there is no request row to count them on). window_started_at is epoch seconds on the database's clock;
+-- reserved is the places taken in the window. See server/queries/auth/owner-device-code-guesses/.
+CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+  owner_subject_id  TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  reserved          INTEGER NOT NULL CHECK (reserved >= 0)
+);
 
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id                  TEXT PRIMARY KEY,
   owner_subject_id    TEXT NOT NULL,
-  endpoint            TEXT NOT NULL UNIQUE,
+  endpoint            TEXT NOT NULL,
   p256dh              TEXT NOT NULL,
   auth                TEXT NOT NULL,
   created_at          TEXT NOT NULL,
@@ -1193,7 +1289,10 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  owner_session_hash  TEXT,
+  registration_revision TEXT NOT NULL DEFAULT '',
+  web_origin          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -1750,6 +1849,7 @@ CREATE INDEX IF NOT EXISTS idx_oauth_clients_registration_mode
 -- Codex) use as their client_id. Public-client only; no secrets stored here.
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
@@ -2427,6 +2527,14 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
+  -- bound to it). A person's total storage sums this column.
+  blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
+  -- 1 once every stream the connection holds anything in has a stream row. A row a write creates starts at 0:
+  -- it knows only the stream that write touched, so the connection is not fresh until a refresh has seeded the rest.
+  initialised                   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id)
 );
 CREATE INDEX IF NOT EXISTS idx_retained_size_connection_connector
@@ -2446,6 +2554,16 @@ CREATE TABLE IF NOT EXISTS retained_size_stream (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- When the stream's records were taken in, and the time range of its manifest consent_time_field.
+  earliest_ingested_at          TEXT,
+  latest_ingested_at            TEXT,
+  earliest_record_time          TEXT,
+  latest_record_time            TEXT,
+  consent_time_field            TEXT,
+  -- 1 when a record write may have moved the bounds above since they were last computed.
+  bounds_dirty                  INTEGER NOT NULL DEFAULT 1,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2753,6 +2871,12 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
 );
 `;
 
+/** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
+let sqlitePrepareObserver: ((text: string) => void) | null = null;
+export function __setSqlitePrepareObserverForTest(observer: typeof sqlitePrepareObserver): void {
+  sqlitePrepareObserver = observer;
+}
+
 /**
  * Wrap a `better-sqlite3` Database so `db.prepare(text)` returns a cached
  * Statement keyed on the SQL text. Other methods (exec, pragma, transaction,
@@ -2769,6 +2893,7 @@ function withCachedPrepare(raw: SqliteDatabase): DatabaseHandle {
         return (text: string): SqliteStatement => {
           let stmt = cache.get(text);
           if (!stmt) {
+            sqlitePrepareObserver?.(text);
             stmt = target.prepare(text) as unknown as SqliteStatement;
             cache.set(text, stmt);
           }
@@ -3300,12 +3425,22 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
   }
 }
 
+function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
+  for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
+    addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
+  }
+  addColumnIfMissing(raw, "retained_size_stream", "bounds_dirty", "INTEGER NOT NULL DEFAULT 1");
+  addColumnIfMissing(raw, "retained_size_stream", "generation", "INTEGER NOT NULL DEFAULT 0");
+}
+
 function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
-  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_global)").all() as { name: string }[]).every(
+  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_connection)").all() as { name: string }[]).every(
     (column) => column.name !== "record_rejection_payload_bytes"
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -3328,9 +3463,6 @@ function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
       FROM record_rejections
      GROUP BY connector_instance_id
     ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections);
   `);
 }
 
@@ -3920,8 +4052,13 @@ function defaultConnectorInstanceIdForBackfill(raw: SqliteDatabase, connectorId:
       ORDER BY connector_instance_id`
     )
     .all<ConnectorInstanceIdRow>(connectorId);
-  if (rows.length === 1) {
+  const peopleTable = raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").get();
+  const multiplePeople = peopleTable && raw.prepare("SELECT 1 FROM people LIMIT 1 OFFSET 1").get();
+  if (rows.length === 1 && !multiplePeople) {
     return rows[0]?.connector_instance_id as string;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${createHash("sha256").update(connectorId).digest("hex").slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }
@@ -6677,6 +6814,45 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
+  addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
+  // Replace the old endpoint-only uniqueness without losing delivery history.
+  // The enclosing immediate transaction makes the rebuild atomic on restart.
+  const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
+  const hasEndpointOnly = pushIndexes.some((index) => {
+    if (!index.unique) return false;
+    const columns = raw.prepare(`SELECT name FROM pragma_index_info(?) ORDER BY seqno`).all<{ name: string }>(index.name);
+    return columns.length === 1 && columns[0]?.name === "endpoint";
+  });
+  if (hasEndpointOnly) {
+    raw.exec(`
+      CREATE TABLE web_push_subscriptions_new (
+        id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
+      );
+      INSERT INTO web_push_subscriptions_new (
+        id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      )
+      SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      FROM web_push_subscriptions;
+      DROP TABLE web_push_subscriptions;
+      ALTER TABLE web_push_subscriptions_new RENAME TO web_push_subscriptions;
+      CREATE INDEX idx_web_push_subscriptions_owner_active ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+    `);
+  }
+  raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_endpoint ON web_push_subscriptions(owner_subject_id, endpoint)");
   for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
     const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     if (columns.some((column) => column.name === "query")) {
@@ -6751,6 +6927,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "pending_consents", "interval_seconds", "INTEGER NOT NULL DEFAULT 2");
   addColumnIfMissing(raw, "pending_consents", "last_polled_at", "TEXT");
   addColumnIfMissing(raw, "owner_device_auth", "approval_id", "TEXT");
+  addColumnIfMissing(raw, "owner_device_auth", "wrong_attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "consent_exchange_codes", "proof_hash", "TEXT");
   // Add the v0.1 refresh-family columns without reconstructing legacy token
   // state. The fail-closed migration below revokes families and bound bearers
@@ -6760,6 +6937,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "oauth_refresh_tokens", "parent_generation", "INTEGER");
   addColumnIfMissing(raw, "oauth_refresh_tokens", "superseded_at", "TEXT");
   addColumnIfMissing(raw, "tokens", "refresh_family_id", "TEXT");
+  // Preserve unbound Console bearers for local-open mode; authenticated
+  // introspection rejects this credential family without a session.
+  addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
+    ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_family_generation ON oauth_refresh_tokens(family_id, generation)"
   );
@@ -6866,11 +7048,6 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "browser_surfaces", "browser_generation_hash", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "allocator_metadata_json", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "retained", "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))");
-  // Dataset summary projection fencing: a `generation` column lets rebuild
-  // and reconcile writers guard their final summary write against
-  // concurrent record/blob delta writers. Pre-existing rows seed with 0;
-  // any subsequent write bumps the counter so old captures cannot win.
-  addColumnIfMissing(raw, "dataset_summary_projection", "generation", "INTEGER NOT NULL DEFAULT 0");
   migrateBrowserSurfaceLeaseEnumChecks(raw);
   ensureBrowserSurfaceLeaseIndexes(raw);
   ensureConnectorSummaryEvidenceColumns(raw);
@@ -6879,6 +7056,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // retained records or changing any evidence authority.
   addColumnIfMissing(raw, "connector_summary_evidence_repair_chunk", "page_size", "INTEGER");
   ensureRetainedSizeRejectionColumns(raw);
+  ensureRetainedSizeStoredFigureColumns(raw);
+  addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
+  addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
@@ -7065,6 +7245,8 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_id", "TEXT");
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_until", "TEXT");
   // Additive and NULL-tolerant: rows written before this column existed read
   // as NULL, which the sweep treats as orphaned because no live process
   // claims them. See the column comment on manual_upload_artifacts.
@@ -7241,18 +7423,25 @@ CREATE TABLE IF NOT EXISTS browser_surface_replacement_selection_override_audit_
   raw.exec(`
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 )`);
+  addColumnIfMissing(raw, "cimd_client_documents", "owner_subject_id", "TEXT");
   // run_generation fencing token: monotonic counter that increments each time a
   // new run is admitted for a connector_instance. Existing rows backfill to 1
   // (safe baseline — the column default also ensures new rows without an
   // explicit value start at 1). See docs/research/slvp-ideal-stuck-run-liveness-2026-06-14.md §2.6 / §8.
   addColumnIfMissing(raw, "controller_active_runs", "run_generation", "INTEGER NOT NULL DEFAULT 1");
-  raw.transaction(() => ensureConnectorSummarySourceRevisionPrimitive(raw)).immediate();
+  raw
+    .transaction(() => {
+      ensureConnectorSummarySourceRevisionPrimitive(raw);
+      installSqliteRecordLiveCounts(systemScope("record live count triggers"), raw);
+    })
+    .immediate();
 }
 
 /**

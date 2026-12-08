@@ -34,7 +34,8 @@ function notFound(message: string): Error {
 const installedManualUploadManifest = {
   connector_id: "whatsapp",
   connector_key: "whatsapp",
-  display_name: "WhatsApp",
+  display_name: "WhatsApp (chat export)",
+  source: { display: { name: "WhatsApp" }, id: "https://registry.pdpp.dev/sources/whatsapp" },
   setup: {
     manual_or_upload: {
       accepted_file_extensions: [".txt", ".zip"],
@@ -96,7 +97,14 @@ test("manual-upload setup falls back to a verified active install manifest when 
       connector_id: (res.body as { connector_id?: unknown }).connector_id,
       display_name: (res.body as { display_name?: unknown }).display_name,
       object: (res.body as { object?: unknown }).object,
+      service_name: (res.body as { service_name?: unknown }).service_name,
     },
-    { connector_id: "whatsapp", display_name: "WhatsApp", object: "manual_upload_setup" }
+    {
+      connector_id: "whatsapp",
+      display_name: "WhatsApp (chat export)",
+      object: "manual_upload_setup",
+      // The page title uses the label above; its sentences use the service the manifest names.
+      service_name: "WhatsApp",
+    }
   );
 });

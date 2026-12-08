@@ -23,7 +23,8 @@
  * `runtime-capabilities.ts`.
  */
 
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -38,42 +39,38 @@ import {
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
-import { type BlobUploadPayload, isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
-import { type LocalDeviceBlobSpool, LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import { compareStrings } from "./compare-strings.ts";
+import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
+import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
+import type { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
+import { LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import type {
+  EnrollmentExchangeResponse,
+  HeartbeatLastError,
+  HeartbeatOutboxDiagnostics,
+  IngestBatchReceipt,
+  TerminalCollectionFact,
+  TerminalCoverageFact,
+  TerminalRunCommitRequest,
+} from "./local-device-client.ts";
 import {
-  type EnrollmentExchangeResponse,
-  type HeartbeatLastError,
-  type HeartbeatOutboxDiagnostics,
-  type IngestBatchReceipt,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
-  type TerminalCollectionFact,
-  type TerminalCoverageFact,
-  type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
+import type { LocalDeviceRecordEnvelope } from "./local-device-envelope.ts";
 import {
   buildLocalDeviceIngestBatchRequest,
   buildLocalDeviceRecordEnvelope,
   hashCanonicalJson,
-  type LocalDeviceRecordEnvelope,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
-import {
-  buildLocalDeviceOutboxId,
-  LocalDeviceOutbox,
-  type LocalDeviceOutboxItem,
-  type LocalDeviceOutboxSummary,
-  type TerminalRunAck,
-} from "./local-device-outbox.ts";
+import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary, TerminalRunAck } from "./local-device-outbox.ts";
+import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
-import {
-  assertPlacementOrThrow,
-  COLLECTOR_RUNTIME_CAPABILITIES,
-  type ConnectorPlacementInput,
-  type RuntimeBindingName,
-} from "./runtime-capabilities.ts";
+import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
+import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -96,14 +93,15 @@ const COLLECTOR_AGENT_VERSION = buildAgentVersion();
 export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
-const MANIFEST_FINGERPRINT_RE = /^[a-f0-9]{64}$/;
-const ARTIFACT_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
+const MANIFEST_FINGERPRINT_RE = /^[a-f0-9]{64}$/u;
+const ARTIFACT_DIGEST_RE = /^sha256:[a-f0-9]{64}$/u;
 const KEYED_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
-const OTP_RE = /\b\d{6}\b/g;
-const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
+const OTP_RE = /\b\d{6}\b/gu;
+const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const SCAN_BATCH_LIMIT_DETAIL_RE =
-  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(\d+)/;
+  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(?<limit>\d+)/u;
 const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 /**
  * Matches the REDACTED, PERSISTED `last_error` text a dead-letter row was
@@ -118,6 +116,7 @@ const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
  * prose-matching a live error is the wrong layer.
  */
 const TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE =
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
   /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/i;
 
 /**
@@ -695,6 +694,15 @@ export interface CollectorRunConfig {
   baseUrl: string;
   batchSize?: number;
   /**
+   * Stable identity of this plain checkpoint operation, scoped to the source,
+   * connector and caller-supplied run ID. A supervisor reconstructing the same
+   * pass must reuse this ID; a genuinely new scan must use a fresh one. If
+   * omitted, each invocation starts a new pass. Transport retries of an
+   * enqueued operation always use the existing durable row, even on restart.
+   * The configured outbox retention bounds retries of acknowledged rows.
+   */
+  checkpointOperationId?: string;
+  /**
    * Stable identifier for the runner instance holding outbox leases. When
    * omitted, a fresh UUID is generated per invocation. Tests and host
    * supervisors that need predictable lease holders (e.g. for assertions
@@ -770,7 +778,8 @@ export interface CollectorRunResult {
    * Map of stream → cursor for STATE messages flushed to the server this pass.
    * Null when STATE was buffered but the flush was skipped because the
    * outbox still held undrained record work, or when no in-scope STATE
-   * was emitted.
+   * was emitted. An already acknowledged plain checkpoint from an explicitly
+   * replayed operation is not a fresh flush and also returns null.
    */
   flushedState: Readonly<Record<string, unknown>> | null;
   /**
@@ -2037,6 +2046,13 @@ function hasTerminalRecordForRun(outbox: LocalDeviceOutbox, config: CollectorRun
     .some((item) => isRecord(item.payload) && item.payload.run_id === config.runId);
 }
 
+function hasCheckpointWork(
+  state: Readonly<Record<string, unknown>>,
+  terminalEvidence: TerminalEvidence | null
+): boolean {
+  return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
@@ -2056,7 +2072,7 @@ async function maybeCommitCheckpoint(input: {
   flushedState: Readonly<Record<string, unknown>> | null;
   statePutFailed: boolean;
 }> {
-  if (Object.keys(input.bufferedState).length === 0 && !input.terminalEvidence) {
+  if (!hasCheckpointWork(input.bufferedState, input.terminalEvidence)) {
     return { flushedState: null, statePutFailed: false };
   }
 
@@ -2079,10 +2095,17 @@ async function maybeCommitCheckpoint(input: {
   const kind = terminalCommitIdentity ? "terminal_run_commit" : "checkpoint";
   const checkpointId = buildLocalDeviceOutboxId({
     kind,
-    parts: terminalCommitIdentity ? [commitId] : [input.config.connector.connector_id, input.bufferedState],
+    parts: terminalCommitIdentity
+      ? [commitId]
+      : [
+          "operation-v1",
+          input.config.connector.connector_id,
+          input.config.runId ?? null,
+          input.config.checkpointOperationId ?? randomUUID(),
+        ],
     sourceInstanceId: input.config.sourceInstanceId,
   });
-  input.outbox.enqueue({
+  const queuedCheckpoint = input.outbox.enqueue({
     id: checkpointId,
     kind,
     payload: terminalCommitIdentity
@@ -2097,6 +2120,9 @@ async function maybeCommitCheckpoint(input: {
         } satisfies CheckpointPayload),
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
+    return { flushedState: null, statePutFailed: false };
+  }
 
   const checkpointDrain = await drainCollectorOutbox({
     ...(input.config.abortSignal ? { abortSignal: input.config.abortSignal } : {}),
@@ -2247,7 +2273,7 @@ export function collectorScopeFingerprint(scope: CollectionScope | null | undefi
   const roots = Array.isArray(scope?.source_roots)
     ? [
         ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-      ].sort()
+      ].sort(compareStrings)
     : [];
   const parts: string[] = [];
   if (validSince) {
@@ -2298,7 +2324,7 @@ export function resolveScopedSourceRoots(scope: CollectionScope | null | undefin
   }
   return [
     ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-  ].sort();
+  ].sort(compareStrings);
 }
 
 /** The resources START names for one stream: its non-empty strings, possibly none. */
@@ -2582,10 +2608,10 @@ function ensureOpenFailureGapRow(input: EnsureGapInput): void {
 
 function sanitizeCollectorGapDetails(value: string): string {
   let next = String(value)
-    .replace(KEYED_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`)
+    .replace(KEYED_SECRET_RE, "$<marker>=[REDACTED]")
     .replace(OTP_RE, "[REDACTED_OTP]")
     .replace(LONG_OPAQUE_RE, "[REDACTED]")
-    .replace(/\s+/g, " ")
+    .replace(/\s+/gu, " ")
     .trim();
   if (next.length > COLLECTOR_GAP_DETAILS_MAX_CHARS) {
     next = `${next.slice(0, COLLECTOR_GAP_DETAILS_MAX_CHARS - 1)}…`;

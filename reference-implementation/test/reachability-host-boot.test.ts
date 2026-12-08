@@ -111,6 +111,9 @@ test("the server answers the service challenge on its RS port only for an approv
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
+    // This test covers the listener and challenge route, not library recovery.
+    // Keep the detached scan from holding the test open for its production 60s deadline.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
     reachabilityProfile: "server",
     rsPort,
   })

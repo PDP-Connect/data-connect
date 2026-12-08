@@ -8,7 +8,7 @@ export interface RecentSyncsFilterOption {
   value: string;
 }
 
-const RECENT_SYNCS_PATH = "/syncs";
+const RECENT_SYNCS_PATH = "/sync-history";
 
 export function recentSyncsHref(
   params: Readonly<Record<string, string | undefined>>,

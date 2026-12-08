@@ -7,13 +7,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const ERROR_FILE = `${HERE}error.tsx`;
+const ERROR_FILE = `${HERE}../data-sources/error.tsx`;
 const POLLER_FILE = `${HERE}records-page-poller.tsx`;
 const REFRESH_FILE = `${HERE}../components/use-visible-route-refresh.ts`;
 const MARKER_FILE = `${HERE}last-known-read.ts`;
 
 const READS_MARKER_HELPER_RE = /readLastRecordsReadAt/;
-const IMPORTS_MARKER_RE = /from "\.\/last-known-read\.ts"/;
+const IMPORTS_MARKER_RE = /from "\.\.\/sources\/last-known-read\.ts"/;
 const QUIET_UPDATED_CAPTION_RE = /Updated (just now|\$\{|\d)/;
 const SERVER_ONLY_IMPORT_RE = /^import[\s\S]*?from\s+["'][^"']*(owner-token|server-only|data-source|ref-client)/m;
 const POLLER_STAMPS_FRESH_RE = /useEffect\(\(\) => \{\s*markRecordsReadFresh\(\);\s*\}, \[readAt\]\);/;

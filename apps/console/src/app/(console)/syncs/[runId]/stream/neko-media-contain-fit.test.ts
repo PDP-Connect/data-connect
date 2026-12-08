@@ -258,3 +258,35 @@ test("parity: an aspect/orientation mismatch forces cover regardless of the requ
   assert.equal(selection.settling, true);
   assert.equal(selection.fit, "cover");
 });
+
+test("a 504 px wide remote screen on a 412 px wide phone is scaled to the phone's width: nothing cropped, nothing to scroll sideways", () => {
+  // Chromium will not make the remote window narrower than 500 px, so a phone's remote screen is 504 wide
+  // (docker/neko/xorg.conf). The viewer must fit it whole inside the stage, which hides overflow.
+  const phoneStages: Array<{ screen: { height: number; width: number }; stage: { height: number; width: number } }> = [
+    { screen: { height: 948, width: 504 }, stage: { height: 775, width: 412 } },
+    { screen: { height: 929, width: 504 }, stage: { height: 775, width: 412 } },
+    { screen: { height: 1066, width: 504 }, stage: { height: 870, width: 412 } },
+    { screen: { height: 1030, width: 504 }, stage: { height: 797, width: 390 } },
+  ];
+  for (const { screen, stage } of phoneStages) {
+    const selection = selectNekoMediaDisplayForLayout(
+      {
+        screenHeight: screen.height,
+        screenWidth: screen.width,
+        viewportHeight: stage.height,
+        viewportWidth: stage.width,
+      },
+      { height: screen.height, width: screen.width },
+      "contain"
+    );
+    const { displayRect } = selection;
+    const label = `${screen.width}x${screen.height} in ${stage.width}x${stage.height}`;
+    assert.equal(selection.fit, "contain", label);
+    assert.ok(displayRect.offsetX >= 0 && displayRect.offsetY >= 0, `${label}: picture starts inside the stage`);
+    assert.ok(displayRect.offsetX + displayRect.width <= stage.width + 0.5, `${label}: picture ends inside the stage width`);
+    assert.ok(displayRect.offsetY + displayRect.height <= stage.height + 0.5, `${label}: picture ends inside the stage height`);
+    assert.ok(displayRect.width >= stage.width * 0.97, `${label}: picture fills the phone's width (${displayRect.width})`);
+    // One remote px is about 0.8 CSS px, so text is about 80% of its size in the phone's own browser.
+    assert.ok(Math.abs(selection.pointerMapping.scaleX - stage.width / screen.width) < 0.03, label);
+  }
+});

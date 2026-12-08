@@ -152,7 +152,7 @@ test("View this device links to the data source page when the list has no device
 // DIRECTION.md, “Data sources /sources”: a successful row action links to the returned sync detail.
 test("source row success toast links to the concrete sync page", async () => {
   const src = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
-  assert.match(src, /syncHref: result\.run_id \? `\/syncs\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
+  assert.match(src, /syncHref: result\.run_id \? `\/sync-history\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
   assert.match(src, /<Link href=\{toast\.syncHref\}>\{VIEW_SYNC_LABEL\}<\/Link>/);
 });
 
@@ -164,7 +164,7 @@ test("source row already-running toast retains the active sync ID", async () => 
     src.indexOf("} else {", src.indexOf('result.reason === "already_running"'))
   );
   assert.match(branch, /message: result\.message/);
-  assert.match(branch, /syncHref: result\.run_id \? `\/syncs\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
+  assert.match(branch, /syncHref: result\.run_id \? `\/sync-history\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
 });
 
 // DIRECTION.md, “What must stay true” item 3: seeded row status copy contains no technical words.
@@ -202,7 +202,7 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
 
 // DIRECTION.md, “Data sources /sources”: the loading placeholder has a title bar and rows without a detail panel.
 test("sources loading placeholder uses the list skeleton shape", async () => {
-  const loading = await readFile(new URL("./loading.tsx", import.meta.url), "utf8");
+  const loading = await readFile(new URL("../data-sources/loading.tsx", import.meta.url), "utf8");
   assert.match(loading, /<SourcesLoadingSkeleton \/>/);
   assert.doesNotMatch(loading, /rr-s-loading__panel|passport|master-detail/);
 });
@@ -283,7 +283,7 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
 test("the list shows no retained-history notice", async () => {
   const [view, page] = await Promise.all([
     readFile(new URL("./sources-view.tsx", import.meta.url), "utf8"),
-    readFile(new URL("./page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../data-sources/page.tsx", import.meta.url), "utf8"),
   ]);
   assert.doesNotMatch(view, /ChurnNotice|sources-version-churn|Retained history/);
   assert.doesNotMatch(page, /churnAdvisory|buildSourcesChurnAdvisory/);
@@ -401,7 +401,7 @@ test("a source waiting for a security code leads to the sync where the code is e
     },
   };
   const html = renderSourcesView(toSourcesView([waiting], { now: NOW }));
-  assert.match(html, /<a[^>]*href="\/syncs\/run-code"[^>]*>Enter the code<\/a>/);
+  assert.match(html, /<a[^>]*href="\/sync-history\/run-code"[^>]*>Enter the code<\/a>/);
 });
 
 
@@ -470,8 +470,8 @@ test("Data sources leaves out retired setup attempts and still opens live source
     status: "revoked",
   };
   const html = renderSourcesView(toSourcesView([retired, live], { now: NOW }));
-  assert.ok(!html.includes('href="/sources/retired-attempt"'), "retired setup attempt has a source detail link");
-  assert.ok(html.includes(`href="/sources/${live.connection_id}"`));
+  assert.ok(!html.includes('href="/data-sources/retired-attempt"'), "retired setup attempt has a source detail link");
+  assert.ok(html.includes(`href="/data-sources/${live.connection_id}"`));
 });
 
 test("an unknown scheduled failure shows its quiet Try again action", () => {

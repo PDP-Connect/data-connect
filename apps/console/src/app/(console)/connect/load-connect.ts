@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AppAccess } from "../grants/app-access.ts";
-import { loadSourceNames } from "../grants/load-source-names.ts";
+import type { AppAccess } from "../apps/app-access.ts";
+import { loadSourceNames } from "../apps/load-source-names.ts";
 import { rethrowControlFlow } from "../lib/control-flow.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { selectedAssistant } from "./assistants.ts";
@@ -39,7 +39,7 @@ export async function loadConnect(demo?: string, appId?: string, requestId?: str
     return { ...empty, serverAddress: await addressRead };
   }
   if (practice) {
-    const { buildAppPractice } = await import("../grants/app-practice.ts");
+    const { buildAppPractice } = await import("../apps/app-practice.ts");
     return { ...empty, serverAddress: await addressRead, apps: buildAppPractice(demo === "empty" || demo === "local" ? "empty" : demo || "empty").apps };
   }
   try {

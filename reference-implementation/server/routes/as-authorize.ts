@@ -24,7 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalHostedSingleUseDetail, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -35,7 +35,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -74,8 +74,9 @@ import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentC
 interface RouteRequest {
   readonly headers?: Record<string, string | string[] | undefined> | undefined;
   readonly body: Record<string, unknown> | null | undefined;
-  ownerAuth?: { subjectId?: string };
-  ownerSession?: { readonly idHash: string };
+  ownerSession?: { readonly idHash: string; readonly sub?: string };
+  /** The person this request acts for, resolved once after `requireOwnerSession` admits it. */
+  consentSubjectId?: string;
   readonly params?: Record<string, unknown>;
   readonly query: Record<string, unknown>;
   /**
@@ -114,8 +115,16 @@ function challengeIdFromParams(req: RouteRequest): string {
   return typeof raw === "string" ? raw : "";
 }
 
-function ownerSubjectIdFromRequest(req: RouteRequest): string {
-  return req.ownerAuth?.subjectId || "owner_local";
+/**
+ * The person signed in on this request. The consent routes bind a request to that person, never to a default owner:
+ * with nobody signed in the request is refused, so one person cannot read or decide another's consent.
+ */
+function ownerSubjectIdFromRequest(req: RouteRequest | null | undefined): string {
+  const subjectId = req?.consentSubjectId;
+  if (!subjectId) {
+    throw Object.assign(new Error("Sign in to continue."), { code: "authentication_error" });
+  }
+  return subjectId;
 }
 
 // The authorize params the approval path re-reads. `scope` and `resource` ride
@@ -312,13 +321,18 @@ export interface MountAsAuthorizeContext {
   /** Owner-session enforcement middleware. */
   requireOwnerSession: MiddlewareHandler;
   /**
+   * The person a request acts for: the signed-in person, or the only active person when owner sign-in is off.
+   * Rejects when there is none or the choice is ambiguous.
+   */
+  resolveOwnerSubjectId: (req: RouteRequest) => Promise<string>;
+  /**
    * The RFC 9207 `iss` for authorization responses on this request. Must be
    * the same value `/.well-known/oauth-authorization-server` reports as
    * `issuer` for the request.
    */
   resolveIssuer: (req: RouteRequest) => string;
   /** Resolves the same trusted public resource base as RS discovery. */
-  resolveTrustedResourceBase?: () => string | null;
+  resolveTrustedResourceBase?: (req?: unknown) => string | null;
   /** Resolves the public base URL from the request and any explicit override. */
   resolvePublicUrl: (req: RouteRequest, explicitBaseUrl: string | null) => string;
   /** Hosted-MCP selection parsers (from hosted-mcp-selection.js). */
@@ -738,7 +752,7 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
-  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.());
+  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
     { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
@@ -900,8 +914,7 @@ async function renderHostedMcpPickerValidationPage(
     // needs the reason, not a replacement page.
     return res.status(400).json({ error: "invalid_request", error_description: message });
   }
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-  const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
+  const ownerSubjectId = ownerSubjectIdFromRequest(req);
   const csrfToken = ctx.ensureCsrfToken(req, res);
   const html = await renderHostedMcpSourceSelection(
     ownerSubjectId,
@@ -1049,6 +1062,17 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
+function nativeReviewDuration(accessMode: string, expiresAt: string | null): string {
+  if (expiresAt) {
+    const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
+    if (sentence) return `${sentence.slice(0, -1)} UTC.`;
+  }
+  if (accessMode === "single_use" && !expiresAt) {
+    return approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase()) + ".";
+  }
+  return approvalDuration(accessMode, expiresAt);
+}
+
 async function renderNativeMcpConfirmation(
   req: RouteRequest,
   res: RouteResponse,
@@ -1059,12 +1083,7 @@ async function renderNativeMcpConfirmation(
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (decision.grantExpiry || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
-  const duration = decision.accessMode === "continuous" && expiryOption?.days
-    ? `For ${expiryOption.label}.`
-    : decision.accessMode === "single_use"
-      ? approvalHostedSingleUseDetail
-      : approvalDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(clientDisplay.displayName);
   const confirmation: NativeMcpDecision = {
@@ -1171,7 +1190,7 @@ async function buildPackageAndRedirect(
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
   // Both picker submissions carry resource from the saved OAuth challenge.
-  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.())
+  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req))
     ? withHostedMcpGrantVersion(acc.authorizationDetails)
     : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
@@ -1357,8 +1376,7 @@ async function handleHostedMcpPackageApproval(
   }
   const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
 
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-  const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
+  const ownerSubjectId = ownerSubjectIdFromRequest(req);
 
   if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
     return;
@@ -1633,7 +1651,21 @@ function withIssuerOfRequest<T extends Pick<MountAsAuthorizeContext, "resolveIss
 
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
-export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): void {
+export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext): void {
+  // Every route below acts for one person. After the session check admits a request, the person is resolved once and
+  // carried on the request, so no handler can fall back to a default owner.
+  const requireOwnerSession: MiddlewareHandler = (req, res, next) =>
+    rawCtx.requireOwnerSession(req, res, async () => {
+      try {
+        (req as RouteRequest).consentSubjectId = await rawCtx.resolveOwnerSubjectId(req as RouteRequest);
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        rawCtx.oauthError(res as RouteResponse, 401, "login_required", typeof code === "string" && code.startsWith("read_authority") ? (error as Error).message : "Sign in to continue.");
+        return;
+      }
+      await (next as () => unknown)();
+    });
+  const ctx: MountAsAuthorizeContext = { ...rawCtx, requireOwnerSession };
   const consentChallengeStore = ctx.consentChallengeStore ?? createConsentChallengeStore();
 
   async function consumeApprovalChallenge(req: RouteRequest, res: RouteResponse, id: string, nonce?: string): Promise<boolean> {
@@ -1721,8 +1753,7 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
         // GET the console makes, so what the owner sees reflects their
         // connections at the moment they look — not at the moment the client
         // happened to redirect.
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
+        const ownerSubjectId = ownerSubjectIdFromRequest(req);
         const now = Date.now();
         const id = `cc_${randomBytes(18).toString("base64url")}`;
         const authorizeParams = serializeAuthorizeParams(req.query);

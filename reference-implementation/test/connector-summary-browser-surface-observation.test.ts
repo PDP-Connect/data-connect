@@ -16,6 +16,7 @@ import {
   listConnectorSummaries,
 } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 
 // `ControllerLike` is module-private in ref-control.ts; redeclared here
 // matching the shape listConnectorSummaries actually reads, plus the
@@ -182,9 +183,12 @@ test(
       "the re-observation is a genuinely fresh read, not a replayed value"
     );
 
+    // Coalescing needs a reader: two calls for the same reader share one
+    // observation, and a call with no read authority never joins one.
+    const readAuthority = await mintReadAuthority("person_session", "owner_local");
     const [concurrentA, concurrentB] = await Promise.all([
-      listConnectorSummaries(controller),
-      listConnectorSummaries(controller),
+      listConnectorSummaries(controller, { readAuthority }),
+      listConnectorSummaries(controller, { readAuthority }),
     ]);
     assert.equal(calls.observe, 3, "two concurrent calls coalesce onto one shared in-flight observation");
     assert.deepEqual(concurrentA.map(allocatorObservedAt), concurrentB.map(allocatorObservedAt));

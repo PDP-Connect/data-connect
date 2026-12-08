@@ -28,7 +28,8 @@ export function homeMoreRecords(
 	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more from ${name}`;
 }
 
-export function homeNeedsTitle(sources: number, requests: number): string {
+/** The one quiet line for needs that began more than a week ago; they stay listed on the Data sources page. */
+export function homeWaitingLongLine(sources: number, requests: number): string {
 	const counts = [
 		sources
 			? `${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}`
@@ -37,7 +38,28 @@ export function homeNeedsTitle(sources: number, requests: number): string {
 			? `${requests.toLocaleString("en-US")} request${requests === 1 ? "" : "s"}`
 			: "",
 	].filter(Boolean);
-	return `${counts.join(" and ")} ${sources + requests === 1 ? "needs" : "need"} you`;
+	return `${counts.join(" and ")} ${sources + requests === 1 ? "has" : "have"} been waiting more than a week`;
+}
+
+/** What the newest app read said: "ChatGPT read your Slack 34 minutes ago." */
+export function homeAppReadLine(app: string, sources: readonly string[], when: string): string {
+	const what = sources.length === 0 ? "your data" : sources.length <= 2 ? `your ${sources.join(" and ")}` : `${sources.length.toLocaleString("en-US")} of your data sources`;
+	return `${app} read ${what} ${when}.`;
+}
+
+/** Explore displays an exact count up to this limit. */
+export const NEW_RECORDS_COUNT_CAP = 1000;
+
+/** The small "N new" badge: the exact number, or "1,000+" past the cap. */
+export function newRecordsBadge(count: number): string {
+	return count > NEW_RECORDS_COUNT_CAP ? `${NEW_RECORDS_COUNT_CAP.toLocaleString("en-US")}+` : count.toLocaleString("en-US");
+}
+
+/** Home reads one small page. When more rows may exist, only the record floor is known. */
+export function homeRecordsTodayLine(records: number, sources: number, partial: boolean): string {
+	const count = `${records.toLocaleString("en-US")} new record${records === 1 ? "" : "s"}`;
+	if (partial) return `At least ${count} today.`;
+	return `${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
 }
 
 export function homeLastSyncedLine(when: string): string {

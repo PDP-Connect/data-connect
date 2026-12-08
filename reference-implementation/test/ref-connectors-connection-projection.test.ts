@@ -18,9 +18,11 @@ import {
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
+  ownerGapReaderFor,
   type RuntimeCollectionFact,
 } from "../server/ref-control.ts";
 import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -833,6 +835,51 @@ test(
     assert.ok(detailGapFiles, "the detail surface has a files collection_report entry");
     assert.equal(detailGapFiles.coverage_condition, "terminal_gap");
     assert.notEqual(detail.rendered_verdict.pill.label, "Healthy");
+  })
+);
+
+test(
+  "the owner-only waiting count is read only when the route hands down a reader for the signed-in person",
+  withTmpDb(async () => {
+    seedConnector();
+    await seedInstance({
+      connectorInstanceId: WORK_INSTANCE_ID,
+      displayName: "Amazon-shaped waiting item",
+      sourceBinding: { account: "amazon", kind: "browser_collector" },
+      sourceBindingKey: "amazon-waiting",
+      sourceKind: "browser_collector",
+    });
+    const gap = await getTestDetailGapStore().upsertPendingGap({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: WORK_INSTANCE_ID,
+      grantId: "grant_1",
+      parentStream: "messages",
+      reason: "temporary_unavailable",
+      recordKey: "file_waiting",
+      stream: "files",
+    });
+    assert.ok(gap, "upsertPendingGap returns the created gap");
+    await seedManualRunWithCollectionFacts({
+      connectorInstanceId: WORK_INSTANCE_ID,
+      occurredAt: "2026-05-20T12:11:00.000Z",
+      runId: "run_waiting_item",
+      streams: [
+        { checkpoint: "committed", collected: 1, considered: null, covered: null, pending_detail_gaps: 1, skipped: null, stream: "files" },
+      ],
+    });
+    const files = (summary: Awaited<ReturnType<typeof getConnectorSummaryForRoute>>) =>
+      collectionReportByStream(summary?.collection_report ?? []).files;
+    const without = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID));
+    assert.ok(without, "background work still gets the stream entry");
+    assert.equal(without.waiting_items_complete, undefined, "no reader: no owner-only count is claimed");
+    const other = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID, null, {
+      ownerGaps: ownerGapReaderFor(personScopeFromOwnerSession({}, "some_other_person")),
+    }));
+    assert.equal(other?.waiting_items_complete, undefined, "a reader for another person reads nothing of this connection");
+    const own = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID, null, {
+      ownerGaps: ownerGapReaderFor(personScopeFromOwnerSession({}, "owner_local")),
+    }));
+    assert.equal(own?.waiting_items_complete, true, "control: the signed-in person's reader gives the exact count");
   })
 );
 
@@ -2651,6 +2698,8 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
   seedConnector();
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  // The source sat idle for a month after its last scheduled success: the streak began with its first failure after it.
+  insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, "scheduled-ok", "succeeded", "2026-04-20T12:00:00.000Z", "2026-04-20T12:00:00.000Z", 1);
   for (let i = 0; i < 3; i++) {
     const at = `2026-05-20T12:00:0${i}.000Z`;
     insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, `scheduled-${i}`, "failed", at, at, 1);
@@ -2658,11 +2707,35 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
   const rows = await listConnectorSummaries();
   const work = rows.find(row => row.connection_id === WORK_INSTANCE_ID);
   assert.equal(work?.scheduled_failure_streak, 3);
+  assert.equal(work?.scheduled_failure_streak_since, "2026-05-20T12:00:00.000Z");
   assert.equal(work?.source_work, "needs_owner", "a failed source without a scheduled check needs the owner");
   const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
   assert.equal(detail?.scheduled_failure_streak, 3);
 }));
 
+
+test("a failure streak dates the need only while it is the streak behind it", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  const run = (id: string, status: string, at: string, scheduled: number) => insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, status, at, at, scheduled);
+  const since = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.scheduled_failure_streak_since;
+  // An old scheduled failure streak, newest settled run: the streak's own last failure.
+  run("scheduled-1", "failed", "2026-05-20T12:00:00.000Z", 1);
+  run("scheduled-2", "failed", "2026-05-20T13:00:00.000Z", 1);
+  assert.equal(await since(), "2026-05-20T12:00:00.000Z");
+  // A newer manual run that succeeds ends the need; the scheduled streak behind it is not what the source shows now.
+  run("manual-ok", "succeeded", "2026-06-01T12:00:00.000Z", 0);
+  assert.equal(await since(), null);
+  // A separate manual failure today is its own need: the old streak must not date it.
+  run("manual-fail", "failed", "2026-06-10T12:00:00.000Z", 0);
+  const work = (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  assert.equal(work?.scheduled_failure_streak, 2, "the count still says what the scheduled history holds");
+  assert.equal(work?.scheduled_failure_streak_since, null, "but it is not the streak behind the failure shown");
+  // A later scheduled failure starts a streak that is behind the state again: dated by its own first failure.
+  run("scheduled-3", "failed", "2026-06-11T12:00:00.000Z", 1);
+  assert.equal(await since(), "2026-05-20T12:00:00.000Z", "scheduled failures after the last scheduled success are one streak");
+}));
 
 test("unknown failure source work follows scheduled checks", () => {
   const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;

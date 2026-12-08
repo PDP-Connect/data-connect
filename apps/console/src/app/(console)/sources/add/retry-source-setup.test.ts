@@ -12,7 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 let refresh: () => undefined;
 let replace: (href: string) => void = () => undefined;
 mock.module("next/navigation", {
-	namedExports: { useRouter: () => ({ refresh: () => refresh(), replace: (href: string) => replace(href) }), usePathname: () => "/sources/add", useSearchParams: () => new URLSearchParams() },
+	namedExports: { useRouter: () => ({ refresh: () => refresh(), replace: (href: string) => replace(href) }), usePathname: () => "/data-sources/add", useSearchParams: () => new URLSearchParams() },
 });
 
 function deferred<T>() {
@@ -34,7 +34,7 @@ let currentRoot: Root;
 let renderRefreshResult: (result: () => string) => void;
 
 async function mount(autoCheck = false, retryCatalog = false) {
-	const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/sources/add?source_q=books" });
+	const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/data-sources/add?source_q=books" });
 	const globals = globalThis as Record<string, unknown>;
 	globals.window = dom.window;
 	globals.document = dom.window.document;
@@ -127,14 +127,14 @@ test("Try again starts a new catalog check without dropping the search", async (
   try {
     act(() => container.querySelector("button")?.click());
     const url = new URL(target, "https://example.test");
-    assert.equal(url.pathname, "/sources/add");
+    assert.equal(url.pathname, "/data-sources/add");
     assert.equal(url.searchParams.get("source_q"), "books");
     assert.ok(url.searchParams.get("catalog_retry"));
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
 
 test("a consumed catalog retry token is removed without dropping the search", async () => {
-  const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/sources/add?source_q=books&catalog_retry=one" });
+  const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/data-sources/add?source_q=books&catalog_retry=one" });
   const globals = globalThis as Record<string, unknown>;
   globals.window = dom.window; globals.document = dom.window.document; globals.IS_REACT_ACT_ENVIRONMENT = true;
   const { AddSourceList, AddSourceLoadFailed } = await import("./add-source-list.tsx");
@@ -147,7 +147,7 @@ test("a consumed catalog retry token is removed without dropping the search", as
     await act(async () => root.render(createElement(AddSourceList, { model, query: "books", retryToken: "one" })));
     assert.equal(new URL(dom.window.location.href).searchParams.get("catalog_retry"), null);
     assert.equal(new URL(dom.window.location.href).searchParams.get("source_q"), "books");
-    dom.window.history.replaceState(null, "", "/sources/add?source_q=books&catalog_retry=two");
+    dom.window.history.replaceState(null, "", "/data-sources/add?source_q=books&catalog_retry=two");
     await act(async () => root.render(createElement(AddSourceLoadFailed, { retryToken: "two", onRetry: () => undefined })));
     assert.equal(new URL(dom.window.location.href).searchParams.get("catalog_retry"), null);
     assert.equal(new URL(dom.window.location.href).searchParams.get("source_q"), "books");

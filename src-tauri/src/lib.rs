@@ -41,6 +41,7 @@ pub mod pdeathsig_port_repro;
 #[cfg(desktop)]
 mod sealed_credential;
 mod spawn_retry;
+mod startup_wait;
 #[cfg(test)]
 mod test_executable;
 #[cfg(desktop)]

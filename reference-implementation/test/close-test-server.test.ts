@@ -54,6 +54,7 @@ test("closeTestServer stops workers, awaits teardown, and is idempotent", async 
   const { server } = fakeTestServer({
     schedulerManager: {
       cancelRun: () => ({ run_id: "unused", status: "cancelled" }),
+      cancelRunsForPerson: () => undefined,
       refresh: async () => undefined,
       start: async () => undefined,
       stop() {

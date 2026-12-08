@@ -29,6 +29,7 @@ mock.module("../../lib/owner-token.ts", {
     ReferenceServerUnreachableError: class extends Error {},
   },
 });
+mock.module("../../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module("../load-server-address.ts", { namedExports: { loadServerAddress: async () => serverAddress } });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
@@ -42,13 +43,13 @@ mock.module("../../lib/ref-client.ts", {
     }] }),
   },
 });
-mock.module("../../grants/load-source-names.ts", {
+mock.module("../../apps/load-source-names.ts", {
   namedExports: { loadSourceNames: async () => new Map() },
 });
 
 async function renderTechnical() {
   Object.assign(globalThis, { React });
-  const { default: ConnectTechnicalPage } = await import("./page.tsx");
+  const { default: ConnectTechnicalPage } = await import("../../connect-an-app/technical/page.tsx");
   const page = await ConnectTechnicalPage({ searchParams: Promise.resolve({}) });
   copied.clear();
   return renderToStaticMarkup(page);

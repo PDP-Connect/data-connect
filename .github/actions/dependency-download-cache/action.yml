@@ -1,0 +1,47 @@
+name: Cache dependency downloads
+description: Restore npm downloads and connector archives, or save missing entries after installation on a push.
+inputs:
+  save:
+    description: Check for existing entries and save missing ones on a push.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read npm cache path and architecture
+      id: npm-settings
+      shell: bash
+      run: |
+        cache=$(npm config get cache)
+        arch=$(node -p process.arch)
+        echo "path=${cache}" >> "$GITHUB_OUTPUT"
+        echo "arch=${arch}" >> "$GITHUB_OUTPUT"
+
+    - name: Check npm downloads
+      id: npm-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.npm-settings.outputs.path }}
+        key: node-cache-${{ runner.os }}-${{ steps.npm-settings.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+        lookup-only: ${{ inputs.save }}
+
+    - name: Check connector release archives
+      id: connector-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .connector-release-cache
+        key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+        lookup-only: ${{ inputs.save }}
+
+    - name: Save npm downloads
+      if: github.event_name == 'push' && inputs.save == 'true' && steps.npm-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.npm-settings.outputs.path }}
+        key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+
+    - name: Save connector release archives
+      if: github.event_name == 'push' && inputs.save == 'true' && steps.connector-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .connector-release-cache
+        key: ${{ steps.connector-cache.outputs.cache-primary-key }}
