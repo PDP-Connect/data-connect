@@ -15,6 +15,9 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
+// Short uppercase tokens and optional numeric offsets can be machine values (UTC, GMT+2).
+// Apply this conservative check only when borrowing text, not to an explicit title.
+const FALLBACK_CODE_RE = /^[A-Z]{2,5}(?:[+-]\d{1,2}(?::?\d{2})?)?$/u;
 /** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
 const UNBROKEN_TOKEN_MIN_CHARS = 32;
 const OPAQUE_TOKEN_MIN_CHARS = 16;
@@ -52,7 +55,7 @@ function looksBase64(text: string): boolean {
 function humanTitleText(value: string | undefined, strict = false): string | undefined {
   const text = humanRecordTitle(value);
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
-  if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
+  if (strict && (FALLBACK_CODE_RE.test(text) || CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
     if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
     if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) return undefined;
@@ -102,7 +105,7 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
 export type TitleDates = { language: string; now?: number };
 
 function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
+  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title, true);
   if (named) return { fromKind: false, title: named };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (!hideSource ? connectionDisplayName?.trim() : "");
   if (!from) return { fromKind: true, title: hideSource ? recordLabel ?? singularKind(humanizeFieldLabel(stream)) : "Untitled record" };
