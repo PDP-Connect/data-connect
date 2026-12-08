@@ -14,7 +14,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
+import { keptSentence, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
 
@@ -345,10 +345,13 @@ function failurePresentation(
     title = words.nothingCopied(name);
   }
 
+  // The same decision the source page and the list read: a stop whose words offer no manual start gets none here either.
+  // A first sync has no retry armed yet, so only the stop's own entry decides. The person goes to the source's page instead.
+  const noManualSync = cause.stop !== undefined && !offersSyncAgain(cause.stop, false);
   let primary: PrimaryAction = view;
   if (repair) {
     primary = { href: setupHref(status, { repair: true }), label: repair };
-  } else if (!cause.slowDown) {
+  } else if (!cause.slowDown && !noManualSync) {
     primary = retryAction(status, view);
   }
   if (cutOffByClose) {

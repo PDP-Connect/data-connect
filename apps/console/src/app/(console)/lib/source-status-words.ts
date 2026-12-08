@@ -193,7 +193,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
  */
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
   const words = finishedSyncWords(source, options);
-  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, noManualSync: undefined, words, sentence: { text: words, slot: null } };
+  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
   return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
 }
 
@@ -895,9 +895,11 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
   // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
   const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
-  const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
+  const { needsOwner, stop, keepsOwnerStep, noManualSync, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
-  const answer = { ...rest, needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
+  // A stop's policy is for a stop. A sync that finished, with or without gaps, has none: a retry the schedule has armed
+  // for a partial cause does not take the manual start away, and no failed run's policy is inherited.
+  const answer = { ...rest, ...(noManualSync && !newestSyncFinished(source) ? { noManualSync } : {}), needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");

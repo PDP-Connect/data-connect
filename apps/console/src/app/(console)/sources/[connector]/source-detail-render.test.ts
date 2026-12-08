@@ -435,6 +435,24 @@ test("a sync that finished while the schedule is cooling off carries no stop dec
   assert.ok(page.manualStarts.length > 0, "the finished sync lets the person start another");
 });
 
+// A completed run never inherits a stop's policy, even when its own recognised gap says a retry is coming.
+test("a sync that finished with a recognised gap while cooling off still offers the base Sync now on the page", async () => {
+  const base = buildRecoveryDemoModel(16, true);
+  const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+    scheduler_backoff: { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 1, reason_class: "upstream_unavailable" } } as never;
+  const gap = { kind: "skip_result", stream: "messages", reason: "upstream_unavailable" };
+  const last_run = { ...base.source.last_run!, status: "succeeded_with_gaps", failure_reason: null, terminal_reason: null, connector_error: null, known_gaps: [gap] } as never;
+  const collection_report = [{ stream: "messages", coverage_condition: "retryable_gap", collected: 0 }] as never;
+  const source = { ...base.source, source_kind: "account", last_run, schedule, collection_report, owner_state: { ...base.source.owner_state!, resolver: "healthy" } } as typeof base.source;
+  const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source } as typeof base;
+  const words = sourceStatusWords(source, { now: NOW });
+  assert.match(words.words, /on its own/, "the words still say a retry is coming");
+  assert.equal(words.noManualSync, undefined);
+  const page = await renderModelPage(model);
+  assert.ok(page.manualStarts.length > 0, "the completed run keeps the base manual start");
+});
+
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);

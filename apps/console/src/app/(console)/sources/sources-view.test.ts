@@ -529,7 +529,7 @@ function stoppedInstance(connector_error: unknown, { armed, updateReady }: { arm
 
 function manualStarts(instance: ReturnType<typeof stoppedInstance>) {
   const html = renderSourcesView([instance], false, true);
-  const controls = [...html.matchAll(/<(?:button|a)\b[^>]*>(Sync now|Sync again|Try again)<\/(?:button|a)>/g)].map((match) => match[1]);
+  const controls = [...html.matchAll(/<(?:button|a)\b[^>]*>(Sync now|Sync again|Try again|Retry sync)<\/(?:button|a)>/g)].map((match) => match[1]);
   const menu = sourceRowMenuItems(instance).filter((item) => item.kind === "sync").map((item) => item.label);
   return { html, controls, menu };
 }

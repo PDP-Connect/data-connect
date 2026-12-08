@@ -788,6 +788,20 @@ test("a partial outage with an automatic retry scheduled keeps the outage cause 
   assert.equal(result.needsYou, false);
 });
 
+test("a sync that finished with a recognised gap while the schedule cools off keeps its manual start", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const schedule = Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never;
+  const gap = [{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }];
+  const outage = (last_run: never) => source({ connector_display_name: "Steam", owner_state: healthyState, collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never, last_run, schedule });
+  const finished = sourceStatusWords(outage(partialRun(gap)), { now: NOW });
+  // The words still say a retry is coming; a completed run carries no stop policy, so nothing takes the manual start away.
+  assert.match(finished.words, /will try again on its own/);
+  assert.equal(finished.noManualSync, undefined);
+  // The same cooling-off schedule after a run that failed has a stop's policy.
+  const failedRunOutage = sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true })), { now: NOW });
+  assert.equal(failedRunOutage.noManualSync, true);
+});
+
 test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
   const slow = source({
     connector_display_name: "Steam",

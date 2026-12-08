@@ -597,17 +597,26 @@ test("a file import says importing, not syncing, and its headings carry no full 
   assert.equal(headingWords("Wait..."), "Wait...");
 });
 
-test("a first sync that stops on a hinted reason keeps the shared sentence and still offers its own next step beside it", () => {
-  const hinted = (recovery_hint: string) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint } as never });
+test("a first sync that stops on a hinted reason keeps the shared sentence, and offers a retry only where the shared words do", () => {
+  const hinted = (action: string) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action } } as never });
+  const ordinary = firstSyncOutcome(failed, "Amazon", noCounts).primary;
+  assert.deepEqual(ordinary, { action: "retry", label: "Try again" });
+  // A block lifts by waiting and a retry may help: the page's own next step stays beside the sentence.
   const blocked = hinted("upstream_unblock");
   assert.equal(blocked.note, "Amazon blocked this sync.");
-  const changed = hinted("update_selector");
-  assert.equal(changed.note, "Amazon changed its site, and this data source can't read it yet.");
-  const needsUpdate = hinted("retry_on_connector_upgrade");
-  assert.equal(needsUpdate.note, "This data source needs an update before it can sync again.");
-  for (const outcome of [blocked, changed, needsUpdate]) {
-    // The page's own next step (here the retry button for a saved sign-in) is still there; the shared sentence never replaces it.
-    assert.deepEqual(outcome.primary, firstSyncOutcome(failed, "Amazon", noCounts).primary);
-    assert.notEqual(outcome.primary, undefined);
+  assert.deepEqual(blocked.primary, ordinary);
+  // No manual start in the shared words (the source said retrying will not help, the runtime retries, or only an update helps): the
+  // page offers none either, and sends the person to the source's own page instead of posting a retry.
+  const noRetry: ReadonlyArray<[string, string]> = [
+    ["update_selector", "Amazon changed its site, and this data source can't read it yet."],
+    ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
+    ["not_retriable", "Amazon said this sync can't succeed by trying again."],
+    ["retry_by_runtime", "Amazon asked DataConnect to try again later."],
+  ];
+  for (const [action, note] of noRetry) {
+    const outcome = hinted(action);
+    assert.equal(outcome.note, note, action);
+    assert.equal("action" in outcome.primary!, false, `${action}: no retry action`);
+    assert.equal(outcome.primary!.label, "View data source", action);
   }
 });
