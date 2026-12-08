@@ -2201,16 +2201,14 @@ export function resetVectorIndexForTests(kind?: "blob-flat") {
 // ─── Index maintenance (called from records.js) ────────────────────────────
 
 /**
- * Stands in for the owner of a connection whose own row names none (or that has
- * no row: provider-native records keyed by the default-account id). It is not a
- * person: the person filters admit a connection that has no owner row to every
- * scope, so this only gives that work a non-empty scope to run under.
+ * The owner a connection's own row names. A connection whose row names none
+ * (or that has no row: provider-native records keyed by the default-account
+ * id) belongs to the install's default owner, the person an owner token without
+ * a subject already acts as. The person filters admit such a connection to
+ * every scope.
  */
-const UNOWNED_CONNECTION_SUBJECT = "connection_without_owner";
-
-/** The owner a connection's own row names, or the unowned stand-in when it has none. */
 async function readSemanticConnectionOwner(connectorInstanceId: string): Promise<string> {
-  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? UNOWNED_CONNECTION_SUBJECT;
+  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? OWNER_AUTH_DEFAULT_SUBJECT_ID;
 }
 
 async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Promise<string | null> {
@@ -2233,8 +2231,8 @@ async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Prom
  * The scope index work acts under when no request carries one (an ingest's
  * deferred repair, a delete of a whole stream, a reconcile): the person the
  * connection's own row names, read under the install-wide scope the caller
- * holds. A connection with no owner on record runs under the unowned
- * stand-in, which the person filters treat as no one's. Work a request
+ * holds. A connection with no owner on record runs for the install's default
+ * owner, to whom the person filters admit it. Work a request
  * starts is no longer the request (D5), so the maker is reached through
  * `detachFromRequest`. A request that acts for its own person passes that
  * person's scope instead and never calls this.
