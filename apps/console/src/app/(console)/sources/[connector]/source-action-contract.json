@@ -32,7 +32,7 @@
       "renameConnectionAction(connectionId,value)"
     ],
     "updateConnectorAction": [
-      "updateConnectorAction(model.connectorKey)"
+      "updateConnectorAction(model.connectorKey,model.targetDigest)"
     ],
     "runConnectorNowAction": [
       "runConnectorNowAction(connectorId,connectionId,{force,retryOlderItems})"
