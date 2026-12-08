@@ -99,7 +99,7 @@ export function AppPage({
   const failure = (source: string, retry: () => void) =>
     removal.error?.source === source ? removalFailure({ retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
   const earlierDetails = (entry: EarlierRemoval | undefined, action?: { retry: () => void; technicalHref: string }) =>
-    entry && entry.status !== "succeeded" ? (
+    entry && entry.status !== "removed" ? (
       <>
         {entry.confirmationOpen ? confirmation(
           "Remove this earlier connection?",
@@ -294,9 +294,9 @@ export function AppPage({
         ...connectionRows.flatMap((row) => {
           const { clientId, activeGrantIds, href, words, technicalHref } = row;
           const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
-          const removed = entry?.status === "succeeded" &&
+          const removed = entry?.status === "removed" &&
             (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
-          if (!row.earlier && !removed && (!entry || entry.status === "succeeded")) return [];
+          if (!row.earlier && !removed && (!entry || entry.status === "removed")) return [];
           const retry = clientId && activeGrantIds && !removed
             ? () => void removal.removeEarlier(clientId, words, activeGrantIds)
             : undefined;
@@ -305,7 +305,7 @@ export function AppPage({
             words,
             href,
             action: row.earlier && retry && clientId ? (
-              <Button aria-expanded={entry?.status !== "succeeded" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
+              <Button aria-expanded={entry?.status !== "removed" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
                 Remove connection
               </Button>
             ) : undefined,
@@ -313,7 +313,7 @@ export function AppPage({
           }];
         }),
         ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
-          entry.status !== "succeeded" && (entry.confirmationOpen || entry.status === "failed") &&
+          entry.status !== "removed" && (entry.confirmationOpen || entry.status === "failed") &&
           !projectedClientIds.has(clientId)
             ? [{ key: clientId, words: entry.words, details: earlierDetails(entry) }]
             : []),

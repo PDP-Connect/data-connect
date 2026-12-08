@@ -8,13 +8,13 @@ import { removeAppAction } from "../remove-app-action.ts";
 
 export type EarlierRemoval =
   | { status: "confirming" | "removing" | "failed"; words: string; confirmationOpen: boolean }
-  | { status: "succeeded"; grantIds: readonly string[] };
+  | { status: "removed"; grantIds: readonly string[] };
 
 function closeEarlierConfirmations(removals: ReadonlyMap<string, EarlierRemoval>) {
   const next = new Map(removals);
   for (const [clientId, removal] of next) {
     if (removal.status === "confirming") next.delete(clientId);
-    else if (removal.status !== "succeeded" && removal.confirmationOpen) {
+    else if (removal.status !== "removed" && removal.confirmationOpen) {
       next.set(clientId, { ...removal, confirmationOpen: false });
     }
   }
@@ -81,17 +81,17 @@ export function useAppRemoval(
 
   async function removeEarlier(clientId: string, words: string, grantIds: readonly string[]) {
     if (busy) return;
-    const update = (status: "removing" | "failed" | "succeeded") => {
+    const update = (status: "removing" | "failed" | "removed") => {
       setEarlierRemovals((previous) => {
         const entry = previous.get(clientId);
-        const confirmationOpen = entry !== undefined && entry.status !== "succeeded" && entry.confirmationOpen;
-        return new Map(previous).set(clientId, status === "succeeded"
+        const confirmationOpen = entry !== undefined && entry.status !== "removed" && entry.confirmationOpen;
+        return new Map(previous).set(clientId, status === "removed"
           ? { status, grantIds }
           : { status, words, confirmationOpen });
       });
     };
     update("removing");
-    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok ? "succeeded" : "failed"));
+    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok ? "removed" : "failed"));
   }
 
   return {
