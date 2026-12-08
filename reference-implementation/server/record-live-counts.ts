@@ -61,27 +61,10 @@ export interface StreamLiveCount {
 }
 
 /**
- * One statement, so a reset cannot commit between the trust check and the
- * counts: no row means not seeded, one row with a null stream means seeded
- * with no live records.
+ * Turns a read's rows into counts. Reads check trust and counts in one
+ * statement, so a reset cannot commit between the two: no row means not
+ * seeded, and one row with a null stream means seeded with no live records.
  */
-const SQLITE_READ_SEEDED_COUNTS = `SELECT c.stream, c.live_count FROM record_live_count_seeds s
-  LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.live_count <> 0
-  WHERE s.connector_instance_id = ? AND s.seeded_at IS NOT NULL
-  ORDER BY c.stream`;
-
-/** As above, with each stream's count being the maintained count plus the seed's offset. */
-const POSTGRES_READ_SEEDED_COUNTS = `SELECT t.stream, t.live_count FROM record_live_count_seeds s
-  LEFT JOIN (
-    SELECT u.stream, SUM(u.n) AS live_count FROM (
-      SELECT stream, live_count AS n FROM record_live_counts WHERE connector_instance_id = $1
-      UNION ALL
-      SELECT stream, delta FROM record_live_count_offsets WHERE connector_instance_id = $1
-    ) u GROUP BY u.stream HAVING SUM(u.n) <> 0
-  ) t ON TRUE
-  WHERE s.connector_instance_id = $1 AND s.seeded_at IS NOT NULL
-  ORDER BY t.stream`;
-
 function seededCounts(rows: ReadonlyArray<{ stream: string | null; live_count: number | string | null }>) {
   if (rows.length === 0) {
     return null;
@@ -194,10 +177,14 @@ export function readSqliteRecordLiveCounts(
   raw: RecordLiveCountsSqlite,
   connectorInstanceId: string
 ): StreamLiveCount[] | null {
-  const rows = raw.prepare(SQLITE_READ_SEEDED_COUNTS).all(connectorInstanceId) as Array<{
-    stream: string | null;
-    live_count: number | null;
-  }>;
+  const rows = raw
+    .prepare(
+      `SELECT c.stream, c.live_count FROM record_live_count_seeds s
+        LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.live_count <> 0
+        WHERE s.connector_instance_id = ? AND s.seeded_at IS NOT NULL
+        ORDER BY c.stream`
+    )
+    .all(connectorInstanceId) as Array<{ stream: string | null; live_count: number | null }>;
   return seededCounts(rows);
 }
 
@@ -450,9 +437,20 @@ export async function readPostgresRecordLiveCounts(
   client: RecordLiveCountsPostgres,
   connectorInstanceId: string
 ): Promise<StreamLiveCount[] | null> {
-  const result = await client.query<{ stream: string | null; live_count: string | null }>(POSTGRES_READ_SEEDED_COUNTS, [
-    connectorInstanceId,
-  ]);
+  // Each count is the maintained count plus the seed's offset.
+  const result = await client.query<{ stream: string | null; live_count: string | null }>(
+    `SELECT t.stream, t.live_count FROM record_live_count_seeds s
+      LEFT JOIN (
+        SELECT u.stream, SUM(u.n) AS live_count FROM (
+          SELECT stream, live_count AS n FROM record_live_counts WHERE connector_instance_id = $1
+          UNION ALL
+          SELECT stream, delta FROM record_live_count_offsets WHERE connector_instance_id = $1
+        ) u GROUP BY u.stream HAVING SUM(u.n) <> 0
+      ) t ON TRUE
+      WHERE s.connector_instance_id = $1 AND s.seeded_at IS NOT NULL
+      ORDER BY t.stream`,
+    [connectorInstanceId]
+  );
   return seededCounts(result.rows);
 }
 

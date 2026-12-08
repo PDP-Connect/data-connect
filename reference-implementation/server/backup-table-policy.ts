@@ -374,6 +374,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Queued re-derivation of manifest-derived record columns after a manifest publication. Loss leaves those columns derived from the previous manifest until the connector is installed again.",
   },
+  record_live_count_offsets: {
+    classification: "backup_required",
+    reason:
+      "Per-stream corrections a PostgreSQL seed adds to the trigger-kept counts (server/record-live-counts.ts). A consistent snapshot restores them exact with the counts and records; a restore without the records triggers drops every seed and offset at boot.",
+  },
   record_live_count_seeds: {
     classification: "backup_required",
     reason:
