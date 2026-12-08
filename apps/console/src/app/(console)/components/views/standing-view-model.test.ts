@@ -24,6 +24,7 @@ import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
+import { newRecordsBadge } from "./home-copy.ts";
 import { StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
@@ -1632,18 +1633,28 @@ function readingGrant(client: string, source: string, readAt: string): GrantSumm
 test("the subtitle names the app that read most recently, and the source, when it read today", () => {
   const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", new Date(NOW.getTime() - 34 * 60_000).toISOString()), readingGrant("Claude", "Gmail", ago(2))] });
   const groups = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
-  const line = homeActivityLine({ apps: groups, records: { partial: false, records: 127, sources: 6 }, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+  const line = homeActivityLine({ apps: groups, records: { partial: false, records: 12, sources: 6 }, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
   assert.equal(line, "ChatGPT read your Slack 34 minutes ago.");
 });
 
-test("with no app read today the subtitle counts the new records today, and says at least when the page was cut short", () => {
+test("with no app read today the subtitle omits source counts when the page was cut short", () => {
   const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", ago(1.5))] });
   const apps = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
   const line = (records: { partial: boolean; records: number; sources: number } | null) =>
     homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
-  assert.equal(line({ partial: false, records: 127, sources: 6 }), "127 new records today from 6 data sources.");
+  assert.equal(line({ partial: false, records: 12, sources: 6 }), "12 new records today from 6 data sources.");
   assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
-  assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today from 4 data sources.");
+  assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today.");
+  assert.equal(line({ partial: true, records: 33, sources: 1 }), "At least 33 new records today.");
+  assert.equal(line({ partial: true, records: 1, sources: 1 }), "At least 1 new record today.");
+});
+
+test("the Explore badge shows exact counts through 1,000 and 1,000+ above it", () => {
+  assert.equal(newRecordsBadge(0), "0");
+  assert.equal(newRecordsBadge(1), "1");
+  assert.equal(newRecordsBadge(1000), "1,000");
+  assert.equal(newRecordsBadge(1001), "1,000+");
+  assert.equal(newRecordsBadge(50_000), "1,000+");
 });
 
 test("with neither an app read nor a new record today the subtitle is the counts, and nothing when those are unknown", () => {
