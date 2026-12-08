@@ -198,7 +198,10 @@ test("allow-list: a key the classifier does not know, added or changed, holds as
 });
 
 test("allow-list: an existing schema property whose type changes holds; a property added alongside does not make it safe", () => {
-  const property = Object.keys(released("amazon-0.2.18").streams[0].schema.properties)[0] as string;
+  const [referenceStream] = released("amazon-0.2.18").streams;
+  assert.ok(referenceStream, "released Amazon fixture needs a stream");
+  const [property] = Object.keys(referenceStream.schema.properties);
+  assert.ok(property, "released Amazon fixture needs an existing schema property");
   const verdict = classifyUpdate(
     released("amazon-0.2.18"),
     edited("amazon-0.2.18", (m) => {
@@ -214,6 +217,8 @@ test("allow-list: the exact candidate bytes decide: the same classification of a
   const after = released("amazon-0.2.18");
   assert.deepEqual(classifyUpdate(before, structuredClone(after)), { action: "auto" });
   const tampered = structuredClone(after);
-  tampered.streams[0].primary_key = [...tampered.streams[0].primary_key, "extra"];
+  const [tamperedStream] = tampered.streams;
+  assert.ok(tamperedStream, "released Amazon fixture needs a stream");
+  tamperedStream.primary_key = [...tamperedStream.primary_key, "extra"];
   assert.equal(classifyUpdate(before, tampered).action, "hold");
 });
