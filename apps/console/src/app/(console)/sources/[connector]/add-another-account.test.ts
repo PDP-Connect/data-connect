@@ -46,6 +46,6 @@ test("a service that cannot add another account offers no action", async () => {
 test("an unavailable catalog leaves the existing source usable without offering another account", async () => {
   failed = true;
   const { AddAnotherAccount } = await component;
-  assert.match(renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" })), /Could not check whether another account can be added/);
+  assert.equal(renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" })), "");
   failed = false;
 });
