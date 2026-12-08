@@ -2,7 +2,9 @@
 apps/console/src/app/(console)/apps/[grantId]/revoke-action.ts
 apps/console/src/app/(console)/apps/[grantId]/technical/page.tsx
 apps/console/src/app/(console)/apps/[grantId]/use-app-removal.ts
+apps/console/src/app/(console)/apps/grant-packages/[packageId]/page.tsx
 apps/console/src/app/(console)/apps/packages/[packageId]/revoke-action.ts
+apps/console/src/app/(console)/apps/page.tsx
 apps/console/src/app/(console)/apps/remove-app-action.ts
 apps/console/src/app/(console)/apps/request/actions.ts
 apps/console/src/app/(console)/apps/request/page.tsx

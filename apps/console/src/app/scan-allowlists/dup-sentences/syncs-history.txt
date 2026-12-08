@@ -6,6 +6,7 @@ apps/console/src/app/(console)/syncs/[runId]/cancel-run-control.tsx
 apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
 apps/console/src/app/(console)/syncs/[runId]/stream/stream-reach-diagnostics.ts
 apps/console/src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx
+apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx
 apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
 apps/console/src/app/(console)/syncs/source-technical-overview.tsx
 apps/console/src/app/(console)/syncs/syncs-model.ts
