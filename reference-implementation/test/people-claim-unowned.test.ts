@@ -64,6 +64,8 @@ async function post(path: string, body: unknown = {}, session = cookie) {
 		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: session },
 		method: "POST",
 	});
+	// The tests read fields off the answer by name; its shape is the route's.
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	return { body: (await response.json().catch(() => null)) as any, status: response.status };
 }
 

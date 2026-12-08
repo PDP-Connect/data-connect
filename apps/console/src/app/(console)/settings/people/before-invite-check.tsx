@@ -109,20 +109,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
     });
   }
 
-  if (!(passwordSet || passed)) {
-    return (
-      <div className="rr-g-stack">
-        <h2 className={styles.heading}>Set a password</h2>
-        <p>Choose your own password before inviting someone.</p>
-        <div>
-          <Button onClick={setPassword}>Set a password</Button>
-        </div>
-        {message ? <p role="alert">{message}</p> : null}
-      </div>
-    );
-  }
-
-  return (
+  return passwordSet || passed ? (
     <form className="rr-g-stack" onSubmit={runCheck}>
       <Field help="This is how people see you." id="invite-display-name" label="Your name">
         <input
@@ -167,24 +154,38 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
           <Link className={buttonClass({ tone: "filled" })} href={INVITE_DIALOG_PATH} prefetch={false}>
             Invite someone
           </Link>
-        ) : null}
-        {!passed && result?.kind === "failed" && result.claimOffered ? (
-          <Button disabled={pending} onClick={claim} type="button">
-            {pending ? "Assigning…" : "Make them mine"}
-          </Button>
-        ) : null}
-        {!passed && result?.kind === "failed" && !result.claimOffered ? (
-          <Button disabled type="button">
-            Invite someone
-          </Button>
-        ) : null}
-        {/* Stays after a failed check: fix a name, press Enter or this button, and the server checks again. */}
-        {passed ? null : (
-          <Button disabled={pending} type="submit">
-            {pending ? "Checking…" : result?.kind === "failed" ? "Check again" : "Check"}
-          </Button>
+        ) : result?.kind === "failed" && result.claimOffered ? (
+          <>
+            <Button disabled={pending} onClick={claim} type="button">
+              {pending ? "Assigning…" : "Make them mine"}
+            </Button>{" "}
+            {/* Stays after a failed check: fix a name, press Enter or this button, and the server checks again. */}
+            <Button disabled={pending} tone="outlined" type="submit">
+              {pending ? "Checking…" : "Check again"}
+            </Button>
+          </>
+        ) : (
+          <>
+            {result?.kind === "failed" ? (
+              <Button disabled tone="outlined" type="button">
+                Invite someone
+              </Button>
+            ) : null}{" "}
+            <Button disabled={pending} type="submit">
+              {pending ? "Checking…" : result?.kind === "failed" ? "Check again" : "Check"}
+            </Button>
+          </>
         )}
       </div>
     </form>
+  ) : (
+    <div className="rr-g-stack">
+      <h2 className={styles.heading}>Set a password</h2>
+      <p>Choose your own password before inviting someone.</p>
+      <div>
+        <Button onClick={setPassword}>Set a password</Button>
+      </div>
+      {message ? <p role="alert">{message}</p> : null}
+    </div>
   );
 }

@@ -5,7 +5,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import {
   Dialog,
   DialogBackdrop,
@@ -84,6 +84,7 @@ export function PeopleInvite({
   // earlier one, if it was made, is not cancelled: it stays pending under Invitations (the list is
   // refreshed when this box closes) until the admin cancels it, so nothing is revoked unseen.
   const attempt = useRef<{ key: string; name: string } | null>(null);
+  const [attemptName, setAttemptName] = useState("");
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [pending, startTransition] = useTransition();
 
@@ -92,14 +93,6 @@ export function PeopleInvite({
       window.history.replaceState(null, "", withoutInviteParameter(window.location.href));
     }
   }, [startOpen]);
-
-  if (!invitingAllowed) {
-    return (
-      <Link className={buttonClass({ tone: "filled" })} href={BEFORE_INVITE_PATH}>
-        Invite someone
-      </Link>
-    );
-  }
 
   function changeOpen(open: boolean) {
     if (pending) {
@@ -128,6 +121,7 @@ export function PeopleInvite({
     sentInvitation.current = true;
     if (attempt.current?.name !== name) {
       attempt.current = { key: newAttemptKey(), name };
+      setAttemptName(name);
     }
     const { key } = attempt.current;
     startTransition(async () => {
@@ -138,6 +132,7 @@ export function PeopleInvite({
       }));
       if (result.ok) {
         attempt.current = null;
+        setAttemptName("");
         setUnconfirmed(false);
         setStep({ kind: "link", name, link: result.link });
         return;
@@ -146,11 +141,12 @@ export function PeopleInvite({
       setUnconfirmed(Boolean(result.ambiguous));
       if (!result.ambiguous) {
         attempt.current = null;
+        setAttemptName("");
       }
     });
   }
 
-  return (
+  return invitingAllowed ? (
     <Dialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
       <DialogTrigger render={<Button />}>Invite someone</DialogTrigger>
       <DialogPortal>
@@ -158,7 +154,7 @@ export function PeopleInvite({
         <DialogPopup>
           <DialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</DialogTitle>
           <InvitePanel
-            attemptName={attempt.current?.name ?? ""}
+            attemptName={attemptName}
             desktop={desktop}
             hasOutsideAddress={outside}
             makeLink={makeLink}
@@ -170,15 +166,24 @@ export function PeopleInvite({
         </DialogPopup>
       </DialogPortal>
     </Dialog>
+  ) : (
+    <Link className={buttonClass({ tone: "filled" })} href={BEFORE_INVITE_PATH}>
+      Invite someone
+    </Link>
   );
 }
 
 /** "Share" opens the device's own share sheet. It is absent where the browser has none. */
+function subscribeNever() {
+  return () => undefined;
+}
+
+function hasShareSheet() {
+  return typeof navigator.share === "function";
+}
+
 function ShareLink({ link, name }: { link: string; name: string }) {
-  const [available, setAvailable] = useState(false);
-  useEffect(() => {
-    setAvailable(typeof navigator.share === "function");
-  }, []);
+  const available = useSyncExternalStore(subscribeNever, hasShareSheet, () => false);
   if (!available) {
     return null;
   }

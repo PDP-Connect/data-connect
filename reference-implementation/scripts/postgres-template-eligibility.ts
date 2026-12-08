@@ -347,6 +347,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Boots a server on a from-scratch database and checks the identity pin it records there.
+  "test/instance-identity-pin.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   "test/retired-connector-id-migration-postgres.test.ts",
   "test/rs-opaque-cursors.test.ts",

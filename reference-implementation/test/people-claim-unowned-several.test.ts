@@ -35,6 +35,8 @@ const claim = async (cookie: string) => {
 		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
 		method: "POST",
 	});
+	// The tests read fields off the answer by name; its shape is the route's.
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	return { body: (await response.json().catch(() => null)) as any, status: response.status };
 };
 
