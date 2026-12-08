@@ -4268,15 +4268,23 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
   return await getPendingConsentStore().getByApprovalId(approvalId);
 }
 
+export interface PendingConsentAccessOptions {
+  readonly allowUnbound: boolean | "single-person";
+  readonly surface?: "link" | "waiting";
+}
+
 /**
- * Pending consent can already name a person through a saved review or an
- * explicit connection. A subjectless request is redeemable by its request
- * URI, but it must stay out of a shared install's approval list.
+ * An unclaimed request with a named connection or parent package is
+ * link-only, regardless of how it was staged. Owner review claims it into
+ * the waiting surfaces. The link admits only a person who currently owns
+ * every named connection and package; unbound links keep their existing
+ * behavior. Any activity view that joins pending consents must use the
+ * waiting predicate, not link admission.
  */
 export async function getPersonalPendingConsent(
   selector: { deviceCode: string } | { approvalId: string },
   scope: PersonScope,
-  { allowUnbound }: { allowUnbound: boolean | "single-person" }
+  { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
 ): Promise<PendingConsentRow | null> {
   const subjectId = requirePersonScope(scope).personId;
   const postgres = isPostgresStorageBackend();
@@ -4286,52 +4294,69 @@ export async function getPersonalPendingConsent(
   const owner = postgres ? "$2" : ":owner";
   const configured = postgres ? "$3" : ":configured";
   const unbound = postgres ? "$4" : ":unbound";
+  const link = postgres ? "$5" : ":link";
   const reviewOwner = postgres
     ? "pending.approval_review_json #>> '{subject,id}'"
     : "json_extract(pending.approval_review_json, '$.subject.id')";
-  const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
+  const sqliteReadableParams =
+    "(CASE WHEN json_valid(pending.params_json) THEN CASE WHEN json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END ELSE '{}' END)";
+  const parentPackageId = postgres
+    ? "NULLIF(pending.params_json->>'parent_package_id', '')"
+    : `NULLIF(json_extract(${sqliteReadableParams}, '$.parent_package_id'), '')`;
+  // A damaged request can hold a scalar where a list belongs. Only expand
+  // arrays, and never pass an unreadable SQLite request into a JSON reader.
   const explicitConnections = postgres
-    // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
     ? `SELECT connection_id
          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) entry
          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
          CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
-    // A damaged request keeps unreadable JSON in params_json; json_valid keeps it from failing the whole read.
     : `SELECT instance.value AS connection_id
-         FROM json_each(COALESCE(json_extract(${sqliteReadableParams}, '$.entries'), json_array(json(${sqliteReadableParams})))) entry
-         JOIN json_each(CASE WHEN entry.type = 'object' THEN entry.value ELSE '{}' END, '$.selection.streams') stream
-         JOIN json_each(CASE WHEN stream.type = 'object' THEN stream.value ELSE '{}' END, '$.instance_ids') instance`;
+         FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
+         JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
+         JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
   const sql = `SELECT pending.* FROM pending_consents pending
-    WHERE pending.${column} = ${key} AND (
-      COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}
-      OR (pending.subject_id IS NULL AND pending.approval_review_json IS NULL AND EXISTS (
-        WITH explicit_connections AS (${explicitConnections})
-        SELECT 1
-        WHERE (
-          ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
-          OR EXISTS (SELECT 1 FROM explicit_connections)
-        )
+    WHERE pending.${column} = ${key} AND EXISTS (
+      WITH explicit_connections AS (${explicitConnections}),
+           requested_parent AS (SELECT ${parentPackageId} AS package_id)
+      SELECT 1 FROM requested_parent
+      WHERE (
+        COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}
+        OR (pending.subject_id IS NULL AND pending.approval_review_json IS NULL AND (
+          (${link} = 1 AND (requested_parent.package_id IS NOT NULL OR EXISTS (SELECT 1 FROM explicit_connections)))
+          OR ((
+            ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
+          ) AND requested_parent.package_id IS NULL AND NOT EXISTS (SELECT 1 FROM explicit_connections))
+        ))
+      )
+        AND (${link} = 0 OR (
+          (requested_parent.package_id IS NULL OR EXISTS (
+            SELECT 1 FROM grant_packages parent
+             WHERE parent.package_id = requested_parent.package_id AND parent.subject_id = ${owner}
+          ))
           AND NOT EXISTS (
             SELECT 1 FROM explicit_connections requested
-             WHERE requested.connection_id <> COALESCE(${configured}, '')
+             WHERE requested.connection_id IS NULL OR (
+               requested.connection_id IS DISTINCT FROM ${configured}
                AND NOT EXISTS (
                  SELECT 1 FROM connector_instances connection
                   WHERE connection.connector_instance_id = requested.connection_id
                     AND connection.owner_subject_id = ${owner}
                )
+             )
           )
-      ))
+        ))
     )`;
   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
   const native = resolveConfiguredNativeStorageBinding();
   const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
   if (postgres) {
     return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
-      [value, subjectId, nativeConnectionId, unboundMode]
+      [value, subjectId, nativeConnectionId, unboundMode, Number(surface === "link")]
     );
   }
   return getDb().prepare(sql).get<PendingConsentRow>({
     configured: nativeConnectionId,
+    link: Number(surface === "link"),
     owner: subjectId,
     selector: value,
     unbound: unboundMode,
@@ -4402,7 +4427,7 @@ export async function readPendingConsentForRegistration(deviceCode: string): Pro
 export async function canReadPendingConsent(
   deviceCode: string,
   scope: PersonScope,
-  options: { allowUnbound: boolean | "single-person" }
+  options: PendingConsentAccessOptions
 ): Promise<boolean> {
   return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
 }
@@ -7881,7 +7906,7 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
   confirmedApproveAll?: boolean;
   finalizeReview?: boolean;
   nativeManifest?: DbRow | null;
-  personalScope?: { scope: PersonScope; allowUnbound: boolean | "single-person" };
+  personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
   sourceNarrowing?: Record<string, unknown>;
   subjectId?: string | null;
 }
@@ -12943,7 +12968,7 @@ export async function denyGrant(
   }
 ): Promise<boolean> {
   const subjectId = requirePersonScope(opts.scope).personId;
-  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true });
+  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true, surface: "link" });
   if (pending?.status !== "pending") {
     return false;
   }

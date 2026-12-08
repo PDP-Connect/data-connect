@@ -566,7 +566,7 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	);
 });
 
-test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
+test("a pushed authorization request that names a person's connection is link-only until review", async () => {
 	const parBody = (instanceId: string, purpose: string) => ({
 		authorization_details: [{
 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
@@ -590,10 +590,11 @@ test("a pushed authorization request names a person's connection: only that pers
 	});
 	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
 	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
-	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
+	// Naming a connection never puts an unreviewed request on anyone's list.
+	assert.equal(await seen(a, "par-marker-for-a"), false, "A's own named request is link-only");
 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
-	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
+	assert.equal(await seen(b, "par-marker-for-b"), false, "B's own named request is link-only");
 });
 
 test("rebuilding the search index covers each person's own connection and invents no other", async () => {
