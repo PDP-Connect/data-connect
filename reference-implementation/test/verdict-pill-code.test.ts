@@ -75,7 +75,7 @@ const cases: readonly { code: string; label: string; snapshot: ConnectionHealthS
 ];
 
 for (const fixture of cases) {
-  test(`${fixture.code}: evidence selects the code and the owner response preserves it`, () => {
+  test(`${fixture.code}: evidence selects the code and the archive helper preserves it for an active connection`, () => {
     const verdict = synthesizeRenderedVerdict(fixture.snapshot, [fixture.stream ?? stream()], null, true);
     assert.equal(verdict.pill.code, fixture.code);
     assert.equal(verdict.pill.label, fixture.label);
@@ -84,7 +84,7 @@ for (const fixture of cases) {
   });
 }
 
-test("owner response selects distinct stable codes for archival and each terminal setup outcome", () => {
+test("archive helper selects distinct stable codes for archival and each terminal setup outcome", () => {
   const verdict = synthesizeRenderedVerdict(snapshot(), [stream()], null, true);
   const archived = archiveRenderedVerdict(verdict, "archived");
   const failed = archiveRenderedVerdict(verdict, "setup_failed");

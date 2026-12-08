@@ -4,14 +4,9 @@
 /**
  * Dispatch C — owner wire forwarding tests.
  *
- * Verifies that `rendered_verdict` is present and structurally valid on both
- * `ConnectorSummary` (via `projectConnectorSummaryForInstance` path) and
- * `ConnectorDetail` (via `getConnectorDetail` path), and that the fields are
- * computed by the synthesizer (not defaulted to null / undefined).
- *
- * These are unit-level tests that exercise the projection directly. They do
- * not require a live DB: they call `synthesizeConnectorVerdict` with
- * representative inputs and assert on the shape of the returned verdict.
+ * Checks the owner verdict returned by synthesizeConnectorVerdict using
+ * representative inputs (unit-level, no HTTP or database). The owner
+ * list / scoped and detail tests exercise the consumers separately.
  *
  * Grant-scope isolation is covered in grant-scope-verdict.test.js (task 10).
  */
@@ -126,6 +121,7 @@ test("owner-wire: synthesizeConnectorVerdict returns a verdict with all required
 
   // Required top-level fields per RenderedVerdict interface
   assert.ok(verdict.pill, "pill is present");
+  assert.equal(verdict.pill.code, "healthy", "fresh owner verdict carries the stable code");
   assert.ok(typeof verdict.pill.tone === "string", "pill.tone is a string");
   assert.ok(typeof verdict.pill.label === "string", "pill.label is a string");
   assert.ok(typeof verdict.channel === "string", "channel is a string");
