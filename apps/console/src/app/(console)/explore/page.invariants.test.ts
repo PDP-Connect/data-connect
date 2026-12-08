@@ -62,7 +62,8 @@ const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
+const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\}\{singleSource \? null : ` · \$\{sourceName\}`\}<\/div>/;
+const FEED_ROW_WITH_COMMITTED_SOURCE_RE = /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})(?=[^>]*\bhideKind=\{kindChosen\})(?=[^>]*\bhideSource=\{singleSource\})[^>]*\/>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows
@@ -362,7 +363,8 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*data\.selectedConnectionIds\.length\s*===\s*1/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
@@ -375,7 +377,7 @@ test("Explore burst headers humanize stream keys without changing stream identit
   assert.match(
     src,
     BURST_STREAM_LABEL_RE,
-    "burst headers must render a human label instead of exposing a raw stream key"
+    "burst headers must render the humanized kind in both views and append the source only in the mixed list"
   );
 });
 
@@ -490,7 +492,8 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*data\.selectedConnectionIds\.length\s*===\s*1/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
