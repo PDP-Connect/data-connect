@@ -401,7 +401,7 @@ eachBackend("a scheduled sync naming person B for person A's connection is refus
   const refused: string[] = [];
   const spawned: number[] = [];
   const connector = writeQuickConnector();
-  let ended: RunRecord[] = [];
+  let ended: RunRecord[] | undefined;
   let scheduler: Scheduler | null = null;
   try {
     scheduler = createScheduler({
@@ -453,7 +453,7 @@ eachBackend("a scheduled sync naming person B for person A's connection is refus
   assert.deepEqual(refused, [`${CIN_A} as ${PERSON_B}: connector_instance_owner_mismatch`], "admission refused B");
   assert.deepEqual(spawned, [], "A's connector never started");
   assert.deepEqual(
-    ended.map((record) => [record.status, record.error?.startsWith("run_connection_admission_failed:")]),
+    ended?.map((record) => [record.status, record.error?.startsWith("run_connection_admission_failed:")]),
     [["failed", true]]
   );
   assert.equal(await realStore.getLatestRunHistoryForConnection(A, CIN_A), null, "no run history for A's connection");
