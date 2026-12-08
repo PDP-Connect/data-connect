@@ -98,11 +98,17 @@ test("each column left out of the hash has a reason, and exists", () => {
 test("source_revision: the database's triggers move it, and no server file contains a direct UPDATE of it (a text scan, not a database guarantee)", async () => {
 	// 1. The database moves it: a write that touches none of A's rows (the
 	//    connector's manifest, shared by every connection to it) advances it.
-	const row = async () =>
-		((await db.all("SELECT source_revision FROM connector_instances WHERE owner_subject_id = ?", [
-			world.people.A.subject,
-		])) as { source_revision: unknown }[])[0]?.source_revision;
-	const before = await row();
+	// Every one of A's connections, in a fixed order: PostgreSQL returns rows without ORDER BY in no set order, and an
+	// UPDATE moves them, so "the first row" before and after the write can be two different connections.
+	const revisions = async () =>
+		((await db.all(
+			"SELECT connector_instance_id, source_revision FROM connector_instances WHERE owner_subject_id = ? ORDER BY connector_instance_id",
+			[world.people.A.subject],
+		)) as { connector_instance_id: string; source_revision: unknown }[]).map(
+			(row) => [row.connector_instance_id, Number(row.source_revision)] as const,
+		);
+	const before = await revisions();
+	assert.ok(before.length > 0, "A has a connection");
 	const hashedBefore = await rowsOfA();
 	const withVolatileBefore = await hashPersonRows(db, schema, world.people.A.subject, true);
 	const touched = await db.run(
@@ -110,7 +116,11 @@ test("source_revision: the database's triggers move it, and no server file conta
 		[world.people.A.subject],
 	);
 	assert.ok(touched > 0, "the connector row of A's connection was written");
-	assert.equal(Number(await row()), Number(before) + 1, "a write to the manifest advances source_revision by one");
+	assert.deepEqual(
+		await revisions(),
+		before.map(([id, revision]) => [id, revision + 1]),
+		"a write to the manifest advances each of A's connections' source_revision by one",
+	);
 	assert.deepEqual(changedTables(hashedBefore, await rowsOfA()), [], "and the hash, which leaves it out, does not move");
 	assert.deepEqual(
 		changedTables(withVolatileBefore, await hashPersonRows(db, schema, world.people.A.subject, true)),
