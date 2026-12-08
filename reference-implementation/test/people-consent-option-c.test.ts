@@ -132,3 +132,103 @@ test("the waiting policy preserves unnamed requests when the caller mode allows 
     await world.close();
   }
 });
+
+// The cases below are refusals: each must stay closed whatever changes elsewhere.
+
+function formCookie(sessionCookie: string, response: { headers: Headers }): { cookie: string; csrf: string } {
+  const issued = response.headers.getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .find((cookie) => cookie?.startsWith(OWNER_CSRF_COOKIE_NAME + "="));
+  const cookie = [sessionCookie.split("; ").filter((part) =>
+    !issued || !part.startsWith(OWNER_CSRF_COOKIE_NAME + "=")).join("; "), issued].filter(Boolean).join("; ");
+  const csrf = readCsrfTokenFromCookieHeader(cookie);
+  assert.ok(csrf, "the signed-in person has a CSRF cookie");
+  return { cookie, csrf };
+}
+
+test("another person opening the owner's link sees not-found and cannot deny it", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const owner = world.people.A;
+    const scope = scopeFor(owner.subject);
+    const { deviceCode, requestUri } = owner.pendingConsent;
+    const readOwnerRequest = () => getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+    const other = actAs(world, personActor(world, "B"));
+    const page = await other.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
+    assert.equal(page.status, 404);
+    assert.doesNotMatch(page.text, /pending request of a/i, "the request's purpose is not shown");
+    assert.doesNotMatch(page.text, /longview/i, "the app is not named");
+    const ownerPage = await actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
+    assert.equal(ownerPage.status, 200, "control: the owner opens the same link");
+    // The other person's form token comes from a page of their own; the not-found page issues none.
+    const ownPage = await other.as("/consent?request_uri=" + encodeURIComponent(world.people.B.pendingConsent.requestUri), { headers: { Accept: "text/html" } });
+    assert.equal(ownPage.status, 200, "control: the other person opens their own link");
+    const { cookie, csrf } = formCookie(world.people.B.sessionCookie, ownPage);
+    const denied = await other.as("/consent/deny", {
+      method: "POST",
+      headers: { Accept: "text/html", Cookie: cookie },
+      body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, request_uri: requestUri }),
+    });
+    assert.notEqual(denied.status, 200);
+    assert.equal((await readOwnerRequest())?.status, "pending", "the other person's deny changes nothing");
+  } finally {
+    await world.close();
+  }
+});
+
+test("before review, the owner cannot open, approve or deny a named request by its approval id", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const owner = world.people.A;
+    const scope = scopeFor(owner.subject);
+    const { deviceCode, requestUri } = owner.pendingConsent;
+    const readOwnerRequest = () => getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+    const id = (await readOwnerRequest())?.approval_id;
+    assert.ok(id);
+    const actor = actAs(world, personActor(world, "A"));
+    const byId = await actor.as("/consent?approval_id=" + encodeURIComponent(id), { headers: { Accept: "text/html" } });
+    assert.notEqual(byId.status, 200, "the approval id does not open a link-only request");
+    const linkPage = await actor.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
+    const { cookie, csrf } = formCookie(owner.sessionCookie, linkPage);
+    for (const path of ["/consent/approve", "/consent/deny"]) {
+      const reply = await actor.as(path, {
+        method: "POST",
+        headers: { Accept: "text/html", Cookie: cookie },
+        body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, approval_id: id }),
+      });
+      assert.notEqual(reply.status, 200, `${path} by approval id is refused`);
+      assert.equal((await readOwnerRequest())?.status, "pending", `${path} by approval id changes nothing`);
+    }
+  } finally {
+    await world.close();
+  }
+});
+
+test("a batch naming two people's connections opens for neither of them", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const entry = (connectionId: string) => ({
+      access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+      purpose_description: "mixed-owner batch marker",
+      source: { id: gmailManifest().source.id, kind: "connector" },
+      streams: [{ fields: ["id"], instance_ids: [connectionId], name: "messages" }],
+      type: "https://pdpp.dev/data-access",
+    });
+    const init = await initiateGrant({
+      authorization_details: [entry(world.people.A.connectionId), entry(world.people.B.connectionId)],
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const code = parsePendingConsentRequestUri(init.request_uri);
+    assert.ok(code);
+    for (const label of ["A", "B"] as const) {
+      const scope = scopeFor(world.people[label].subject);
+      assert.equal(await canReadPendingConsent(code, scope, { allowUnbound: true, surface: "link" }), false, `${label} cannot open the link`);
+      const listed = await listPendingApprovals(scope, true);
+      assert.equal(JSON.stringify(listed).includes("mixed-owner batch marker"), false, `${label}'s waiting list does not show it`);
+      const page = await actAs(world, personActor(world, label)).as("/consent?request_uri=" + encodeURIComponent(String(init.request_uri)), { headers: { Accept: "text/html" } });
+      assert.equal(page.status, 404, `${label} sees not-found`);
+    }
+  } finally {
+    await world.close();
+  }
+});
