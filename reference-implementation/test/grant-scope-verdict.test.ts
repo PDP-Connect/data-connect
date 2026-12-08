@@ -114,6 +114,8 @@ test("grant-scope: the grant-scoped projection returns NO detail and NO trace", 
     true
   );
   const scoped = toGrantScopedVerdict(v);
+  assert.ok(v.pill.code, "owner synthesis supplies the stable pill code");
+  assert.deepEqual(JSON.parse(JSON.stringify(scoped.pill)), v.pill, "the grant projection preserves code, label and tone when serialized");
   assert.ok(!("detail" in scoped), "grant-scoped read must not expose detail");
   assert.ok(!("trace" in scoped), "grant-scoped read must not expose trace");
 });
