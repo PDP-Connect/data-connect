@@ -156,12 +156,16 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts" | "declaredListTitle" | "declaredListEventAt" | "declaredListSender">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+  const date = entry.declaredListEventAt ? exploreRecordCalendarDate(entry.declaredListEventAt, zone, language, now) : "";
+  const sender = entry.declaredListSender;
+  const subtitle = date && sender ? `From ${sender} · ${date}` : date && humanTitleText(entry.declaredListTitle) ? date : undefined;
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
     title: exploreRecordTitle({ ...entry, language, now, zone }),
+    ...(subtitle ? { subtitle } : {}),
   };
 }
 

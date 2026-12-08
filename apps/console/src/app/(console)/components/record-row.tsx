@@ -10,7 +10,7 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } 
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, sourceList = false }: {
   entry: ExplorerFeedEntry;
   /** The person's language: the date a record is from is written in it. */
   language: string;
@@ -26,6 +26,8 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   hideMark?: boolean;
   /** The page already says which kind this is (a kind is chosen), so the second line does not. */
   hideKind?: boolean;
+  /** The source's own list shows its declared date and sender directly under the title. */
+  sourceList?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
@@ -34,8 +36,9 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     : "Unknown time";
   const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
-  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
-  const lead = detail === undefined ? recordLead(entry) : undefined;
+  const subtitle = sourceList ? row.subtitle : undefined;
+  const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
@@ -46,7 +49,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {timeLabel !== undefined ? timeLabel : eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : time}
+          {timeLabel !== undefined ? timeLabel : subtitle ? null : eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : time}
         </span>
       }
     />

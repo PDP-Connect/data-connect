@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -70,6 +71,15 @@ for (let n = 0; n < 3; n++) {
   const id = `conv-blank:node-${n}`;
   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
 }
+// Gmail as shipped plus the thread relation the connector repo is proposing (#770): a message belongs to a thread.
+const gmailStreams = (JSON.parse(readFileSync(new URL("../../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8")) as { streams: typeof manifest.streams }).streams
+  .map((stream) => stream.name === "messages" ? { ...stream, relationships: [...(stream.relationships ?? []), { name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }] } : stream) as typeof manifest.streams;
+const gmailRecord = (id: string, stream: string, data: Record<string, unknown>) => ({ data: { id, ...data }, emitted_at: at(TOTAL), id, object: "record", stream, warnings: [] });
+messages.push(
+  gmailRecord("gt-1", "threads", { subject: "Dinner on Friday?", last_message_date: at(50) }) as never,
+  gmailRecord("gm-1", "messages", { thread_id: "gt-1", subject: "Dinner on Friday?", received_at: at(40), from_name: "Ada" }) as never,
+  gmailRecord("gm-2", "messages", { thread_id: "gt-1", subject: "", received_at: at(41), from_name: "Ada" }) as never,
+);
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 class OwnerRecordHandleUnavailableError extends Error {}
 class OwnerRecordConnectionEndedError extends Error {}
@@ -382,4 +392,19 @@ test("an old link with a cursor and the opened message but no bound restarts at 
   const html = await render("conversations", "conv-big", { around: "conv-big:node-4322", cursor: "bogus-cursor" });
   assert.ok(html.includes("message-number-4321"));
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+});
+
+test("a Gmail message with a subject opens inside its thread, at that message; one without a subject does not", async () => {
+  manifestStreams = gmailStreams;
+  try {
+    await assert.rejects(render("messages", "gm-1"), (error: { digest?: string }) => {
+      assert.match(String(error.digest), /NEXT_REDIRECT/);
+      assert.ok(String(error.digest).includes("/data-sources/cin_1/threads/gt-1?around=gm-1"));
+      return true;
+    });
+    // The reading view cannot draw a message with no subject (nothing to read), so it is not sent into the thread.
+    await render("messages", "gm-2");
+  } finally {
+    manifestStreams = manifest.streams;
+  }
 });

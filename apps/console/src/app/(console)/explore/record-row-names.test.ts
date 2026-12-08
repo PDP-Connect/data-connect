@@ -226,3 +226,55 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
 });
+
+test("source-list rows show a declared thread title and event date; a failed child read leaves the date title", async () => {
+  const ds = {
+    listConnectorManifests: async () => [gmailWithThreadRelation()],
+    queryRecords: async () => { throw new Error("offline"); },
+  } as never;
+  const last = "2026-12-03T23:30:00Z";
+  const entries = await presentTimelineRecords([
+    record("gmail", "threads", "named", { subject: "Weekend plans", last_message_date: last, message_count: 3 }),
+    record("gmail", "threads", "unnamed", { subject: null, last_message_date: last, message_count: 3 }),
+    record("gmail", "threads", "one", { subject: null, last_message_date: last, message_count: 1 }),
+  ], [gmailSource], ds);
+  const [named, unnamed, one] = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US"));
+  assert.equal(named?.title, "Weekend plans");
+  assert.equal(named?.subtitle, "Dec 3");
+  assert.equal(unnamed?.title, "Thread from Dec 3", "an unassociated number is not a child count");
+  assert.equal(one?.title, "Thread from Dec 3");
+});
+
+test("source-list byline prefers a declared person name, then a declared email, never an id", async () => {
+  const manifest = {
+    connector_id: "example", streams: [{ name: "notes", schema: { properties: {
+      nickname: { x_pdpp_role: "actor", x_pdpp_actor_kind: "person-name" },
+      mailbox: { x_pdpp_role: "actor", format: "email" },
+      opaque: { x_pdpp_role: "actor", x_pdpp_actor_kind: "person-id" },
+      heading: { x_pdpp_role: "primary-title" },
+      when: { x_pdpp_role: "event-time", format: "date-time" },
+    } } }],
+  };
+  const named = { heading: "Test note", when: "2026-12-03T23:30:00Z", nickname: "Ada Lovelace", mailbox: "ada@example.com" };
+  const entries = await presentTimelineRecords([
+    record("example", "notes", "named", named),
+    record("example", "notes", "email", { ...named, nickname: "" }),
+    record("example", "notes", "id", { ...named, nickname: "opaque_actor_123", mailbox: "", opaque: "person_abc123" }),
+  ], [], { listConnectorManifests: async () => [manifest] } as never);
+  const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
+  assert.deepEqual(subtitles, ["From Ada Lovelace · Dec 3", "From ada@example.com · Dec 3", "Dec 3"]);
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · 4 Dec");
+});
+
+test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
+  const assembler = readFileSync(new URL("../../../../../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts", import.meta.url), "utf8");
+  const calls = assembler.match(/nameEntriesFromFirstChild\(/g) ?? [];
+  assert.equal(calls.length, 3, "one definition and the two entry points, presentTimelineRecords and assembleExplorerData");
+  assert.match(assembler, /export async function presentTimelineRecords[\s\S]*?return nameEntriesFromFirstChild\(/);
+  assert.match(assembler, /feed: await nameEntriesFromFirstChild\(/);
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(read("../page.tsx"), /presentTimelineRecords\(/, "Home");
+  assert.match(read("./page.tsx"), /assembleExplorerData\(/, "Explore");
+  assert.match(read("../sources/[connector]/source-page.tsx"), /assembleExplorerData\(/, "the source page");
+  assert.doesNotMatch(assembler + read("../sources/[connector]/source-page.tsx"), /readChildTitle/, "no entry point opts out of the lookup");
+});

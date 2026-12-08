@@ -17,6 +17,7 @@ import {
   humanizeFieldLabel,
   humanRecordTitle,
   parseFieldRole,
+  parseTimestampValue,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -868,6 +869,7 @@ function timelineRecordToEntry(
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
   const displayValue = serverSemanticTime ?? localDisplay.value;
   const eventAt = recordEventTime(displayValue, data, droles);
+  const listPresentation = listRecordPresentation(data, timestampMetadata.get(metaKey) as ListTimestampMetadata | undefined);
   // Resolve connection identity from the known summaries (best-effort).
   // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
   // record whose connector_id (type) is "amazon" resolves to the specific Amazon
@@ -907,6 +909,7 @@ function timelineRecordToEntry(
     displayAt: displayValue,
     displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
     eventAt: eventAt === displayValue ? undefined : eventAt,
+    ...listPresentation,
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
@@ -2631,7 +2634,64 @@ interface ManifestMetadata {
   serverFilterableFields: Map<string, Set<string>>;
   /** Stream display labels from manifest display.label, keyed by connector::stream. */
   streamDisplayLabels: Map<string, string>;
-  timestampMetadata: Map<string, SearchTimestampMetadata>;
+  timestampMetadata: Map<string, ListTimestampMetadata>;
+}
+
+type ListTimestampMetadata = SearchTimestampMetadata & {
+  readonly listEventField?: string;
+  readonly listTitleField?: string;
+  readonly listActorFields?: readonly { readonly field: string; readonly name: boolean; readonly email: boolean }[];
+};
+
+const LIST_PERSON_NAME = /^\p{L}[\p{L}\p{M}'’.-]*(?:[ \t]+\p{L}[\p{L}\p{M}'’.-]*)*$/u;
+const LIST_MAILBOX = /^[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i;
+
+/** Only person-valued actor declarations are presentation evidence. Display names win over mailboxes. */
+function listRecordPresentation(
+  data: Record<string, unknown>,
+  metadata: ListTimestampMetadata | undefined,
+): Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender"> {
+  if (!metadata) return {};
+  let name: string | undefined;
+  let email: string | undefined;
+  for (const actor of metadata.listActorFields ?? []) {
+    const value = Object.hasOwn(data, actor.field) ? trimmedString(data[actor.field]) : null;
+    if (!value || value.length > 120) continue;
+    if (actor.email && LIST_MAILBOX.test(value)) email ??= value;
+    if (actor.name && LIST_PERSON_NAME.test(value) && !/^[a-f]{8,}$/i.test(value)
+      && (/\s/u.test(value) || (/^\p{Lu}\p{Ll}/u.test(value) && value.length <= 25))) name ??= value;
+  }
+  const title = metadata.listTitleField && Object.hasOwn(data, metadata.listTitleField)
+    ? trimmedString(data[metadata.listTitleField]) : null;
+  const time = metadata.listEventField && Object.hasOwn(data, metadata.listEventField)
+    ? trimmedString(data[metadata.listEventField]) : null;
+  return {
+    declaredListTitle: title ? humanRecordTitle(title) : undefined,
+    declaredListEventAt: time && parseTimestampValue(time) ? time : undefined,
+    declaredListSender: name ?? email,
+  };
+}
+
+function declaredListMetadata(properties: Record<string, unknown> | undefined):
+  Pick<ListTimestampMetadata, "listEventField" | "listTitleField" | "listActorFields"> {
+  const actors: NonNullable<ListTimestampMetadata["listActorFields"]>[number][] = [];
+  let title: string | undefined;
+  let event: string | undefined;
+  for (const [field, raw] of Object.entries(properties ?? {})) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const property = raw as Record<string, unknown>;
+    const role = property.x_pdpp_role;
+    if (role === "primary-title") title ??= field;
+    if (role === "event-time") event ??= field;
+    if (role !== "actor") continue;
+    const kind = property.x_pdpp_actor_kind;
+    if (kind !== undefined && kind !== "person-name" && kind !== "email-address") continue;
+    const name = kind === "person-name" || (kind === undefined && property.x_pdpp_type === "person");
+    const email = name || kind === "email-address" || property.format === "email";
+    if (name || email) actors.push({ field, name, email });
+  }
+  return { ...(title ? { listTitleField: title } : {}), ...(event ? { listEventField: event } : {}),
+    ...(actors.length > 0 ? { listActorFields: actors } : {}) };
 }
 
 interface ManifestStream {
@@ -2811,7 +2871,7 @@ function indexManifestStream(
     manifestFieldNames: Map<string, readonly string[]>;
     serverFilterableFields: Map<string, Set<string>>;
     streamDisplayLabels: Map<string, string>;
-    timestampMetadata: Map<string, SearchTimestampMetadata>;
+    timestampMetadata: Map<string, ListTimestampMetadata>;
   }
 ): void {
   const key = searchTimestampMetadataKey(connectorId, stream.name);
@@ -2819,6 +2879,7 @@ function indexManifestStream(
     maps.streamDisplayLabels.set(key, stream.display.label);
   }
   maps.timestampMetadata.set(key, {
+    ...declaredListMetadata(stream.schema?.properties),
     consent_time_field: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
     consent_time_range_operators: declaredRangeOperators(stream),
     cursor_field: typeof stream.cursor_field === "string" ? stream.cursor_field : null,
@@ -2880,7 +2941,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     manifestFieldNames: new Map<string, readonly string[]>(),
     serverFilterableFields: new Map<string, Set<string>>(),
     streamDisplayLabels: new Map<string, string>(),
-    timestampMetadata: new Map<string, SearchTimestampMetadata>(),
+    timestampMetadata: new Map<string, ListTimestampMetadata>(),
   };
   for (const manifest of await dataSource.listConnectorManifests()) {
     const connectorKey = manifestConnectorKey(manifest);
