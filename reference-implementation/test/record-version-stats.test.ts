@@ -1490,7 +1490,7 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
     const readers = {
       getProjection: async () => ({ computed_at: null, dirty: false, metadata: null }),
       listGroundTruthForKeys: (params?: { keys?: StreamKey[] }) => listPersonRecordVersionGroundTruthForKeys(scope, params),
-      listGroundTruthStreams: (filters?: { connectorInstanceId?: string; stream?: string }) =>
+      listGroundTruthStreams: (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
         listRecordVersionGroundTruthStreams(scope, filters),
       listStreams: async () => [],
     };
