@@ -22,7 +22,7 @@ const LATER = "2040-01-05T00:00:00.000Z";
 const nowIso = () => NOW;
 
 // The cases read and seed SQLite tables directly; the PostgreSQL rounds need a case of their own.
-const SQLITE_ONLY = configuredPostgresTestUrl ? "reads SQLite tables directly; PDPP_TEST_POSTGRES_URL is set" : false;
+const SQLITE_ONLY = configuredPostgresTestUrl ? "reads SQLite tables directly; this run uses PostgreSQL" : false;
 
 type Row = Readonly<Record<string, unknown>>;
 type OwnedRow = Row & { readonly key: string; readonly subject: string | null };

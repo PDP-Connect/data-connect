@@ -76,6 +76,19 @@ test("dayLabel returns full weekday+date for older days", () => {
   assert.ok(label.includes("17"), `expected 17 in "${label}"`);
 });
 
+for (const [language, today, yesterday, tomorrow] of [
+  ["de-DE", "Heute", "Gestern", "Morgen"],
+  ["fr-FR", "Aujourd’hui", "Hier", "Demain"],
+] as const) {
+  test(`Explore names nearby days in ${language} and leaves Undated in English`, () => {
+    const nextDay = new Date(NOW_MS + 86_400_000).toISOString().slice(0, 10);
+    assert.equal(dayLabel(TODAY, NOW_MS, 0, language), today);
+    assert.equal(dayLabel(YESTERDAY, NOW_MS, 0, language), yesterday);
+    assert.equal(dayLabel(nextDay, NOW_MS, 0, language), tomorrow);
+    assert.equal(dayLabel("", NOW_MS, 0, language), "Undated");
+  });
+}
+
 test("dayLabel returns 'Undated' for empty string", () => {
   assert.equal(dayLabel("", NOW_MS, 0, "en-US"), "Undated");
 });
