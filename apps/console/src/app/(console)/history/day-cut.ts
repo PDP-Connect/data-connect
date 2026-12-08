@@ -1,4 +1,6 @@
-import { personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading } from "@pdpp/display/date-words";
+import { personDate as sharedDate, personDateTime as sharedDateTime, personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading, personTime as sharedTime } from "@pdpp/display/date-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { zoneDayOfMs } from "@pdpp/display/zone";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 export const DAY_COOKIE = "dc-day-offset";
@@ -43,7 +45,6 @@ export function personOffset(value: string | undefined, serverOffset = -new Date
 export type PersonZone = number | string;
 
 const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const zoneDayFormatters = new Map<string, Intl.DateTimeFormat>();
 
 /**
  * THE day function: the calendar day (YYYY-MM-DD) that contains an instant, in the person's own zone.
@@ -56,14 +57,7 @@ export function personDay(at: string | number, zone: PersonZone): string {
   if (typeof zone === "number") {
     return new Date(ms + zone * 60_000).toISOString().slice(0, 10);
   }
-  let formatter = zoneDayFormatters.get(zone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-CA", { day: "2-digit", month: "2-digit", timeZone: zone, year: "numeric" });
-    zoneDayFormatters.set(zone, formatter);
-  }
-  const parts = formatter.formatToParts(ms);
-  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value;
-  return `${value("year")}-${value("month")}-${value("day")}`;
+  return zoneDayOfMs(ms, zone);
 }
 /** The zone to hand to `personDay`: the named zone when the browser reported one, else its offset. */
 export function zoneOfClock(clock: PersonClock): PersonZone {
@@ -105,7 +99,7 @@ export function historyTime(at: string | null, offset: number, now = Date.now())
   if (!at) { return ""; }
   if (personDay(at, offset) === personDay(now, offset)) {
     const minutes = Math.max(0, Math.floor((now-Date.parse(at))/60_000));
-    return minutes < 1 ? "Just now" : minutes < 60 ? `${minutes} minute${minutes === 1 ? "" : "s"} ago` : clockLabel(at,offset);
+    return minutes < 60 ? relativeTime(at, { language: DEFAULT_LANGUAGE, now, zone: offset }) : clockLabel(at,offset);
   }
   return clockLabel(at, offset);
 }
@@ -114,8 +108,7 @@ export function personHistoryTime(at: string | null, zone: PersonZone, language:
   if (!at) return "";
   if (personDay(at, zone) === personDay(now, zone)) {
     const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-    if (minutes === 0 && language === "en-US") return "Just now";
-    if (minutes < 60) return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-minutes, "minute");
+    if (minutes < 60) return relativeTime(at, { language, now, zone });
   }
   return personTime(at, zone, language);
 }
@@ -142,13 +135,9 @@ export function sentenceDayLabel(day: string, offset: PersonZone, language: stri
   if (day === previousDay(today)) { return relativeDayWord(-1, language); }
   return personDate(day, offset, language, now);
 }
-export function startedAgo(at: string, now = Date.now()): string {
-  const minutes = Math.max(0,Math.floor((now-Date.parse(at))/60_000));
-  if (minutes < 1) { return "a few seconds ago"; }
-  if (minutes < 60) { return `${minutes} minute${minutes === 1 ? "" : "s"} ago`; }
-  const hours = Math.floor(minutes/60);
-  if (hours < 24) { return `${hours} hour${hours === 1 ? "" : "s"} ago`; }
-  const days = Math.floor(hours/24); return `${days} day${days === 1 ? "" : "s"} ago`;
+/** How long ago a sync started, as the one relative phrase ("just now", "5 minutes ago", a date from 7 days). */
+export function startedAgo(at: string, now = Date.now(), zone: PersonZone = 0, language = DEFAULT_LANGUAGE): string {
+  return relativeTime(at, { language, now, zone });
 }
 
 // ── The one date writer ──────────────────────────────────────────────────────────────────────────────────────
@@ -183,22 +172,9 @@ export function personDateSettings(acceptLanguage: string | null | undefined, of
   return { language: personLanguage(acceptLanguage), zone: zoneOfClock(clock) };
 }
 
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-function dateFormatter(language: string, timeZone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${language}|${timeZone}|${JSON.stringify(options)}`;
-  let formatter = dateFormatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(language, { ...options, timeZone });
-    dateFormatters.set(key, formatter);
-  }
-  return formatter;
-}
-const yearOf = (day: string) => day.slice(0, 4);
-
 /** "Sep 5" (en-US) or "5 Sept" (en-GB); the year follows only when it is not the current year. */
 export function personDate(at: string | number, zone: PersonZone, language: string, now = Date.now()): string {
-  const day = personDay(at, zone);
-  return personDateWithYear(day, language, yearOf(day) !== yearOf(personDay(now, zone)));
+  return sharedDate(at, zone, language, now);
 }
 
 /** The same date with the year forced on or off, for a range whose two ends must read alike. */
@@ -208,21 +184,12 @@ export function personDateWithYear(day: string, language: string, withYear: bool
 
 /** The locale's short time, "1:00 PM". */
 export function personTime(at: string | number, zone: PersonZone, language: string): string {
-  const ms = typeof at === "number" ? at : Date.parse(at);
-  return typeof zone === "number"
-    ? dateFormatter(language, "UTC", { hour: "numeric", minute: "2-digit" }).format(ms + zone * 60_000)
-    : dateFormatter(language, zone, { hour: "numeric", minute: "2-digit" }).format(ms);
+  return sharedTime(at, zone, language);
 }
 
 /** The same date with the locale's short time: "Sep 5, 1:00 PM". A date with no time of day is written as a date. */
 export function personDateTime(at: string | number, zone: PersonZone, language: string, now = Date.now()): string {
-  if (typeof at === "string" && CALENDAR_DAY.test(at)) { return personDate(at, zone, language, now); }
-  const ms = typeof at === "number" ? at : Date.parse(at);
-  const year = yearOf(personDay(ms, zone)) === yearOf(personDay(now, zone)) ? undefined : "numeric";
-  const options = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year } as const;
-  return typeof zone === "number"
-    ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
-    : dateFormatter(language, zone, options).format(ms);
+  return sharedDateTime(at, zone, language, now);
 }
 
 /** A day heading, "Sunday, December 6" (en-US); the year follows only when it is not `currentYear`. */

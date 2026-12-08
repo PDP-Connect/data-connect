@@ -1357,7 +1357,7 @@ test("formatSourceHeartbeat keeps a value it has no name for out of its sentence
     last_heartbeat_status: "warming_up_v9",
   });
   assert.doesNotMatch(`${stale.label} ${stale.title}`, /warming_up_v9/);
-  assert.match(stale.title, /last said something, but that was more than 30 minutes ago/);
+  assert.match(stale.title, /last said something, but that is more than 30 minutes old/);
   const fresh = formatSourceHeartbeat({
     // A value a newer server sends that this console has no name for.
     heartbeat_health: "novel_state" as never,

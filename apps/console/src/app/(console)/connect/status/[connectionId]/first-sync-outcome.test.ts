@@ -149,7 +149,7 @@ test("a verified empty result, missing evidence, and a failed result read each h
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
     ["No Amazon records were confirmed.", { action: "retry", label: "Try again" }],
-    ["We couldn’t show the Amazon result just now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
+    ["We couldn’t show the Amazon result right now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true, hasRetainedRecords: true }).secondary?.label, "Open records");
@@ -524,7 +524,7 @@ test("while a sync runs the page offers no filled action and shows what has arri
 
 test("an unreadable result says the sync may still have worked", () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true });
-  assert.equal(outcome.title, "We couldn’t show the Amazon result just now.");
+  assert.equal(outcome.title, "We couldn’t show the Amazon result right now.");
   assert.equal(outcome.note, "Your data source may still have synced.");
   assert.deepEqual(outcome.primary, { href: "/connect/status/conn_1", label: "Check again" });
   assert.equal(outcome.secondary, undefined);

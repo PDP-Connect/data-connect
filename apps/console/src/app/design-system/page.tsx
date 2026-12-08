@@ -20,6 +20,7 @@
  */
 
 import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { relativeTime } from "@pdpp/display/relative-time";
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
 import { navTrail } from "../(console)/components/navigation-trail.ts";
@@ -31,6 +32,10 @@ import { Field } from "../(console)/components/field.tsx";
 import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
 import { StateMark } from "../(console)/components/state-mark.tsx";
 import { Button } from "../(console)/components/button.tsx";
+
+/** The specimens read as of one fixed moment, so the page is the same on every visit. */
+const SPECIMEN_NOW = Date.parse("2026-11-28T12:00:00Z");
+const specimenAgo = (at: string) => relativeTime(at, { language: "en-US", now: SPECIMEN_NOW, zone: 0 });
 
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
@@ -98,7 +103,7 @@ function GrammarSpecimens() {
         <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
           <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
             <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
-            <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
+            <Row href="#time" name="Link row with a time" second="Second line" time={specimenAgo("2026-11-28T10:00:00Z")} />
             <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
             <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
             <Row external href="#release" name="DataConnect 0.7.63" second="See the latest version" />
@@ -395,7 +400,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
           <BandCell k="grants" v="14" />
           <BandCell k="streams" v="6" />
           <BandCell k="records" v="4,201" />
-          <BandCell k="last run" v="4m ago" />
+          <BandCell k="last run" v={specimenAgo("2026-11-28T11:56:00Z")} />
         </Band>
       </Section>
 

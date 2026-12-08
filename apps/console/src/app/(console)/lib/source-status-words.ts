@@ -10,6 +10,7 @@ import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSync
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
@@ -114,12 +115,14 @@ export const DEVICE_STEPS_LABEL = "What to do";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One form for "when" on every page: the relative form ("10 days ago"), as the Recent syncs list uses. */
-function formatWhen(value: string | null, now: Date, _offset = -now.getTimezoneOffset()): string | null {
+/** One form for "when" on every page: the relative phrase from the one helper ("10 days ago"; a date from 7 days), as the Recent syncs list uses. */
+function formatWhen(value: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return date.getTime() > now.getTime() ? "just now" : formatRelative(date, now.getTime());
+  const now = options.now.getTime();
+  // A time ahead of this clock is clock skew; it reads as now.
+  return relativeTime(Math.min(date.getTime(), now), { language: options.language ?? DEFAULT_LANGUAGE, now, zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() });
 }
 
 function action(kind: SourceStatusActionKind, label: string, filled: boolean): SourceStatusAction {
@@ -168,7 +171,7 @@ export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">
 
 /** What is true of a source whose newest sync finished but that the server marks as having a problem: which kinds were not copied, else only when it last synced. Existing wording only. */
 function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOptions): string {
-  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const when = formatWhen(lastSuccessfulSync(source), options);
   const lines = notCopiedSentences(source, options);
   if (lines.length > 0) return `${lines.join(" ")}${when ? ` Last synced ${when}.` : ""}`;
   // Items still missing but too few to say on this line are in the Details fold; this line says only when it last synced.
@@ -224,7 +227,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   }
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
-  return { row: 17, words: when ? (when.endsWith(" ago") ? `Hasn’t synced in ${when.slice(0, -4)}` : `Last synced ${when}`) : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
+  return { row: 17, words: when ? `Last synced ${when}` : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
 }
 
 export const REINSTALL_SOURCE = "Reinstall";
@@ -235,7 +238,7 @@ export function connectorReinstallWords(name: string, installedFilesInvalid = fa
 }
 
 function syncingStatus(startedAt: string | null, now: Date): MatchedStatus {
-  const started = startedAt ? formatWhen(startedAt, now) : null;
+  const started = startedAt ? formatWhen(startedAt, { now }) : null;
   return {
     row: 11,
     words: "Syncing now",
@@ -253,7 +256,7 @@ function lifecycleRow(
 ): MatchedStatus | null {
   const {signInRepairAvailable} = options;
   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
-  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const when = formatWhen(lastSuccessfulSync(source), options);
   if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: "Archived. It no longer syncs. Your records are kept.", slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
@@ -399,7 +402,7 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
   const label = source.rendered_verdict?.pill.label;
   if (!label) return null;
-  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const when = formatWhen(lastSuccessfulSync(source), options);
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
   if (label === "Missing optional data") return { row: 14, words: withWhen("Some optional data is missing"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some optional data is missing")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
   if (label === "Some records stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
@@ -460,11 +463,11 @@ function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boole
 function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
   if (olderItems) {
     // A small backlog is in Details once; the line says only when it last synced.
-    const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+    const synced = formatWhen(lastSuccessfulSync(source), options);
     const words = synced ? `Last synced ${synced}.` : "Synced.";
     return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
   }
-  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const when = formatWhen(lastSuccessfulSync(source), options);
   const sentence = backoffSentence(source, options, name, cause);
   const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
   // "Trying again" or "did not finish" speaks for the run; a cause that is a gap's own is not a stop (see `didNotComeRow`).
@@ -667,7 +670,7 @@ function smallUnattendedBacklog(source: RefConnectorSummary, name: string): bool
 }
 
 function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
-  const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const synced = formatWhen(lastSuccessfulSync(source), options);
   const text = synced ? `Last synced ${synced}.` : "Synced.";
   return { row: 20, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
 }
@@ -681,7 +684,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
 
   const resolver = source.owner_state?.resolver;
-  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const when = formatWhen(lastSuccessfulSync(source), options);
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
 
   if (resolver === "owner_paused") {
@@ -892,7 +895,7 @@ export const firstSyncWords = {
   unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong. Trying again syncs once more.",
   unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did. Trying again syncs once more.",
   noneConfirmed: (name: string | null) => name ? `No ${name} records were confirmed.` : "No records were confirmed.",
-  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result just now.` : "We couldn’t show the result just now.",
+  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
   copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",
