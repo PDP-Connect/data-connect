@@ -56,14 +56,14 @@
     "@sigstore/bundle": "^5.0.1",
     "ajv": "^8.20.0",
     "sigstore": "^5.0.1",
-    "tar": "^7.5.24",
+    "tar": "^8.1.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#6c71697a1523926fe8d475cd243a8219ea21aa5b",
     "@pdpp/collector-runtime": "0.0.1",
     "@pdpp/connector-protocol": "0.0.1",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "tsx": "^4.23.15"
   },
   "engines": {
