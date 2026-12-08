@@ -8,6 +8,7 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
 import { appOriginLine } from "../../apps/app-access-words.ts";
@@ -17,7 +18,7 @@ const SOURCE_APPS_PREVIEW = 3;
 const COULD_NOT_CHECK = (
   <RowGroup label="Apps that can read this">
     <p role="alert">
-      <StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark>
+      <StateMark tone="attention">Could not check which apps can read this data source.</StateMark> <TryAgain />
     </p>
   </RowGroup>
 );

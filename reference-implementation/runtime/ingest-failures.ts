@@ -185,7 +185,7 @@ interface IngestEnvelopeContractViolationFailureInput {
  * (503) response. The runtime handles that case BEFORE this function is ever
  * reached, by RETRYING it: `postIngestBatchWithRetry` (runtime/index.ts,
  * policy in runtime/ingest-retry.ts) re-POSTs the identical batch within a
- * bounded budget, and only throws — as `ingest_endpoint_saturated` — once that
+ * bounded budget, and only throws — as `ingest_retries_exhausted` — once that
  * budget is exhausted. A 2xx response with `records_rejected`
  * covering some or even all of the batch is the intentional, unchanged
  * per-record isolation contract and must resolve as a counted, continued

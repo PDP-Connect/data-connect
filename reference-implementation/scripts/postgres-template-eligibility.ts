@@ -49,12 +49,18 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/history-date-bounds.test.ts",
   // Reads seeded served events before and after the background index build; the build is not part of schema bootstrap.
   "test/home-reads-combination-index.test.ts",
+  // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
+  "test/records-list-order-index.test.ts",
   "test/ref-app-history.test.ts",
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
   // Run-outcome aggregates over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/run-record-outcomes-scoping.test.ts",
+  // Run-summary reads of seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/run-ingest-wait-fact.test.ts",
+  // Checks the limits a write sets on its connection; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/postgres-transaction-write-hold.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   // Approval request rows on a seeded database; the code collision and expiry sweeps do not need schema bootstrap.
   "test/approval-user-code-collision.test.ts",
