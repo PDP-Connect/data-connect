@@ -3,7 +3,7 @@
 
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
-import { personDateWithYear } from "../time/date-words.ts";
+import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -70,8 +70,10 @@ function preferredAccountLabel(account: ConnectionAccount): string {
     }
   }
 
-  const date = accountTime(account.addedAt);
-  return date === null ? "" : `added ${personDateWithYear(new Date(date).toISOString().slice(0, 10), "en-US", false)}`;
+  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
+  const stored = account.addedAt?.trim();
+  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
+  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
 }
 
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
@@ -187,9 +189,10 @@ export function approvalReturnTo(host: string | null | undefined, unreadable = f
   return host ? `Sends you back to ${host}` : "";
 }
 
+// The year is always written: "now" is the start of 1970, so no stored date is in the current year.
 function approvalDate(value: string): string {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? personDateWithYear(date.toISOString().slice(0, 10), "en-US", true) : value;
+  const written = personDate(value, "UTC", "en-US", 0);
+  return written === TIME_NOT_AVAILABLE ? value : written;
 }
 
 const HOSTED_SINGLE_USE_HOURS = 24;
