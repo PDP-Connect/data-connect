@@ -98,8 +98,6 @@ export function isTechnicalFile(file: string): boolean {
   return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file) || /<TechnicalPage\b/.test(readFileSync(file, "utf8"));
 }
 
-const count = (source: string, pattern: RegExp) => (source.match(pattern) ?? []).length;
-
 export const PATTERNS = {
   /** A margin, padding, gap or space utility: the page spacing itself. */
   ownSpacing: /\b(?:-?m[trblxy]?|p[trblxy]?|gap(?:-[xy])?|space-[xy])-(?:\d|\[|px\b)/g,
@@ -294,31 +292,16 @@ export function filledButtons(source: string): number {
   return Math.max(base, ...overlays);
 }
 
-export type PageCounts = {
-  ownSpacing: number;
-  ownFontSize: number;
-  listWithoutRow: number;
-  fold: number;
-  filledButtons: number;
-};
-
-/** What one page and the files it reaches do for themselves. Folds on technical files do not count. */
-export function pageCounts(page: string): PageCounts {
-  const totals: PageCounts = { filledButtons: 0, fold: 0, listWithoutRow: 0, ownFontSize: 0, ownSpacing: 0 };
+/** Filled buttons on the screen a page draws: the page itself, or its largest dialog on top. Folds and spacing are read per file, not per page. */
+export function pageFilledButtons(page: string): number {
   let pageFilled = 0;
   const overlayFilled: number[] = [];
   for (const file of reach(page)) {
-    const source = readFileSync(file, "utf8");
-    totals.ownSpacing += count(source, PATTERNS.ownSpacing);
-    totals.ownFontSize += count(source, PATTERNS.ownFontSize);
-    totals.listWithoutRow += count(source, PATTERNS.listWithoutRow);
-    if (!isTechnicalFile(file)) totals.fold += count(source, PATTERNS.fold);
-    const screens = filledButtonScreens(source);
+    const screens = filledButtonScreens(readFileSync(file, "utf8"));
     pageFilled += screens.base;
     overlayFilled.push(...screens.overlays);
   }
-  totals.filledButtons = Math.max(pageFilled, ...overlayFilled);
-  return totals;
+  return Math.max(pageFilled, ...overlayFilled);
 }
 
 /** Whether the page is drawn by one of the four page kinds. */

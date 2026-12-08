@@ -1,0 +1,4 @@
+# Files in home-components that still break "page-fold". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/components/record-inspector.tsx
+apps/console/src/app/(console)/components/web-push-settings.tsx
+apps/console/src/app/(console)/privacy/privacy-content.tsx

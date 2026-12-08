@@ -1,0 +1,15 @@
+# Files in sources that still break "page-font-size". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/[stream]/columns-menu.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-confirmation.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx
+apps/console/src/app/(console)/sources/[connector]/connector-install-prompt.tsx
+apps/console/src/app/(console)/sources/[connector]/rename-connection.tsx
+apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+apps/console/src/app/(console)/sources/[connector]/source-state-sentence.tsx
+apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx
+apps/console/src/app/(console)/sources/[connector]/stream-collection-facts.tsx
+apps/console/src/app/(console)/sources/[connector]/sync-now-button.tsx
+apps/console/src/app/(console)/sources/add/connect-bodies.tsx
+apps/console/src/app/(console)/sources/add/connect-parts.tsx
+apps/console/src/app/(console)/sources/add/program-connect.tsx

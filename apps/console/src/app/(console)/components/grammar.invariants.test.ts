@@ -9,9 +9,9 @@
  *   below as exempt (with why) or as not yet moved;
  * - a moved page's own file sets no margin, no font size and no head of its own;
  * - nothing anywhere types a "!" before words or puts an emoji in the page;
- * - what a page reaches does not add margins, font sizes, lists without Row, folds outside the
- *   technical pages, or filled buttons. Where pages still do, the count is written down per page
- *   and may only go down (a ratchet): raise none of them; lower one when you move that page.
+ * - what a page reaches draws no margins, font sizes, lists without Row or folds outside the
+ *   technical pages, and a page shows at most one filled button per screen. Files and pages that
+ *   still break a rule are listed in scan-allowlists/page-*; a fix deletes its line.
  *
  * Mechanical checks of the drawn page (button heights, row heights, the page margin) belong to the
  * scenes tool: see CHECKS-FOR-SCENES in the grammar report.
@@ -20,7 +20,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import test from "node:test";
 import postcss from "postcss";
 import {
@@ -36,7 +36,8 @@ import {
   ScriptKind,
   ScriptTarget,
 } from "typescript";
-import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
+import { ALLOWLIST_DIR, areaOf, matchLines, readAllowlist, REPO_ROOT } from "../../../lib/source-scan.ts";
+import { APP, appFiles, filledButtonScreens, filledButtons, isTechnicalFile, PATTERNS, pageFilledButtons, pages, reach, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
@@ -265,86 +266,6 @@ function rawCssFontSizes(source: string): string[] {
 	});
 	return sizes;
 }
-
-/**
- * What each page and the files it reaches still do for themselves today:
- * [own spacing utilities, own font sizes, lists without Row, folds outside technical pages, filled buttons].
- * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
- */
-const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
-  // Accepted Privacy proposal: the technical "what that means" part is one step away in a native disclosure; the rest is plain text.
-  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
-  // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
-  "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
-  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
-  "invite/page.tsx": [0, 0, 0, 0, 1],
-  // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
-  // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
-  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
-  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
-  "(console)/connect-an-app/page.tsx": [117, 24, 0, 2, 24],
-  // The page now reaches the shared outage component as well as its own timeline panels.
-  "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
-  "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
-  "(console)/activity/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/activity/technical/page.tsx": [7, 3, 1, 0, 1],
-  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
-  "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
-  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
-  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
-  "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
-  "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
-  "(console)/connect-an-app/technical/page.tsx": [38, 14, 3, 0, 1],
-  "(console)/server-checks/page.tsx": [5, 0, 1, 2, 0],
-  "(console)/server-checks/sign-in-apps-for-data-sources/page.tsx": [1, 0, 0, 0, 0],
-  "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
-  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
-  "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
-  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
-  "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/webhooks/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
-  "(console)/apps/[grantId]/page.tsx": [3, 0, 0, 0, 2],
-  "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
-  // The review is the consent screen in review mode, so this page now reaches that screen's counts
-  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
-  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 3],
-  "(console)/apps/grant-packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
-  "(console)/apps/grant-packages/page.tsx": [5, 3, 1, 0, 0],
-  "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
-  "(console)/apps/request/page.tsx": [37, 23, 0, 3, 2],
-  "(console)/apps/technical/page.tsx": [26, 4, 1, 0, 0],
-  "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
-  // Home's filled buttons are in source three times, never drawn together: the first-run setup button, the head's Add a data source, and the Apps section's Connect your assistant (sources and no apps).
-  "(console)/page.tsx": [9, 0, 0, 0, 3],
-  "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
-  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
-  "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
-  "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
-  "(console)/settings/remote-access/page.tsx": [115, 24, 0, 2, 23],
-  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
-  "(console)/settings/technical/page.tsx": [115, 24, 0, 2, 23],
-  "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
-  "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
-  "(console)/data-sources/[connector]/[stream]/page.tsx": [37, 15, 3, 0, 0],
-  "(console)/data-sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
-  "(console)/data-sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
-  "(console)/data-sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
-  "(console)/data-sources/add/page.tsx": [7, 0, 0, 0, 0],
-  "(console)/data-sources/page.tsx": [2, 0, 0, 0, 2],
-  "(console)/data-sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 4],
-  "(console)/sync-history/[runId]/page.tsx": [128, 63, 2, 3, 5],
-  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 5],
-  "(console)/sync-history/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
-  "(console)/sync-history/day/page.tsx": [2, 0, 0, 0, 2],
-  "(console)/sync-history/page.tsx": [2, 0, 0, 0, 1],
-  // Long kind descriptions expand with a button, leaving only the existing native disclosures.
-  "consent/page.tsx": [2, 12, 0, 1, 2],
-  "design-system/page.tsx": [0, 1, 1, 0, 7],
-};
-
-const KEYS = ["ownSpacing", "ownFontSize", "listWithoutRow", "fold", "filledButtons"] as const;
 
 test("every page is drawn by a page kind, or is named as exempt or not yet moved", () => {
   const unnamed = pages().filter((page) => !usesPageKind(page) && !(page in EXEMPT) && !NOT_YET_MOVED.has(page));
@@ -642,33 +563,83 @@ test("filled buttons are counted as a person sees them at once", () => {
   assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /><Done /></>; }`), 1);
 });
 
-test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {
-  const over: string[] = [];
-  const under: string[] = [];
-  for (const page of pages()) {
-    const counts = pageCounts(page);
-    const budget = BUDGET[page] ?? [0, 0, 0, 0, 0];
-    KEYS.forEach((key, index) => {
-      const allowed = budget[index] ?? 0;
-      if (counts[key] > allowed) over.push(`${page}: ${key} ${counts[key]} > ${allowed}`);
-      if (counts[key] < allowed) under.push(`${page}: ${key} ${counts[key]} < ${allowed}`);
-    });
-  }
-  assert.deepEqual(over, [], "a page drew something itself that a shape draws: use the shape");
-  assert.deepEqual(under, [], "a page improved: lower its budget to the new count so it cannot slip back");
-});
+/*
+ * The page rules. Each is tested directly: over every file some page reaches (the shapes and the
+ * shell are not page content), or over every page. A file or page that breaks a rule today is on
+ * its list in scan-allowlists/<rule>/<area>.txt; fixing it means deleting its line, and a new
+ * break fails. No count is kept, so a page that improves needs no number edited.
+ */
+const FILE_RULES: Record<string, { rule: string; violations: (source: string, file: string) => string[] }> = {
+  spacing: { rule: "page-spacing", violations: (source) => matchLines(source, PATTERNS.ownSpacing) },
+  fontSize: { rule: "page-font-size", violations: (source) => matchLines(source, PATTERNS.ownFontSize) },
+  list: { rule: "page-list-row", violations: (source) => matchLines(source, PATTERNS.listWithoutRow) },
+  // A technical file may fold raw answers; nothing else may.
+  fold: { rule: "page-fold", violations: (source, file) => (isTechnicalFile(file) ? [] : matchLines(source, PATTERNS.fold)) },
+};
+const FILLED_RULE = "page-filled-buttons";
 
-test("a page with no budget has at most one filled button and no fold", () => {
-  const offenders = pages()
-    .filter((page) => !(page in BUDGET))
-    .flatMap((page) => {
-      const counts = pageCounts(page);
-      return [
-        ...(counts.filledButtons > 1 ? [`${page}: ${counts.filledButtons} filled buttons`] : []),
-        ...(counts.fold > 0 ? [`${page}: a fold outside Technical details`] : []),
-      ];
-    });
-  assert.deepEqual(offenders, []);
+const repoPath = (absolute: string) => relative(REPO_ROOT, absolute).split(sep).join("/");
+
+/** Every file a page reaches, once, with what breaks `rule` in it. */
+function reachedBreaks(violations: (source: string, file: string) => string[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const file of new Set(pages().flatMap((page) => reach(page)))) {
+    const broken = violations(readFileSync(file, "utf8"), file);
+    if (broken.length) found.set(repoPath(file), broken);
+  }
+  return found;
+}
+
+/** Every page that draws more than one filled button on a screen. */
+function pagesWithManyFilledButtons(): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const page of pages()) {
+    const filled = pageFilledButtons(page);
+    if (filled > 1) found.set(repoPath(join(APP, page)), [`${filled} filled buttons on one screen`]);
+  }
+  return found;
+}
+
+function definePageRule(rule: string, breaks: () => Map<string, string[]>): void {
+  test(`page rule ${rule}: nothing new breaks it`, () => {
+    const listed = readAllowlist(rule);
+    const unlisted = [...breaks()].filter(([path]) => !listed.has(path)).map(([path, found]) => `${path}\n    ${found.slice(0, 3).join("\n    ")}`);
+    assert.deepEqual(unlisted, [], `use the shapes instead; these files break ${rule}`);
+  });
+  test(`page rule ${rule}: a file that is fixed leaves its list`, () => {
+    const found = breaks();
+    const listed = readAllowlist(rule);
+    const stale = [...listed.keys()].filter((path) => !found.has(path));
+    assert.deepEqual(stale, [], `delete these lines from ${ALLOWLIST_DIR}/${rule}/<area>.txt: they are fixed or gone`);
+    const misplaced = [...listed].filter(([path, area]) => areaOf(path) !== area).map(([path, area]) => `${path} is in ${area}.txt, belongs in ${areaOf(path)}.txt`);
+    assert.deepEqual(misplaced, []);
+  });
+}
+
+for (const { rule, violations } of Object.values(FILE_RULES)) definePageRule(rule, () => reachedBreaks(violations));
+definePageRule(FILLED_RULE, pagesWithManyFilledButtons);
+
+test("the page rules find what they forbid and pass the near misses", () => {
+  const technical = join(APP, "(console)/settings/technical/page.tsx");
+  const plain = join(APP, "(console)/settings/page.tsx");
+  const hits = (rule: keyof typeof FILE_RULES, source: string, file = plain) => FILE_RULES[rule]!.violations(source, file).length;
+  // Found.
+  assert.equal(hits("spacing", `<div className="mt-4 gap-2" />`), 2);
+  assert.equal(hits("spacing", `<div className="p-[3px]" />`), 1);
+  assert.equal(hits("fontSize", `<p className="text-sm">x</p>`), 1);
+  assert.equal(hits("fontSize", `<p className="pdpp-caption">x</p>`), 1);
+  assert.equal(hits("list", `<ul className="divide-y"><li /></ul>`), 1);
+  assert.equal(hits("list", `<table><tbody /></table>`), 1);
+  assert.equal(hits("fold", `<details><summary>More</summary></details>`), 1);
+  // Near misses.
+  assert.equal(hits("spacing", `<div className="mt-auto max-w-4xl" />`), 0);
+  assert.equal(hits("fontSize", `<p className="text-center text-muted-foreground">x</p>`), 0);
+  assert.equal(hits("list", `<Row><tablet /></Row>`), 0);
+  assert.equal(hits("fold", `<Details><summary>More</summary></Details>`), 0);
+  assert.equal(hits("fold", `<details><summary>Raw answer</summary></details>`, technical), 0);
+  // One filled button is the page's primary; an outlined one beside it is not a second.
+  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button>Two</Button></>;`) > 1, true);
+  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button tone="outlined">Back</Button></>;`) > 1, false);
 });
 
 /*

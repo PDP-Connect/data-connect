@@ -1,0 +1,8 @@
+# Files in records-activity that still break "page-spacing". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/activity/[traceId]/page.tsx
+apps/console/src/app/(console)/activity/activity-view.tsx
+apps/console/src/app/(console)/activity/day/read-day-rows.tsx
+apps/console/src/app/(console)/activity/technical-page.tsx
+apps/console/src/app/(console)/data-sources/[connector]/[stream]/health/page.tsx
+apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
+apps/console/src/app/(console)/search/page.tsx

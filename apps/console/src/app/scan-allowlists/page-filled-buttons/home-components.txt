@@ -1,0 +1,5 @@
+# Files in home-components that still break "page-filled-buttons". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/notifications/page.tsx
+apps/console/src/app/(console)/page.tsx
+apps/console/src/app/(console)/stream-playground/page.tsx
+apps/console/src/app/design-system/page.tsx

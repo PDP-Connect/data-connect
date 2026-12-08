@@ -1,0 +1,5 @@
+# Files in ask-devices that still break "page-fold". Delete a line when its file is fixed; never add one.
+apps/console/src/components/ask/answer-footer.tsx
+apps/console/src/components/ask/ask-model-settings.tsx
+apps/console/src/components/ask/tool-step.tsx
+apps/console/src/components/consent-screen/consent-screen-client.tsx
