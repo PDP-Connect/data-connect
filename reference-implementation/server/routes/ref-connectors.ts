@@ -48,7 +48,7 @@ import {
 } from "../../operations/ref-connectors-list/pagination.ts";
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
-import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
@@ -276,12 +276,14 @@ export interface MountRefConnectorsContext {
     connectorInstanceId: string;
     ownerSubjectId: string;
   }) => Promise<boolean>;
-  prepareManualImportRun?: (input: {
-    connectionId: string;
-    ownerSubjectId: string;
-    setId?: string | undefined;
-  }) => Promise<{ runId: string; start: boolean } | null>;
-  undoManualImportRun?: (connectionId: string, runId: string) => Promise<void>;
+  prepareManualImportRun?: (
+    scope: PersonScope,
+    input: {
+      connectionId: string;
+      setId?: string | undefined;
+    }
+  ) => Promise<{ runId: string; start: boolean } | null>;
+  undoManualImportRun?: (scope: PersonScope, connectionId: string, runId: string) => Promise<void>;
   runNow: (
     connectorId: string,
     options: {
@@ -1008,9 +1010,8 @@ async function executeRunNow(
   }
   const importRun =
     audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
-      ? await ctx.prepareManualImportRun({
+      ? await ctx.prepareManualImportRun(ownPersonScope(req), {
           connectionId: namespace.connectorInstanceId,
-          ownerSubjectId: audit.ownerSubjectId,
           setId: audit.importSetId,
         })
       : null;
@@ -1034,7 +1035,7 @@ async function executeRunNow(
       scope: ownPersonScope(req),
     });
   } catch (err) {
-    if (importRun) await ctx.undoManualImportRun?.(namespace.connectorInstanceId, importRun.runId);
+    if (importRun) await ctx.undoManualImportRun?.(ownPersonScope(req), namespace.connectorInstanceId, importRun.runId);
     throw err;
   }
   ctx.invalidateConnectorSummariesCache?.();

@@ -888,9 +888,8 @@ test("manual/upload setup status shows committed acquisition-batch counts after 
     assert.equal(subObject(checked.body, "import_receipt").status, "validated");
     assert.equal(subObject(checked.body, "import_receipt").accepted_count, 0);
 
-    const run = await prepareManualImportRun({
+    const run = await prepareManualImportRun(personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session"), {
       connectionId,
-      ownerSubjectId: OWNER_SUBJECT_ID,
       setId: requireString(created.body.batch_id, "created.body.batch_id"),
     });
     assert.ok(run?.start);

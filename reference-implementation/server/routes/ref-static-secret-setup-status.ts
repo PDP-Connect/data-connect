@@ -23,7 +23,7 @@
 // It never accepts or returns a provider secret, owner/browser cookie, or
 // grant-scoped bearer.
 
-import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type ConnectionSetupKind,
@@ -138,7 +138,7 @@ export interface MountRefStaticSecretSetupStatusContext {
   getLatestRunHistoryForProductByConnectionId?: (
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
-  getImportBatchForRun?: (connectionId: string, runId: string) => Promise<AcquisitionBatch | null>;
+  getImportBatchForRun?: (scope: PersonScope, connectionId: string, runId: string) => Promise<AcquisitionBatch | null>;
   getOwnerSubjectId: (req: unknown) => string;
   getProductRunHistoryForConnectionRunId?: (
     scope: PersonScope,
@@ -582,13 +582,14 @@ async function readAcquisitionBatch(
   ctx: MountRefStaticSecretSetupStatusContext,
   setupKind: ConnectionSetupKind,
   acquisitionStore: AcquisitionBatchStore,
+  scope: PersonScope,
   connectorInstanceId: string,
   runId?: string | null
 ): Promise<AcquisitionBatch | null> {
   if (setupKind !== "manual_upload") {
     return null;
   }
-  const runBatch = runId ? await ctx.getImportBatchForRun?.(connectorInstanceId, runId) : null;
+  const runBatch = runId ? await ctx.getImportBatchForRun?.(scope, connectorInstanceId, runId) : null;
   if (runBatch) return runBatch;
   const acquisitionBatches = await acquisitionStore.listByConnection(connectorInstanceId, { limit: 1 });
   return acquisitionBatches[0] ?? null;
@@ -661,6 +662,7 @@ async function handleRefStaticSecretSetupStatus(
       ctx,
       setupKind,
       acquisitionStore,
+      ownPersonScope(req),
       namespace.connectorInstanceId,
       requestedRunId ?? activeRun?.runId ?? lastRun?.runId
     );

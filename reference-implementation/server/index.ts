@@ -736,6 +736,7 @@ import {
 } from "./stores/manual-upload-artifact-store.ts";
 import {
   getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
   prepareManualImportRun,
@@ -6560,7 +6561,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
           .awaitRun(options.runId)
-          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .then(() =>
+            cleanRetryableManualImportSets(
+              systemScope("remove the import sets a finished run no longer needs"),
+              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+            )
+          )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
       }
       return handle;
@@ -6895,8 +6901,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
-      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+    getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
@@ -9246,7 +9252,7 @@ async function startServerOwned(
   // boot over it would take every VISIBLE record offline too. Runs here, with
   // the other boot reconciliations and before HTTP routes mount, so a restart
   // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(logger);
+  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9274,7 +9280,11 @@ async function startServerOwned(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const sweepManualUploadStaging = () =>
-    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+    cleanExpiredManualUploadStaging(
+      systemScope("sweep import files that no import set claims"),
+      importBaseDir,
+      createRequestManualUploadArtifactStore()
+    );
   await sweepManualUploadStaging();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
@@ -10532,7 +10542,10 @@ async function startServerOwned(
   }
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+      Promise.all([
+        cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
+        sweepManualUploadStaging(),
+      ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
     },

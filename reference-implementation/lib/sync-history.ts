@@ -1,11 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { type PersonScope, requirePersonScope } from "../server/person-scope.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyDates, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export type SyncOutcome = "finished" | "failed" | "stopped" | "interrupted" | "could_not_start" | "syncing";
 /** What a client asks for. */
 export interface SyncHistoryQuery extends HistoryInput { only_problems?: boolean; run_id?: string }
-/** `subject_id` is the person reading: history lists only runs of connections that person owns. */
-export interface SyncHistoryInput extends SyncHistoryQuery { subject_id: string }
+/** `scope` is the person reading: history lists only runs of connections that person owns. */
+export interface SyncHistoryInput extends SyncHistoryQuery { scope: PersonScope }
 export interface SyncEvidence { reason: string | null; error: string | null; connector_error: unknown }
 export interface SyncMissing { stream: string | null; retryable: boolean }
 export interface SyncDay {
@@ -49,17 +50,18 @@ const ownedConnection = "connector_instance_id IN (SELECT connector_instance_id 
 const ran = "status IN ('succeeded','failed','cancelled','abandoned')";
 const outcome = `CASE status WHEN 'succeeded' THEN 'finished' WHEN 'cancelled' THEN 'stopped' WHEN 'abandoned' THEN 'interrupted' WHEN 'skipped' THEN 'could_not_start' WHEN 'surface_failed' THEN 'could_not_start' WHEN 'running' THEN 'syncing' ELSE 'failed' END`;
 export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<SyncHistory> {
+  const { personId } = requirePersonScope(input.scope);
   historyBounds(input);
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\d{1,19}$/) : null;
   if (cursor && BigInt(cursor[1]) > BigInt("9223372036854775807")) throw new HistoryInputError("Invalid cursor");
   const page = !input.day && !input.run_id && input.days ? await historyDates(input, backend, query, "FROM run_history", time,
-    `${ownedConnection} AND status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')${input.connection_id ? " AND connector_instance_id = ?" : ""}`, [input.subject_id, ...(input.connection_id ? [input.connection_id] : [])]) : null;
+    `${ownedConnection} AND status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')${input.connection_id ? " AND connector_instance_id = ?" : ""}`, [personId, ...(input.connection_id ? [input.connection_id] : [])]) : null;
   if (page?.empty) return {mode:"days",data:[],has_more:false,next_cursor:null,...page.dates};
   const [first, end] = historyBounds(page?.input ?? input);
-  const values: unknown[] = [first, end, input.subject_id];
+  const values: unknown[] = [first, end];
   const jsonText = (column: string) => `CAST(${column} AS TEXT)`;
   const gapsAggregate = backend === "postgres" ? "json_agg(known_gaps_json)" : "json_group_array(known_gaps_json)";
-  let where = `${time} >= ? AND ${time} < ? AND ${ownedConnection}`;
+  let where = `${time} >= ? AND ${time} < ?`;
   if (input.connection_id) { where += " AND connector_instance_id = ?"; values.push(input.connection_id); }
   if (input.day || input.run_id) {
     if (input.run_id) { where += " AND run_id = ?"; values.push(input.run_id); }
@@ -69,23 +71,28 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
       where += ` AND (${time} < ? OR (${time} = ? AND id < ?))`;
       values.push(cursor[0], cursor[0], cursor[1]);
     }
+    values.push(personId);
     const rows = await historyRows<Omit<SyncEntry, "viewer_is_run_owner"> & { raw_error: string | null; typed_reason: string | null; connector_error: unknown; gaps: unknown; owns_run: number | string }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
       connector_instance_id AS connection_id, connector_id, ${time} AS at, started_at, completed_at,
       ${outcome} AS outcome, records_emitted AS records, trigger_kind AS trigger,
       coalesce(failure_reason, terminal_reason, error) AS cause,
       coalesce(failure_reason, terminal_reason) AS typed_reason, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps,
       CASE WHEN (SELECT owner_subject_id FROM connector_instances WHERE connector_instances.connector_instance_id = run_history.connector_instance_id) = ? THEN 1 ELSE 0 END AS owns_run FROM run_history
-      WHERE ${where} ORDER BY ${time} DESC, id DESC LIMIT ?`, [input.subject_id, ...values, limit + 1], backend, query);
+      WHERE ${where} AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+      ORDER BY ${time} DESC, id DESC LIMIT ?`, [personId, ...values, limit + 1], backend, query);
     const entries = rows.map(({ raw_error, typed_reason, connector_error, gaps, owns_run, ...row }) => ({ ...row, viewer_is_run_owner: Number(owns_run) === 1,
       // The typed slot holds only the structured reason columns. A legacy row with neither keeps its text in `error`.
       evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) }));
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }
+  values.push(personId);
   const day = historyDaySql(time, backend, input.offset);
   const rows = await historyRows<Record<string, unknown>>(`WITH bucketed AS (
     SELECT *, ${day} AS day, ROW_NUMBER() OVER (PARTITION BY ${day}, connector_instance_id
       ORDER BY CASE WHEN ${ran} THEN 0 ELSE 1 END, ${time} DESC, id DESC) AS latest
-    FROM run_history WHERE ${where} AND status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')
+    FROM run_history WHERE ${where}
+      AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+      AND status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')
   ) SELECT day, connector_instance_id AS connection_id, MAX(connector_id) AS connector_id,
     SUM(CASE WHEN ${ran} THEN 1 ELSE 0 END) AS ran,
     SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) AS finished,
