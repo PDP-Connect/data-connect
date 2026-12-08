@@ -1036,20 +1036,23 @@ export interface ConnectorInstallOptions {
    * The release the person was shown when they asked to update. `update` resolves the target from a fresh
    * catalog, so without this a withdrawn or superseded release could install a different version than shown.
    */
-  readonly expectedDigest?: string;
+  readonly expectDigest?: string;
 }
 
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
 
-/** An update refused because the current target is not the release the person saw. Nothing was installed. */
-export class ConnectorUpdateRefusal extends Error {
+/**
+ * An update refused because the current target is not the release the person saw (a newer one, or none: the shown
+ * release was withdrawn). Nothing was installed.
+ */
+export class ConnectorUpdateReleaseChangedError extends Error {
   readonly code = UPDATE_RELEASE_CHANGED;
 
   constructor() {
     super("The newest version of this service changed after this page loaded. Nothing was updated. Reload the page to see the current version.");
-    this.name = "ConnectorUpdateRefusal";
+    this.name = "ConnectorUpdateReleaseChangedError";
   }
 }
 
@@ -1555,6 +1558,15 @@ export function createConnectorInstallService(options: {
                 code: "connector_version_not_current",
               });
             }
+            // The release the person was shown must still be the catalog's current one: the check before the lock
+            // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
+            // that names a release gets this, an admin included.
+            if (installOptions.expectDigest !== undefined) {
+              const current = await currentCatalogTarget(connectorId, signal);
+              if (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest) {
+                throw new ConnectorUpdateReleaseChangedError();
+              }
+            }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
@@ -1824,11 +1836,15 @@ export function createConnectorInstallService(options: {
     async update(connectorId, options) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
+      // A person who was shown a release is told it changed, also when it was withdrawn with no replacement.
+      if (!candidate && options?.expectDigest !== undefined) {
+        throw new ConnectorUpdateReleaseChangedError();
+      }
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
-      if (options?.expectedDigest !== undefined && candidate.digest !== options.expectedDigest) {
-        throw new ConnectorUpdateRefusal();
+      if (options?.expectDigest !== undefined && candidate.digest !== options.expectDigest) {
+        throw new ConnectorUpdateReleaseChangedError();
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate, false, undefined, options);

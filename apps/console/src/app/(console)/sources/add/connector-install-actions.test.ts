@@ -87,7 +87,7 @@ test("an update refused over the source's identity returns its own reason, match
   for (const { body, status, reason, message } of cases) {
     const request = t.mock.method(globalThis, "fetch", async () => Response.json(body, { status }));
     try {
-      assert.deepEqual(await updateConnectorAction("chatgpt"), { message, ok: false, reason });
+      assert.deepEqual(await updateConnectorAction("chatgpt", installed.digest), { message, ok: false, reason });
       assert.equal(request.mock.callCount(), 1);
     } finally {
       request.mock.restore();
@@ -102,6 +102,14 @@ test("an update carries the release the person saw, so the server can refuse a d
   assert.deepEqual(await updateConnectorAction("github", installed.digest), { ok: true, version: installed.version });
   const init = request.mock.calls[0]?.arguments[1] as { body: string };
   assert.deepEqual(JSON.parse(init.body), { connector_id: "github", digest: installed.digest });
+});
+
+test("an update that names no release is refused before any request: every offer shows a version", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: installed, object: "connector_install" }));
+  const { updateConnectorAction } = await actions;
+  const result = await updateConnectorAction("github", "");
+  assert.equal(result.ok, false);
+  assert.equal(request.mock.callCount(), 0);
 });
 
 test("the action returns an install failure when the server cannot register the manifest", async (t) => {

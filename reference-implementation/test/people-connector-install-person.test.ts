@@ -202,6 +202,18 @@ test("updates carry the caller's version restriction", async () => {
 	assert.deepEqual(updateOptions, [{ currentVersionOnly: true }, undefined]);
 });
 
+test("an update that names the release the person saw passes it to the service, an admin's too; a malformed digest is refused", async () => {
+	updateOptions.length = 0;
+	const named = { connector_id: CONNECTOR, digest: CURRENT_DIGEST };
+	assert.equal((await post("B", "update", true, named)).status, 200);
+	assert.equal((await post("A", "update", true, named)).status, 200);
+	assert.deepEqual(updateOptions, [{ currentVersionOnly: true, expectDigest: CURRENT_DIGEST }, { expectDigest: CURRENT_DIGEST }]);
+	updateOptions.length = 0;
+	const malformed = await post("B", "update", true, { connector_id: CONNECTOR, digest: "latest" });
+	assert.equal(malformed.status, 400);
+	assert.deepEqual(updateOptions, [], "a malformed digest never reaches the service");
+});
+
 test("a non-admin person cannot uninstall a connector or touch local sources", async () => {
 	for (const route of ADMIN_ROUTES) {
 		calls.length = 0;

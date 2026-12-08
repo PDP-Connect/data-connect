@@ -118,7 +118,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
     displayName: "Claude Code workstation",
     version: "1.4.0",
   }));
-  assert.match(html, /An update for Claude Code workstation is ready\./);
+  assert.match(html, /An update for Claude Code workstation is ready: version 1\.5\.0\./);
   assert.match(html, /It also updates Claude Code personal and Claude Code work\./);
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
@@ -177,8 +177,8 @@ test("when the last sync could not run because of the connector, an available up
   const SourceUpdateSlot = await sourceUpdateSection;
   const model = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () => updateRead());
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", mayFix: true, version: null }));
-  assert.match(html, /An update for Northwind is available and may fix this\./);
-  assert.doesNotMatch(html, /is ready\./);
+  assert.match(html, /An update for Northwind is available and may fix this: version 1\.5\.0\./);
+  assert.doesNotMatch(html, /is ready:/);
   assert.match(html, /aria-label="Update Northwind"[^>]*>Update Northwind<\/button>/);
 });
 
@@ -215,6 +215,6 @@ test("an offer read from a fresh catalog is ready and is confirmed", async () =>
   assert.ok(fresh && fresh !== "unavailable");
   assert.equal(fresh.confirmed, true);
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: fresh, displayName: "Northwind", version: null }));
-  assert.match(html, /An update for Northwind is ready\./);
+  assert.match(html, /An update for Northwind is ready: version 1\.5\.0\./);
   assert.doesNotMatch(html, /could not confirm/);
 });

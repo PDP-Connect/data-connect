@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  ConnectorUpdateRefusal, createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
+  ConnectorUpdateReleaseChangedError, createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
 } from "../server/connector-install/index.ts";
 
 const entry: ConnectorCatalogEntry = {
@@ -81,13 +81,54 @@ test("an update asked for the release the person saw is refused, with nothing in
   });
   try {
     await assert.rejects(
-      service.update("fixture", { expectedDigest: entry.digest }),
-      (error: unknown) => error instanceof ConnectorUpdateRefusal
+      service.update("fixture", { expectDigest: entry.digest }),
+      (error: unknown) => error instanceof ConnectorUpdateReleaseChangedError
         && error.code === "connector_update_release_changed"
         && /changed after this page loaded\. Nothing was updated/.test(error.message),
     );
     assert.equal(registered, 0);
     assert.deepEqual(await service.status(), []);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("an update whose shown release is withdrawn, with no replacement, is refused as changed", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-update-withdrawn-"));
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [],
+    dataDir,
+    registerManifest: async () => undefined,
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(service.update("fixture", { expectDigest: entry.digest }), ConnectorUpdateReleaseChangedError);
+    // Without a shown release (a repair of a missing install) there is nothing to compare: the plain message stays.
+    await assert.rejects(service.update("fixture"), /no verified update target/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("an update is refused under the lifecycle lock when the shown release stopped being current while it waited, an admin included", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-update-postlock-"));
+  const current: ConnectorCatalogEntry = { ...entry, latest: true };
+  const replacement: ConnectorCatalogEntry = { ...entry, digest: `sha256:${"d".repeat(64)}`, latest: true, version: "1.2.0" };
+  let reads = 0;
+  let installs = 0;
+  const service = createConnectorInstallService({
+    catalogTtlMs: 0,
+    // The first read is the check before the lock, which the shown release passes; every read after it is under the lock.
+    catalogLoader: async () => (++reads === 1 ? [current] : [replacement]),
+    dataDir,
+    installArtifact: async () => { installs += 1; throw new Error("fixture: must not install"); },
+    registerManifest: async () => undefined,
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(service.update("fixture", { expectDigest: current.digest }), ConnectorUpdateReleaseChangedError);
+    assert.equal(installs, 0, "nothing is downloaded or installed");
+    assert.ok(reads >= 2, "the lock re-read the catalog");
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

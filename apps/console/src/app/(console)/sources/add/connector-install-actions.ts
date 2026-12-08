@@ -63,11 +63,16 @@ export async function installConnectorAction(
   }
 }
 
-/** `expectedDigest` is the release the person was shown. Without it the server updates to whatever is current. */
-export async function updateConnectorAction(connectorId: string, expectedDigest?: string): Promise<ConnectorUpdateResult> {
+/**
+ * Updates a package to the release the person was shown (`expectDigest`). The digest is required: every offer
+ * the pages show names its release, and the server refuses when the current one differs. The repair of a package that
+ * is not installed shows no version and calls the client directly (`install-connector-action.ts`).
+ */
+export async function updateConnectorAction(connectorId: string, expectDigest: string): Promise<ConnectorUpdateResult> {
   await requireDashboardAccess("/settings/data-source-updates");
   const normalizedConnectorId = connectorId.trim();
-  if (!normalizedConnectorId) {
+  const normalizedDigest = typeof expectDigest === "string" ? expectDigest.trim() : "";
+  if (!(normalizedConnectorId && normalizedDigest)) {
     return {
       message: "The connector package target is incomplete. Reload the catalog and try again.",
       ok: false,
@@ -75,7 +80,7 @@ export async function updateConnectorAction(connectorId: string, expectedDigest?
     };
   }
   try {
-    const installed = await updateConnector(normalizedConnectorId, expectedDigest);
+    const installed = await updateConnector(normalizedConnectorId, normalizedDigest);
     revalidatePath("/data-sources/add");
     return { ok: true, version: installed.version };
   } catch (err) {

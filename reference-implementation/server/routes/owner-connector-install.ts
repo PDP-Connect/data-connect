@@ -6,7 +6,7 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
-import { ConnectorAddInstallRefusal, ConnectorUpdateRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -220,21 +220,22 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      // The release the person saw. Optional, so older callers keep their meaning.
-      const expectedDigest = req.body?.digest;
-      if (expectedDigest !== undefined && (typeof expectedDigest !== "string" || !DIGEST.test(expectedDigest))) {
+      // The release the person saw, checked again under the lifecycle lock. Every page that shows a version sends it.
+      // Only the repair of a package that is not installed shows none, and gets the current release.
+      const expectDigest = req.body?.digest;
+      if (expectDigest !== undefined && (typeof expectDigest !== "string" || !DIGEST.test(expectDigest))) {
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
       const restriction = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
       const updated = await options.service.update(
         connectorId,
-        expectedDigest === undefined ? restriction : { ...restriction, expectedDigest }
+        expectDigest === undefined ? restriction : { ...restriction, expectDigest }
       );
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
-      if (error instanceof ConnectorUpdateRefusal) {
+      if (error instanceof ConnectorUpdateReleaseChangedError) {
         options.pdppError(res, 409, error.code, error.message, "digest");
         return;
       }

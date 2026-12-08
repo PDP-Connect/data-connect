@@ -75,27 +75,33 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  // The release the server refused, with its reason. It stays beside the offer after the page re-reads, so the person
+  // sees what changed and the version that is current now before confirming anything.
+  const [refused, setRefused] = useState<{ digest: string; message: string } | null>(null);
+  // Until the page shows a different release than the refused one, the button would ask for it again: it waits.
+  const awaitingCurrentOffer = refused !== null && refused.digest === model.targetDigest;
   return (
-    <div className="mb-6">
-      <p className="pdpp-body text-muted-foreground">{notice ?? offerSentence(model, displayName, mayFix)}</p>
-      {model.otherSources.length > 0 ? (
-        <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
+    <div className="mb-6 pdpp-body text-muted-foreground">
+      <p>
+        {refused ? <span role="status">{refused.message} </span> : null}
+        {awaitingCurrentOffer ? "Checking the current version…" : offerSentence(model, displayName, mayFix)}
+      </p>
+      {model.otherSources.length > 0 && !awaitingCurrentOffer ? (
+        <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
       <div className="mt-3 flex flex-col items-start gap-2">
         <Button tone="outlined"
           aria-label={`Update ${displayName}`}
-          disabled={pending}
+          disabled={pending || awaitingCurrentOffer}
           onClick={() => {
             setError(null);
-            setNotice(null);
+            setRefused(null);
             setUpdated(false);
             startTransition(async () => {
               const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
                 if (result.reason === "release_changed") {
-                  // The newest version moved since this page loaded: say so, and show the current offer.
-                  setNotice(result.message);
+                  setRefused({ digest: model.targetDigest, message: result.message });
                   router.refresh();
                   return;
                 }
@@ -110,7 +116,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
         >
           {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
         </Button>
-        {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
+        {updated ? <span>Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">
             <p>{ACTION_ERROR_COPY}</p>
@@ -125,11 +131,14 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   );
 }
 
+/** The sentence always names the release that Update will ask for. */
 function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean): string {
   if (!model.confirmed) {
     return `DataConnect could not confirm the newest version of ${displayName}. The last list it saw offered version ${model.targetVersion}${mayFix ? ", which may fix this" : ""}. It checks again before updating, and stops if a different version is now current.`;
   }
-  return mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`;
+  return mayFix
+    ? `An update for ${displayName} is available and may fix this: version ${model.targetVersion}.`
+    : `An update for ${displayName} is ready: version ${model.targetVersion}.`;
 }
 
 function formatNames(names: readonly string[]): string {

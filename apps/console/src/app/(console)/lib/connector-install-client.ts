@@ -273,10 +273,13 @@ export async function installConnectorForAdd(input: InstallConnectorInput): Prom
   return parseConnectorInstallResponse(payload);
 }
 
-/** `expectedDigest` is the release the person was shown; the server refuses if the current target differs. */
-export async function updateConnector(connectorId: string, expectedDigest?: string): Promise<ConnectorInstallStatus> {
+/**
+ * `expectDigest` is the release the person was shown; the server refuses, under its lifecycle lock, if the current
+ * target differs. Omit it only when no version is shown (a repair that installs a missing package).
+ */
+export async function updateConnector(connectorId: string, expectDigest?: string): Promise<ConnectorInstallStatus> {
   const payload = await connectorInstallFetch(UPDATE_PATH, {
-    body: JSON.stringify({ connector_id: connectorId, ...(expectedDigest === undefined ? {} : { digest: expectedDigest }) }),
+    body: JSON.stringify({ connector_id: connectorId, ...(expectDigest === undefined ? {} : { digest: expectDigest }) }),
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);

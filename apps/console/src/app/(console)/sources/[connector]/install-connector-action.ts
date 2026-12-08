@@ -14,7 +14,9 @@ export type InstallConnectorForSourceResult = { ok: true } | { ok: false; messag
  * not installed (`POST /v1/owner/connector-install/update`), then revalidate
  * the Sources list and this source so its install state re-reads. Owner
  * initiated only: nothing calls this without a click. Never throws; the
- * prompt renders the failure in place.
+ * prompt renders the failure in place. The prompt shows no version, so the
+ * request names none and the server installs the current one: this is the
+ * one update path that is unversioned on purpose.
  */
 export async function installConnectorForSourceAction(
   connectorKey: string,
