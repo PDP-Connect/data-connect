@@ -21,7 +21,7 @@ test("a run that needs the person says what the source page says, in the same to
     ...base,
     currentSource: { currentAnswer: { row: 8, tone: "attention", words: "Needs a code", action: null, needsYou: true, problem: true, sentence: { slot: null, text: "Venmo is waiting for a security code. Enter it to continue." } } },
   } as unknown as Parameters<typeof OneSyncView>[0]["model"];
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   const { window } = new JSDOM(html);
   const mark = window.document.querySelector('[data-testid="sync-state"] [data-tone]');
   window.close();
@@ -35,20 +35,24 @@ test("a finished sync does not offer the source's current retry", async () => {
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("needs-you", Date.now())!;
   const model = { ...base, outcome: "finished", retryHref: "/data-sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.doesNotMatch(html, /Try again/);
 });
 
 test("an unexpected sign-in page offers no credential fields or dead browser link", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
-  const model = {
+  const model: Parameters<typeof OneSyncView>[0]["model"] = {
     ...oneSyncPractice("failed"),
     connector: "https://registry.pdpp.dev/connectors/usaa", name: "USAA",
-    evidence: { reason: "sign_in_page_unexpected" },
+    evidence: { reason: "sign_in_page_unexpected" }, viewerIsRunOwner: true,
+    assistance: { attachments: [], id: "synthetic-prompt", isLegacyInteraction: false,
+      fields: [{ format: "text", label: "Member ID", name: "memberId", required: true }],
+      kind: "credentials", message: "Sign in again", ownerAction: "provide_value",
+      progressPosture: "blocked", responseContract: "response_required", timeoutLabel: null },
     updateSignInHref: "/connect/browser-session/usaa?connectionId=fixture",
   };
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   const { window } = new JSDOM(html);
   const state = window.document.querySelector("[data-testid=sync-state]")!;
   assert.ok(state.textContent?.includes("The last sync couldn't finish. Your records are kept."));
@@ -58,4 +62,22 @@ test("an unexpected sign-in page offers no credential fields or dead browser lin
   assert.equal(state.querySelector("input"), null);
   assert.ok(!state.textContent?.includes("Open USAA to continue"));
   window.close();
+
+  const declined = renderToStaticMarkup(React.createElement(OneSyncView, {
+    language: "en-US", model: { ...model, evidence: { reason: "invalid_credentials" } }, offset: 0, practice: true,
+  }));
+  // React escapes the apostrophe in SSR markup; assert the text the person reads.
+  const declinedWindow = new JSDOM(declined).window;
+  try {
+    const declinedState = declinedWindow.document.querySelector("[data-testid=sync-state]");
+    assert.ok(declinedState?.textContent?.includes("USAA didn't accept the sign-in."));
+    assert.ok(declinedState?.querySelector("input"));
+  } finally {
+    declinedWindow.close();
+  }
+
+  const neutral = renderToStaticMarkup(React.createElement(OneSyncView, {
+    language: "en-US", model: { ...model, viewerIsRunOwner: false }, offset: 0, practice: true,
+  }));
+  assert.doesNotMatch(neutral, /Update sign-in/u);
 });

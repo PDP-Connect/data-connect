@@ -752,7 +752,7 @@ rl.on('line', (line) => {
         method: "POST",
       });
       assert.equal(registerResp.status, 201);
-      const ownerToken = await issueOwnerToken(asUrl, "partial_checkpoint_user");
+      const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
       let stateWriteCount = 0;
       const committedStates: Record<string, unknown>[] = [];

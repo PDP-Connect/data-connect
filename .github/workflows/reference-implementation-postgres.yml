@@ -5,10 +5,11 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into `integration` or a design/set1-on-integration-* branch (a
+# every PR into `integration`, `feat/people`, a feat/people-* branch or a
+# `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
-# (a merge that breaks it is seen on the merge commit), and on PRs that change
-# the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
+# (a merge that breaks it is seen on the merge commit), on the batch PR from
+# `integration` into `main`, and on PRs that change the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
@@ -22,7 +23,9 @@ on:
   workflow_dispatch: {}
   push:
     branches: [integration]
+  merge_group: {}
   pull_request:
+    types: [opened, synchronize, reopened]
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     # A `paths` filter would apply to every base branch, so the lane-files rule
@@ -40,26 +43,87 @@ jobs:
   # scripts/ci/postgres-lane-gate.sh decides; its test runs first.
   gate:
     name: decide whether the postgres lane runs
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      affected_files: ${{ steps.affected.outputs.files }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && '0' || '2' }}
           persist-credentials: false
+
+      - name: Read full-ci override for opted-in PRs
+        id: full-ci
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
+        env:
+          EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          full="$EVENT_FULL_CI"
+          # A rerun keeps the original event payload; refresh the PR's current labels.
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] &&
+               labels=$(gh api --hostname github.com "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name | ascii_downcase] | index("full-ci") != null'); then
+              full="$labels"
+            else
+              full=true
+            fi
+          fi
+          [[ "$full" == false ]] || full=true
+          printf 'full=%s\n' "$full" >> "$GITHUB_OUTPUT"
 
       - name: Decide
         id: decide
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          FULL_CI: ${{ steps.full-ci.outputs.full }}
         run: |
           set -euo pipefail
           bash scripts/ci/postgres-lane-gate-test.sh
-          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == merge_group || "$FULL_CI" == true ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" "${HEAD_REF}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js for the classifier
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Select affected PR files
+        id: affected
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]] || ! plan=$(node --experimental-strip-types reference-implementation/scripts/run-tests-affected.ts --print-pr-plan --base "$BASE_SHA"); then
+            echo "Full suite: affected selection unavailable" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if jq -e '.mode == "affected" and (.files | type == "array" and length > 0)' <<< "$plan" >/dev/null; then
+            jq -cr '"files=" + ({files, consoleFiles} | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
+            jq -r '"Affected feedback: \(.files | length) of \(.total) files"' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              printf '\x60\x60\x60\n'
+              jq -r '"Full suite: " + ((.reason // "unproven selection") | @json)' <<< "$plan"
+              printf '\x60\x60\x60\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own
@@ -68,7 +132,7 @@ jobs:
   test-postgres-shard:
     name: test reference implementation (postgres) shard ${{ matrix.shard }}
     needs: [gate]
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.affected_files == ''
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
@@ -121,14 +185,7 @@ jobs:
       - name: Restore Console build cache
         id: console-cache
         if: matrix.shard == 0 || matrix.shard == 4
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Only Next's incremental compiler cache is portable. The .next
-          # build output is always recreated by the dependent shard.
-          path: apps/console/.next/cache
-          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
-          restore-keys: |
-            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+        uses: ./.github/actions/console-build-cache
 
       # Only shards 0 and 4 contain tests that start the console's standalone
       # server. Their assignment is checked against test timings and setup cost.
@@ -186,6 +243,28 @@ jobs:
             printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
           '
 
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts), and this is the lane's only PostgreSQL run of
+      # it. As in reference-implementation.yml, sudo creates an empty network namespace and setpriv returns to
+      # the runner user with no capabilities before anything else starts. The disposable cluster is then
+      # started by test-sandbox inside that namespace, so it listens on that namespace's own 127.0.0.1.
+      - name: Test the files that need a private network (postgres)
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+          PDPP_TEST_TIMING: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:postgres:private-network
+          '
+
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -235,10 +314,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+
+  affected-feedback:
+    name: reference tests (affected postgres)
+    needs: [gate]
+    if: github.event_name == 'pull_request' && needs.gate.outputs.affected_files != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reference-affected-feedback.yml
+    with:
+      files: ${{ needs.gate.outputs.affected_files }}
+      profile: postgres
+
   verify-console-distdir:
     name: verify custom Console distDir
     needs: [gate]
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.affected_files == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -273,12 +364,7 @@ jobs:
 
       - name: Restore Console build cache
         id: console-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/console/.next/cache
-          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
-          restore-keys: |
-            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+        uses: ./.github/actions/console-build-cache
 
       - name: Build default Console output for comparison
         env:
@@ -305,7 +391,7 @@ jobs:
   test-postgres:
     name: test reference implementation (postgres)
     needs: [gate, test-postgres-shard, verify-console-distdir]
-    if: always()
+    if: always() && needs.gate.outputs.affected_files == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -273,6 +273,7 @@ interface StorageBindingLike {
 }
 
 interface OwnerScopeLike {
+  readonly owner_subject_id: string | null;
   readonly source?: SourceDescriptorLike | null;
   readonly [key: string]: unknown;
 }
@@ -407,7 +408,7 @@ export interface MountRsReadContext {
   decorateRecordBlobRefs: (record: unknown) => unknown;
   emitQueryReceived: (context: QueryContext, req: unknown) => Promise<void>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
-  notifyAppRead?: () => void;
+  notifyAppRead?: (ownerSubjectId: string) => void;
 
   // request/response + instrumentation helpers
   ensureRequestId: (res: unknown) => string;
@@ -416,6 +417,7 @@ export interface MountRsReadContext {
     connectionIds?: readonly string[] | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
+    ownerSubjectId: string | null;
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
@@ -917,8 +919,8 @@ async function emitDisclosureServed(
     event.stream_id = args.streamId;
   }
   const stored = await ctx.emitSpineEvent(event);
-  if (stored && sample?.records_sample?.length) {
-    ctx.notifyAppRead?.();
+  if (stored && sample?.records_sample?.length && tokenInfo.subject_id) {
+    ctx.notifyAppRead?.(tokenInfo.subject_id);
   }
   return stored;
 }
@@ -1658,6 +1660,7 @@ async function buildStreamsListOwnerPlan(
     ? null
     : await ctx.getConnectorFreshnessEvidence({
         manifest: ownerResolved.manifest,
+        ownerSubjectId: ownerScope.owner_subject_id,
         storageBinding: ownerResolved.storageBinding,
       });
   return {
@@ -1674,6 +1677,7 @@ async function buildStreamsListOwnerPlan(
         ? ctx.getConnectorFreshnessEvidence({
             connectionIds: connectionIdsByStream.get(streamName) ?? [],
             manifest: ownerResolved.manifest,
+            ownerSubjectId: ownerScope.owner_subject_id,
             storageBinding: ownerResolved.storageBinding,
           })
         : Promise.resolve(sharedEvidence),
@@ -1752,6 +1756,7 @@ async function buildStreamsListClientPlan(
       ctx.getConnectorFreshnessEvidence({
         connectionIds: connectionIdsByStream.get(streamName) ?? [],
         manifest: grantResolved.manifest,
+        ownerSubjectId: person.personId,
         storageBinding: grantResolved.storageBinding,
       }),
   };

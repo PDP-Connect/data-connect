@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
-import { exploreRecordTime } from "../../../../explore/explore-presentation.ts";
+import { exploreRecordMoment } from "../../../../explore/explore-presentation.ts";
 
-export function recordDateText(value: unknown, schema: unknown, role: string | undefined, now: number, zone: ViewerTimeZone): string | null {
+export function recordDateText(value: unknown, schema: unknown, role: string | undefined, now: number, zone: ViewerTimeZone, language: string): string | null {
   const format = schema && typeof schema === "object" && "format" in schema ? schema.format : undefined;
   if (typeof value !== "string" || (format !== "date-time" && format !== "date" && role !== "event-time")) return null;
-  return exploreRecordTime(value, now, zone) || null;
+  return exploreRecordMoment(value, now, zone, language) || null;
 }
 
 /** Declared machine enum values remain available on the technical record view. */

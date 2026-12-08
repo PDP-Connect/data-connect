@@ -199,6 +199,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOauthAuthorizationCodesUpsertPending: MutationQuery;
   readonly authOauthClientsDeleteByClientId: MutationQuery;
   readonly authOauthClientsGetByClientId: ReadOneQuery;
+  readonly authOauthClientsGetByClientIdForOwner: ReadOneQuery;
   readonly authOauthClientsListByIssuerSubject: SmallEnumerationQuery;
   readonly authOauthClientsUpsert: MutationQuery;
   // Auth — oauth_refresh_tokens (hosted MCP durable OAuth sessions)
@@ -310,6 +311,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesDeleteTombstoneByBinding: MutationQuery;
   readonly connectorInstancesGetByBinding: ReadOneQuery;
   readonly connectorInstancesGetById: ReadOneQuery;
+  readonly connectorInstancesGetByIdForOwner: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByBinding: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByConnectionId: ReadOneQuery;
   readonly connectorInstancesInsert: MutationQuery;
@@ -478,6 +480,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchBackfillActiveInstances: IterateQuery;
   readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
@@ -588,11 +591,15 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly spineSearchListRunSummariesByLike: ReadManyQuery;
   readonly spineSearchListTraceSummariesByLike: ReadManyQuery;
   readonly webPushDeleteAllForTests: MutationQuery;
+  readonly webPushCompleteDispatchFailure: MutationQuery;
+  readonly webPushCompleteDispatchSuccess: MutationQuery;
   readonly webPushGetByEndpoint: ReadOneQuery;
+  readonly webPushIsEligibleForDispatch: ReadOneQuery;
   readonly webPushListActiveSubscriptions: SmallEnumerationQuery;
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;
   readonly webPushMarkSuccess: MutationQuery;
+  readonly webPushRevokeSignedOutSession: MutationQuery;
   readonly webPushRevokeSubscription: MutationQuery;
   readonly webPushUpsertSubscription: MutationQuery;
 }

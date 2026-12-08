@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
+import type { PersonScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -70,7 +72,8 @@ const initiateOwnerDeviceAuthorization = initiateOwnerDeviceAuthorizationUntyped
 ) => Promise<DeviceAuthorization>;
 
 const getOwnerDeviceAuthorizationByUserCode = getOwnerDeviceAuthorizationByUserCodeUntyped as (
-  userCode: string
+  userCode: string,
+  scope: PersonScope
 ) => Promise<unknown>;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -421,7 +424,7 @@ test("CSRF: form POST /device/approve without _csrf is rejected with 403 even wh
       redirect: "manual",
     });
     assert.equal(resp.status, 403);
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending, "device authorization SHALL remain pending after blocked POST");
   });
 });
@@ -442,7 +445,7 @@ test("CSRF: form POST /device/deny without _csrf is rejected with 403 even when 
       redirect: "manual",
     });
     assert.equal(resp.status, 403);
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending);
   });
 });
@@ -515,7 +518,7 @@ test("CSRF: matching token from /device GET allows /device/approve form POST", a
       redirect: "manual",
     });
     assert.equal(resp.status, 200);
-    const cleared = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const cleared = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.equal(cleared, null);
   });
 });
@@ -636,7 +639,7 @@ test("CSRF: text/plain POST /device/approve without _csrf is rejected with 403 a
     });
     assert.equal(resp.status, 403);
 
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending, "device authorization SHALL remain pending after the text/plain bypass attempt");
   });
 });

@@ -29,6 +29,7 @@ import {
   recordOwnerDeviceWrongCode,
   reserveOwnerDeviceCodeGuess,
 } from "../auth.ts";
+import type { PersonScope } from "../person-scope.ts";
 
 /**
  * Construct the storage-backed `OwnerDeviceAuthStore`.
@@ -51,17 +52,17 @@ export function createOwnerDeviceAuthStore({
      * client.
      *
      * @param {string} userCode
-     * @param {string} [subjectId]  defaults to 'owner_local'
+     * @param {PersonScope} scope  the person who decides
      * @returns {Promise<{ access_token: string, token_type: 'Bearer', expires_in: number, subject_id: string }>}
      */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async approve(
       userCode: string,
-      subjectId?: string,
+      scope: PersonScope,
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
       approvalId?: string
     ): Promise<unknown> {
-      return approveOwnerDeviceAuthorization(userCode, subjectId, {
+      return approveOwnerDeviceAuthorization(userCode, scope, {
         ...(approvalId === undefined ? {} : { approvalId }),
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
@@ -91,10 +92,10 @@ export function createOwnerDeviceAuthStore({
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async issueFirstPartyBearer(
       clientId: string,
-      subjectId?: string,
+      scope: PersonScope,
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
     ): Promise<unknown> {
-      return issueFirstPartyOwnerBearer(clientId, subjectId, {
+      return issueFirstPartyOwnerBearer(clientId, scope, {
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
     },
@@ -107,12 +108,12 @@ export function createOwnerDeviceAuthStore({
      * reads `access_denied` for already-denied rows.
      *
      * @param {string} userCode
-     * @param {string} [subjectId]  defaults to 'owner_local'
+     * @param {PersonScope} scope  the person who decides
      * @returns {Promise<void>}
      */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async deny(userCode: string, subjectId?: string): Promise<void> {
-      return denyOwnerDeviceAuthorization(userCode, subjectId);
+    async deny(userCode: string, scope: PersonScope): Promise<void> {
+      return denyOwnerDeviceAuthorization(userCode, scope);
     },
 
     /**
@@ -154,8 +155,8 @@ export function createOwnerDeviceAuthStore({
      * @returns {Promise<object | null>}
      */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async getByUserCode(userCode: string): Promise<unknown> {
-      return getOwnerDeviceAuthorizationByUserCode(userCode);
+    async getByUserCode(userCode: string, scope: PersonScope): Promise<unknown> {
+      return getOwnerDeviceAuthorizationByUserCode(userCode, scope);
     },
     /**
      * Initiate an owner device-authorization request and return the
@@ -169,7 +170,7 @@ export function createOwnerDeviceAuthStore({
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async initiate(
       clientId: string,
-      opts?: { baseUrl?: string; expiresIn?: number; interval?: number; scenarioId?: string }
+      opts?: { baseUrl?: string; expiresIn?: number; interval?: number; scenarioId?: string; subjectId?: string | null }
     ): Promise<unknown> {
       return initiateOwnerDeviceAuthorization(clientId, opts);
     },

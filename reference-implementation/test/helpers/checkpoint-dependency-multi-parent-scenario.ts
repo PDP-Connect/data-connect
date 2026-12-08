@@ -37,7 +37,9 @@ async function fetchJson<T = unknown>(url: string, opts: RequestInit = {}): Prom
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "u1"): Promise<string> {
+export const CHECKPOINT_TEST_OWNER = "u1";
+
+async function issueOwnerToken(asUrl: string, subjectId = CHECKPOINT_TEST_OWNER): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: device } = await fetchJson<{ device_code: string; user_code: string }>(
     `${asUrl}/oauth/device_authorization`,
@@ -73,7 +75,7 @@ export function fakeAdmitRunConnection<Store>(
     ownerSubjectId: string;
   }) => Promise<{ connectorId: string; connectorInstanceId: string }>,
   createRequestConnectorInstanceStore: () => Store,
-  ownerSubjectIdDefault = "u1"
+  ownerSubjectIdDefault = CHECKPOINT_TEST_OWNER
 ): (input: {
   connectorId: string;
   connectorInstanceId: string | null;
