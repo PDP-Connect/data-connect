@@ -21,6 +21,7 @@ import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
+import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 
 export const metadata: Metadata = {
@@ -61,10 +62,12 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
-        <RowGroup label="Updates">
-          <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-          {ownerSessions.isAdmin ? <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
-        </RowGroup>
+        {isInvitedPerson(ownerSessions) ? null : (
+          <RowGroup label="Updates">
+            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+            {ownerSessions.isAdmin ? <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
+          </RowGroup>
+        )}
         {ownerSessions.isAdmin ? (
           <RowGroup label="Server">
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />

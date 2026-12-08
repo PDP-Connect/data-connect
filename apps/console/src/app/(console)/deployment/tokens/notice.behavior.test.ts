@@ -13,6 +13,7 @@ mock.module(new URL("./token-data.ts", import.meta.url).href, { namedExports: { 
 mock.module(new URL("./plain-token-list.tsx", import.meta.url).href, { namedExports: { PlainTokenList: () => null } });
 mock.module(new URL("./create-token-row.tsx", import.meta.url).href, { namedExports: { CreateTokenRow: () => null } });
 mock.module(new URL("../../lib/operator-bootstrap.ts", import.meta.url).href, { namedExports: { takeOwnerBootstrapFlow: () => null } });
+mock.module(new URL("../../settings/admin-page-guard.ts", import.meta.url).href, { namedExports: { readIsInvitedPerson: async () => false } });
 test("only recognized notices report a token or credential change", async () => {
   const { default: Page } = await import("../../server-checks/access-for-scripts-and-tools/page.tsx");
   for (const notice of ["unknown", "renamed", "revoked", "token_revoked"]) {

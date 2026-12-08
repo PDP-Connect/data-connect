@@ -30,8 +30,8 @@ export interface OwnerSessionInventory {
   bearers: OwnerBearerView[];
 }
 
-export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory> {
-  await requireDashboardAccess("/settings");
+export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise<OwnerSessionInventory> {
+  await requireDashboardAccess(returnTo);
   const asUrl = getAsInternalUrl();
   const response = await fetch(
     `${asUrl}/owner/sessions`,
@@ -45,7 +45,7 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     return { enabled: false, isAdmin: false, sessions: [], bearers: [] };
   }
   if (response.status === 401) {
-    await redirectToOwnerLogin("/settings");
+    await redirectToOwnerLogin(returnTo);
   }
   if (!response.ok) {
     throw new Error(`Could not load owner sessions (${response.status}).`);
