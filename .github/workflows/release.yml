@@ -113,11 +113,14 @@ permissions:
 # Builds on integration run one at a time and never cancel a running build:
 # GitHub keeps one pending run per group and replaces it with the newer head,
 # so the latest head is built at most once and a busy queue does not starve it.
-# Every other run gets its own group, so it queues behind nothing. A call from
-# the release path is such a run, because the caller's event is not "push".
+# A pull request's runs share one group and a newer push cancels the older
+# run: only the latest head of a pull request can merge, so finishing a build
+# of an older head spends Mac and Windows runners for nothing. Every other run
+# gets its own group, so it queues behind nothing. A call from the release
+# path is such a run, because the caller's event is neither of these.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'installers-integration' || format('installers-{0}', github.run_id) }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'push' && 'installers-integration' || github.event_name == 'pull_request' && format('installers-pr-{0}', github.event.pull_request.number) || format('installers-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

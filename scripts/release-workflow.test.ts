@@ -534,31 +534,47 @@ describe("release workflow", () => {
     ).toBe(true)
   })
 
-  it("queues integration builds one at a time without cancelling a running one", () => {
-    const { concurrency } = load(readReleaseWorkflow()) as ReleaseWorkflow
-    const group = (eventName: string, runId: number) => {
-      const expression = concurrency.group
+  it("queues integration builds one at a time and cancels a pull request's superseded runs", () => {
+    const { concurrency } = load(readReleaseWorkflow()) as unknown as {
+      concurrency: { group: string; "cancel-in-progress": string }
+    }
+    const evaluate = (
+      template: string,
+      eventName: string,
+      runId: number,
+      pullRequest?: number
+    ) => {
+      const expression = template
         .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+        .replaceAll("github.event.pull_request.number", "pullRequest")
         .replaceAll("github.event_name", "eventName")
         .replaceAll("github.run_id", "runId")
-        .replace(/format\('([^']*)', ([^)]*)\)/, "`$1`.replace('{0}', $2)")
-      return new Function("eventName", "runId", `return ${expression}`)(
-        eventName,
-        runId
-      ) as string
+        .replace(/format\('([^']*)', ([^)]*)\)/g, "`$1`.replace('{0}', $2)")
+      return new Function(
+        "eventName",
+        "runId",
+        "pullRequest",
+        `return ${expression}`
+      )(eventName, runId, pullRequest)
     }
+    const group = (eventName: string, runId: number, pullRequest?: number) =>
+      evaluate(concurrency.group, eventName, runId, pullRequest) as string
+    const cancels = (eventName: string) =>
+      evaluate(concurrency["cancel-in-progress"], eventName, 1, 7) as boolean
 
-    // GitHub keeps one pending run per group, so a running build is never
-    // cancelled and the newest head waits behind it.
-    expect(concurrency["cancel-in-progress"]).toBe(false)
+    // GitHub keeps one pending run per group, so a running integration build
+    // is never cancelled and the newest head waits behind it.
+    expect(cancels("push")).toBe(false)
     expect(group("push", 1)).toBe(group("push", 2))
-    // Any other run, including the release path's call, gets its own group.
-    for (const event of [
-      "pull_request",
-      "release",
-      "workflow_dispatch",
-      "workflow_run",
-    ]) {
+    // A pull request's runs share a group and a newer push cancels the older.
+    expect(cancels("pull_request")).toBe(true)
+    expect(group("pull_request", 1, 7)).toBe(group("pull_request", 2, 7))
+    expect(group("pull_request", 1, 7)).not.toBe(group("pull_request", 1, 8))
+    expect(group("pull_request", 1, 7)).not.toBe(group("push", 1))
+    // Any other run, including the release path's call, gets its own group
+    // and is never cancelled.
+    for (const event of ["release", "workflow_dispatch", "workflow_run"]) {
+      expect(cancels(event), event).toBe(false)
       expect(group(event, 1), event).not.toBe(group(event, 2))
       expect(group(event, 1), event).not.toBe(group("push", 1))
     }
