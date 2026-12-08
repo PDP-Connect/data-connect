@@ -6363,9 +6363,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string; readonly scope: PersonScope }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
+    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
     getFleetHealthVerdict: async (ownerSubjectId: string) => {
       // Inventory and summaries consume one owner-visible snapshot of the
@@ -6404,7 +6404,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         limit: number;
         profile?: ConnectorSummaryPageProfile;
         sourcesVisibility?: boolean;
-      }
+      },
+      scope: PersonScope
     ) => {
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
@@ -6419,6 +6420,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
         });
         return envelope;
       }
@@ -6461,6 +6463,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
         });
       }
       const { inventory, ...envelope } = summaryPage;

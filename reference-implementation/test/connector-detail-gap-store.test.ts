@@ -101,6 +101,32 @@ test(
 );
 
 test(
+  "a person cannot read another person's waiting rows or open gap counts, asking by their connection",
+  withTempDb(async () => {
+    const instances = createSqliteConnectorInstanceStore();
+    const gaps = createSqliteConnectorDetailGapStore();
+    const connectorId = "fixture_cross_person_connector";
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+    const now = "2026-07-29T12:00:00.000Z";
+    const firstOwner = "fixture_cross_person_one";
+    const secondOwner = "fixture_cross_person_two";
+    const first = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: firstOwner, now });
+    const second = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: secondOwner, now });
+    for (const { connectorInstanceId } of [first, second]) {
+      assert.ok(await gaps.upsertPendingGap({ connectorId, connectorInstanceId, now, reason: "other", recordKey: "fixture-item", stream: "messages" }));
+    }
+    const firstScope = personScopeFromOwnerSession({}, firstOwner);
+    const secondScope = personScopeFromOwnerSession({}, secondOwner);
+    const selection = (connectorInstanceId: string) => ({ connectorId, connectorInstanceId, limit: 10 });
+    assert.equal((await gaps.listOwnerDisplayPendingGaps(firstScope, selection(first.connectorInstanceId))).length, 1, "control: a person reads their own waiting rows");
+    assert.deepEqual(await gaps.listOwnerDisplayPendingGaps(secondScope, selection(first.connectorInstanceId)), [], "the other person's connection gives no rows");
+    assert.deepEqual(await gaps.listOwnerDisplayPendingGaps(firstScope, selection(second.connectorInstanceId)), []);
+    const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(secondScope, [first.connectorInstanceId]);
+    assert.equal(counts.size, 0, "the other person's connection gives no counts");
+  })
+);
+
+test(
   "owner display pending rows use the same logical count across grants before the limit",
   withTempDb(async () => {
     const connectorId = "fixture_distinct_pending";
