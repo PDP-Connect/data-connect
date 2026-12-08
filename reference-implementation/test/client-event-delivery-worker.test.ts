@@ -44,6 +44,7 @@ import {
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 
 const DELIVERY_SCOPE = systemScope("test: deliver queued client events");
+const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "bearer");
 
 // ---------------------------------------------------------------------------
 // Shared server lifecycle
@@ -204,7 +205,7 @@ test("classifyRow: active subscription delivers any event type", async (t) => {
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
 
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
@@ -272,12 +273,12 @@ test("classifyRow: disabled_revoked subscription delivers only pdpp.grant.revoke
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   // Apply grant revoke — marks subscription disabled_revoked and enqueues pdpp.grant.revoked.
   assert.ok(actor.grantId, "test actor fixture must carry a grantId");
-  await executeApplyGrantRevoke(actor.grantId, deps());
+  await executeApplyGrantRevoke(scopeOf("worker_test_owner"), actor.grantId, deps());
 
   const farFuture = new Date(Date.now() + 60_000).toISOString();
   const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
@@ -313,7 +314,7 @@ test("classifyRow: disabled subscription delivers only pdpp.subscription.verify,
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
-  await executeUpdateSubscription(actor, created.subscriptionId, { enabled: false }, deps());
+  await executeUpdateSubscription(scopeOf("worker_test_owner"), actor, created.subscriptionId, { enabled: false }, deps());
 
   let transportCalls = 0;
   const worker = createDeliveryWorker({
@@ -397,7 +398,7 @@ test("inFlight guard: concurrent tick() calls do not double-process", async (t) 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
 
   // Drain the auto-enqueued subscription.verify row with a prep tick so the
   // test event is the only pending row when the inFlight guard test starts.
@@ -464,7 +465,7 @@ test("happy path: enqueue test event, tick delivers it and logs attempt", async 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -495,7 +496,7 @@ test("retry path: non-2xx transport response increments attempt_count and resche
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -536,7 +537,7 @@ test("410 Gone: worker disables subscription immediately and does not reschedule
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -571,7 +572,7 @@ test("410 Gone: attempt_count is NOT incremented (permanent disable consumes no 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   // Claim the queue to know the initial attempt_count.
@@ -605,7 +606,7 @@ test("429: worker reschedules without incrementing attempt_count", async (t) => 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -650,7 +651,7 @@ test("429 with retry-after header: next_attempt_at respects the header value", a
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const retryAfterSecs = 300; // 5 minutes
@@ -698,7 +699,7 @@ test("502 Bad Gateway: worker throttles without incrementing attempt_count", asy
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({

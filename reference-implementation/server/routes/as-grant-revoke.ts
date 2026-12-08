@@ -7,7 +7,7 @@
 // change `split-reference-server-by-route-family` section 6 continuation.
 //
 // Covers:
-//   POST /grants/:grantId/revoke  — RFC 9396 / PDPP grant revocation
+import { type PersonScope, personScopeFromBearer } from "../person-scope.ts";
 //
 // The `requireRevokeAuth` middleware is also extracted here because it is
 // solely a gate for this one route and has no callers in index.js after the
@@ -59,7 +59,7 @@ interface IntrospectInfo {
 
 export interface MountAsGrantRevokeContext {
   /** Transitions client-event-subscription rows for the revoked grant. */
-  applyGrantRevokeSideEffects: (grantId: string) => Promise<void>;
+  applyGrantRevokeSideEffects: (grantId: string, scope: PersonScope) => Promise<void>;
   /** Ensures/returns a request-id header on `res`. Delegated to `ensureRequestId`. */
   ensureRequestId: (res: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
@@ -151,7 +151,7 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       // grant row has transitioned. Failures here MUST NOT leak through to
       // the revoke envelope or retroactively undo the revocation.
       try {
-        await ctx.applyGrantRevokeSideEffects(grantId);
+        await ctx.applyGrantRevokeSideEffects(grantId, personScopeFromBearer(req.tokenInfo as Parameters<typeof personScopeFromBearer>[0]));
       } catch (hookErr) {
         const e = hookErr as { message?: string } | null;
         ctx.logger?.warn?.({ err: String(e?.message ?? hookErr) }, "client-event-subscriptions: revoke hook failed");
@@ -179,11 +179,11 @@ export function buildApplyGrantRevokeSideEffects(deps: {
     listSubscriptionsByGrant: unknown;
     updateStatus: unknown;
   };
-}): (grantId: string) => Promise<void> {
-  return async (grantId: string) => {
-    await executeApplyGrantRevoke(grantId, {
+}): (grantId: string, scope: PersonScope) => Promise<void> {
+  return async (grantId: string, scope: PersonScope) => {
+    await executeApplyGrantRevoke(scope, grantId, {
       nowIso: () => new Date().toISOString(),
-      store: deps.getStore() as Parameters<typeof executeApplyGrantRevoke>[1]["store"],
+      store: deps.getStore() as Parameters<typeof executeApplyGrantRevoke>[2]["store"],
     });
     deps
       .getDeliveryWorker()

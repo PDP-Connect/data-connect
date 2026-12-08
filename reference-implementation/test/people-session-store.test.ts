@@ -15,7 +15,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { ownerPasswordVerifierRevision } from "../server/stores/owner-password-verifier-store.ts";
-import type { OwnerSessionRecord } from "../server/owner-session.ts";
+import { createOwnerSessionController, type OwnerSessionRecord } from "../server/owner-session.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -169,4 +169,25 @@ eachBackend("a session is never minted for a subject that is not an active perso
 	assert.equal(await store.readSession(LOOKUP, "ghost", SIGNED_IN), null);
 	assert.equal(await store.readSession(LOOKUP, "removed", SIGNED_IN), null);
 	assert.ok(await store.readSession(LOOKUP, "active", SIGNED_IN));
+});
+
+eachBackend("signing out with the cookie of a paused person's session still ends it, even after the person comes back", async () => {
+	await createPeopleStore().adoptInstallOwner("owner_local");
+	const controller = createOwnerSessionController({
+		enabled: true,
+		sessionStore: getOwnerSessionStore(),
+		subjectId: "owner_local",
+	});
+	const setCookie = await controller.issueSessionCookieHeader({}, { label: "x" });
+	assert.ok(setCookie);
+	const cookie = setCookie.split(";")[0] ?? "";
+	assert.ok(await controller.readSessionRecordFromCookieHeader(cookie), "the cookie works while the person is active");
+
+	// The person is paused without the pause ending their sessions (a row the sign-out must still find).
+	await sql("UPDATE people SET paused_at = ? WHERE subject_id = ?", [Math.floor(Date.now() / 1000), "owner_local"]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(cookie), null, "refused while paused");
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), false, "no live session to report");
+
+	await sql("UPDATE people SET paused_at = NULL WHERE subject_id = ?", ["owner_local"]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(cookie), null, "the signed-out cookie stays refused after the person is back");
 });

@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { getDb } from "../server/db.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import type { OwnerSessionRecord } from "../server/owner-session.ts";
@@ -47,7 +48,8 @@ function session(subject: string, idHash: string): OwnerSessionRecord {
 		idHash,
 		ipAddress: null,
 		label: "Laptop",
-		lastSeenAt: T0,
+		// Older than the 30 second use throttle, so a touch that reached this row would show.
+		lastSeenAt: T0 - 100,
 		publicId: `public-${idHash}`,
 		revokedAt: null,
 		sub: subject,
@@ -81,17 +83,45 @@ eachBackend("a person's sessions are invisible and untouchable to another person
 	assert.deepEqual(after.map((s) => s.idHash).sort(), ["a-1", "a-2"], "A still has both sessions");
 	for (const record of after) {
 		assert.equal(record.revokedAt, null, `${record.idHash} was not revoked by B`);
-		assert.equal(record.lastSeenAt, T0, `${record.idHash} was not touched by B`);
+		assert.equal(record.lastSeenAt, T0 - 100, `${record.idHash} was not touched by B`);
 	}
 	assert.deepEqual(await store.listSessions(B, T0 + 30), [], "B's own sessions went with revokeAll");
+	// The touch is not a no-op: A's own touch of A's own session lands.
+	await store.touchSession(A, "a-2", T0 + 50, { absoluteMaxSeconds: 90 * DAY, idleSeconds: 30 * DAY });
+	assert.equal((await store.listSessions(A, T0 + 60)).find((s) => s.idHash === "a-2")?.lastSeenAt, T0 + 50);
 	assert.equal(await store.revokeByPublicId(A, "public-a-1", T0 + 40), true);
 });
+
+async function insertOwnerBearer(tokenId: string, subject: string): Promise<string> {
+	const params = [tokenId, subject, "2099-01-01T00:00:00.000Z"];
+	if (isPostgresStorageBackend()) {
+		await postgresQuery(
+			"INSERT INTO tokens(token_id, subject_id, token_kind, expires_at, revoked) VALUES ($1, $2, 'owner', $3, FALSE)",
+			params,
+		);
+	} else {
+		getDb()
+			.prepare("INSERT INTO tokens(token_id, subject_id, token_kind, expires_at, revoked) VALUES (?, ?, 'owner', ?, 0)")
+			.run(...params);
+	}
+	return `tok_${createHash("sha256").update(tokenId).digest("base64url")}`;
+}
 
 eachBackend("a person's owner tokens are invisible and untouchable to another person", async () => {
 	await twoPeople();
 	const store = getOwnerSessionStore();
+	const aId = await insertOwnerBearer("token-a", "person_a");
+	const bId = await insertOwnerBearer("token-b", "person_b");
+
+	assert.deepEqual((await store.listOwnerBearers(A, T0)).map((b) => b.id), [aId], "A sees only A's token");
+	assert.deepEqual((await store.listOwnerBearers(B, T0)).map((b) => b.id), [bId], "B sees only B's token");
+
+	assert.equal(await store.revokeOwnerBearer(B, aId, T0), false, "B cannot revoke A's token");
+	assert.deepEqual((await store.listOwnerBearers(A, T0)).map((b) => b.id), [aId], "A's token is still live");
+
+	assert.equal(await store.revokeOwnerBearer(B, bId, T0), true, "B revokes B's own token");
 	assert.deepEqual(await store.listOwnerBearers(B, T0), []);
-	assert.equal(await store.revokeOwnerBearer(B, "public-not-b", T0), false);
+	assert.equal(await store.revokeOwnerBearer(A, aId, T0), true, "A revokes A's own token");
 });
 
 function subscription(id: string, subject: string) {

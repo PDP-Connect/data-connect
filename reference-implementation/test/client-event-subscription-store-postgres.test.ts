@@ -39,7 +39,9 @@ import {
   listDueQueue,
 } from "../server/stores/client-event-subscription-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+
+const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "bearer");
 
 const DELIVERY_SCOPE = systemScope("test: deliver queued client events");
 
@@ -100,7 +102,7 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     assert.equal(created.status, "pending_verification");
 
     // Verification handshake transitions to active.
-    await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
+    await executeVerificationOutcome(scopeOf("pg_owner"), created.subscriptionId, "verified", deps(store));
 
     // Read-back path exercised by the route handler.
     const list = await executeListSubscriptions(actor, deps(store));
@@ -111,7 +113,7 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     assert.equal(firstListed.subscription_id, created.subscriptionId);
 
     // Rotate the secret.
-    const rotated = await executeUpdateSubscription(actor, created.subscriptionId, { rotateSecret: true }, deps(store));
+    const rotated = await executeUpdateSubscription(scopeOf("pg_owner"), actor, created.subscriptionId, { rotateSecret: true }, deps(store));
     assert.ok(rotated.secret && rotated.secret !== created.secret);
 
     // Enqueue a test event and confirm the worker-facing claim path
@@ -159,7 +161,7 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     // Grant revoke side-effect: subscription marked disabled_revoked
     // and a `pdpp.grant.revoked` event enqueued.
     assert.ok(actor.grantId);
-    const revoke = await executeApplyGrantRevoke(actor.grantId, deps(store));
+    const revoke = await executeApplyGrantRevoke(scopeOf("pg_owner"), actor.grantId, deps(store));
     assert.equal(revoke.affected, 1);
     assert.equal(revoke.notified, 1);
 

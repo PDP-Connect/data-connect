@@ -116,7 +116,7 @@ for (const sourcePresent of [true, false])
         handleError: (res, err) => {
           ;(res as { status: (status: number) => { json: (body: unknown) => void } }).status(500).json({ error: String(err) })
         },
-        introspect: async () => ({ active: true, pdpp_token_kind: "owner" }),
+        introspect: async () => ({ active: true, pdpp_token_kind: "owner", subject_id: "owner" }) as never,
         pdppError: (res, status, code, message) =>
           (res as { status: (status: number) => { json: (body: unknown) => void } }).status(status).json({ code, message }),
         revokeGrant,

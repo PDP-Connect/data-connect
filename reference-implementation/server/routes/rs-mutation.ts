@@ -38,7 +38,7 @@ import {
   executeListSubscriptions,
   executeUpdateSubscription,
 } from "../../operations/as-client-event-subscriptions/index.ts";
-import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
+import { type PersonScope, personScopeFromBearer, personScopeFromCheckedSubject } from "../person-scope.ts";
 import {
   type BlobsUploadDependencies,
   type BlobsUploadInput,
@@ -876,13 +876,14 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
         }
         const body = (req.body || {}) as Record<string, unknown>;
         const out = await executeUpdateSubscription(
+          personScopeFromBearer(req.tokenInfo),
           actor,
           subscriptionIdFromParams(req.params),
           {
             ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
             ...(body.rotate_secret === true ? { rotateSecret: true } : {}),
-          } as Parameters<typeof executeUpdateSubscription>[2],
-          clientEventSubsDeps() as Parameters<typeof executeUpdateSubscription>[3]
+          } as Parameters<typeof executeUpdateSubscription>[3],
+          clientEventSubsDeps() as Parameters<typeof executeUpdateSubscription>[4]
         );
         return res.json(out);
       } catch (err) {
@@ -904,9 +905,10 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
           return rejectMissingClientGrant(ctx, res);
         }
         await executeDeleteSubscription(
+          personScopeFromBearer(req.tokenInfo),
           actor,
           subscriptionIdFromParams(req.params),
-          clientEventSubsDeps() as Parameters<typeof executeDeleteSubscription>[2]
+          clientEventSubsDeps() as Parameters<typeof executeDeleteSubscription>[3]
         );
         return res.status(204).end();
       } catch (err) {

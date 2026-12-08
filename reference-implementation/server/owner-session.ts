@@ -72,6 +72,8 @@ export interface OwnerSessionStore {
   createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string, providerProof?: OwnerSessionProviderProof) => MaybePromise<boolean | void>;
   /** Finds the person a session belongs to, so no person exists yet: it takes the install-wide lookup scope. */
   readSession: (system: SystemScope, idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
+  /** Finds a session row in any state, for signing out with its cookie; the person is then known from the row. */
+  findSessionForRevocation: (system: SystemScope, idHash: string) => MaybePromise<OwnerSessionRecord | null>;
   revokeSession: (scope: PersonScope, idHash: string, nowSeconds: number) => MaybePromise<void>;
   touchSession: (
     scope: PersonScope,
@@ -311,6 +313,10 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
       }
       return record;
     },
+    findSessionForRevocation(system: SystemScope, idHash: string): OwnerSessionRecord | null {
+      requireSystemScope(system);
+      return sessions.get(idHash) ?? null;
+    },
     revokeSession(scope: PersonScope, idHash: string, nowSeconds: number): void {
       const record = sessions.get(idHash);
       if (!record || record.sub !== scope.personId || record.revokedAt !== null) {
@@ -543,7 +549,9 @@ export function createOwnerSessionController({
     const now = Math.floor(Date.now() / 1000);
     const idHash = hashOwnerSessionId(raw);
     const record = await store.readSession(SESSION_LOOKUP_SCOPE, idHash, now);
-    if (record) await store.revokeSession(sessionPerson(record.sub), idHash, now);
+    // Possessing the cookie is the checked credential: revoke the matching row whatever its state.
+    const row = record ?? (await store.findSessionForRevocation(SESSION_LOOKUP_SCOPE, idHash));
+    if (row) await store.revokeSession(sessionPerson(row.sub), idHash, now);
     return record !== null;
   }
 

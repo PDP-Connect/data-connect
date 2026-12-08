@@ -222,6 +222,15 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             .get<SessionRow>(idHash, nowSeconds);
       return row ? toSessionRecord(row) : null;
     },
+    // Holding the cookie is the credential for signing out, so the row is found whatever its state
+    // (live, expired, revoked, or of a person who is not active) and then revoked under its own person.
+    async findSessionForRevocation(system, idHash): Promise<OwnerSessionRecord | null> {
+      requireSystemScope(system);
+      const row = isPostgresStorageBackend()
+        ? (await postgresQuery<SessionRow>("SELECT * FROM owner_sessions WHERE id_hash = $1", [idHash])).rows[0]
+        : getDb().prepare("SELECT * FROM owner_sessions WHERE id_hash = ?").get<SessionRow>(idHash);
+      return row ? toSessionRecord(row) : null;
+    },
     async revokeSession(scope, idHash, nowSeconds): Promise<void> {
       const { personId } = requirePersonScope(scope);
       if (isPostgresStorageBackend()) {
