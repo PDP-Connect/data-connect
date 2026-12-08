@@ -86,7 +86,11 @@ async function verifyBundledConsoleProviderOrigin() {
 		});
 		const canonical = await provider("vault.example");
 		assert.equal(canonical.statusCode, 200);
-		assert.deepEqual(canonical.json(), { provider: null });
+		// With no active provider the answer still hands the invite page the CSRF token it posts with.
+		const answer = canonical.json();
+		assert.equal(answer.provider, null);
+		assert.equal(typeof answer.csrfToken, "string");
+		assert.deepEqual(Object.keys(answer).sort(), ["csrfToken", "provider"]);
 		const otherAddress = await provider("other.example");
 		assert.equal(otherAddress.statusCode, 400);
 		assert.deepEqual(otherAddress.json().error, {
