@@ -94,6 +94,8 @@ export const firstInviteOutcome = z.object({
       counts: z.record(z.string(), z.number()).default({}),
       /** Rows that have no owner at all, the ones "Make them mine" assigns. */
       claimable: z.number().int().nonnegative().default(0),
+      /** Everything with no owner, by kind. `records` counts sources, not rows; a claim cannot take those. */
+      unowned: z.record(z.string(), z.number()).default({}),
     })
     .nullable(),
 });
@@ -121,14 +123,27 @@ export function passedSummary(counts: Readonly<Record<string, number>>): string 
   return `Everything here is yours. ${list}.`;
 }
 
+/**
+ * True when something with no owner is left after "Make them mine" has taken what it can: records from
+ * sources that are not the admin's, or more ownerless things than rows the claim can assign.
+ */
+export function blockedBeyondClaim(ownership: { claimable: number; unowned: Readonly<Record<string, number>> }): boolean {
+  const { records = 0, ...rest } = ownership.unowned;
+  const others = Object.values(rest).reduce((sum, n) => sum + n, 0);
+  return records > 0 || others > ownership.claimable;
+}
+
 /** The sentence over "Make them mine", or over the refusal when two or more people are here. */
-export function unassignedWords(count: number, offered: boolean): string {
+export function unassignedWords(count: number, offered: boolean, alsoBlocked = false): string {
   const one = count === 1;
   const what = `${count} ${one ? "record isn’t" : "records aren’t"} assigned to anyone. ${
     one ? "It was" : "They were"
   } copied before this server had people.`;
   if (!offered) {
     return `${what} Inviting is off until ${one ? "it is" : "these are"} assigned.`;
+  }
+  if (alsoBlocked) {
+    return `${what} Make ${one ? "it yours" : "them yours"}, then deal with what is left.`;
   }
   return `${what} Make ${one ? "it yours" : "them yours"} to turn on inviting.`;
 }

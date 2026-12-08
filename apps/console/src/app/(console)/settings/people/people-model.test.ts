@@ -40,6 +40,17 @@ test("the sentence over 'Make them mine' counts records and changes with who can
   assert.match(unassignedWords(1, true), /^1 record isn’t assigned to anyone\. It was copied/);
 });
 
+test("a claim cannot clear what is not the admin's rows, and the page says so", async () => {
+  const { blockedBeyondClaim, unassignedWords } = await import("./people-model.ts");
+  assert.equal(blockedBeyondClaim({ claimable: 2, unowned: { apps: 1, schedules: 1, records: 0 } }), false);
+  assert.equal(blockedBeyondClaim({ claimable: 2, unowned: { apps: 1, records: 1 } }), true, "records from sources that are not the admin's");
+  assert.equal(blockedBeyondClaim({ claimable: 1, unowned: { apps: 3 } }), true, "more with no owner than a claim can take");
+  assert.equal(
+    unassignedWords(2, true, true),
+    "2 records aren’t assigned to anyone. They were copied before this server had people. Make them yours, then deal with what is left."
+  );
+});
+
 test("space is shown in words a person uses, never in bytes", async () => {
   const { spaceWords } = await import("./people-model.ts");
   assert.equal(spaceWords(null), "Calculating");
