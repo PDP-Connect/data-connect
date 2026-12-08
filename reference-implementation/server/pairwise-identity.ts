@@ -3,7 +3,7 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import { getDb } from "./db.ts";
-import { requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import {
 	isPostgresStorageBackend,
 	type PostgresTransactionClient,
@@ -24,7 +24,7 @@ async function otherIssuerStateExistsPostgres(
 	client: PostgresTransactionClient,
 	issuer: string,
 ): Promise<boolean> {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	const foreign = await client.query(
 		`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
 				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
@@ -39,7 +39,7 @@ function otherIssuerStateExistsSqlite(
 	db: ReturnType<typeof getDb>,
 	issuer: string,
 ): boolean {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	return Boolean(
 		db
 			.prepare(
@@ -57,7 +57,7 @@ async function v1HandleIssuedPostgres(
 	client: PostgresTransactionClient,
 	issuer: string,
 ): Promise<boolean> {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	const issued = await client.query<{ exists: boolean }>(
 		"SELECT EXISTS (SELECT 1 FROM pairwise_identity_handles WHERE issuer=$1 AND scheme='v1') AS exists",
 		[issuer],
@@ -70,7 +70,7 @@ function v1HandleIssuedSqlite(
 	db: ReturnType<typeof getDb>,
 	issuer: string,
 ): boolean {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	return Boolean(
 		db
 			.prepare(
@@ -306,7 +306,7 @@ export async function completePairwiseIdentityLegacyBackfill(
 	system: SystemScope,
 	issuer: string,
 ): Promise<void> {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	requireDeploymentString(issuer, "issuer");
 	const now = new Date().toISOString();
 	if (isPostgresStorageBackend()) {
@@ -391,7 +391,7 @@ export async function migratePairwiseIdentityIssuer(
 		toIssuer: string;
 	},
 ): Promise<void> {
-	requireStorageScope(system);
+	requireSystemScope(system);
 	validateMigrationInput(input);
 	const now = new Date().toISOString();
 	if (isPostgresStorageBackend()) {

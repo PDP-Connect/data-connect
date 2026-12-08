@@ -5,6 +5,7 @@ import type { RefDatasetSummaryProjection } from "../operations/ref-dataset-summ
 import type { RefDatasetSummaryStreamRow } from "../operations/ref-dataset-summary-streams/index.ts";
 import {
   buildRecordVersionStatsEnvelope,
+  listPersonRecordVersionGroundTruthForKeys,
   listRecordVersionGroundTruthStreams,
 } from "./record-version-stats.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
@@ -204,6 +205,7 @@ export function personalDatasetReads(
     buildRecordVersionStatsEnvelope: (params, context) => buildRecordVersionStatsEnvelope(params, {
       ...context,
       getProjection: retained,
+      listGroundTruthForKeys: (params) => listPersonRecordVersionGroundTruthForKeys(scope, params),
       listGroundTruthStreams: (filters) => listRecordVersionGroundTruthStreams(scope, filters),
       listStreams,
     }),
