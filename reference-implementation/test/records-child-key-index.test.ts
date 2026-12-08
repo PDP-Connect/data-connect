@@ -3,18 +3,21 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import Database from "better-sqlite3";
+import { Database } from "./helpers/sqlite-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerSession, systemScope } from "../server/person-scope.ts";
 import { test } from "node:test";
 import pg from "pg";
 import type { RelationKeyIndexSession } from "../server/postgres-relation-key-indexes.ts";
 import { projectTimelineChildLines } from "../server/explore-child-lines.ts";
 import { jsonPathForTopLevelField } from "../server/record-filters.ts";
 import {
-  CHILD_KEY_INDEX_DDL,
-  readPostgresChildKeyRows,
+  postgresChildKeyIndexDdl,
+  postgresChildKeyReady,
   scopedChildKeyRowsSql,
-  SQLITE_CHILD_KEY_ROWS_SQL,
 } from "../server/records-child-key-index.ts";
+
+const owner = personScopeFromOwnerSession({}, "owner");
 
 function declaredChild(connector: string, name: string) {
   const manifest = JSON.parse(readFileSync(new URL(
@@ -39,19 +42,24 @@ function declaredChild(connector: string, name: string) {
 test("bounded binary range reads only the same parent, child stream and connection", () => {
   const db = new Database(":memory:");
   try {
-    db.exec("CREATE TABLE records (connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT)");
-    const insert = db.prepare("INSERT INTO records VALUES (?, ?, ?, ?)");
-    const find = db.prepare<[string, string, string, string], { record_key: string }>(SQLITE_CHILD_KEY_ROWS_SQL);
+    db.exec(`CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT);
+      INSERT INTO connector_instances VALUES ('slack', 'owner'), ('gmail', 'owner'), ('other', 'other-owner');
+      CREATE TABLE records (connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT,
+        id INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0);`);
+    const insert = db.prepare("INSERT INTO records (connector_instance_id, stream, record_key, record_json) VALUES (?, ?, ?, ?)");
+    const find = db.prepare<[string, string, string, string, number, string, string, string], { record_key: string }>(
+      scopedChildKeyRowsSql("sqlite", owner),
+    );
     for (const [connector, stream] of [["slack", "reactions"], ["gmail", "attachments"]] as const) {
       const child = declaredChild(connector, stream);
       for (let n = 0; n < 8; n++) {
-        insert.run(connector, child.stream, `parent:${n}`, JSON.stringify({ [child.title]: `body ${n}` }));
+        insert.run(connector, child.stream, `parent:${n}`, JSON.stringify({ [child.title]: `body ${n}`, message_id: "parent" }));
       }
       insert.run(connector, child.stream, "parent;0", "{}");
       insert.run(connector, child.stream, "parent0:0", "{}");
       insert.run("other", child.stream, "parent:0", "{}");
       insert.run(connector, "messages", "parent:0", "{}");
-      const keys = find.all(connector, child.stream, "parent", "parent").map((row) => row.record_key);
+      const keys = find.all(connector, child.stream, "parent", "parent", 1, "$.message_id", "parent", owner.personId).map((row) => row.record_key);
       assert.deepEqual(keys, ["parent:0", "parent:1", "parent:2", "parent:3"]);
     }
   } finally {
@@ -59,20 +67,22 @@ test("bounded binary range reads only the same parent, child stream and connecti
   }
 });
 
-test("not-ready Postgres issues no records query", async () => {
+test("Postgres child-key readiness checks only the index catalog", async () => {
   let catalogCalls = 0;
   const query = async (sql: string) => {
     assert.match(sql, /pg_catalog\.pg_index/);
     catalogCalls++;
     return { rows: [], rowCount: 0 };
   };
-  assert.deepEqual(await readPostgresChildKeyRows({ query }, "one", "attachments", "parent"), []);
+  assert.equal(await postgresChildKeyReady({ query }), false);
   assert.equal(catalogCalls, 1);
 });
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
-test("Postgres planner uses the child-key index and both range bounds", { skip: !postgresUrl }, async () => {
-  const client = new pg.Client({ connectionString: postgresUrl });
+const postgresPlanTest = "Postgres planner uses the child-key index and both range bounds";
+if (!configuredPostgresTestUrl) {
+  test(`${postgresPlanTest} (skipped: PDPP_TEST_POSTGRES_URL unset)`, { skip: true }, () => {});
+} else test(postgresPlanTest, async () => {
+  const client = new pg.Client({ connectionString: configuredPostgresTestUrl });
   await client.connect();
   try {
     await client.query(`CREATE TEMP TABLE connector_instances (
@@ -96,10 +106,10 @@ test("Postgres planner uses the child-key index and both range bounds", { skip: 
         (40004, false, 'one', $1, 'parent:4', $2)`,
       [child.stream, JSON.stringify({ [child.title]: "attached.txt", message_id: "parent" })],
     );
-    assert.deepEqual(await readPostgresChildKeyRows(client as unknown as RelationKeyIndexSession, "one", child.stream, "parent"), []);
-    await client.query(CHILD_KEY_INDEX_DDL.replace(" CONCURRENTLY", ""));
+    assert.equal(await postgresChildKeyReady(client as unknown as RelationKeyIndexSession), false);
+    await client.query(postgresChildKeyIndexDdl(systemScope("building the temporary test child-key index")).replace(" CONCURRENTLY IF NOT EXISTS", ""));
     await client.query("ANALYZE records");
-    const query = scopedChildKeyRowsSql("postgres");
+    const query = scopedChildKeyRowsSql("postgres", owner);
     const args = ["one", child.stream, "parent", 40003, "message_id", "owner"];
     const run = await client.query(`EXPLAIN (COSTS OFF) ${query}`, args);
     const plan = run.rows.map((row) => row["QUERY PLAN"]).join("\n");
@@ -127,7 +137,7 @@ test("owner child line uses the declared edge, owner and snapshot; title is not 
       [4, 0, "gmail", "parent:5", "parent", "attachment.txt"],
       [1, 0, "foreign", "parent:0", "parent", "another person"],
     ] as const) insert.run(id, deleted, instance, key, JSON.stringify({ message_id: message, filename: name }));
-    const read = db.prepare(scopedChildKeyRowsSql("sqlite"));
+    const read = db.prepare(scopedChildKeyRowsSql("sqlite", owner));
     const manifest = JSON.parse(readFileSync(new URL(
       "./fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url,
     ), "utf8"));

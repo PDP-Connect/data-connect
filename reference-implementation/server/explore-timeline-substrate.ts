@@ -928,7 +928,7 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = 
         return getDb().prepare(sql).get(...params)?.manifest;
       }, async (entry, child) => {
         const key = entry.record_key;
-        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite"), [
+        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite", person), [
           entry.connector_instance_id, child.stream, key, key, snapshotSeq,
           jsonPathForTopLevelField(child.foreignKey), key, person.personId,
         ])];
@@ -1389,7 +1389,7 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
       return projectTimelineChildLines(parents, async (instance) => {
         const { sql, params } = browseManifestLookup(person, instance, "postgres");
         return (await postgresQuery(sql, params)).rows[0]?.manifest;
-      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres"), [
+      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres", person), [
         entry.connector_instance_id, child.stream, entry.record_key, snapshotSeq, child.foreignKey, person.personId,
       ])).rows);
     },

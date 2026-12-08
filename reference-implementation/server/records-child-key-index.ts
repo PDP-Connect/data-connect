@@ -2,21 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RelationKeyIndexSession } from "./postgres-relation-key-indexes.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireStorageScope } from "./person-scope.ts";
 
 export const CHILD_KEY_INDEX_NAME = "records_child_key_idx";
 export const POSTGRES_CHILD_KEY_EXPRESSION = 'record_key COLLATE "C"';
 export const CHILD_KEY_INDEX_DDL =
   `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${CHILD_KEY_INDEX_NAME} ON records (connector_instance_id, stream, (${POSTGRES_CHILD_KEY_EXPRESSION}))`;
 
-export const POSTGRES_CHILD_KEY_ROWS_SQL = `SELECT record_key, record_json FROM records
-WHERE connector_instance_id = $1 AND stream = $2
-  AND ${POSTGRES_CHILD_KEY_EXPRESSION} >= $3 || ':' AND ${POSTGRES_CHILD_KEY_EXPRESSION} < $3 || ';'
-ORDER BY ${POSTGRES_CHILD_KEY_EXPRESSION} LIMIT 4`;
-
-export const SQLITE_CHILD_KEY_ROWS_SQL = `SELECT record_key, record_json FROM records
-WHERE connector_instance_id = ? AND stream = ?
-  AND record_key COLLATE BINARY >= ? || ':' AND record_key COLLATE BINARY < ? || ';'
-ORDER BY record_key COLLATE BINARY LIMIT 4`;
+export function postgresChildKeyIndexDdl(scope: SystemScope): string {
+  if (requireStorageScope(scope).kind !== "system") {
+    throw new TypeError("building the child-key index needs an install-wide scope");
+  }
+  return CHILD_KEY_INDEX_DDL;
+}
 
 const CHECK_CHILD_KEY_INDEX = `SELECT EXISTS (
   SELECT 1 FROM pg_catalog.pg_index i
@@ -32,22 +30,27 @@ const CHECK_CHILD_KEY_INDEX = `SELECT EXISTS (
     AND i.indcollation[2] = 'pg_catalog."C"'::regcollation
 ) AS ready`;
 
-/** Owner projection uses the same ordered bound but verifies the declared edge and visibility before LIMIT. */
-export function scopedChildKeyRowsSql(backend: "postgres" | "sqlite"): string {
+/** Owner projection checks the declared edge, visibility and person's connection before LIMIT. */
+export function scopedChildKeyRowsSql(backend: "postgres" | "sqlite", scope: PersonScope): string {
+  requirePersonScope(scope);
   if (backend === "postgres") {
-    return POSTGRES_CHILD_KEY_ROWS_SQL.replace("\nORDER BY", `
+    return `SELECT record_key, record_json FROM records
+WHERE connector_instance_id = $1 AND stream = $2
+  AND ${POSTGRES_CHILD_KEY_EXPRESSION} >= $3 || ':' AND ${POSTGRES_CHILD_KEY_EXPRESSION} < $3 || ';'
   AND records.deleted = FALSE AND records.id <= $4::bigint
   AND (records.record_json->>($5::text)) = $3
   AND EXISTS (SELECT 1 FROM connector_instances i
     WHERE i.connector_instance_id = records.connector_instance_id AND i.owner_subject_id = $6)
-ORDER BY`);
+ORDER BY ${POSTGRES_CHILD_KEY_EXPRESSION} LIMIT 4`;
   }
-  return SQLITE_CHILD_KEY_ROWS_SQL.replace("\nORDER BY", `
+  return `SELECT record_key, record_json FROM records
+WHERE connector_instance_id = ? AND stream = ?
+  AND record_key COLLATE BINARY >= ? || ':' AND record_key COLLATE BINARY < ? || ';'
   AND records.deleted = 0 AND records.id <= ?
   AND json_extract(records.record_json, ?) = ?
   AND EXISTS (SELECT 1 FROM connector_instances i
     WHERE i.connector_instance_id = records.connector_instance_id AND i.owner_subject_id = ?)
-ORDER BY`);
+ORDER BY record_key COLLATE BINARY LIMIT 4`;
 }
 
 export async function postgresChildKeyReady(session: RelationKeyIndexSession): Promise<boolean> {
@@ -56,17 +59,3 @@ export async function postgresChildKeyReady(session: RelationKeyIndexSession): P
 }
 
 export type ChildKeyRow = { record_key: string; record_json: unknown };
-
-/** Only call with an already authorized parent and child stream in an owner projection. */
-export async function readPostgresChildKeyRows(
-  session: RelationKeyIndexSession,
-  instanceId: string,
-  childStream: string,
-  parentKey: string,
-): Promise<ChildKeyRow[]> {
-  if (!await postgresChildKeyReady(session)) return [];
-  return (await session.query<ChildKeyRow>(
-    POSTGRES_CHILD_KEY_ROWS_SQL,
-    [instanceId, childStream, parentKey],
-  )).rows;
-}

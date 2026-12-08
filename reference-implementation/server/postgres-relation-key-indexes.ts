@@ -6,7 +6,7 @@ import { statfs } from "node:fs/promises";
 import pg from "pg";
 import type { SystemScope } from "./person-scope.ts";
 import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
-import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION } from "./records-child-key-index.ts";
+import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION, postgresChildKeyIndexDdl } from "./records-child-key-index.ts";
 import {
 	type DeclaredRelationKeyIndex,
 	declaredRelationKeyIndexes,
@@ -1011,6 +1011,7 @@ async function buildOne({
 	lockTimeoutMs,
 	log,
 	pid,
+	scope,
 	signal,
 }: {
 	cancel: RunBoundedCancel | undefined;
@@ -1022,6 +1023,7 @@ async function buildOne({
 	lockTimeoutMs: number;
 	log: (line: string) => void;
 	pid: number;
+	scope: SystemScope;
 	signal: AbortSignal | undefined;
 }): Promise<BuildOutcome> {
 	const failed = await runBounded({
@@ -1031,7 +1033,9 @@ async function buildOne({
 		deadlineMs,
 		pid,
 		signal,
-		sql: createRelationKeyIndexSql(index, { concurrently: true }),
+		sql: index.name === CHILD_KEY_INDEX_NAME
+			? postgresChildKeyIndexDdl(scope)
+			: createRelationKeyIndexSql(index, { concurrently: true }),
 	});
 	if (failed.retired) {
 		// A cancel request may still be on its way: nothing more runs on this connection. A partial index is left for the
@@ -1390,6 +1394,7 @@ export async function buildPostgresRelationKeyIndexes(
 					lockTimeoutMs: options.lockTimeoutMs,
 					log,
 					pid,
+					scope: options.scope,
 					signal: options.signal,
 				});
 			} catch (error) {
