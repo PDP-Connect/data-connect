@@ -472,7 +472,9 @@ test("an enabled service's fold stays open when an edit is undone", async () => 
         await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
       };
       await setValue("Home ID");
-      assert.equal(fold.open, true);
+      assert.equal(input.value, "Home ID");
+      assert.ok(container.textContent?.includes("Save") || container.textContent?.includes("Test sign-in"), container.textContent ?? "");
+      assert.equal(fold.open, true, `the fold opens on the first edit; html: ${fold.outerHTML.slice(0, 120)}`);
       await setValue("Pocket ID");
       assert.equal(fold.open, true, "undoing the edit does not close the form the person is using");
     }
