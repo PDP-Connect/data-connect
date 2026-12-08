@@ -9,6 +9,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { createServiceVerifier } from "@tnunamak/gozar"
 import { createTestingGozar, type TestingEffect } from "@tnunamak/gozar/testing"
+import { initialLifecycle } from "../server/reachability/lifecycle.ts"
 import { mountServiceChallenge, SERVICE_CHALLENGE_PATH } from "../server/reachability/service-challenge.ts"
 import { ReachabilityService } from "../server/reachability/service.ts"
 import { FixtureSecretBackend } from "./fixtures/reachability/secret-backend.ts"
@@ -48,7 +49,7 @@ type Fixture = {
   // Resolves when the library's proof fetch has reached the gate; `release` lets it go on.
   gate: { reached: Promise<void>; release: () => void }
   home: string
-  newService: (bootId: string) => Promise<ReachabilityService>
+  newService: (bootId: string, options?: { desktop?: boolean }) => Promise<ReachabilityService>
   proofFetches: () => number
   acknowledgment: () => import("@tnunamak/gozar").OriginAcknowledgmentRequest | undefined
   use: (service: ReachabilityService) => void
@@ -116,7 +117,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
     })
 
   // A new service over the same library home is what a restart leaves behind.
-  const newService = async (bootId: string) => {
+  // `desktop`: the desktop host's shape, whose query names no target and whose real listener is
+  // read with currentTarget.
+  const newService = async (bootId: string, options: { desktop?: boolean } = {}) => {
     const identity = { bootId, instanceId: "fixture-instance" }
     let service: ReachabilityService
     const harness = await createTestingGozar({ acknowledgeOrigin: async (request) => {
@@ -143,8 +146,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
           transport: "https",
         },
         schemaVersion: 1,
-        target,
+        target: options.desktop ? "" : target,
       },
+      ...(options.desktop ? { currentTarget: async () => target } : {}),
     })
     services.push(service)
     return service
@@ -163,7 +167,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
 
 // Draft, run every setup action the provider asks for, commit, then review: the
 // state an owner is in right before consenting.
-async function review(service: ReachabilityService, providerId = PROVIDER) {
+async function review(service: ReachabilityService, providerId = PROVIDER, usage: { kind: "attached" } | { kind: "durable"; routeId: string } = { kind: "durable", routeId: "owner-route" }) {
   const provider = (await service.inventory()).providers.find((item) => item.providerId === providerId)
   assert.ok(provider)
   assert.ok(provider.configuration.known !== false)
@@ -185,7 +189,7 @@ async function review(service: ReachabilityService, providerId = PROVIDER) {
     revision = configuration.revision
   }
   await service.commit(draft.draftId, revision)
-  return service.review(draft.draftId, { kind: "durable", routeId: "owner-route" })
+  return service.review(draft.draftId, usage)
 }
 
 const consent = (shown: Awaited<ReturnType<typeof review>>) => ({
@@ -249,6 +253,21 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
     await service.stop(started.handle.id, started.handle.generation, true)
     assert.equal(await fixture.ask("fixture.invalid"), 404)
     assert.deepEqual(service.publishedOrigins(), [])
+  })
+})
+
+test("a desktop's first Turn on, with no check yet, is offered by discovery and shown Verified at once", realLibrary, async () => {
+  await withFixture(async (fixture) => {
+    const service = await fixture.newService("boot-1", { desktop: true })
+    fixture.use(service)
+    const shown = await review(service, "tailscale-funnel", { kind: "attached" })
+    const applying = service.apply("operation-1", shown.id, consent(shown))
+    await fixture.gate.reached
+    fixture.gate.release()
+    const started = await applying
+    assert.equal(started.verification.status, "verified")
+    assert.deepEqual(service.publishedOrigins(), [ORIGIN], "discovery names the address the start just proved")
+    assert.equal(service.presentation(started).label, "Verified", "Settings agrees without waiting for a re-check")
   })
 })
 
@@ -506,6 +525,59 @@ test("a background refresh and an owner recheck that overlap end with the later 
   assert.deepEqual(service.publishedOrigins(), [], "the failure observed last stands")
   assert.notEqual(ownerLabel(), "Verified")
   assert.equal(service.presentation(answer).label, "Unpublished", "the recheck's own answer is the failure")
+})
+
+// The desktop host's shape: its query names no target, and the listener it really serves is read
+// with currentTarget. A first Turn on whose start returns a passing proof of that listener is
+// live at once, before any check, because the start is the proof.
+test("a desktop's first Turn on is offered by discovery and shown Verified at once, with no check yet", async (t) => {
+  const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
+  const listener = "127.0.0.1:18765"
+  const scenario = fakeRouteScenarios({ target: listener }).find(route =>
+    route.handle.kind === "attached" && route.verification.status === "verified" && route.cleanup.state === "none")!
+  const until = new Date(Date.now() + 60 * 60_000).toISOString()
+  const started: FakeRoute = {
+    ...scenario,
+    expiresAt: { known: true, value: until },
+    verification: { ...scenario.verification, validUntil: { known: true, value: until } },
+  }
+  let statusReads = 0
+  const service = new ReachabilityService({
+    expose: async () => started,
+    routeStatus: async () => (statusReads++, started),
+    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
+      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
+      yield* []
+    })(),
+  } as never, {
+    acknowledgeDisconnect: async () => undefined,
+    currentTarget: async () => listener,
+    identity: { bootId: "fixture-boot", instanceId: "fixture-instance" },
+    query: { home: "/fixture", target: "" },
+  } as never)
+  t.after(() => service.closeObservers())
+  // A review shown for the real listener, as review() builds it from currentTarget.
+  const inner = service as unknown as { reviews: Map<string, unknown>; lifecycle: unknown }
+  inner.reviews.set("rev-1", {
+    candidate: {
+      candidateToken: "tok",
+      configuration: { revision: "r1", values: {} },
+      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route" } },
+      consentFactsDigest: "consent-v1:abc",
+      disclosure: { revision: "1" },
+      expiresAt: "2999-01-01T00:00:00.000Z",
+      ownership: "gozar-owned",
+      providerId: "tailscale-funnel",
+    },
+    draftId: "d1",
+    id: "rev-1",
+    query: { target: listener, usage: { kind: "attached" } },
+  })
+  inner.lifecycle = { ...initialLifecycle(), approvalIdentity: "rev-1", phase: "review" }
+  const route = await service.apply("op-1", "rev-1", { acknowledgeDisconnect: true, consentFactsDigest: "consent-v1:abc", kind: "route" })
+  assert.equal(statusReads, 0, "no check has run")
+  assert.deepEqual(service.publishedOrigins(), [new URL(started.published!).origin], "discovery names the address the start proved")
+  assert.equal(service.presentation(route).label, "Verified", "Settings agrees without waiting for a re-check")
 })
 
 test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {

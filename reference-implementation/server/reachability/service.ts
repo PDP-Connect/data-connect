@@ -1271,6 +1271,11 @@ export class ReachabilityService {
         throw new ReachabilityError("operation_superseded", owed);
       }
       this.transition({ handle: route.handle, type: "allocated" });
+      // The start served the target its review named, which checkApply confirmed is the host's
+      // current target just before the start; nothing can move it while a start runs. Bind it so
+      // the start's proof is judged against the listener it proved, not the query's fallback
+      // (empty on the desktop host) before the first check observes it.
+      this.servedTarget = review.query.target;
       // A start that waited for verification is a proof the service asked for.
       if (this.recordProof(route, this.proofGeneration(route.handle))) {
         this.transition({ epoch: this.lifecycle.epoch, type: "proof-passed" });
