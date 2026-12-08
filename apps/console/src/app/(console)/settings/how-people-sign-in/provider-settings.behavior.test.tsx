@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 import { ProviderSettings } from "./provider-settings.tsx";
 
 const settingsPath = "/settings/how-people-sign-in";
@@ -48,6 +47,8 @@ async function withSettings(
   Object.assign(globalThis, globals);
   const container = dom.window.document.querySelector<HTMLElement>("#root");
   assert.ok(container);
+  // Loaded after the page globals exist, or React decides this environment cannot deliver typing events.
+  const { createRoot } = await import("react-dom/client");
   const root = createRoot(container);
   try {
     const testResult = new URL(dom.window.location.href).searchParams.get("test") ?? undefined;
