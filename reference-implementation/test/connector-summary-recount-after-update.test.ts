@@ -176,3 +176,61 @@ test("the recount ends the stale state and the number changes when it changed", 
 		assert.equal(after.total_records, 5, "the number follows the new count");
 		assert.equal(after.total_records_state, "known");
 	}));
+
+async function connectWithFirstCountFailing(): Promise<void> {
+	await registerConnector(manifest("1.0.0"), {
+		backfillRetrievalIndexes: false,
+	});
+	const now = new Date().toISOString();
+	getDb()
+		.prepare(
+			`INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES (?, ?, ?, ?, 'active', 'account', ?, '{}', ?, ?, NULL)`,
+		)
+		.run(INSTANCE_ID, OWNER, CONNECTOR_ID, "Recount probe", INSTANCE_ID, now, now);
+	// The records table is unreadable for the first count, so the count fails before any count succeeded.
+	getDb().exec("ALTER TABLE records RENAME TO records_unreadable");
+	try {
+		await reconcileConnectorSummaryEvidence(null);
+	} catch {
+		// A failed first count is the state under test; the failure is recorded on the evidence row.
+	}
+	getDb().exec("ALTER TABLE records_unreadable RENAME TO records");
+}
+
+test("a source whose first count failed is never counted, not a stale zero", () =>
+	withTempDb(async () => {
+		await connectWithFirstCountFailing();
+		const stored = getDb()
+			.prepare(
+				"SELECT computed_at, total_records FROM connector_summary_evidence WHERE connector_instance_id = ?",
+			)
+			.get<{ computed_at: string | null; total_records: number }>(INSTANCE_ID);
+		assert.ok(stored, "the failed first count leaves an evidence row");
+		assert.equal(stored.computed_at, null, "no count ever succeeded");
+		assert.equal(stored.total_records, 0, "the column default is a zero that was never measured");
+
+		const read = await summary();
+		assert.notEqual(
+			read.total_records_state,
+			"stale",
+			"a zero that was never measured is not a count waiting for its recount",
+		);
+		assert.equal(read.total_records_state, "unobserved");
+	}));
+
+test("a measured zero that is then marked for a recount stays a stale zero", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(0);
+		assert.equal((await summary()).total_records_state, "known_zero");
+
+		await registerConnector(manifest("2.0.0", "at"), {
+			backfillRetrievalIndexes: false,
+		});
+
+		const during = await summary();
+		assert.equal(during.total_records, 0);
+		assert.equal(during.total_records_state, "stale");
+	}));
