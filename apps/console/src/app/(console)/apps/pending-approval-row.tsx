@@ -4,6 +4,8 @@
 
 import { PendingButton } from "../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
+import { formatCount } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
@@ -31,6 +33,7 @@ export function PendingApprovalRow({
   denyAction: (formData: FormData) => void | Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const { language } = usePersonDate();
   if (approval.kind === "consent" && approval.damaged) {
     return <DamagedRequestRow approval={approval} denyAction={denyAction} />;
   }
@@ -39,7 +42,7 @@ export function PendingApprovalRow({
       <div className="min-w-0">
         <p className="rr-g-text-body text-foreground">
           {appName}
-          {requests.length > 1 ? ` is waiting for your answer · ${requests.length} requests` : ""}
+          {requests.length > 1 && ` is waiting for your answer · ${formatCount(requests.length, language)} requests`}
         </p>
         {place ? <p className="rr-g-text-small text-muted-foreground">{place}</p> : null}
         <p className="rr-g-text-small mt-1 text-muted-foreground">
@@ -48,7 +51,7 @@ export function PendingApprovalRow({
             : "Wants to read your data"}
         </p>
         <IcTimestamp value={approval.created_at} />
-        {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{requests.length-1} more requests</Link> : null}
+        {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link> : null}
       </div>
       <div className="flex flex-wrap items-start gap-2">
         <Link

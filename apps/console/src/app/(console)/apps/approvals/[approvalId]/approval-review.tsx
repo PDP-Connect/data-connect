@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "../../../components/pending-button.tsx";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { IcInput, IcTimestamp } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSourceNamer } from "../../app-access.ts";
@@ -355,7 +355,7 @@ export function ApprovalReview({
             {detail.kind === "owner_device" ? (
               <label>
                 Code shown on your device
-                <input autoComplete="off" name="typed_code" required type="text" />
+                <IcInput autoComplete="off" name="typed_code" required type="text" />
               </label>
             ) : null}
             <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">

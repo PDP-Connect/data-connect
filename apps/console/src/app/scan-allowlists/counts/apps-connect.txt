@@ -1,12 +1,2 @@
 # Files in apps-connect that still break "counts". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/apps/[grantId]/app-page.tsx
 apps/console/src/app/(console)/apps/[grantId]/recent-reading.tsx
-apps/console/src/app/(console)/apps/app-access-words.ts
-apps/console/src/app/(console)/apps/app-rows.tsx
-apps/console/src/app/(console)/apps/apps-groups.tsx
-apps/console/src/app/(console)/apps/grant-packages/[packageId]/page.tsx
-apps/console/src/app/(console)/apps/grant-packages/page.tsx
-apps/console/src/app/(console)/apps/pending-approval-row.tsx
-apps/console/src/app/(console)/apps/request/page.tsx
-apps/console/src/app/(console)/connect/assistants.ts
-apps/console/src/app/(console)/connect/connect-page.tsx

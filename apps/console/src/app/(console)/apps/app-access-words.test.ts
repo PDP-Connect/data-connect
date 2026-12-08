@@ -37,7 +37,7 @@ test("source: 'has not read anything yet' is said once on an app's page", async 
 test("the app's page reads a row's kinds from the same function as the list", async () => {
   const { readFileSync } = await import("node:fs");
   const page = readFileSync(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /appAccessKindLine\(source\)/);
+  assert.match(page, /appAccessKindLine\(source, language\)/);
   assert.doesNotMatch(page, /isOwnerRecordKind/);
 });
 

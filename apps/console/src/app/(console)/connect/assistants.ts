@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { joinList } from "@pdpp/display/plain-words";
 import { assistantInstructions } from "./assistant-instructions.ts";
 import { addressReach, type AddressKind } from "./remote-access.ts";
 export const assistants = assistantInstructions.map((item, index) => ({
@@ -28,6 +29,10 @@ export function assistantNeedsAddressKind(id: string, reach: AddressKind) {
   return reach === "unusable" || (selectedAssistant(id)?.runsOn === "internet" && reach !== "public");
 }
 
-export const localAssistantNames = new Intl.ListFormat("en").format(
-  assistants.filter((app) => app.runsOn === "this-computer").map((app) => namedAssistantName(app) ?? "other apps"),
-);
+const localNames = assistants.filter((app) => app.runsOn === "this-computer").map((app) => namedAssistantName(app) ?? "other apps");
+
+export const localAssistantNames = localAssistantNamesFor("en-US");
+
+export function localAssistantNamesFor(language: string): string {
+  return joinList(localNames, language);
+}

@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConnectView } from "./connect-page.tsx";
 import { buildAppPractice } from "../apps/app-practice.ts";
 import { outcomeHeldKinds } from "./refresh-connect.tsx";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 Object.assign(globalThis, { React });
 
 for (const [state, words] of [["approved", "Example can read your data now"], ["refused", "You did not allow Example."], ["expired", "That request ran out."]] as const) {
@@ -47,6 +48,23 @@ test("an approved outcome after a fresh load shows its questions and access row"
 test("a waiting request keeps the existing setup page", () => {
   const props = { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" } as const, apps: [], appId: "claude-code" };
   assert.equal(renderToStaticMarkup(React.createElement(ConnectView, { ...props, outcome: { state: "waiting", name: "Example", address: null } })), renderToStaticMarkup(React.createElement(ConnectView, props)));
+});
+
+test("Connect writes its first read's count and source list in the person's language", () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
+  assert.ok(base);
+  const app = { ...base, clientIds: ["client-example"] };
+  const view = React.createElement(ConnectView, {
+    serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" },
+    apps: [app],
+    appId: "claude-code",
+    latestRead: { count: 1234, sourceNames: ["Notes", "Photos"], records: [], now: Date.now() },
+    outcome: { state: "approved", name: "Example", address: null, clientId: "client-example" },
+  });
+  const html = renderToStaticMarkup(React.createElement(
+    PersonDateProvider, { settings: { language: "de-DE", zone: "UTC" }, children: view }
+  ));
+  assert.match(html, /It read 1\.234 records from Notes und Photos\./);
 });
 test("an approved outcome with no matching reading app borrows no other app's questions", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
