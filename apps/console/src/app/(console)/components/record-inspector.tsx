@@ -21,6 +21,7 @@ import { formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
 import { browseKindLinkText } from "../lib/record-field-words.ts";
 import type { ParentBackLink, RelatedLink, ReverseChildListLink } from "../sources/lib/relationships.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
+import { COULD_NOT_BE_LOADED } from "./load-failure-words.ts";
 
 const IMAGE_MIME_RE = /^image\//i;
 const IDENTIFIER_FIELD_RE = /(?:^|[_\s-])id$/i;
@@ -205,7 +206,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
       </SheetHead>
       <SheetBody>
         {record.error ? (
-          <p className="rr-x-warn__msg">This could not be loaded. <TryAgain /></p>
+          <p className="rr-x-warn__msg">{COULD_NOT_BE_LOADED} <TryAgain /></p>
         ) : (
           <RecordBody blobAffordance={blob ?? undefined} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
         )}

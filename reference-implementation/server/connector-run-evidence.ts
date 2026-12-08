@@ -12,6 +12,7 @@
  */
 
 import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
+import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
@@ -97,10 +98,10 @@ export async function getSavingStop(
     return null;
   }
   const tries = newest.saving_resume_try ?? 0;
-  const savingStop = newest.status === "failed" && SAVING_STOP_REASONS.includes(newest.failure?.reason ?? "");
+  const savingStop = isFailedRunStatus(newest.status) && SAVING_STOP_REASONS.includes(newest.failure?.reason ?? "");
   // Closed at boot ("abandoned"), or found with no final record at all (a failed run with the orphan reason).
   const cutShort =
-    tries > 0 && (newest.status === "abandoned" || (newest.status === "failed" && newest.failure?.reason === "orphaned_started_run"));
+    tries > 0 && (newest.status === "abandoned" || (isFailedRunStatus(newest.status) && newest.failure?.reason === "orphaned_started_run"));
   if (!(savingStop || cutShort)) {
     return null;
   }
