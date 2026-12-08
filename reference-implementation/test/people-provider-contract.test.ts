@@ -32,7 +32,7 @@ import { createConsentChallengeStore } from "../server/stores/consent-challenge-
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleStore, type PeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -633,6 +633,127 @@ peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-
 	assert.equal(await challenges.readPending("cc_switch_test", maya.subjectId), null, "Sam's pending approval is not Maya's");
 })));
 
+/**
+ * What happens at a statement inside a people write fence, while the server's clock is mocked (`mock.timers`, Date):
+ * `before` runs just ahead of it, and `advanceMs` moves the clock on once it has been read. This stands in for a slow
+ * statement without a real wait. PostgreSQL awaits inside its fence; SQLite's fence for these writes is synchronous,
+ * so the store is wrapped in both forms and each backend uses its own.
+ */
+interface FenceStep {
+	readonly match: RegExp;
+	readonly before?: () => { sql: string; params: unknown[] };
+	readonly advanceMs?: number;
+}
+
+function clockMovesInsideFence(people: PeopleStore, steps: readonly FenceStep[]): PeopleStore {
+	const stepsFor = (sql: string) => steps.filter((step) => step.match.test(sql));
+	return {
+		...people,
+		withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
+			people.withPeopleWriteFence(tables, (tx) => body({
+				...tx,
+				query: async (sql: string, params?: readonly unknown[]) => {
+					for (const step of stepsFor(sql)) {
+						const first = step.before?.();
+						if (first) await tx.exec(first.sql, first.params);
+					}
+					const rows = await tx.query(sql, params);
+					for (const step of stepsFor(sql)) if (step.advanceMs) mock.timers.tick(step.advanceMs);
+					return rows;
+				},
+			} as typeof tx)),
+		withSqliteWriteFence: <T>(body: Parameters<typeof people.withSqliteWriteFence<T>>[0]) =>
+			people.withSqliteWriteFence((tx) => body({
+				...tx,
+				query: (sql: string, params?: readonly unknown[]) => {
+					for (const step of stepsFor(sql)) {
+						const first = step.before?.();
+						if (first) tx.exec(first.sql, first.params);
+					}
+					const rows = tx.query(sql, params);
+					for (const step of stepsFor(sql)) if (step.advanceMs) mock.timers.tick(step.advanceMs);
+					return rows;
+				},
+			} as typeof tx)),
+	} as PeopleStore;
+}
+
+peopleTest("each-provider-route-acts-only-on-the-person-signed-in", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	// Maya and Ben both joined through the provider and have no password. Every route below acts on the person whose
+	// session sends it, never on the other one, and neither can use the other's provider account, password or approval.
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const ben = await joinThroughProvider(world, "Ben", "maya-other");
+	const linked = async (session: string) => ((await (await world.get("/owner/provider", session)).json()) as { linked?: boolean }).linked;
+	assert.equal(await linked(maya), true);
+	assert.equal(await linked(ben), true);
+
+	// A first password: Ben's request, finished with Maya's provider account, writes nothing for either of them.
+	const benPasswordStart = await world.post("/owner/provider/password", {
+		newPassword: FIRST_PASSWORD, confirmPassword: FIRST_PASSWORD, signInName: "ben",
+	}, ben);
+	assert.equal(benPasswordStart.status, 303);
+	const wrongAccount = await world.authorize(benPasswordStart, "maya");
+	const refusedPassword = await world.get(wrongAccount.callback, `${ben}; ${wrongAccount.browser}`);
+	assert.equal(refusedPassword.status, 403);
+	assert.deepEqual(await refusedPassword.json(), { error: { code: "provider_wrong_account" } });
+	assert.equal((await readPerson(world, "Ben")).hasVerifier, false);
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, false);
+	// Maya's own request, confirmed by her own account, gives a password to Maya and to no one else.
+	const mayaPasswordStart = await world.post("/owner/provider/password", {
+		newPassword: FIRST_PASSWORD, confirmPassword: FIRST_PASSWORD, signInName: "maya",
+	}, maya);
+	assert.equal(mayaPasswordStart.status, 303);
+	const mayaPassword = await world.authorize(mayaPasswordStart, "maya");
+	const added = await world.get(mayaPassword.callback, `${maya}; ${mayaPassword.browser}`);
+	assert.equal(added.status, 200);
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, true);
+	assert.equal((await readPerson(world, "Ben")).hasVerifier, false, "Ben still has only the provider");
+	assert.equal(await sessionIsLive(ben), true, "Maya's new password did not sign Ben out");
+
+	// Taking the provider out: Maya's password lets Maya take hers out, and Ben's stays. Ben has no password to type.
+	const benUnlink = await world.post("/owner/provider/unlink", { currentPassword: FIRST_PASSWORD }, ben);
+	assert.equal(benUnlink.status, 401, "Maya's password is not Ben's");
+	assert.equal(await linked(ben), true);
+	const mayaUnlink = await world.post("/owner/provider/unlink", { currentPassword: FIRST_PASSWORD }, maya);
+	assert.equal(mayaUnlink.status, 204);
+	assert.equal(await linked(maya), false);
+	assert.equal(await linked(ben), true, "Ben's link is untouched");
+	assert.equal((await world.providerSignIn("maya-other")).status, 303, "Ben still signs in with the provider");
+
+	// Putting it back: Maya's link takes her own provider account, and cannot take Ben's.
+	const mayaLinkStart = await world.post("/owner/provider/link", { currentPassword: FIRST_PASSWORD }, maya);
+	assert.equal(mayaLinkStart.status, 303);
+	const takeBens = await world.authorize(mayaLinkStart, "maya-other");
+	const refusedLink = await world.get(takeBens.callback, `${maya}; ${takeBens.browser}`);
+	assert.equal(refusedLink.status, 409);
+	assert.deepEqual(await refusedLink.json(), { error: { code: "provider_identity_already_linked" } });
+	assert.equal(await linked(maya), false);
+	assert.equal(await linked(ben), true);
+	const relink = await world.authorize(await world.post("/owner/provider/link", { currentPassword: FIRST_PASSWORD }, maya), "maya");
+	assert.equal((await world.get(relink.callback, `${maya}; ${relink.browser}`)).status, 200);
+	assert.equal(await linked(maya), true);
+
+	// "Not you?": an approval waiting for Ben can be used to switch only by Ben. Maya's try leaves her signed in.
+	const challenges = createConsentChallengeStore();
+	const now = Date.now();
+	const benPerson = await readPerson(world, "Ben");
+	await challenges.create({
+		authorizeParams: {
+			client_id: "https://app.example.test/client.json", code_challenge: "abc", code_challenge_method: "S256",
+			redirect_uri: "https://app.example.test/callback", resource: null, response_type: "code", scope: null, state: "ben-state",
+		},
+		client: { client_id: "https://app.example.test/client.json" }, createdAt: now, expiresAt: now + 600_000,
+		id: "cc_ben_switch", ownerSubjectId: benPerson.subjectId, renderModelInputs: {},
+	});
+	const mayaSwitch = await world.post("/owner/provider/switch", { challenge: "cc_ben_switch" }, maya);
+	assert.equal(mayaSwitch.status, 404, "an approval that is not hers does not exist for her");
+	assert.equal(await sessionIsLive(maya), true);
+	const benSwitch = await world.post("/owner/provider/switch", { challenge: "cc_ben_switch" }, ben);
+	assert.equal(benSwitch.status, 303);
+	assert.equal(await sessionIsLive(ben), false, "Ben's own switch signed Ben out");
+	assert.equal(await sessionIsLive(maya), true);
+})));
+
 /** A signed-in person with a password, and a link attempt that is 599 s old: one second from its end. */
 async function nearlyExpiredLink(world: World, name: string) {
 	const password = `a password for ${name}`;
@@ -683,7 +804,7 @@ peopleTest("provider-link-whose-exchange-ends-after-the-cutoff-links-nothing", (
 	forgetProviderKeys();
 	const release = fixture.holdKeys();
 	const slow = world.get(attempt.callback, `${session}; ${attempt.browser}`);
-	await new Promise((resolve) => setTimeout(resolve, 300));
+	await release.arrived;
 	mock.timers.tick(5 * 1000);
 	release();
 	const late = await slow;
@@ -710,24 +831,18 @@ peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside
 	};
 
 	// A statement inside the fence is slow, after the checks on the way in have passed: the insert still refuses.
-	const slowPeople = {
-		...people,
-		withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
-			people.withPeopleWriteFence(tables, (tx) => body({
-				...tx,
-				query: async (sql: string, params?: readonly unknown[]) => {
-					const rows = await tx.query(sql, params);
-					if (/FROM people_oidc_identities WHERE issuer = \? AND person_id/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 600));
-					return rows;
-				},
-			} as typeof tx)),
-	} as typeof people;
-	assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 300 }), "expired");
-	assert.equal(await linkedMaya(), false, "a write that ran past the cutoff left nothing behind");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const slowPeople = clockMovesInsideFence(people, [{ match: /FROM people_oidc_identities WHERE issuer = \? AND person_id/u, advanceMs: 600 }]);
+	try {
+		assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 300 }), "expired");
+		assert.equal(await linkedMaya(), false, "a write that ran past the cutoff left nothing behind");
 
-	// Past the cutoff on the way in is refused too; inside it, the same write goes through, slow or not.
-	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() - 1 }), "expired");
-	assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 5_000 }), "linked");
+		// Past the cutoff on the way in is refused too; inside it, the same write goes through, slow or not.
+		assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() - 1 }), "expired");
+		assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 5_000 }), "linked");
+	} finally {
+		mock.timers.reset();
+	}
 	assert.equal(await linkedMaya(), true);
 })));
 
@@ -756,19 +871,8 @@ peopleTest("provider-link-deadline-uses-the-server-clock-alone-whatever-the-data
 	// still before it. The server's clock alone decides: refused, and nothing is written.
 	const ahead = await person("Ann");
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const jumpsPastDeadline = clockMovesInsideFence(people, [{ match: /FROM people_oidc_identities WHERE issuer = \? AND person_id/u, advanceMs: 120_000 }]);
 	try {
-		const jumpsPastDeadline = {
-			...people,
-			withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
-				people.withPeopleWriteFence(tables, (tx) => body({
-					...tx,
-					query: async (sql: string, params?: readonly unknown[]) => {
-						const rows = await tx.query(sql, params);
-						if (/FROM people_oidc_identities WHERE issuer = \? AND person_id/u.test(sql)) mock.timers.tick(120_000);
-						return rows;
-					},
-				} as typeof tx)),
-		} as typeof people;
 		assert.equal(await linkOidcIdentity(jumpsPastDeadline, ahead.input(ahead.subject, Date.now() + 60_000)), "expired");
 	} finally {
 		mock.timers.reset();
@@ -800,25 +904,21 @@ peopleTest("provider-link-write-refuses-when-the-session-ends-first-during-a-slo
 	const hash = sessionHash(maya);
 	// The session is live when it is read inside the fence and over before the insert, while the
 	// attempt's own proof still has plenty of time left: the shorter of the two ends the write.
-	const slowPeople = {
-		...people,
-		withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
-			people.withPeopleWriteFence(tables, (tx) => body({
-				...tx,
-				query: async (sql: string, params?: readonly unknown[]) => {
-					// The session is given one second left just before it is read, and read live ...
-					if (/FROM owner_sessions s/u.test(sql)) await tx.exec("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) + 1, hash]);
-					const rows = await tx.query(sql, params);
-					// ... then a later read inside the fence is slow, so the session is over before the insert.
-					if (/FROM people_oidc_identities WHERE issuer = \? AND oidc_subject/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 1_600));
-					return rows;
-				},
-			} as typeof tx)),
-	} as typeof people;
-	assert.equal(await linkOidcIdentity(slowPeople, {
-		revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
-		subjectId: "person_maya_session_end", sessionHash: hash, deadline: Date.now() + 60_000,
-	}), "expired");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const slowPeople = clockMovesInsideFence(people, [
+		// The session is given one second left just before it is read, and read live ...
+		{ match: /FROM owner_sessions s/u, before: () => ({ sql: "UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", params: [Math.floor(Date.now() / 1000) + 1, hash] }) },
+		// ... then a later read inside the fence is slow, so the session is over before the insert.
+		{ match: /FROM people_oidc_identities WHERE issuer = \? AND oidc_subject/u, advanceMs: 1_600 },
+	]);
+	try {
+		assert.equal(await linkOidcIdentity(slowPeople, {
+			revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
+			subjectId: "person_maya_session_end", sessionHash: hash, deadline: Date.now() + 60_000,
+		}), "expired");
+	} finally {
+		mock.timers.reset();
+	}
 	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "a session that ended mid-write left nothing behind");
 })));
 
@@ -837,7 +937,7 @@ peopleTest("a-link-attempt-ends-600-seconds-after-the-password-however-slow-disc
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
 	try {
 		const starting = world.post("/owner/provider/link", { currentPassword: password }, session);
-		await Promise.race([held.arrived, new Promise((_, reject) => setTimeout(() => reject(new Error("discovery was never asked")), 10_000))]);
+		await held.arrived;
 		mock.timers.tick(599 * 1000);
 		held.release();
 		const start = await starting;
@@ -965,7 +1065,7 @@ peopleTest("people-signing-in-together-share-one-fetch-of-the-providers-keys", (
 	const before = fixture.jwksRequests();
 	const release = fixture.holdKeys();
 	const pending = attempts.map((attempt) => world.get(attempt.callback, attempt.browser));
-	await new Promise((resolve) => setTimeout(resolve, 400));
+	await release.arrived;
 	assert.equal(fixture.jwksRequests() - before, 1, "five sign-ins waiting on the keys made one request");
 	release();
 	for (const response of await Promise.all(pending)) assert.equal(response.status, 303);
@@ -1134,16 +1234,21 @@ peopleTest("a-first-password-is-not-written-once-the-providers-proof-has-run-out
 	await first.assertNothingWritten("past the deadline");
 
 	// The proof runs out during a slow lookup inside the write: the last read is slow, the deadline passes, nothing is written.
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
 	const slow = providerPasswordFence(first.person, { ...first.proof, deadline: Date.now() + 300 });
 	const slowed = { ...slow, check: (tx: Parameters<typeof slow.check>[0]) => slow.check({
 		...tx,
 		query: async (sql: string, params?: readonly unknown[]) => {
 			const rows = await tx.query(sql, params);
-			if (/FROM people_oidc_identities WHERE issuer = \? AND oidc_subject = \? AND person_id/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 600));
+			if (/FROM people_oidc_identities WHERE issuer = \? AND oidc_subject = \? AND person_id/u.test(sql)) mock.timers.tick(600);
 			return rows;
 		},
 	} as typeof tx) };
-	await assert.rejects(first.write(slowed), refusal("expired"));
+	try {
+		await assert.rejects(first.write(slowed), refusal("expired"));
+	} finally {
+		mock.timers.reset();
+	}
 	await first.assertNothingWritten("the proof ran out mid-write");
 
 	// The sign-in session's own end counts the same, and the same write goes through inside the proof.

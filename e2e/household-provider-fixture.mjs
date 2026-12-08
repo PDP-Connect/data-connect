@@ -166,6 +166,7 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
         })
       case "GET /jwks":
         state.jwksRequests += 1
+        state.keyArrived?.()
         await state.keyHold
         return json(res, 200, { keys: state.jwks })
       case "GET /authorize": {
@@ -328,6 +329,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       discoveryHold: undefined,
       discoveryArrived: undefined,
       keyHold: undefined,
+      keyArrived: undefined,
       // Signs under the published key id, so only the signature is wrong.
       otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
     }
@@ -386,11 +388,14 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return { arrived, release: () => { state.discoveryHold = undefined; state.discoveryArrived = undefined; release() } }
     }
 
-    /** Holds every key-set response until the returned function is called. */
+    /** Holds every key-set response until the returned function is called; its `arrived` settles once one is waiting. */
     function holdKeys() {
       let release
+      let arrive
+      const arrived = new Promise(resolve => { arrive = resolve })
       state.keyHold = new Promise(resolve => { release = resolve })
-      return () => { state.keyHold = undefined; release() }
+      state.keyArrived = arrive
+      return Object.assign(() => { state.keyHold = undefined; state.keyArrived = undefined; release() }, { arrived })
     }
 
     return {

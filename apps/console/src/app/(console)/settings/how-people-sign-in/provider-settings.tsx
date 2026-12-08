@@ -6,6 +6,7 @@
 import { type FormEvent, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
+import { Disclosure } from "../../components/disclosure.tsx";
 import { Field } from "../../components/field.tsx";
 import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
 
@@ -51,7 +52,39 @@ export function ProviderSettings({
     );
   }
 
-  const { active, callback, csrfToken, draft, providerOnlyPeople } = load.config;
+  const { csrfToken, draft } = load.config;
+  // A pending proof has its own screen; the setup form stays hidden while it is open.
+  return settings.proof && draft ? (
+    <TestSignIn
+      cancel={settings.cancelProof}
+      csrfToken={csrfToken}
+      hasPassword={hasPassword}
+      providerProofLabel={settings.providerProofLabel}
+      revision={draft.revision}
+    />
+  ) : (
+    <SetupScreen config={load.config} hasPassword={hasPassword} setUnfolded={setUnfolded} settings={settings} unfolded={unfolded} />
+  );
+}
+
+type Settings = ReturnType<typeof useProviderSettings>;
+type LoadedConfig = Extract<NonNullable<Settings["load"]>, { config: unknown }>["config"];
+
+/** Who gets in, turning the service off, and the setup form (folded while the service is on). */
+function SetupScreen({
+  config,
+  hasPassword,
+  setUnfolded,
+  settings,
+  unfolded,
+}: {
+  config: LoadedConfig;
+  hasPassword: boolean;
+  setUnfolded: (unfolded: boolean) => void;
+  settings: Settings;
+  unfolded: boolean;
+}) {
+  const { active, callback, draft, providerOnlyPeople } = config;
   const { providerProofLabel } = settings;
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
@@ -61,19 +94,6 @@ export function ProviderSettings({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
-  }
-
-  // A pending proof has its own screen; the setup form stays hidden while it is open.
-  if (settings.proof && draft) {
-    return (
-      <TestSignIn
-        cancel={settings.cancelProof}
-        csrfToken={csrfToken}
-        hasPassword={hasPassword}
-        providerProofLabel={providerProofLabel}
-        revision={draft.revision}
-      />
-    );
   }
 
   const providerLabel = fields.label.trim() || "your sign-in service";
@@ -192,10 +212,9 @@ export function ProviderSettings({
               turnOff={settings.turnOff}
             />
           </section>
-          <details onToggle={(event) => setUnfolded(event.currentTarget.open)} open={open}>
-            <summary>Change {active.label} settings</summary>
+          <Disclosure label={`Change ${active.label} settings`} onToggle={setUnfolded} open={open}>
             <div className="rr-g-stack">{setup}</div>
-          </details>
+          </Disclosure>
         </>
       ) : (
         setup
@@ -290,7 +309,7 @@ function TurnOff({
         </>
       )}
       <div className="rr-g-form__submit">
-        <Button disabled={busy || left.length > 0} type="submit">
+        <Button disabled={busy || left.length > 0} tone="danger" type="submit">
           Turn off {label}
         </Button>
         <Button onClick={stopAsking} tone="outlined">

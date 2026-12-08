@@ -23,23 +23,17 @@
 			"AS POST /_ref/app-access/remove"
 		],
 		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": [
-			"AS GET /owner/sessions",
 			"AS POST /consent/approve",
 			"AS POST /consent/review"
 		],
 		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": [
-			"AS GET /owner/sessions",
 			"AS POST /consent/deny"
 		],
 		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": [
-			"AS GET /owner/sessions",
 			"AS POST /oauth/register"
 		],
-		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [
-			"AS GET /owner/sessions"
-		],
+		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [],
 		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": [
-			"AS GET /owner/sessions",
 			"AS POST /oauth/par"
 		],
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
@@ -144,6 +138,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -152,6 +147,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -160,6 +156,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -168,6 +165,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -176,6 +174,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -222,6 +221,7 @@
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
+			"AS GET /owner/provider",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
@@ -229,6 +229,7 @@
 		"console page /invite": [
 			"AS GET /owner/login",
 			"AS GET /owner/provider",
+			"AS GET /owner/sessions",
 			"AS POST /owner/invite/accept",
 			"AS POST /owner/invite/preview",
 			"AS POST /owner/login",
@@ -316,16 +317,19 @@
 			"AS GET /owner/provider/config",
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout",
-			"AS POST /owner/provider/config",
-			"AS POST /owner/provider/enable"
+			"AS POST /owner/provider/config"
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",
 			"AS GET /owner/password",
+			"AS GET /owner/provider",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/password/change",
+			"AS POST /owner/provider/link",
+			"AS POST /owner/provider/password",
+			"AS POST /owner/provider/unlink",
 			"AS POST /owner/sessions/:publicId/revoke",
 			"AS POST /owner/sessions/revoke-all",
 			"AS POST /owner/sessions/revoke-others",

@@ -338,7 +338,7 @@ test("uses the provider's own words for its fields, and names the provider only 
       assert.match(text, /Client ID/);
       assert.match(text, /Client secret/);
       assert.doesNotMatch(text, /App ID|App secret|app secret/);
-      assert.match(text, /Return address · copy this into your provider/);
+      assert.match(text, /Return address · copy this into your sign-in service/);
       const name = container.querySelector<HTMLInputElement>("#provider-label");
       assert.ok(name);
       assert.equal(name.value, "", "the name is typed, not pre-filled");
@@ -718,20 +718,30 @@ test("Check re-reads the saved state in place: a failed check keeps the note, a 
   );
 });
 
+/** The folded setup form: the Change button that names it, and the part of the page it shows or hides. */
+function setupFold(container: HTMLElement) {
+  const change = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Change Pocket ID settings");
+  const fold = change?.getAttribute("aria-controls") ? container.querySelector(`[id="${change.getAttribute("aria-controls")}"]`) : null;
+  return { change, fold };
+}
+
 test("while the service is on, the setup form is one folded line; the return address is inside the fold", async () => {
   await withSettings(
     () => Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
-    (container) => {
-      const folds = [...container.querySelectorAll("details")].filter((fold) => fold.querySelector("summary")?.textContent === "Change Pocket ID settings");
-      assert.equal(folds.length, 1, "one fold, named for the service");
-      const [fold] = folds;
+    async (container) => {
+      const { change, fold } = setupFold(container);
+      assert.ok(change, "one button, named for the service");
       assert.ok(fold);
-      assert.equal(fold.open, false, "closed until opened");
+      assert.equal(change.getAttribute("aria-expanded"), "false", "closed until opened");
+      assert.equal(fold.hasAttribute("hidden"), true);
       assert.ok(fold.querySelector("#provider-issuer"), "the form is inside it");
       assert.match(fold.textContent ?? "", /Return address/, "the return address is inside it");
       assert.equal(container.querySelector("h2"), null, "no second heading over the form");
       const outside = (container.textContent ?? "").replace(fold.textContent ?? "", "");
       assert.doesNotMatch(outside, /Return address|Provider address|Client ID/);
+      await act(async () => change.click());
+      assert.equal(change.getAttribute("aria-expanded"), "true");
+      assert.equal(fold.hasAttribute("hidden"), false, "pressing the button opens it");
     }
   );
 });
@@ -740,7 +750,7 @@ test("before the service is on, the setup form is open, with the return address 
   await withSettings(
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
     (container) => {
-      assert.equal([...container.querySelectorAll("details")].some((fold) => fold.querySelector("summary")?.textContent?.startsWith("Change")), false);
+      assert.equal([...container.querySelectorAll("button")].some((candidate) => candidate.textContent?.startsWith("Change")), false);
       assert.match(container.textContent ?? "", /Return address/);
       assert.ok(container.querySelector("#provider-issuer"));
     }
@@ -751,9 +761,11 @@ test("the fold opens by itself when there is a test result to act on", async () 
   await withSettings(
     () => Response.json({ active, callback, csrfToken: "csrf", draft: { ...active, revision: "r2", tested: true }, providerOnlyPeople: [] }),
     (container) => {
-      const fold = [...container.querySelectorAll("details")].find((candidate) => candidate.querySelector("summary")?.textContent === "Change Pocket ID settings");
+      const { change, fold } = setupFold(container);
+      assert.ok(change);
       assert.ok(fold);
-      assert.equal(fold.open, true);
+      assert.equal(change.getAttribute("aria-expanded"), "true");
+      assert.equal(fold.hasAttribute("hidden"), false);
     },
     "?test=success"
   );

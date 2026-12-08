@@ -316,6 +316,12 @@ export interface PeopleStore {
 		lockTables: readonly string[],
 		body: (tx: FenceTransaction) => Promise<T>,
 	) => Promise<T>;
+	/**
+	 * SQLite only: the same fence as `withPeopleWriteFence`, for a body that is synchronous, so the process cannot
+	 * run anything else between its reads and its writes. It comes from the store, not from the module, so a test
+	 * that wraps the store sees the statements a write makes on either backend.
+	 */
+	withSqliteWriteFence: <T>(body: (tx: SqliteFenceTransaction) => T) => Promise<T>;
 	setRecoveryCodeHash: (
 		subjectId: string,
 		recoveryCodeHash: string,
@@ -1002,6 +1008,7 @@ export function createPeopleStore(): PeopleStore {
 			);
 			return await turn;
 		},
+		withSqliteWriteFence: withSqlitePeopleFence,
 		async setRecoveryCodeHash(subjectId, recoveryCodeHash) {
 			const changed = await run(
 				"UPDATE people SET recovery_code_hash = ? WHERE subject_id = ?",

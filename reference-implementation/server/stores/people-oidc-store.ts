@@ -6,7 +6,7 @@ import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll, withSqlitePeopleFence } from "./people-store.ts";
+import { type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -299,7 +299,7 @@ function runProviderWriteFence<T>(people: PeopleStore, makeSteps: () => Provider
 		);
 	}
 	// The synchronous driver never returns to the event loop between a read and its write.
-	return withSqlitePeopleFence((tx) => {
+	return people.withSqliteWriteFence((tx) => {
 		const steps = makeSteps();
 		let step = steps.next();
 		while (!step.done) {

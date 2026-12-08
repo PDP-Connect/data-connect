@@ -92,6 +92,13 @@ function button(container: HTMLElement, text: string) {
   return match;
 }
 
+/** The fold on the invite page: the "What that means" button, and the part of the page it shows or hides. */
+function whatThatMeans(container: HTMLElement) {
+  const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "What that means");
+  const fold = button?.getAttribute("aria-controls") ? container.querySelector(`[id="${button.getAttribute("aria-controls")}"]`) : null;
+  return { button, fold };
+}
+
 test("accepts a fragment invite and waits for recovery acknowledgement before continuing", async () => {
   const password = "a synthetic password for the invite";
   const recoveryCode = "SYNTHETIC-RECOVERY-CODE";
@@ -119,7 +126,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
       assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so they may be able to get at what it stores/);
-      assert.match(container.textContent ?? "", /Whoever controls the server could get at what it stores/);
+      assert.equal(container.querySelector("details"), null, "no native fold on the invite page");
 
       await act(async () => button(container, "Continue").click());
       // No sign-in service is set up, so there is nothing to choose: straight to name and password.
@@ -526,17 +533,18 @@ test("the intro puts the promise and its exception in the open text and the deta
     (container) => {
       assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect");
       assert.match(container.textContent ?? "", /Your own private copy of your data from the services you use\./);
-      const details = container.querySelector("details");
+      const { button, fold: details } = whatThatMeans(container);
+      assert.ok(button);
       assert.ok(details);
-      assert.equal(details.open, false);
-      assert.equal(details.querySelector("summary")?.textContent, "What that means");
+      assert.equal(button.getAttribute("aria-expanded"), "false");
+      assert.equal(details.hasAttribute("hidden"), true, "closed until asked for");
       const exception = Array.from(container.querySelectorAll("p")).find((item) =>
         item.textContent?.includes(
           "Sam can’t see your data, your apps or your activity in DataConnect. Sam runs this server, so they may be able to get at what it stores."
         )
       );
       assert.ok(exception, "the promise and its exception are one visible sentence pair");
-      assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
+      assert.equal(details.contains(exception), false, "the exception is not inside the closed fold");
       assert.match(
         container.textContent ?? "",
         /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
@@ -552,7 +560,7 @@ test("the intro says the backup key can open a copy of the data only when this s
   await withInvite(
     () => Response.json({ ...preview, recoveryKit: "saved-sign-ins-and-data" }),
     (container) => {
-      const text = container.querySelector("details")?.textContent ?? "";
+      const text = whatThatMeans(container).fold?.textContent ?? "";
       assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
       assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
     }
@@ -563,7 +571,7 @@ test("a server that cannot export any recovery kit does not claim an admin's bac
   await withInvite(
     () => Response.json({ ...preview, recoveryKit: "none" }),
     (container) => {
-      const text = container.querySelector("details")?.textContent ?? "";
+      const text = whatThatMeans(container).fold?.textContent ?? "";
       assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
       assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
     }
@@ -574,7 +582,7 @@ test("a backup key that cannot be read right now is not described as missing", a
   await withInvite(
     () => Response.json({ ...preview, recoveryKit: "unreadable" }),
     (container) => {
-      const text = container.querySelector("details")?.textContent ?? "";
+      const text = whatThatMeans(container).fold?.textContent ?? "";
       assert.match(text, /No backup key is available from this server right now\./);
       assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no claim either way about a key it could not read");
     }

@@ -437,6 +437,12 @@
 			"reason": "Not you? on an approval signs this browser out, asks the provider for its own account choice, and returns to the app's own request as the person who picks; only the approving person can use it, and only for a real pending request.",
 			"slice": "S5",
 			"status": "green_guard"
+		},
+		"each-provider-route-acts-only-on-the-person-signed-in": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "With two people on one install, a person adds a first password, takes the sign-in service out of their own sign-in, adds it back and switches away from an approval for themselves only: the other person's password, link, session and approval are untouched, and neither can use the other's provider account.",
+			"slice": "S5",
+			"status": "green_guard"
 		}
 	}
 }

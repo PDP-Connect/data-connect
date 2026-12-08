@@ -7,7 +7,8 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
 import { Field } from "../(console)/components/field.tsx";
-import { HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
+import { Disclosure } from "../(console)/components/disclosure.tsx";
+import { HouseholdDetail, HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 
@@ -434,7 +435,11 @@ export function InviteFlow() {
           title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
         >
           <p>{expiryLine(screen.invite.expiresAt)}</p>
-          <HouseholdPrivacy admin={screen.invite.invitedBy} kit={screen.invite.kit} />
+          <HouseholdPrivacy admin={screen.invite.invitedBy}>
+            <Disclosure label="What that means">
+              <HouseholdDetail admin={screen.invite.invitedBy} kit={screen.invite.kit} />
+            </Disclosure>
+          </HouseholdPrivacy>
         </TaskPage>
       );
     case "method":

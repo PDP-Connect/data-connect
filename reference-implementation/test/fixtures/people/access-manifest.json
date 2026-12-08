@@ -4374,6 +4374,13 @@
 			"reason": "Admits only the identity and live invitation already bound to this browser.",
 			"result": "not_applicable"
 		},
+		"AS POST /owner/provider/disable": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /owner/provider/enable": {
 			"class": "admin",
 			"evidence": "test",
@@ -4387,11 +4394,35 @@
 			"reason": "Starts a sign-in only for a live invitation in a signed-out browser.",
 			"result": "not_applicable"
 		},
+		"AS POST /owner/provider/link": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"note": "Refused 404 here because the replay world has no sign-in service turned on. The proof with the service on and two people is test/people-provider-contract.test.ts \"each-provider-route-acts-only-on-the-person-signed-in\".",
+			"readAuthority": "pending:S2"
+		},
 		"AS POST /owner/provider/login": {
 			"class": "public",
 			"evidence": "test",
 			"reason": "Starts sign-in; a valid token must match an existing linked identity to receive a session.",
 			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/password": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"note": "Refused 404 here because the replay world has no sign-in service turned on. The proof with the service on and two people is test/people-provider-contract.test.ts \"each-provider-route-acts-only-on-the-person-signed-in\".",
+			"readAuthority": "pending:S2"
+		},
+		"AS POST /owner/provider/switch": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"note": "Refused 404 here because the replay world has no sign-in service turned on. The proof with the service on and two people is test/people-provider-contract.test.ts \"each-provider-route-acts-only-on-the-person-signed-in\".",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/provider/test": {
 			"class": "admin",
@@ -4399,6 +4430,14 @@
 			"result": "refused",
 			"status": 404,
 			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/unlink": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"note": "Refused 404 here because the replay world has no sign-in service turned on. The proof with the service on and two people is test/people-provider-contract.test.ts \"each-provider-route-acts-only-on-the-person-signed-in\".",
+			"readAuthority": "pending:S2"
 		},
 		"console page /settings/people": {
 			"class": "admin",

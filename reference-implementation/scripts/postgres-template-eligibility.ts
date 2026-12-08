@@ -188,6 +188,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
   "test/people-provider-sign-in.test.ts",
+  // Turning the sign-in service off over seeded people; does not observe schema bootstrap.
+  "test/people-provider-turn-off.test.ts",
   "test/people-provider-contract.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",

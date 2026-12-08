@@ -88,7 +88,7 @@ export function ProviderLinkSetting({
               </Field>
               {underField ? <p role="alert">{underField}</p> : null}
               <div className="rr-g-form__submit">
-                <Button type="submit">Unlink {load.label}</Button>
+                <Button tone="danger" type="submit">Unlink {load.label}</Button>
                 <Button onClick={stopAsking} tone="outlined">
                   Cancel
                 </Button>
@@ -111,7 +111,7 @@ export function ProviderLinkSetting({
           </Field>
           {underField ? <p role="alert">{underField}</p> : null}
           <div className="rr-g-form__submit">
-            <Button type="submit">Continue with {load.label}</Button>
+            <Button tone="outlined" type="submit">Continue with {load.label}</Button>
             <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>

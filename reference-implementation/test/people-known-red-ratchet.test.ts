@@ -162,6 +162,7 @@ const GREEN_GUARD_BASELINE = [
 	"adding-a-password-is-refused-when-the-provider-confirms-someone-else",
 	"an-add-password-request-works-once-and-a-replay-changes-nothing",
 	"an-add-password-request-is-short-lived",
+	"each-provider-route-acts-only-on-the-person-signed-in",
 	"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider",
 	"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working",
 	"turning-the-provider-off-counts-a-person-the-password-page-cannot-find",

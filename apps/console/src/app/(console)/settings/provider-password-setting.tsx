@@ -112,7 +112,7 @@ export function ProviderPasswordSetting({
           </Field>
           {message ? <p role="alert">{message}</p> : null}
           <div className="rr-g-form__submit">
-            <Button type="submit">Continue with {load.label}</Button>
+            <Button tone="outlined" type="submit">Continue with {load.label}</Button>
             <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>
