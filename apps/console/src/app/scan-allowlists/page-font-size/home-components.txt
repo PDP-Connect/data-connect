@@ -1,4 +1,0 @@
-# Files in home-components that still break "page-font-size". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/components/warnings-banner.tsx
-apps/console/src/app/(console)/components/web-push-settings.tsx
-apps/console/src/app/design-system/page.tsx

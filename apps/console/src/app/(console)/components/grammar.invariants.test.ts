@@ -20,7 +20,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 import postcss from "postcss";
 import {
@@ -36,8 +36,7 @@ import {
   ScriptKind,
   ScriptTarget,
 } from "typescript";
-import { ALLOWLIST_DIR, areaOf, matchLines, readAllowlist, REPO_ROOT } from "../../../lib/source-scan.ts";
-import { APP, appFiles, filledButtonScreens, filledButtons, isTechnicalFile, PATTERNS, pageFilledButtons, pages, reach, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
+import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
@@ -559,87 +558,11 @@ test("filled buttons are counted as a person sees them at once", () => {
     function Done() { return <Button>Done</Button>; }
     export function Flow() { switch (step) { case "a": return <Button>One</Button>; default: return <Done />; } }`;
   assert.equal(filledButtons(stepComponent), 1);
-  // A component drawn twice, or outside a step, stays counted once as before.
-  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /><Done /></>; }`), 1);
-});
-
-/*
- * The page rules. Each is tested directly: over every file some page reaches (the shapes and the
- * shell are not page content), or over every page. A file or page that breaks a rule today is on
- * its list in scan-allowlists/<rule>/<area>.txt; fixing it means deleting its line, and a new
- * break fails. No count is kept, so a page that improves needs no number edited.
- */
-const FILE_RULES: Record<string, { rule: string; violations: (source: string, file: string) => string[] }> = {
-  spacing: { rule: "page-spacing", violations: (source) => matchLines(source, PATTERNS.ownSpacing) },
-  fontSize: { rule: "page-font-size", violations: (source) => matchLines(source, PATTERNS.ownFontSize) },
-  list: { rule: "page-list-row", violations: (source) => matchLines(source, PATTERNS.listWithoutRow) },
-  // A technical file may fold raw answers; nothing else may.
-  fold: { rule: "page-fold", violations: (source, file) => (isTechnicalFile(file) ? [] : matchLines(source, PATTERNS.fold)) },
-};
-const FILLED_RULE = "page-filled-buttons";
-
-const repoPath = (absolute: string) => relative(REPO_ROOT, absolute).split(sep).join("/");
-
-/** Every file a page reaches, once, with what breaks `rule` in it. */
-function reachedBreaks(violations: (source: string, file: string) => string[]): Map<string, string[]> {
-  const found = new Map<string, string[]>();
-  for (const file of new Set(pages().flatMap((page) => reach(page)))) {
-    const broken = violations(readFileSync(file, "utf8"), file);
-    if (broken.length) found.set(repoPath(file), broken);
-  }
-  return found;
-}
-
-/** Every page that draws more than one filled button on a screen. */
-function pagesWithManyFilledButtons(): Map<string, string[]> {
-  const found = new Map<string, string[]>();
-  for (const page of pages()) {
-    const filled = pageFilledButtons(page);
-    if (filled > 1) found.set(repoPath(join(APP, page)), [`${filled} filled buttons on one screen`]);
-  }
-  return found;
-}
-
-function definePageRule(rule: string, breaks: () => Map<string, string[]>): void {
-  test(`page rule ${rule}: nothing new breaks it`, () => {
-    const listed = readAllowlist(rule);
-    const unlisted = [...breaks()].filter(([path]) => !listed.has(path)).map(([path, found]) => `${path}\n    ${found.slice(0, 3).join("\n    ")}`);
-    assert.deepEqual(unlisted, [], `use the shapes instead; these files break ${rule}`);
-  });
-  test(`page rule ${rule}: a file that is fixed leaves its list`, () => {
-    const found = breaks();
-    const listed = readAllowlist(rule);
-    const stale = [...listed.keys()].filter((path) => !found.has(path));
-    assert.deepEqual(stale, [], `delete these lines from ${ALLOWLIST_DIR}/${rule}/<area>.txt: they are fixed or gone`);
-    const misplaced = [...listed].filter(([path, area]) => areaOf(path) !== area).map(([path, area]) => `${path} is in ${area}.txt, belongs in ${areaOf(path)}.txt`);
-    assert.deepEqual(misplaced, []);
-  });
-}
-
-for (const { rule, violations } of Object.values(FILE_RULES)) definePageRule(rule, () => reachedBreaks(violations));
-definePageRule(FILLED_RULE, pagesWithManyFilledButtons);
-
-test("the page rules find what they forbid and pass the near misses", () => {
-  const technical = join(APP, "(console)/settings/technical/page.tsx");
-  const plain = join(APP, "(console)/settings/page.tsx");
-  const hits = (rule: keyof typeof FILE_RULES, source: string, file = plain) => FILE_RULES[rule]!.violations(source, file).length;
-  // Found.
-  assert.equal(hits("spacing", `<div className="mt-4 gap-2" />`), 2);
-  assert.equal(hits("spacing", `<div className="p-[3px]" />`), 1);
-  assert.equal(hits("fontSize", `<p className="text-sm">x</p>`), 1);
-  assert.equal(hits("fontSize", `<p className="pdpp-caption">x</p>`), 1);
-  assert.equal(hits("list", `<ul className="divide-y"><li /></ul>`), 1);
-  assert.equal(hits("list", `<table><tbody /></table>`), 1);
-  assert.equal(hits("fold", `<details><summary>More</summary></details>`), 1);
-  // Near misses.
-  assert.equal(hits("spacing", `<div className="mt-auto max-w-4xl" />`), 0);
-  assert.equal(hits("fontSize", `<p className="text-center text-muted-foreground">x</p>`), 0);
-  assert.equal(hits("list", `<Row><tablet /></Row>`), 0);
-  assert.equal(hits("fold", `<Details><summary>More</summary></Details>`), 0);
-  assert.equal(hits("fold", `<details><summary>Raw answer</summary></details>`, technical), 0);
-  // One filled button is the page's primary; an outlined one beside it is not a second.
-  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button>Two</Button></>;`) > 1, true);
-  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button tone="outlined">Back</Button></>;`) > 1, false);
+  // A component drawn twice on one screen shows its buttons twice; drawn once outside a step, once.
+  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /></>; }`), 1);
+  // Drawn in two alternatives, it is one at a time.
+  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return ok ? <Done /> : <><Done /></>; }`), 1);
+  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /><Done /></>; }`), 2);
 });
 
 /*

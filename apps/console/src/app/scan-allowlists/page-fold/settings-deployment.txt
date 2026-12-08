@@ -1,4 +1,0 @@
-# Files in settings-deployment that still break "page-fold". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/deployment/server-checks.tsx
-apps/console/src/app/(console)/settings/choose-way.tsx
-apps/console/src/app/(console)/settings/remote-access-setting.tsx

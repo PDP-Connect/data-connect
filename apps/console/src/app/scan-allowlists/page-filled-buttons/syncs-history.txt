@@ -1,4 +1,0 @@
-# Files in syncs-history that still break "page-filled-buttons". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/sync-history/[runId]/page.tsx
-apps/console/src/app/(console)/sync-history/[runId]/stream/page.tsx
-apps/console/src/app/(console)/sync-history/day/page.tsx

@@ -9,7 +9,8 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { withoutComments } from "../../../lib/source-scan.ts";
 import {
   createSourceFile,
   isArrowFunction,
@@ -95,17 +96,76 @@ export function reach(page: string): string[] {
 
 /** A technical page (the target of "Technical details") may fold raw answers; nothing else may. */
 export function isTechnicalFile(file: string): boolean {
-  return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file) || /<TechnicalPage\b/.test(readFileSync(file, "utf8"));
+  return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file) || /<TechnicalPage\b/.test(withoutComments(readFileSync(file, "utf8")));
+}
+
+/** A Row, or a row the grammar draws with Row inside. */
+const ROW_TAGS = new Set(["Row", "RecordRow", "RecordRunRow"]);
+
+function parseTsx(source: string): SourceFile {
+  return createSourceFile("source.tsx", source, ScriptTarget.Latest, true, ScriptKind.TSX);
+}
+
+function openingTag(node: Node): string | null {
+  if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) return node.tagName.getText();
+  return null;
+}
+
+function drawsRow(node: Node): boolean {
+  if (ROW_TAGS.has(openingTag(node) ?? "")) return true;
+  return node.getChildren().some(drawsRow);
+}
+
+/** Each `<li>` that does not hold a Row (a semantic `li` around Row is fine), as `line N: ...`. */
+export function rawListItems(source: string): string[] {
+  const parsed = parseTsx(source);
+  const found: string[] = [];
+  const visit = (node: Node): void => {
+    if (isJsxElement(node) && node.openingElement.tagName.getText() === "li" && !drawsRow(node)) {
+      found.push(`line ${parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1}: <li> without Row`);
+    }
+    node.forEachChild(visit);
+  };
+  visit(parsed);
+  return found;
+}
+
+/** Each native `<details>` element (not a comment or a string that says so), as `line N: ...`. */
+export function nativeFolds(source: string): string[] {
+  const parsed = parseTsx(source);
+  const found: string[] = [];
+  const visit = (node: Node): void => {
+    if (openingTag(node) === "details") found.push(`line ${parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1}: <details>`);
+    node.forEachChild(visit);
+  };
+  visit(parsed);
+  return found;
+}
+
+const REPO_ROOT = resolve(SRC, "..", "..", "..");
+
+/** Repo-relative, slash-separated path of an absolute path under the repo. */
+export function repoPath(absolute: string): string {
+  return relative(REPO_ROOT, absolute).split(sep).join("/");
+}
+
+/** Every page, repo-relative: what the filled-button rule reads. */
+export function pageRepoPaths(): string[] {
+  return pages().map((page) => repoPath(join(APP, page)));
+}
+
+/** Every file some page reaches, once, repo-relative and sorted: what the file rules read. */
+export function reachedRepoPaths(): string[] {
+  return [...new Set(pages().flatMap((page) => reach(page).map(repoPath)))].sort();
 }
 
 export const PATTERNS = {
-  /** A margin, padding, gap or space utility: the page spacing itself. */
-  ownSpacing: /\b(?:-?m[trblxy]?|p[trblxy]?|gap(?:-[xy])?|space-[xy])-(?:\d|\[|px\b)/g,
+  /** A margin, padding, gap or space utility, auto margins included: the page spacing itself. */
+  ownSpacing: /\b(?:(?:-?m[trblxy]?|p[trblxy]?|gap(?:-[xy])?|space-[xy])-(?:\d|\[|px\b)|m[trblxy]?-auto\b)/g,
   /** A font size utility or a type-scale class: the page sizing its own type. */
   ownFontSize: /\btext-(?:\[\d+(?:\.\d+)?(?:px|rem)\]|\[length:[^\]]*\]|(?:xs|sm|base|lg|xl|2xl|3xl)\b)|\bpdpp-(?:heading|title|caption|body|display|lede|eyebrow)\b/g,
-  /** A list drawn without Row: a divided list, a table, the old DataList, the old source row. */
+  /** A list drawn without Row: a divided list, a table, the old DataList, the old source row. A raw list item is `rawListItems`. */
   listWithoutRow: /\bdivide-y\b|<table\b|<Table\b|<DataList\b|\brr-s-row\b/g,
-  fold: /<details\b/g,
   /** A text node that starts with "!" (a typed warning mark). */
   bang: />\s*!\s|aria-label="Needs attention">!/g,
   /** An emoji in the source: emoji presentation, the U+1Fxxx planes, or the warning sign. */
@@ -165,64 +225,66 @@ function isFilledButtonClass(node: Node): boolean {
  * The filled buttons one file draws, as what a person sees at once. Alternatives are not added up:
  * the branches of a ternary or an `if`, and the cases of a `switch` (one step each), count as the
  * largest one. A dialog popup is its own screen, so it is counted apart from the page behind it
- * (`overlays`). A component of this file that is drawn once, inside such alternatives or a dialog
- * popup, counts where it is drawn, not again as a file root. Everything else adds up, as it always did.
+ * (`overlays`). A component of this file counts where it is drawn, once for each time it is drawn, and not
+ * again as a file root. Everything else adds up.
  */
 export function filledButtonScreens(source: string): Screens {
   const parsed = createSourceFile("screen.tsx", source, ScriptTarget.Latest, true, ScriptKind.TSX);
   const functions = declaredFunctions(parsed);
   const isComponent = (name: string) => functions.has(name) && /^[A-Z]/.test(name);
 
-  /** One pass over the file. A component in `inline` is counted where it is drawn; the others as file roots. */
+  /** One pass over the file. A component in `inline` is counted where it is drawn; the others as file roots. `uses` are the components this file draws. */
   function pass(inline: ReadonlySet<string>) {
     const overlays: number[] = [];
-    const uses = new Map<string, { inPlace: number; elsewhere: number }>();
+    const uses = new Set<string>();
     const drawing = new Set<string>();
+    /** The component whose definition is being read as a file root: a use of itself is no other use. */
+    let current: string | undefined;
 
     /**
      * What a run of statements shows on the paths that leave it (return, throw, break, continue) and on the
      * paths that run on past its end (`null`: none do).
      */
-    function flow(statements: readonly Statement[], inPlace: boolean): { leaving: number; continuing: number | null } {
+    function flow(statements: readonly Statement[]): { leaving: number; continuing: number | null } {
       let leaving = 0;
       let continuing: number | null = 0;
       for (const statement of statements) {
         if (continuing === null) break;
-        const step = statementFlow(statement, inPlace);
+        const step = statementFlow(statement);
         leaving = Math.max(leaving, continuing + step.leaving);
         continuing = step.continuing === null ? null : continuing + step.continuing;
       }
       return { continuing, leaving };
     }
 
-    function statementFlow(statement: Statement, inPlace: boolean): { leaving: number; continuing: number | null } {
+    function statementFlow(statement: Statement): { leaving: number; continuing: number | null } {
       if (isReturnStatement(statement) || isThrowStatement(statement) || isBreakStatement(statement) || isContinueStatement(statement)) {
-        return { continuing: null, leaving: count(statement, inPlace) };
+        return { continuing: null, leaving: count(statement) };
       }
-      if (isBlock(statement)) return flow(statement.statements, inPlace);
+      if (isBlock(statement)) return flow(statement.statements);
       if (isIfStatement(statement)) {
-        const test = count(statement.expression, inPlace);
-        const then = statementFlow(statement.thenStatement, true);
-        const otherwise = statement.elseStatement ? statementFlow(statement.elseStatement, true) : { continuing: 0, leaving: 0 };
+        const test = count(statement.expression);
+        const then = statementFlow(statement.thenStatement);
+        const otherwise = statement.elseStatement ? statementFlow(statement.elseStatement) : { continuing: 0, leaving: 0 };
         const continuings = [then.continuing, otherwise.continuing].filter((value): value is number => value !== null);
         return {
           continuing: continuings.length === 0 ? null : test + Math.max(...continuings),
           leaving: test + Math.max(then.leaving, otherwise.leaving),
         };
       }
-      return { continuing: count(statement, inPlace), leaving: 0 };
+      return { continuing: count(statement), leaving: 0 };
     }
 
-    function count(node: Node, inPlace: boolean): number {
+    function count(node: Node): number {
       if (isJsxElement(node) && OVERLAY_TAGS.has(tagName(node.openingElement))) {
-        overlays.push(node.children.reduce((sum, child) => sum + count(child, true), 0));
+        overlays.push(node.children.reduce((sum, child) => sum + count(child), 0));
         return 0;
       }
       if (isConditionalExpression(node)) {
-        return count(node.condition, inPlace) + Math.max(count(node.whenTrue, true), count(node.whenFalse, true));
+        return count(node.condition) + Math.max(count(node.whenTrue), count(node.whenFalse));
       }
       if (isIfStatement(node)) {
-        return count(node.expression, inPlace) + Math.max(count(node.thenStatement, true), node.elseStatement ? count(node.elseStatement, true) : 0);
+        return count(node.expression) + Math.max(count(node.thenStatement), node.elseStatement ? count(node.elseStatement) : 0);
       }
       if (isSwitchStatement(node)) {
         // A clause that can finish without return, break or throw runs on into the next one, so what it
@@ -232,30 +294,28 @@ export function filledButtonScreens(source: string): Screens {
         let leaving = 0;
         let carried = 0;
         for (const clause of node.caseBlock.clauses) {
-          const path = flow(clause.statements, true);
+          const path = flow(clause.statements);
           leaving = Math.max(leaving, carried + path.leaving);
           carried = path.continuing === null ? 0 : carried + path.continuing;
         }
-        return count(node.expression, inPlace) + Math.max(leaving, carried);
+        return count(node.expression) + Math.max(leaving, carried);
       }
       let own = isFilledButtonClass(node) ? 1 : 0;
       if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) {
         if (isFilledButtonElement(node)) own += 1;
         const name = tagName(node);
         if (isComponent(name)) {
-          const seen = uses.get(name) ?? { elsewhere: 0, inPlace: 0 };
-          seen[inPlace ? "inPlace" : "elsewhere"] += 1;
-          uses.set(name, seen);
+          if (name !== current) uses.add(name);
           if (inline.has(name) && !drawing.has(name)) {
             drawing.add(name);
-            own += count(functions.get(name) as Node, true);
+            own += count(functions.get(name) as Node);
             drawing.delete(name);
           }
         }
       }
       let inner = 0;
       node.forEachChild((child) => {
-        inner += count(child, inPlace);
+        inner += count(child);
       });
       return own + inner;
     }
@@ -268,20 +328,15 @@ export function filledButtonScreens(source: string): Screens {
           ? node.declarationList.declarations.map((declaration) => declaration.name.getText()).find((declared) => functions.has(declared))
           : undefined;
       if (name && inline.has(name)) return;
-      base += count(node, false);
+      current = name;
+      base += count(node);
     });
     return { base, overlays, uses };
   }
 
-  // A component moves to where it is drawn when it is drawn once, inside an alternative, a dialog
-  // popup or another such component. Uses inside a moved component are in place too, so repeat.
-  let inline: ReadonlySet<string> = new Set();
-  for (let round = 0; round < functions.size + 1; round += 1) {
-    const { uses } = pass(inline);
-    const next = new Set([...uses].filter(([, seen]) => seen.elsewhere === 0 && seen.inPlace === 1).map(([name]) => name));
-    if (next.size === inline.size && [...next].every((name) => inline.has(name))) break;
-    inline = next;
-  }
+  // A component that this file draws is counted where it is drawn, once for each time it is drawn
+  // (a screen showing `<Done /><Done />` shows two). One never drawn here is a file root, counted once.
+  const inline = pass(new Set()).uses;
   const { base, overlays } = pass(inline);
   return { base, overlays };
 }

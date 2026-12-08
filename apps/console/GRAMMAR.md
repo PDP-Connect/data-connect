@@ -101,6 +101,11 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `connector-names` | Branching on a connector name in app or display code. | the connector's manifest (no data file, no alias list) | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
 | `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
 | `singular-sender` | Choosing how to label a sender separately on different screens. | to be chosen | `apps/console/src/app/scan-rules/singular-sender.rule.ts` | pending |
+| `page-spacing` | Setting margins, padding, gaps or auto margins on a page instead of letting the page shapes space it. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-spacing.rule.ts` | enforced |
+| `page-font-size` | Sizing type on a page (a size utility or a legacy type class) instead of using the page shapes' type. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-font-size.rule.ts` | enforced |
+| `page-list-row` | Drawing a list without Row: a divided list, a table, or a raw list item. | `apps/console/src/app/(console)/components/row.tsx` | `apps/console/src/app/scan-rules/page-list-row.rule.ts` | enforced |
+| `page-fold` | Folding content in a native disclosure outside a technical page. | `apps/console/src/app/(console)/components/technical-details-link.tsx` | `apps/console/src/app/scan-rules/page-fold.rule.ts` | enforced |
+| `page-filled-buttons` | Showing more than one filled button on a screen. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-filled-buttons.rule.ts` | enforced |
 
 ## Wording rulings (2026-12-08)
 
