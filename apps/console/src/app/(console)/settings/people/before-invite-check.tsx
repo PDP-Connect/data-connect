@@ -140,7 +140,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
       <p>Before someone else joins, everything already here needs to belong to you.</p>
       {passed ? (
         <p role="status">
-          <StateMark>{result?.kind === "passed" ? result.summary : "Everything here is yours."}</StateMark>
+          <StateMark>{result?.kind === "passed" ? result.summary : passedSummary({})}</StateMark>
         </p>
       ) : null}
       {result?.kind === "failed" ? (

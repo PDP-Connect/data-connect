@@ -9,7 +9,7 @@ import type { PeopleRosterModel } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
-const base = { canRestore: false, current: false, role: "person" as const, state: "active" as const };
+const base = { canRestore: false, current: false, role: "person" as const, signInContact: null, state: "active" as const };
 
 async function renderRoster(roster: PeopleRosterModel) {
   const { PeopleRoster } = await import("./people-roster.tsx");
@@ -53,6 +53,21 @@ test("people roster shows names, 'You', space in words and separate invitation e
   const youRows = [...document.querySelectorAll("li")].filter((row) => row.textContent?.includes("You"));
   assert.equal(youRows.length, 1);
   assert.ok(youRows[0]?.textContent?.includes("Sam Rivera"));
+});
+
+test("a person who signs in through a service shows its contact under the name, once", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "m", name: "Maya Rivera", signInContact: "maya@household.invalid", signInName: null, signInMethod: "Pocket ID", storageBytes: 0 },
+      { ...base, id: "j", name: "Jo Rivera", signInContact: "jo", signInName: "jo", signInMethod: "Password", storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  const lines = [...document.querySelectorAll("li")].map((item) => item.textContent ?? "");
+  assert.ok(lines.some((line) => line.includes("Maya Rivera") && line.includes("maya@household.invalid")), "the service's email is under the name");
+  const jo = lines.find((line) => line.includes("Jo Rivera")) ?? "";
+  assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
 });
 
 test("the space figure carries its label for a phone", async () => {

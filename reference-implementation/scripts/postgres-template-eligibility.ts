@@ -56,6 +56,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Run-outcome aggregates over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/run-record-outcomes-scoping.test.ts",
   "test/web-push-key-config-postgres.test.ts",
+  // Approval request rows on a seeded database; the code collision and expiry sweeps do not need schema bootstrap.
+  "test/approval-user-code-collision.test.ts",
   "test/approval-review-seam.test.ts",
   "test/auth-consent-device-postgres-path.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of auth rows, not as the subject of schema bootstrap.
@@ -349,6 +351,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/people-legacy-backfill-postgres.test.ts",
   // Boots a server on a from-scratch database and checks the identity pin it records there.
   "test/instance-identity-pin.test.ts",
+  // Drops the name_source column and re-runs the bootstrap migration over legacy names.
+  "test/people-oidc-profile.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   "test/retired-connector-id-migration-postgres.test.ts",
   "test/rs-opaque-cursors.test.ts",

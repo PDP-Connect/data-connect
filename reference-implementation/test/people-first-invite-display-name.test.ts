@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { sqlAll } from "../server/stores/people-store.ts";
 import { OWNER_PASSWORD, type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 let solo: SoloOwnerWorld;
@@ -48,4 +49,7 @@ test("the display name is saved with the sign-in name and the roster shows it", 
 	assert.equal(read.body.displayName, "Casey Lee");
 	const roster = await call("/owner/people?view=management");
 	assert.equal(roster.body.people[0].name, "Casey Lee");
+	// A name the admin typed is kept when a sign-in service later offers its own.
+	const [stored] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE name = ?", ["Casey Lee"]);
+	assert.equal(stored?.name_source, "typed");
 });

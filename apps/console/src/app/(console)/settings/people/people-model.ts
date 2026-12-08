@@ -15,6 +15,7 @@ const person = z.object({
   canRestore: z.boolean(),
   name: z.string(),
   signInName: z.string().nullable(),
+  signInContact: z.string().nullable(),
   signInMethod: z.string(),
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),

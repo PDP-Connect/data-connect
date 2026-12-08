@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
 import {
@@ -10,6 +12,7 @@ import {
   createConsoleRequester,
   observeConsoleChild,
   resolveConsoleNodeBinary,
+  smokeConsoleStack,
   stopConsoleChild,
 } from "./console-stack-smoke.mjs"
 
@@ -158,4 +161,29 @@ test("an unexpected Console exit code remains a shutdown failure", async () => {
     stopConsoleChild(child, observed, { lifelineMs: 20 }),
     /exited unexpectedly after lifeline shutdown \(code 1/
   )
+})
+
+test("smoke runs the Console from a copy and leaves the staged tree untouched", async () => {
+  const projectRoot = mkdtempSync(join(tmpdir(), "pdpp-console-smoke-test-"))
+  const stage = join(projectRoot, "src-tauri/target/release/reference-stack/console")
+  mkdirSync(stage, { recursive: true })
+  // A launcher that, like the Next server, writes into its working directory,
+  // then exits so the smoke fails fast.
+  writeFileSync(
+    join(stage, "launch.mjs"),
+    'import { writeFileSync } from "node:fs"\nwriteFileSync("route-cache.txt", "x")\nprocess.exit(1)\n'
+  )
+  const before = readdirSync(stage).sort()
+  const copiesBefore = readdirSync(tmpdir()).filter(name => name.startsWith("pdpp-console-smoke-") && !name.includes("test"))
+  try {
+    await assert.rejects(
+      smokeConsoleStack({ nodeBinary: process.execPath, projectRoot, requestOptions: { timeoutMs: 500 } })
+    )
+    assert.deepEqual(readdirSync(stage).sort(), before)
+    assert.equal(existsSync(join(stage, "route-cache.txt")), false)
+    const copiesAfter = readdirSync(tmpdir()).filter(name => name.startsWith("pdpp-console-smoke-") && !name.includes("test"))
+    assert.deepEqual(copiesAfter.sort(), copiesBefore.sort())
+  } finally {
+    rmSync(projectRoot, { force: true, recursive: true })
+  }
 })

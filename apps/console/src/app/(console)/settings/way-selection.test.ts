@@ -808,10 +808,31 @@ test("for an assistant on the internet with no ready way that keeps its address,
   const catalog = { ...noTailscale, providers: noTailscale.providers.filter((item) => item.providerId === "localhost-run" || item.providerId === "tailscale-funnel") };
   await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
     await settle();
-    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. Tailscale gives you one with a free account\./);
+    // No way's data says it needs a free account, so the sentence does not claim one.
+    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. One way to get one: Tailscale\./);
+    assert.doesNotMatch(container.textContent ?? "", /free account\./);
     assert.equal(checkedWay(container), null);
     assert.ok(!calls.some((call) => call.url === "/drafts"), "nothing is prepared until the person chooses");
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
+  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare\./);
+    assert.doesNotMatch(container.textContent ?? "", /Tailscale|One way to get one: ngrok/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("with no way in the list that keeps its address, only the first sentence shows", async () => {
+  const catalog = { ...noTailscale, providers: [way("localhost-run")] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\./);
+    assert.doesNotMatch(container.textContent ?? "", /One way to get one/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
 });
 
 test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {

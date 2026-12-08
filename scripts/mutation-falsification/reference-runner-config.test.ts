@@ -18,7 +18,7 @@
 // Any one of these rejects the baseline, which makes every mutant inconclusive.
 
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -37,6 +37,63 @@ function testSources(directory: string): string[] {
   }
   return sources
 }
+
+describe("reference-implementation mutation test selection", () => {
+  // The configuration reads the selection files relative to the directory Stryker
+  // runs in, when it is imported. Each case imports it from a scratch directory.
+  const CONFIG = join(process.cwd(), "reference-implementation/stryker.config.mjs")
+
+  function importConfigWith(files: Record<string, string>): { status: number | null; stdout: string; stderr: string } {
+    const directory = mkdtempSync(join(tmpdir(), "reference-selection-"))
+    try {
+      mkdirSync(join(directory, "reports/mutation/reference-implementation"), { recursive: true })
+      for (const [name, contents] of Object.entries(files)) {
+        writeFileSync(join(directory, "reports/mutation/reference-implementation", name), contents)
+      }
+      const result = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", `const { default: c } = await import(${JSON.stringify(CONFIG)}); process.stdout.write(c.commandRunner.command)`],
+        { cwd: directory, encoding: "utf8" }
+      )
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+
+  it("runs the listed tests, and only those", () => {
+    const result = importConfigWith({ "selected-tests.txt": "test/a.test.ts\ntest/b.test.ts\n", "selection-outcome.txt": "selected\n" })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("--test test/a.test.ts test/b.test.ts ")
+    expect(result.stdout).not.toContain("test/**/*.test.ts")
+  })
+
+  it("falls back to the whole suite only for an empty list whose outcome says nothing was requested", () => {
+    const result = importConfigWith({ "selected-tests.txt": "", "selection-outcome.txt": "whole_cohort\n" })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("test/**/*.test.ts")
+  })
+
+  it("refuses an empty list with no outcome beside it, rather than running the raw glob", () => {
+    const result = importConfigWith({ "selected-tests.txt": "" })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain("selection-outcome.txt is missing")
+  })
+
+  it("refuses an empty list whose outcome is not 'whole_cohort'", () => {
+    for (const outcome of ["none_runnable", "no_traceable_test"]) {
+      const result = importConfigWith({ "selected-tests.txt": "", "selection-outcome.txt": `${outcome}\n` })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toMatch(/refusing to fall back to the cohort's whole suite/)
+    }
+  })
+
+  it("still runs the whole suite when no selection files exist, as a local run does", () => {
+    const result = importConfigWith({})
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("test/**/*.test.ts")
+  })
+})
 
 describe("reference-implementation mutation sandbox", () => {
   it("copies files unrewritten, so executable test fixtures keep their mode", async () => {

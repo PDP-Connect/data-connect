@@ -7,15 +7,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogDescription,
-  DialogPopup,
-  DialogPortal,
-  DialogTitle,
-  DialogTrigger,
-} from "../../../../components/ui/dialog.tsx";
+  IcDialog,
+  IcDialogBackdrop,
+  IcDialogClose,
+  IcDialogDescription,
+  IcDialogPopup,
+  IcDialogPortal,
+  IcDialogTitle,
+  IcDialogTrigger,
+} from "@pdpp/brand-react";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -147,12 +147,12 @@ export function PeopleInvite({
   }
 
   return invitingAllowed ? (
-    <Dialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
-      <DialogTrigger render={<Button />}>Invite someone</DialogTrigger>
-      <DialogPortal>
-        <DialogBackdrop forceRender />
-        <DialogPopup>
-          <DialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</DialogTitle>
+    <IcDialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
+      <IcDialogTrigger render={<Button />}>Invite someone</IcDialogTrigger>
+      <IcDialogPortal>
+        <IcDialogBackdrop forceRender />
+        <IcDialogPopup>
+          <IcDialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</IcDialogTitle>
           <InvitePanel
             attemptName={attemptName}
             desktop={desktop}
@@ -163,9 +163,9 @@ export function PeopleInvite({
             unconfirmed={unconfirmed}
           />
           {message || unconfirmed ? <p role="alert">{message || UNCONFIRMED_INVITE_WORDS}</p> : null}
-        </DialogPopup>
-      </DialogPortal>
-    </Dialog>
+        </IcDialogPopup>
+      </IcDialogPortal>
+    </IcDialog>
   ) : (
     <Link className={buttonClass({ tone: "filled" })} href={BEFORE_INVITE_PATH}>
       Invite someone
@@ -215,10 +215,10 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
     case "remote-access":
       return (
         <>
-          <DialogDescription>
+          <IcDialogDescription>
             This DataConnect runs on this computer. Set up an address other devices can open before you make a link.
-          </DialogDescription>
-          <DialogClose render={<Button tone="outlined" />}>Cancel</DialogClose>{" "}
+          </IcDialogDescription>
+          <IcDialogClose render={<Button tone="outlined" />}>Cancel</IcDialogClose>{" "}
           <Link className={buttonClass({ tone: "filled" })} href="/settings/remote-access">
             Remote access
           </Link>
@@ -229,10 +229,10 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
         <>
           {desktop ? <p>This DataConnect runs on this computer. Others can use it while this computer is on.</p> : null}
           {hasOutsideAddress ? null : (
-            <DialogDescription>
+            <IcDialogDescription>
               Remote access is not turned on. Other people can only reach this DataConnect on your home network.{" "}
               <Link href="/settings/remote-access">Remote access</Link>
-            </DialogDescription>
+            </IcDialogDescription>
           )}
           <form className="rr-g-form" onSubmit={makeLink}>
             <Field id="invite-person-name" label="Name">
@@ -246,9 +246,9 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
               />
             </Field>
             <div className="rr-g-form__submit">
-              <DialogClose disabled={pending} render={<Button tone="outlined" />}>
+              <IcDialogClose disabled={pending} render={<Button tone="outlined" />}>
                 Cancel
-              </DialogClose>{" "}
+              </IcDialogClose>{" "}
               <Button disabled={pending} type="submit">
                 {pending ? "Making link…" : unconfirmed ? "Try again" : "Make invite link"}
               </Button>
@@ -259,12 +259,12 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
     case "link":
       return (
         <>
-          <DialogDescription>Send it only to {firstName(step.name)}.</DialogDescription>
+          <IcDialogDescription>Send it only to {firstName(step.name)}.</IcDialogDescription>
           <CopyField label="Invite link" value={step.link} />
           <p>This link works once and expires in 7 days.</p>
           <div className="rr-g-form__submit">
             <ShareLink link={step.link} name={firstName(step.name)} />
-            <DialogClose render={<Button />}>Done</DialogClose>
+            <IcDialogClose render={<Button />}>Done</IcDialogClose>
           </div>
         </>
       );
