@@ -31,12 +31,15 @@ import test, { after, before } from "node:test";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { listSpineCorrelations } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
 // `runConnector` writes run/detail-gap rows through the process-global DB
 // handle. The stub RS below replaces only the HTTP surface, so an in-memory DB
 // still has to be open for the run to reach its ingest flush at all.
-before(() => {
+before(async () => {
   initDb(":memory:");
+  // Runs are read inside a person's own data, so the person who owns them must exist.
+  await createPeopleStore().adoptInstallOwner("owner_local");
 });
 
 after(() => {
@@ -454,7 +457,7 @@ test("the server's stalled answer keeps the attempt bound and stops the sync as 
 test("a run the scheduler started to resume a saving stop records which try it was from its first record", async () => {
   const stalled = Array.from({ length: 20 }, () => ({ code: "connector_instance_storage_stalled", status: 503 }));
   const newestRun = async () => {
-    const { summaries } = await listSpineCorrelations("run", { limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector" });
+    const { summaries } = await listSpineCorrelations("run", { limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector", subjectId: "owner_local" });
     return summaries[0];
   };
   const newestFailure = async () => (await newestRun())?.failure;

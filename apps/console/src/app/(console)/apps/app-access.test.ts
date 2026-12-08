@@ -724,6 +724,23 @@ test("a lookalike that returns to a private or loopback address keeps the prompt
   assert.equal(withLocal?.sharesName, true);
 });
 
+test("a localhost return is not warned about without a verified app of that name, and is warned about with one", () => {
+  const local = () => ofOneApp("cli_local", { client_name: "Notes", return_host: "localhost", returns_to_this_computer: true });
+  const findLocal = (apps: AppAccess[]) => apps.find((one) => one.clientIds.includes("cli_local"));
+  // No verified Notes: the localhost return alone raises no warning, even next to an unverified app of that name.
+  const elsewhere = ofOneApp("cli_elsewhere", { client_name: "Notes", return_host: "notes.example" });
+  assert.equal(findLocal(groupGrantAccessByApp([local(), elsewhere]))?.sharesName, false);
+  // A verified Notes at localhost: any program on this computer can be at that address, so the warning stays.
+  const verifiedLocal = registration("https://localhost/client.json", {
+    client_name: "Notes",
+    return_host: "localhost",
+    returns_to_this_computer: true,
+  });
+  const withVerified = findLocal(groupGrantAccessByApp([verifiedLocal, local()]));
+  assert.equal(withVerified?.returnsToVerifiedOrigin, false);
+  assert.equal(withVerified?.sharesName, true);
+});
+
 test("two separate registrations at one public host are each vouched for by the verified app of their name", () => {
   const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
   const first = ofOneApp("cli_first", { client_name: "Claude", return_host: "claude.ai" });
@@ -754,7 +771,11 @@ test("a client-id address or a custom-scheme redirect is where an app was named,
   // Control: the same host from a registered web redirect is vouched for.
   const web = ofOneApp("cli_web", { client_name: "Claude", return_host: "claude.ai" });
   assert.equal(find(groupGrantAccessByApp([verified, web]), "cli_web")?.returnsToVerifiedOrigin, true);
-  // One registration of a group that did not come from a web redirect keeps the whole group from vouching.
+  // A registration that did not come from a web redirect is never merged into the web one: it is its own row, still
+  // warned about, and it neither lends nor takes the web row's standing.
   const mixed = groupGrantAccessByApp([verified, web, native]);
-  assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, false);
+  assert.deepEqual(find(mixed, "cli_web")?.clientIds, ["cli_web"]);
+  assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, true);
+  assert.deepEqual(find(mixed, "cli_native")?.clientIds, ["cli_native"]);
+  assert.equal(find(mixed, "cli_native")?.sharesName, true);
 });

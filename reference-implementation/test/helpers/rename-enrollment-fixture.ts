@@ -44,6 +44,7 @@ export async function consumePendingCode(query: Query, shape: { connector: strin
       return stateStore.getState(scope);
     },
     enforceCollectorProtocolVersion: () => false,
+    readSignedInPerson: async () => null,
     readCollectorProtocolHeader: () => "1",
     readReferenceLocalConnectorCatalogManifestResult: () => ({ kind: "not_local" }),
     getConnectorManifest: () => ({ runtime_requirements: { bindings: { filesystem: {} } } }),

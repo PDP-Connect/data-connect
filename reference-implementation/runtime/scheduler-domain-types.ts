@@ -172,6 +172,7 @@ export interface RunCancellationRegistration {
   readonly cancel: () => void;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
   readonly runId: string;
 }
 
@@ -266,7 +267,8 @@ export type GetForwardEvidenceDebtHandler = (
 /** The saving stop that ends a source's history, with its automatic-try ordinal (see `getSavingStop`), or null when there is none. */
 export type GetSavingStopHandler = (
   connectorId: string,
-  connectorInstanceId: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
 
 /**
@@ -283,7 +285,8 @@ export type GetSavingStopHandler = (
  */
 export type GetLastSuccessfulRunAtHandler = (
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<number | null> | number | null;
 
 export type HasLegacySchedulerEventMarkerHandler = (

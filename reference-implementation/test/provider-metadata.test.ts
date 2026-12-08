@@ -13,6 +13,7 @@ import { startServer } from "../server/index.ts";
 import { resolvePublicUrl, resolveSiblingPublicUrl } from "../server/metadata.ts";
 import { PDPP_REFERENCE_REVISION_HEADER, resolveReferenceRevision } from "../server/reference-revision.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
 const NORTHSTAR_PROVIDER_ID = "https://northstar.example/pdpp";
@@ -805,7 +806,7 @@ test("provider metadata pins explicit public origins despite hostile forwarded h
   }
 });
 
-test("operator-created CIMD documents are served as stable client metadata documents", async () => {
+test("person-owned CIMD documents are served as stable client metadata documents", async () => {
   const publicOrigin = "https://pdpp.example.test";
   const server = await startServer({
     asPort: 0,
@@ -821,13 +822,14 @@ test("operator-created CIMD documents are served as stable client metadata docum
       clientName: "Claude Code",
       logoUri: null,
       redirectUris: ["http://localhost:1455/callback"],
+      scope: scopeFor("owner_local"),
     });
 
     const resp = await fetch(`${asUrl}/oauth/client-metadata/${encodeURIComponent(documentId)}`);
     assert.equal(resp.status, 200);
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(resp.headers.get("content-type") || "", /application\/json/);
-    assert.equal(resp.headers.get("cache-control"), "max-age=3600");
+    assert.equal(resp.headers.get("cache-control"), "private, no-store");
     const body = (await resp.json()) as JsonObject;
     assert.deepEqual(body, {
       client_id: `${publicOrigin}/oauth/client-metadata/${documentId}`,

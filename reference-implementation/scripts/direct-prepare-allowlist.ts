@@ -101,36 +101,6 @@ export const DIRECT_PREPARE_ALLOWLIST: readonly DirectPrepareAllowlistEntry[] = 
   },
   {
     category: "grandfathered_pre_wrapper",
-    line: 450,
-    note: "applyDatasetSummaryRecordDelta: prepared upsert of the per-stream projection row",
-    path: "reference-implementation/server/dataset-summary-read-model.ts",
-  },
-  {
-    category: "grandfathered_pre_wrapper",
-    line: 982,
-    note: "updateReconciledStreamRows: prepared optimistic record-time-bounds update inside the reconcile transaction",
-    path: "reference-implementation/server/dataset-summary-read-model.ts",
-  },
-  {
-    category: "grandfathered_pre_wrapper",
-    line: 1053,
-    note: "assertDeltaCanUseStreamProjection: prepared stream-count guard query",
-    path: "reference-implementation/server/dataset-summary-read-model.ts",
-  },
-  {
-    category: "grandfathered_pre_wrapper",
-    line: 1159,
-    note: "replaceStreamProjections: prepared projection-table replacement delete",
-    path: "reference-implementation/server/dataset-summary-read-model.ts",
-  },
-  {
-    category: "grandfathered_pre_wrapper",
-    line: 1160,
-    note: "replaceStreamProjections: prepared stream-projection insert reused for the rebuild batch",
-    path: "reference-implementation/server/dataset-summary-read-model.ts",
-  },
-  {
-    category: "grandfathered_pre_wrapper",
     line: 484,
     note: "createRetainedSizeSqliteStore.listConnectionRows: dynamic filtered connection-row read",
     path: "reference-implementation/server/retained-size-read-model.ts",

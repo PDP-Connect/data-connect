@@ -186,6 +186,7 @@ interface SchedulerManagerOptions {
   readonly createConnectorInstanceStore: () => ConnectorInstanceStore;
   readonly getLatestConnectorRunSummary: (
     connectorId: string,
+    ownerSubjectId: string,
     status: string,
     connectorInstanceId?: string | null
   ) => Promise<{ last_at?: string | null } | null>;
@@ -407,6 +408,16 @@ interface EscalationDeliveryDeps {
   readonly controller: EscalationController;
   readonly logger: EscalationLogger;
   readonly ownerSubjectId: unknown;
+  /**
+   * Who gets the push. Without it the escalation goes to `ownerSubjectId` alone.
+   * With it (the server's per-person wiring) it goes to the people who hold the
+   * connection; `ownerSubjectId: null` means the connection is unattributed, so
+   * the push is shared and carries no verdict.
+   */
+  readonly resolveRecipients?: (
+    connectorId: string,
+    connectorInstanceId: string | null
+  ) => Promise<{ readonly ownerSubjectId: string | null; readonly recipients: readonly string[] }>;
   /** Test seam; defaults to the controller-backed verdict projection. */
   readonly project?: typeof projectEscalation;
   readonly webPushConfig: NonNullable<Parameters<typeof fanoutEscalationWebPush>[0]["config"]>;
@@ -426,29 +437,43 @@ export function createEscalationDelivery({
   logger,
   ownerSubjectId,
   project = projectEscalation,
+  resolveRecipients,
   webPushConfig,
   webPushSubscriptionStore,
 }: EscalationDeliveryDeps): NonNullable<SchedulerOptions["onHumanRequiredStateEscalation"]> {
   return async ({ connectorId, connectorInstanceId, reason, shouldDeliver }) => {
-    const projection = await project(connectorId, connectorInstanceId, controller, logger);
+    const target = resolveRecipients
+      ? await resolveRecipients(connectorId, connectorInstanceId ?? null)
+      : { ownerSubjectId: ownerSubjectId as string | null, recipients: [ownerSubjectId as string] };
+    if (target.recipients.length === 0) {
+      return undefined;
+    }
+    const projection = target.ownerSubjectId
+      ? await project(connectorId, connectorInstanceId, controller, logger)
+      : { connectionUrl: "/deployment", connectorDisplayName: connectorId, renderedVerdict: null };
     // The projection awaited: the scheduler may have been stopped or the
     // schedule disabled since the escalation was raised.
     if (shouldDeliver && !(await shouldDeliver())) {
       return "dropped";
     }
     try {
-      await fanoutEscalationWebPush({
-        config: webPushConfig,
-        connectionUrl: projection.connectionUrl,
-        connectorDisplayName: projection.connectorDisplayName,
-        log: logger,
-        ownerSubjectId,
-        reason,
-        store: webPushSubscriptionStore,
-        // Without a verdict the push is not gated on one (an explicit `null`
-        // would make the fan-out suppress it).
-        ...(projection.renderedVerdict === null ? {} : { renderedVerdict: projection.renderedVerdict }),
-      });
+      await Promise.all(
+        target.recipients.map((recipient) =>
+          fanoutEscalationWebPush({
+            config: webPushConfig,
+            connectionUrl: projection.connectionUrl,
+            connectorDisplayName: projection.connectorDisplayName,
+            log: logger,
+            ownerSubjectId: recipient,
+            reason,
+            shared: !target.ownerSubjectId,
+            store: webPushSubscriptionStore,
+            // Without a verdict the push is not gated on one (an explicit `null`
+            // would make the fan-out suppress it).
+            ...(projection.renderedVerdict === null ? {} : { renderedVerdict: projection.renderedVerdict }),
+          })
+        )
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logger.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
@@ -575,7 +600,7 @@ export function createRunManagedConnectorViaController(
     // itself never settles: the watchdog (maxRunWallClockMs) force-finalizes
     // the run and resolves the race independently of the raw promise.
     const terminalStatus = await controller.awaitRun(handle.run_id);
-    const terminalEvent = (await getRunTerminalEvent(handle.run_id)) as TerminalEvent | null;
+    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId)) as TerminalEvent | null;
     return projectManagedControllerTerminalRun(handle, terminalStatus, terminalEvent);
   };
 }
@@ -789,9 +814,9 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);
+          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isPersonDisabled } from "./people-store.ts";
 import { createHash } from "node:crypto";
 import {
   type ConnectorInstanceGroupRow,
@@ -515,6 +516,21 @@ export class ConnectorInstanceResolutionError extends Error {
     this.code = code;
     Object.assign(this, details);
   }
+}
+
+// Another person's connection answers exactly as an id nobody has, so a
+// request cannot learn which ids exist (or whose they are). Returns the error to
+// throw: the store's own "does not exist" error for an owner mismatch, the
+// given error otherwise.
+export function foreignConnectionAsUnknown(err: unknown, connectorInstanceId: string): unknown {
+  if (err instanceof ConnectorInstanceResolutionError && err.code === "connector_instance_owner_mismatch") {
+    return new ConnectorInstanceResolutionError(
+      "connector_instance_not_found",
+      `Connector instance '${connectorInstanceId}' does not exist.`,
+      { connectorInstanceId }
+    );
+  }
+  return err;
 }
 
 // A scheduler row that names a connection which no longer exists is an
@@ -1214,6 +1230,9 @@ export async function admitOwnerRunConnection({
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
+  if (await isPersonDisabled(ownerSubjectId)) {
+    throw new ConnectorInstanceResolutionError("person_inactive", "This person can no longer start a sync.");
+  }
   const namespace = await resolveOwnerConnectorInstanceNamespace({
     // Explicit selectors never materialize or fall through. The broader
     // resolver still supports legacy read compatibility independently.
@@ -1248,6 +1267,9 @@ export async function admitOwnerBrowserEnrollmentRunConnection({
   connectorInstanceId: string | null;
   connectorInstanceStore: ConnectorInstanceStoreLike;
 }): Promise<ConnectorInstanceNamespace> {
+  if (await isPersonDisabled(ownerSubjectId)) {
+    throw new ConnectorInstanceResolutionError("person_inactive", "This person can no longer start a sync.");
+  }
   if (!connectorInstanceId) {
     throw new ConnectorInstanceResolutionError(
       "connector_instance_selector_required",
@@ -1514,6 +1536,10 @@ export function createSqliteConnectorInstanceStore() {
 
     get(connectorInstanceId: string): ConnectorInstance | null {
       return mapInstance(getOne(referenceQueries.connectorInstancesGetById, [connectorInstanceId]));
+    },
+
+    getForOwner(connectorInstanceId: string, ownerSubjectId: string): ConnectorInstance | null {
+      return mapInstance(getOne(referenceQueries.connectorInstancesGetByIdForOwner, [connectorInstanceId, ownerSubjectId]));
     },
 
     // Non-secret in-flight-run lookup for ONE connection, keyed on
@@ -2487,6 +2513,16 @@ export function createPostgresConnectorInstanceStore() {
       );
       const row: ConnectorInstanceRow | undefined = result.rows[0];
       return row ? mapInstance(row) : null;
+    },
+
+    async getForOwner(connectorInstanceId: string, ownerSubjectId: string): Promise<ConnectorInstance | null> {
+      const result = await postgresQuery<ConnectorInstanceRow>(
+        `SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+                source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+         FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2`,
+        [connectorInstanceId, ownerSubjectId]
+      );
+      return mapInstance(result.rows[0] ?? null);
     },
 
     // Non-secret in-flight-run lookup for ONE connection (see the SQLite arm).

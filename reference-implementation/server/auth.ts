@@ -98,6 +98,8 @@ import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
 } from "./source-declaration-trust/revision-store.ts";
+import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys, lockPersonAccessShared } from "./access-keys.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -599,6 +601,7 @@ interface GrantIssuanceRow extends DbRow {
 }
 
 interface GrantRevocationRow extends DbRow {
+  status?: string;
   access_mode: string;
   client_id: string;
   expires_at: string | null;
@@ -625,6 +628,7 @@ interface TokenIntrospectionRow extends DbRow {
   package_scenario_id: string | null;
   package_status: string | null;
   package_trace_id: string | null;
+  person_disabled_at: string | number | null;
   refresh_family_active: boolean | number | null;
   refresh_family_id: string | null;
   revoked: boolean | number;
@@ -691,6 +695,7 @@ interface PendingConsentStore {
     deviceCode: string;
     deniedAt: string;
     event: AuthSpineEventInput;
+    expectedOwnerState?: Pick<PendingConsentRow, "subject_id" | "approval_review_revision"> & { subjectId: string };
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
@@ -713,6 +718,7 @@ interface OwnerDeviceAuthStore {
     traceId: string | null;
     scenarioId: string | null;
     approvalId: string;
+    subjectId: string | null;
   }) => MaybePromise<StoreWriteResult>;
   markApproved: (input: {
     deviceCode: string;
@@ -760,6 +766,7 @@ interface RegisteredClientStore {
   countActiveTokensByClientId: (clientId: string) => MaybePromise<DbRow | null>;
   deleteByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
   getByClientId: (clientId: string) => MaybePromise<RegisteredClientRow | null>;
+  getByClientIdForOwner: (clientId: string, subjectId: string) => MaybePromise<RegisteredClientRow | null>;
   listByIssuerSubject: (subjectId: string) => MaybePromise<readonly RegisteredClientRow[]>;
   upsert: (input: {
     clientId: string;
@@ -781,15 +788,17 @@ interface CimdRow extends DbRow {
 }
 
 interface CimdStore {
-  getById: (documentId: string) => MaybePromise<CimdRow | null | undefined>;
+  getById: (documentId: string, subjectId: string) => MaybePromise<CimdRow | null | undefined>;
+  getByIdInstanceWide: (documentId: string) => MaybePromise<CimdRow | null | undefined>;
   insert: (input: {
     documentId: string;
     clientName: string | null;
     redirectUrisJson: string;
     logoUri: string | null;
     now: string;
+    subjectId: string;
   }) => MaybePromise<StoreWriteResult | { changes: number | bigint }>;
-  listAll: () => MaybePromise<readonly CimdRow[]>;
+  listAll: (subjectId: string) => MaybePromise<readonly CimdRow[]>;
 }
 
 interface ConnectorCatalogStore {
@@ -800,7 +809,8 @@ interface ConnectorCatalogStore {
 }
 
 interface GrantPackageStore {
-  getPackageById: (packageId: string) => MaybePromise<DbRow | null>;
+  getPackageById: (packageId: string, subjectId: string) => MaybePromise<DbRow | null>;
+  getPackageByIdInstanceWide: (packageId: string) => MaybePromise<DbRow | null>;
   getPackageIdForGrant: (grantId: string) => MaybePromise<DbRow | null>;
   insertChildGrant: (input: {
     grantId: string;
@@ -825,13 +835,6 @@ interface GrantPackageStore {
     scenarioId: string | null;
     createdAt: string;
     approvedAt: string;
-  }) => MaybePromise<StoreWriteResult>;
-  insertPackageMember: (input: {
-    packageId: string;
-    grantId: string;
-    tokenId: string;
-    sourceJson: string;
-    addedAt: string;
   }) => MaybePromise<StoreWriteResult>;
   insertPackageToken: (input: {
     tokenId: string;
@@ -917,7 +920,7 @@ interface TokenStore {
     clientId: string | null;
     expiresAt: string;
   }) => MaybePromise<StoreWriteResult>;
-  listActiveByClientId: (clientId: string) => MaybePromise<readonly DbRow[]>;
+  listActiveByClientId: (clientId: string, subjectId: string) => MaybePromise<readonly DbRow[]>;
   revokeByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
   revokeByTokenId: (tokenId: string, clientId: string) => MaybePromise<StoreWriteResult>;
 }
@@ -2814,15 +2817,20 @@ const postgresPendingConsentStore: PendingConsentStore = {
        WHERE device_code = $6`,
       [subjectId, grantId, tokenId, aiTrainingConsented ? true : null, approvedAt, deviceCode]
     ),
-  markDeniedAtomically: ({ deviceCode, deniedAt, event, faultHook }) =>
+  markDeniedAtomically: ({ deviceCode, deniedAt, event, expectedOwnerState, faultHook }) =>
     withPostgresTransaction(async (client) => {
       const result = await client.query(
         `UPDATE pending_consents
-         SET status = 'denied', denied_at = $1
+         SET status = 'denied', denied_at = $1, subject_id = COALESCE($3, subject_id)
          WHERE device_code = $2 AND status = 'pending'
+           AND ($3::text IS NULL OR (subject_id IS NOT DISTINCT FROM $4 AND approval_review_revision IS NOT DISTINCT FROM $5))
          RETURNING device_code`,
-        [deniedAt, deviceCode]
+        [deniedAt, deviceCode, expectedOwnerState?.subjectId ?? null, expectedOwnerState?.subject_id ?? null,
+          expectedOwnerState?.approval_review_revision ?? null]
       );
+      if (expectedOwnerState && result.rowCount === 0) {
+        return { changes: 0 };
+      }
       if (result.rowCount !== 1) {
         const err: AuthError = new Error("Pending consent approval conflict");
         err.code = "approval_conflict";
@@ -2867,9 +2875,19 @@ const sqlitePendingConsentStore: PendingConsentStore = {
       approvedAt,
       deviceCode,
     ]),
-  markDeniedAtomically: ({ deviceCode, deniedAt, event, faultHook }) =>
+  markDeniedAtomically: ({ deviceCode, deniedAt, event, expectedOwnerState, faultHook }) =>
     writeTransaction(() => {
-      const result = exec(referenceQueries.authPendingConsentsMarkDenied, [deniedAt, deviceCode]);
+      const result = exec(referenceQueries.authPendingConsentsMarkDenied, [
+        deniedAt,
+        expectedOwnerState?.subjectId ?? null,
+        deviceCode,
+        expectedOwnerState?.subjectId ?? null,
+        expectedOwnerState?.subject_id ?? null,
+        expectedOwnerState?.approval_review_revision ?? null,
+      ]);
+      if (expectedOwnerState && result.changes === 0) {
+        return result;
+      }
       if (result.changes !== 1) {
         const err: AuthError = new Error("Pending consent approval conflict");
         err.code = "approval_conflict";
@@ -2975,7 +2993,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         await lockOwnerPasswordVerifierRevision(client);
         const verifier = (
           await client.query<{ verifier_json: string }>(
-            "SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE"
+            "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL FOR UPDATE",
+            [input.subjectId]
           )
         ).rows[0];
         const hasRevisionFence = Object.hasOwn(input.authorizationFence, "credentialRevision");
@@ -3003,8 +3022,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         await client.query(
           `INSERT INTO owner_device_auth(
              device_code, user_code, client_id, status, interval_seconds,
-             created_at, expires_at, request_id, trace_id, scenario_id, approval_id
-           ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10)`,
+             created_at, expires_at, request_id, trace_id, scenario_id, approval_id, subject_id
+           ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10, $11)`,
           [
             p.device_code,
             p.user_code,
@@ -3016,6 +3035,7 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
             p.trace_id,
             p.scenario_id,
             p.approval_id,
+            input.subjectId,
           ]
         );
       }
@@ -3169,12 +3189,13 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     traceId,
     scenarioId,
     approvalId,
+    subjectId,
   }) =>
     pgExec(
       `INSERT INTO owner_device_auth(
          device_code, user_code, client_id, status, interval_seconds,
-         created_at, expires_at, request_id, trace_id, scenario_id, approval_id
-       ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10)`,
+         created_at, expires_at, request_id, trace_id, scenario_id, approval_id, subject_id
+       ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         deviceCode,
         userCode,
@@ -3186,6 +3207,7 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         traceId,
         scenarioId,
         approvalId,
+        subjectId,
       ]
     ),
   markApproved: ({ deviceCode, subjectId, tokenId, approvedAt }) =>
@@ -3333,8 +3355,8 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         const verifier = getDb()
-          .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
-          .get<{ verifier_json: string }>();
+          .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
+          .get<{ verifier_json: string }>(input.subjectId);
         const hasRevisionFence = Object.hasOwn(input.authorizationFence, "credentialRevision");
         const currentRevision = verifier ? ownerPasswordVerifierRevision(verifier.verifier_json) : null;
         if (hasRevisionFence && currentRevision !== input.authorizationFence.credentialRevision) {
@@ -3370,6 +3392,7 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           p.trace_id,
           p.scenario_id,
           p.approval_id ?? null,
+          input.subjectId,
         ]);
       }
       const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByDeviceCode, [input.deviceCode]);
@@ -3485,6 +3508,7 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     traceId,
     scenarioId,
     approvalId,
+    subjectId,
   }) =>
     exec(referenceQueries.authOwnerDeviceAuthInsert, [
       deviceCode,
@@ -3497,6 +3521,7 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       traceId,
       scenarioId,
       approvalId,
+      subjectId,
     ]),
   markApproved: ({ deviceCode, subjectId, tokenId, approvedAt }) =>
     exec(referenceQueries.authOwnerDeviceAuthMarkApproved, [subjectId, tokenId, approvedAt, deviceCode]),
@@ -3562,6 +3587,15 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
        WHERE client_id = $1`,
       [clientId]
     ),
+  getByClientIdForOwner: (clientId, subjectId) =>
+    pgOne<RegisteredClientRow>(
+      `SELECT client_id, registration_mode, token_endpoint_auth_method,
+              client_secret, metadata_json::text AS metadata_json, created_at, updated_at
+       FROM oauth_clients
+       WHERE client_id = $1 AND registration_mode = 'dynamic'
+         AND metadata_json->>'issuer_subject_id' = $2`,
+      [clientId, subjectId]
+    ),
   listByIssuerSubject: async (subjectId) =>
     (
       await postgresQuery<RegisteredClientRow>(
@@ -3594,6 +3628,8 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
   countActiveTokensByClientId: (clientId) => getOne(referenceQueries.authTokensCountActiveByClientId, [clientId]),
   deleteByClientId: (clientId) => exec(referenceQueries.authOauthClientsDeleteByClientId, [clientId]),
   getByClientId: (clientId) => getOne<RegisteredClientRow>(referenceQueries.authOauthClientsGetByClientId, [clientId]),
+  getByClientIdForOwner: (clientId, subjectId) =>
+    getOne<RegisteredClientRow>(referenceQueries.authOauthClientsGetByClientIdForOwner, [clientId, subjectId]),
   // REVIEWED-BOUNDED: per-operator dashboard-issued tokens are operator-scale
   // (small in practice). The query's @max_rows=256 caps pathological growth.
   listByIssuerSubject: (subjectId) =>
@@ -3617,45 +3653,58 @@ function getRegisteredClientStore() {
 }
 
 const postgresCimdStore: CimdStore = {
-  getById: (documentId) =>
+  getById: (documentId, subjectId) =>
+    pgOne<CimdRow>(
+      `SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at
+       FROM cimd_client_documents WHERE document_id = $1 AND owner_subject_id = $2`,
+      [documentId, subjectId]
+    ),
+  getByIdInstanceWide: (documentId) =>
     pgOne<CimdRow>(
       `SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at
        FROM cimd_client_documents WHERE document_id = $1`,
       [documentId]
     ),
-  insert: ({ documentId, clientName, redirectUrisJson, logoUri, now }) =>
+  insert: ({ documentId, clientName, redirectUrisJson, logoUri, now, subjectId }) =>
     pgExec(
-      `INSERT INTO cimd_client_documents(document_id, client_name, redirect_uris, logo_uri, created_at, updated_at)
-       VALUES($1, $2, $3::jsonb, $4, $5, $6)`,
-      [documentId, clientName, redirectUrisJson, logoUri, now, now]
+      `INSERT INTO cimd_client_documents(document_id, client_name, redirect_uris, logo_uri, created_at, updated_at, owner_subject_id)
+       VALUES($1, $2, $3::jsonb, $4, $5, $6, $7)`,
+      [documentId, clientName, redirectUrisJson, logoUri, now, now, subjectId]
     ),
-  listAll: async () =>
+  listAll: async (subjectId) =>
     (
       await postgresQuery<CimdRow>(
-        "SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents ORDER BY created_at DESC"
+        "SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE owner_subject_id = $1 ORDER BY created_at DESC",
+        [subjectId]
       )
     ).rows,
 };
 
 const sqliteCimdStore: CimdStore = {
-  getById: (documentId) =>
+  getById: (documentId, subjectId) =>
+    getDb()
+      .prepare(
+        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE document_id = ? AND owner_subject_id = ?"
+      )
+      .get<CimdRow>(documentId, subjectId),
+  getByIdInstanceWide: (documentId) =>
     getDb()
       .prepare(
         "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE document_id = ?"
       )
       .get<CimdRow>(documentId),
-  insert: ({ documentId, clientName, redirectUrisJson, logoUri, now }) =>
+  insert: ({ documentId, clientName, redirectUrisJson, logoUri, now, subjectId }) =>
     getDb()
       .prepare(
-        "INSERT INTO cimd_client_documents(document_id, client_name, redirect_uris, logo_uri, created_at, updated_at) VALUES(?,?,?,?,?,?)"
+        "INSERT INTO cimd_client_documents(document_id, client_name, redirect_uris, logo_uri, created_at, updated_at, owner_subject_id) VALUES(?,?,?,?,?,?,?)"
       )
-      .run(documentId, clientName, redirectUrisJson, logoUri, now, now),
-  listAll: () =>
+      .run(documentId, clientName, redirectUrisJson, logoUri, now, now, subjectId),
+  listAll: (subjectId) =>
     getDb()
       .prepare(
-        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents ORDER BY created_at DESC"
+        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE owner_subject_id = ? ORDER BY created_at DESC"
       )
-      .all<CimdRow>(),
+      .all<CimdRow>(subjectId),
 };
 
 function getCimdStore() {
@@ -4220,6 +4269,170 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
   return await getPendingConsentStore().getByApprovalId(approvalId);
 }
 
+export interface PendingConsentAccessOptions {
+  readonly allowUnbound: boolean | "single-person";
+  readonly surface?: "link" | "waiting";
+}
+
+/**
+ * An unclaimed request with a named connection or parent package is
+ * link-only, regardless of how it was staged. Owner review claims it into
+ * the waiting surfaces. The link admits only a person who currently owns
+ * every named connection and package; unbound links keep their existing
+ * behavior. Any activity view that joins pending consents must use the
+ * waiting predicate, not link admission.
+ */
+export async function getPersonalPendingConsent(
+  selector: { deviceCode: string } | { approvalId: string },
+  scope: PersonScope,
+  { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
+): Promise<PendingConsentRow | null> {
+  const subjectId = requirePersonScope(scope).personId;
+  const postgres = isPostgresStorageBackend();
+  const key = postgres ? "$1" : ":selector";
+  const column = "deviceCode" in selector ? "device_code" : "approval_id";
+  const value = "deviceCode" in selector ? selector.deviceCode : selector.approvalId;
+  const owner = postgres ? "$2" : ":owner";
+  const configured = postgres ? "$3" : ":configured";
+  const unbound = postgres ? "$4" : ":unbound";
+  const link = postgres ? "$5" : ":link";
+  const reviewOwner = postgres
+    ? "pending.approval_review_json #>> '{subject,id}'"
+    : "json_extract(pending.approval_review_json, '$.subject.id')";
+  const sqliteReadableParams =
+    "(CASE WHEN json_valid(pending.params_json) THEN CASE WHEN json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END ELSE '{}' END)";
+  const parentPackageId = postgres
+    ? "NULLIF(pending.params_json->>'parent_package_id', '')"
+    : `NULLIF(json_extract(${sqliteReadableParams}, '$.parent_package_id'), '')`;
+  // A damaged request can hold a scalar where a list belongs. Only expand
+  // arrays, and never pass an unreadable SQLite request into a JSON reader.
+  const explicitConnections = postgres
+    ? `SELECT connection_id
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) entry
+         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
+         CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
+    : `SELECT instance.value AS connection_id
+         FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
+         JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
+         JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
+  const sql = `SELECT pending.* FROM pending_consents pending
+    WHERE pending.${column} = ${key} AND EXISTS (
+      WITH explicit_connections AS (${explicitConnections}),
+           requested_parent AS (SELECT ${parentPackageId} AS package_id)
+      SELECT 1 FROM requested_parent
+      WHERE (
+        COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}
+        OR (pending.subject_id IS NULL AND pending.approval_review_json IS NULL AND (
+          (${link} = 1 AND (requested_parent.package_id IS NOT NULL OR EXISTS (SELECT 1 FROM explicit_connections)))
+          OR ((
+            ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
+          ) AND requested_parent.package_id IS NULL AND NOT EXISTS (SELECT 1 FROM explicit_connections))
+        ))
+      )
+        AND (${link} = 0 OR (
+          (requested_parent.package_id IS NULL OR EXISTS (
+            SELECT 1 FROM grant_packages parent
+             WHERE parent.package_id = requested_parent.package_id AND parent.subject_id = ${owner}
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM explicit_connections requested
+             WHERE requested.connection_id IS NULL OR (
+               requested.connection_id IS DISTINCT FROM ${configured}
+               AND NOT EXISTS (
+                 SELECT 1 FROM connector_instances connection
+                  WHERE connection.connector_instance_id = requested.connection_id
+                    AND connection.owner_subject_id = ${owner}
+               )
+             )
+          )
+        ))
+    )`;
+  const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
+  const native = resolveConfiguredNativeStorageBinding();
+  const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
+  if (postgres) {
+    return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
+      [value, subjectId, nativeConnectionId, unboundMode, Number(surface === "link")]
+    );
+  }
+  return getDb().prepare(sql).get<PendingConsentRow>({
+    configured: nativeConnectionId,
+    link: Number(surface === "link"),
+    owner: subjectId,
+    selector: value,
+    unbound: unboundMode,
+  }) ?? null;
+}
+
+/** The columns of one pending-consent row that decide whether the request names a person. */
+export type PendingConsentNaming = Pick<
+  PendingConsentRow,
+  "approval_review_digest" | "approval_review_json" | "approval_review_revision" | "params_json" | "subject_id"
+>;
+
+/**
+ * A pending request names a person once it has a saved review, an approver, a stream choice on a specific
+ * connection, or a parent package (an add-source batch linked to an active package names that package's owner). The
+ * request URI alone is the key to a request that names nobody. For one that names a person, only that person may
+ * hold it: a caller with no proven person gets no answer from it.
+ *
+ * Decided from one row, so a caller that also needs the row's state reads it once and asks this of the same row.
+ */
+export function pendingRowNamesPerson(row: PendingConsentNaming): boolean {
+  if (row.subject_id || hasPersistedApprovalReview(row as PendingConsentRow)) {
+    return true;
+  }
+  let params: unknown;
+  try {
+    params = JSON.parse(row.params_json);
+  } catch {
+    // A damaged request has no readable choices; the person check at approval still runs.
+    return false;
+  }
+  if (isRecord(params) && typeof params.parent_package_id === "string" && params.parent_package_id.length > 0) {
+    return true;
+  }
+  const entries = isRecord(params) && Array.isArray(params.entries) ? params.entries : [params];
+  return entries.some((entry) => {
+    const streams = isRecord(entry) && isRecord(entry.selection) ? entry.selection.streams : null;
+    return (
+      Array.isArray(streams) &&
+      streams.some((stream) => isRecord(stream) && Array.isArray(stream.instance_ids) && stream.instance_ids.length > 0)
+    );
+  });
+}
+
+export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
+  const row = await getPendingConsentRow(deviceCode);
+  return row ? pendingRowNamesPerson(row) : false;
+}
+
+/**
+ * What agent-connect registration may learn about a pending request, from ONE read of its row: the request must
+ * still be pending, unexpired and name nobody. The caller then asks again, under the row lock, at the moment it
+ * stores the registration (`createAgentConnectAttemptStore`), because the owner can approve in between.
+ */
+export async function readPendingConsentForRegistration(deviceCode: string): Promise<{ clientId: string | null } | null> {
+  const row = await getPendingConsentRow(deviceCode);
+  if (!row || row.status !== "pending" || isExpired(row) || pendingRowNamesPerson(row)) {
+    return null;
+  }
+  const request = readPendingConsentRequest(row.params_json);
+  if (!request) {
+    return null; // a damaged request is answered as unknown
+  }
+  const client = isRecord(request.client) ? request.client : null;
+  return { clientId: client && typeof client.client_id === "string" ? client.client_id : null };
+}
+
+export async function canReadPendingConsent(
+  deviceCode: string,
+  scope: PersonScope,
+  options: PendingConsentAccessOptions
+): Promise<boolean> {
+  return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
+}
+
 function buildConsentApprovedEventInput({
   deviceCode,
   pending,
@@ -4505,6 +4718,7 @@ async function persistApprovalReviewArtifact(input: {
   artifactJson: string;
   digest: string;
   revision: string;
+  subjectId: string;
 }): Promise<void> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
@@ -4513,8 +4727,9 @@ async function persistApprovalReviewArtifact(input: {
               approval_review_digest = $3,
               approval_review_json = $4::jsonb
         WHERE device_code = $1
-          AND status = 'pending'`,
-      [input.deviceCode, input.revision, input.digest, input.artifactJson]
+          AND status = 'pending'
+          AND (approval_review_json IS NULL OR approval_review_json #>> '{subject,id}' = $5)`,
+      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId]
     );
     if (result.rowCount !== 1) {
       const err: AuthError = new Error("Pending consent approval conflict");
@@ -4529,8 +4744,9 @@ async function persistApprovalReviewArtifact(input: {
             approval_review_digest = ?,
             approval_review_json = ?
       WHERE device_code = ?
-        AND status = 'pending'`,
-    [input.revision, input.digest, input.artifactJson, input.deviceCode]
+        AND status = 'pending'
+        AND (approval_review_json IS NULL OR json_extract(approval_review_json, '$.subject.id') = ?)`,
+    [input.revision, input.digest, input.artifactJson, input.deviceCode, input.subjectId]
   );
   if (result.changes !== 1) {
     const err: AuthError = new Error("Pending consent approval conflict");
@@ -4934,6 +5150,45 @@ function parentPackageChangedError(packageId: string): AuthError {
   return err;
 }
 
+/**
+ * The person's access ended (removed or paused) before this approval wrote anything. The approval is refused
+ * (HTTP 403, `person_cannot_approve`) and creates no grant, package or token.
+ */
+function personCannotApproveError(): AuthError {
+  const err: AuthError = new Error("This person's access has ended, so this approval was not made.");
+  err.code = "person_cannot_approve";
+  return err;
+}
+
+/**
+ * Every transaction that creates a grant or package for a person (Postgres) starts here, before any other statement:
+ * it takes the person's key shared (`server/access-keys.ts`), so a person-wide ending, which takes it exclusive and
+ * then collects what to end, either waits for this transaction to commit and ends what it created, or has already
+ * committed and this check refuses. The check reads under the key (READ COMMITTED: a fresh snapshot after the lock), so
+ * it sees every ending that committed first. A person with no people row is a single-owner install and may approve, as
+ * everywhere else (`isPersonDisabled`).
+ */
+async function requirePersonMayApprovePostgres(client: PostgresTransactionClient, personKey: string): Promise<void> {
+  await lockPersonAccessShared(async (sql, params) => (await client.query(sql, params)).rows, personKey);
+  const ended = await client.query(
+    "SELECT 1 FROM people WHERE subject_id = $1 AND (removed_at IS NOT NULL OR paused_at IS NOT NULL)",
+    [personKey]
+  );
+  if (ended.rows.length > 0) {
+    throw personCannotApproveError();
+  }
+}
+
+/** SQLite: the whole transaction is one synchronous step, so only an ending that committed earlier needs checking. */
+function requirePersonMayApproveSqlite(personKey: string): void {
+  const ended = getDb()
+    .prepare("SELECT 1 FROM people WHERE subject_id = ? AND (removed_at IS NOT NULL OR paused_at IS NOT NULL)")
+    .get(personKey);
+  if (ended) {
+    throw personCannotApproveError();
+  }
+}
+
 async function persistApprovedSingleGrantAtomically({
   accessMode,
   aiTrainingConsented,
@@ -4976,6 +5231,7 @@ async function persistApprovedSingleGrantAtomically({
 
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, subjectId);
       const claim = await client.query(
         `UPDATE pending_consents
             SET status = 'approving', subject_id = $2
@@ -5039,6 +5295,7 @@ async function persistApprovedSingleGrantAtomically({
 
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(subjectId);
     const claim = db
       .prepare(
         `UPDATE pending_consents
@@ -5133,6 +5390,7 @@ async function createOwnerDeviceAuth({
   requestId = null,
   traceId = null,
   scenarioId = null,
+  subjectId = null,
 }: {
   deviceCode: string;
   userCode: string;
@@ -5142,6 +5400,7 @@ async function createOwnerDeviceAuth({
   requestId?: string | null;
   traceId?: string | null;
   scenarioId?: string | null;
+  subjectId?: string | null;
 }): Promise<void> {
   // approval_id mirrors `pending_consents.approval_id` — see
   // createPendingConsent for rationale.
@@ -5155,6 +5414,7 @@ async function createOwnerDeviceAuth({
     intervalSeconds,
     requestId,
     scenarioId,
+    subjectId,
     traceId,
     userCode,
   });
@@ -5392,15 +5652,27 @@ export async function getRegisteredClient(clientId: unknown): Promise<Registered
 
 // ─── CIMD document store ─────────────────────────────────────────────────────
 
+export async function adoptLegacyCimdDocuments(scope: PersonScope): Promise<void> {
+  const subjectId = requirePersonScope(scope).personId;
+  if (isPostgresStorageBackend()) {
+    await pgExec("UPDATE cimd_client_documents SET owner_subject_id = $1 WHERE owner_subject_id IS NULL", [subjectId]);
+  } else {
+    execDynamicSqlAcknowledged("UPDATE cimd_client_documents SET owner_subject_id = ? WHERE owner_subject_id IS NULL", [subjectId]);
+  }
+}
+
 export async function createCimdDocument({
   clientName,
   redirectUris,
   logoUri,
+  scope,
 }: {
   clientName?: string | null;
   redirectUris?: string[];
   logoUri?: string | null;
-} = {}): Promise<string> {
+  scope: PersonScope;
+}): Promise<string> {
+  const subjectId = requirePersonScope(scope).personId;
   const { randomBytes: rb } = await import("node:crypto");
   const documentId = `cimd_${rb(12).toString("hex")}`;
   const now = nowIso();
@@ -5411,15 +5683,31 @@ export async function createCimdDocument({
     logoUri: logoUri || null,
     now,
     redirectUrisJson,
+    subjectId,
   });
   return documentId;
 }
 
-export async function getCimdDocument(documentId: unknown): Promise<Record<string, unknown> | null> {
+export async function getCimdDocument(documentId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
   if (!isNonEmptyString(documentId)) {
     return null;
   }
-  const row = await getCimdStore().getById(documentId);
+  return projectCimdRow(await getCimdStore().getById(documentId, requirePersonScope(scope).personId));
+}
+
+/**
+ * The same document without a person. Client resolution uses it: a client id this server issued
+ * names its document, and whoever presents the id is not a signed-in person.
+ */
+export async function getCimdDocumentInstanceWide(documentId: unknown, scope: SystemScope): Promise<Record<string, unknown> | null> {
+  if (!isNonEmptyString(documentId)) {
+    return null;
+  }
+  requireStorageScope(scope);
+  return projectCimdRow(await getCimdStore().getByIdInstanceWide(documentId));
+}
+
+function projectCimdRow(row: CimdRow | null | undefined): Record<string, unknown> | null {
   if (!row) {
     return null;
   }
@@ -5439,8 +5727,8 @@ export async function getCimdDocument(documentId: unknown): Promise<Record<strin
   };
 }
 
-export async function listCimdDocuments(): Promise<Record<string, unknown>[]> {
-  const rows = await getCimdStore().listAll();
+export async function listCimdDocuments(scope: PersonScope): Promise<Record<string, unknown>[]> {
+  const rows = await getCimdStore().listAll(requirePersonScope(scope).personId);
   return rows.map((row) => ({
     client_name: row.client_name || null,
     created_at: row.created_at,
@@ -5462,11 +5750,12 @@ export async function deleteCimdDocument(
   {
     clientId = null,
     requestId = null,
+    scope,
     traceId = null,
-  }: { clientId?: string | null; requestId?: string | null; traceId?: string | null } = {}
+  }: { clientId?: string | null; requestId?: string | null; scope: PersonScope; traceId?: string | null }
 ): Promise<void> {
   const { invalidateCimdCache } = await import("./cimd.ts");
-  const existingDocument = await getCimdDocument(documentId);
+  const existingDocument = await getCimdDocument(documentId, scope);
   if (!existingDocument) {
     const err: AuthError = new Error(`CIMD document not found: ${documentId}`);
     err.code = "not_found";
@@ -5586,24 +5875,13 @@ function projectOwnerClientTokenRow(row: DbRow): {
   };
 }
 
-/**
- * Assert the acting owner-session subject registered `clientId` (dynamic
- * client whose `metadata.issuer_subject_id` matches). Mirrors the guard in
- * `deleteRegisteredClient`/`updateRegisteredClientName` so the per-client
- * token surfaces cannot be used to read or revoke another operator's tokens.
- * Throws `not_found` (unknown/pre-registered) or `forbidden` (wrong owner).
- */
-async function requireOwnerClient(clientId: string, actingSubjectId: string): Promise<RegisteredClient> {
-  const client = await getRegisteredClient(clientId);
-  if (client?.registration_mode !== "dynamic") {
+/** Resolve an operator's dynamic client without distinguishing foreign and unknown IDs. */
+async function requireOwnerClient(clientId: string, actingSubjectId: string | undefined): Promise<RegisteredClient> {
+  const row = await getRegisteredClientStore().getByClientIdForOwner(clientId, actingSubjectId ?? "");
+  const client = mapRegisteredClientRow(row);
+  if (!client) {
     const err: AuthError = new Error(`Unknown client_id: ${clientId}`);
     err.code = "not_found";
-    throw err;
-  }
-  const ownerSubject = client.metadata.issuer_subject_id || null;
-  if (!ownerSubject || ownerSubject !== actingSubjectId) {
-    const err: AuthError = new Error("Caller is not the operator who registered this client");
-    err.code = "forbidden";
     throw err;
   }
   return client;
@@ -5615,7 +5893,7 @@ async function requireOwnerClient(clientId: string, actingSubjectId: string): Pr
  * drilldown surfaced when `active_token_count > 1`.
  *
  * Returns `[{ object, token_id_public, token_kind, created_at, expires_at }]`
- * — the literal bearer is never included. Throws `not_found`/`forbidden` when
+ * — the literal bearer is never included. Throws `not_found` when
  * the acting subject does not own the client.
  */
 export async function listActiveTokensForOwnerClient(
@@ -5626,7 +5904,7 @@ export async function listActiveTokensForOwnerClient(
     return [];
   }
   await requireOwnerClient(clientId, actingSubjectId);
-  const rows = await getTokenStore().listActiveByClientId(clientId);
+  const rows = await getTokenStore().listActiveByClientId(clientId, actingSubjectId);
   return rows.map((row) => projectOwnerClientTokenRow(row));
 }
 
@@ -5659,7 +5937,7 @@ export async function revokeOwnerClientTokenByPublicId(
   }
   await requireOwnerClient(clientId, actingSubjectId);
   const store = getTokenStore();
-  const rows = await store.listActiveByClientId(clientId);
+  const rows = await store.listActiveByClientId(clientId, actingSubjectId);
   const match = rows.find(
     (row) => isNonEmptyString(row.token_id) && deriveOwnerTokenPublicId(row.token_id) === tokenIdPublic
   );
@@ -5712,7 +5990,7 @@ async function revokeClientAccessArtifacts(
           [clientId]
         )
       ).rows
-    : allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authGrantPackagesListAll, []).filter(
+    : allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authGrantPackagesListAll, [null, null]).filter(
         (row) => row.client_id === clientId && row.status === "active"
       );
 
@@ -5819,7 +6097,7 @@ const MAX_CLIENT_NAME_LENGTH = 256;
  * render cycle. Returns the re-read projection
  * `{ client_id, client_name, created_at, updated_at }`.
  *
- * Throws an error with a `code` of `not_found` | `forbidden` |
+ * Throws an error with a `code` of `not_found` |
  * `invalid_client_metadata` otherwise.
  */
 export async function updateRegisteredClientName(
@@ -5843,23 +6121,7 @@ export async function updateRegisteredClientName(
     throw err;
   }
 
-  const client = await getRegisteredClient(clientId);
-  if (!client) {
-    const err: AuthError = new Error(`Unknown client_id: ${clientId}`);
-    err.code = "not_found";
-    throw err;
-  }
-  if (client.registration_mode !== "dynamic") {
-    const err: AuthError = new Error("Pre-registered clients cannot be updated via the registration management API");
-    err.code = "forbidden";
-    throw err;
-  }
-  const ownerSubject = client.metadata.issuer_subject_id || null;
-  if (!ownerSubject || ownerSubject !== actingSubjectId) {
-    const err: AuthError = new Error("Caller is not the operator who registered this client");
-    err.code = "forbidden";
-    throw err;
-  }
+  const client = await requireOwnerClient(clientId, typeof actingSubjectId === "string" ? actingSubjectId : undefined);
 
   // Preserve every other metadata field (including the reference-only
   // `issuer_subject_id` stamp); overwrite only the label. `mapped.metadata`
@@ -5895,8 +6157,7 @@ export async function updateRegisteredClientName(
  *   the client via the existing revoke codepaths so spine events fire.
  * - Idempotent on subsequent calls (returns `not_found`).
  *
- * Returns revoked grant/package/token counts on success. Throws an error
- * with a `code` of `not_found` | `forbidden` otherwise.
+ * Returns revoked grant/package/token counts on success. Throws `not_found` when the client is outside the acting person's scope.
  */
 export async function deleteRegisteredClient(
   clientId: unknown,
@@ -5917,23 +6178,7 @@ export async function deleteRegisteredClient(
     throw err;
   }
 
-  const client = await getRegisteredClient(clientId);
-  if (!client) {
-    const err: AuthError = new Error(`Unknown client_id: ${clientId}`);
-    err.code = "not_found";
-    throw err;
-  }
-  if (client.registration_mode !== "dynamic") {
-    const err: AuthError = new Error("Pre-registered clients cannot be deleted via the registration management API");
-    err.code = "forbidden";
-    throw err;
-  }
-  const ownerSubject = client.metadata.issuer_subject_id || null;
-  if (!ownerSubject || ownerSubject !== actingSubjectId) {
-    const err: AuthError = new Error("Caller is not the operator who registered this client");
-    err.code = "forbidden";
-    throw err;
-  }
+  await requireOwnerClient(clientId, actingSubjectId);
 
   const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
     await revokeClientAccessArtifacts(clientId, {
@@ -5944,7 +6189,7 @@ export async function deleteRegisteredClient(
   await getRegisteredClientStore().deleteByClientId(clientId);
 
   await emitClientDeletedEvent({
-    actorId: actingSubjectId,
+    actorId: actingSubjectId ?? null,
     clientId,
     counts: { disabledSubscriptionCount, revokedGrantIds, revokedOwnerTokenCount, revokedPackageIds },
     registrationMode: "dynamic",
@@ -6952,7 +7197,7 @@ async function resolveCimdClientForGrant(
       const clientUrl = new URL(clientId);
       if (clientUrl.origin === issuerUrl.origin && clientUrl.pathname.startsWith("/oauth/client-metadata/")) {
         const docId = clientUrl.pathname.replace("/oauth/client-metadata/", "").replace(LEADING_SLASH_RE, "");
-        const localDoc = await getCimdDocument(docId);
+        const localDoc = await getCimdDocumentInstanceWide(docId, systemScope("resolve a client id this server issued"));
         if (!localDoc) {
           const err: AuthError = new Error(`CIMD local document not found for ${clientId}`);
           err.code = "invalid_client";
@@ -7703,6 +7948,7 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
   confirmedApproveAll?: boolean;
   finalizeReview?: boolean;
   nativeManifest?: DbRow | null;
+  personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
   sourceNarrowing?: Record<string, unknown>;
   subjectId?: string | null;
 }
@@ -7729,7 +7975,7 @@ async function getPendingConsentBatch(
       const batchState = await buildReviewedBatchApprovalState(request, row, opts.subjectId, {
         ...opts,
       });
-      await persistApprovalReviewArtifact({ deviceCode: row.device_code, ...batchState.review });
+      await persistApprovalReviewArtifact({ deviceCode: row.device_code, subjectId: opts.subjectId, ...batchState.review });
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
@@ -7817,6 +8063,7 @@ interface ApproveStagedGrantBatchOptions {
   approval_review_revision?: unknown;
   approvedSourceIndexes?: number[] | null;
   baseUrl?: string;
+  expectedSubjectId?: string;
   confirmedApproveAll?: boolean;
   narrowings?: Record<string, unknown>[] | null;
   nativeManifest?: DbRow | null;
@@ -7959,6 +8206,9 @@ async function approveStagedGrantBatch(
   const traceContext = requirePersistedPendingTraceContext(pending);
   request.trace_context = traceContext;
   const reviewed = requireMatchingApprovalReview(pending as PendingConsentRow, opts.approval_review_revision);
+  if (opts.expectedSubjectId && reviewed.subjectId !== opts.expectedSubjectId) {
+    throw Object.assign(new Error("Pending consent request not found"), { code: "not_found" });
+  }
   const { subjectId } = reviewed;
   const persistedOptions = persistedBatchReviewOptions(pending as PendingConsentRow);
   // The re-resolution inside the batch state needs the issuer origin: a CIMD
@@ -8267,6 +8517,7 @@ async function persistApprovedBatchRowsAtomically(input: {
   const trustSignalJson = serializeTrustSignal(input.trustSignal);
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, input.subjectId);
       const claim = await client.query(
         `UPDATE pending_consents
             SET status = 'approving', subject_id = $2
@@ -8349,6 +8600,7 @@ async function persistApprovedBatchRowsAtomically(input: {
           subjectId: input.subjectId,
         });
         child.token = tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -8419,6 +8671,7 @@ async function persistApprovedBatchRowsAtomically(input: {
 
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(input.subjectId);
     const claim = db
       .prepare(
         `UPDATE pending_consents
@@ -8487,6 +8740,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         subjectId: input.subjectId,
       });
       child.token = tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, [
         input.packageId,
         child.grant.grant_id,
@@ -8620,12 +8874,17 @@ export async function getPendingConsent(
   deviceCode: string,
   opts: PendingConsentDisplayOptions = {}
 ): Promise<Record<string, unknown> | null> {
-  const row = await getPendingConsentRow(deviceCode);
+  const personal = opts.personalScope;
+  const row = personal
+    ? await getPersonalPendingConsent({ deviceCode }, personal.scope, personal)
+    : await getPendingConsentRow(deviceCode);
   if (row?.status !== "pending") {
     return null;
   }
   if (isExpired(row)) {
-    await markPendingConsentExpired(deviceCode);
+    if (!personal) {
+      await markPendingConsentExpired(deviceCode);
+    }
     return null;
   }
   try {
@@ -8680,7 +8939,7 @@ async function displayPendingConsent(
         resolvedStreams: resolvedStreams ?? [],
         subjectId: opts.subjectId,
       });
-      await persistApprovalReviewArtifact({ deviceCode, ...artifact });
+      await persistApprovalReviewArtifact({ deviceCode, subjectId: opts.subjectId, ...artifact });
       const persisted = await readValidatedPersistedApprovalReview(deviceCode);
       review = persisted.artifact;
       row.approval_review_digest = persisted.digest;
@@ -8723,6 +8982,7 @@ export async function approveGrant(
     approvedSourceIndexes?: number[] | null;
     nativeManifest?: DbRow | null;
     baseUrl?: string;
+    expectedSubjectId?: string;
     confirmedApproveAll?: boolean;
     sourceNarrowing?: Record<string, unknown>;
   } = {}
@@ -8764,6 +9024,9 @@ export async function approveGrant(
   }
   requireStructuredPendingRequestShape(request);
   const reviewed = requireMatchingApprovalReview(pending, opts.approval_review_revision);
+  if (opts.expectedSubjectId && reviewed.subjectId !== opts.expectedSubjectId) {
+    throw Object.assign(new Error("Pending consent request not found"), { code: "not_found" });
+  }
   const { aiTrainingConsented, subjectId } = reviewed;
   const traceContext = requirePersistedPendingTraceContext(pending);
   request.trace_context = traceContext;
@@ -8911,7 +9174,7 @@ async function resumeApprovedGrant(
     throw err;
   }
   if (tokenInfo.pdpp_token_kind === "mcp_package" && tokenInfo.grant_package_id === pending.grant_id) {
-    const packageRow = normalizePackageRow(await getGrantPackageStore().getPackageById(pending.grant_id));
+    const packageRow = normalizePackageRow(await getGrantPackageStore().getPackageById(pending.grant_id, subjectId));
     if (!(packageRow && packageRow.status === "active" && packageRow.subject_id === subjectId)) {
       const err: AuthError = new Error("Approved consent package is not available");
       err.code = "not_found";
@@ -9190,15 +9453,106 @@ function prepareInitialOAuthRefreshTokenForPackage({
 // orchestration (spine events, the child-grant loop, envelope building,
 // row normalization, partial-failure accounting) stays caller-side so the
 // adapters remain thin and dialect-only.
+/**
+ * LOCK ORDER for the grant, package and refresh-token tables (Postgres), in two layers.
+ *
+ * Layer 1, advisory keys (`server/access-keys.ts`), taken before any row lock by every writer that creates, rotates or
+ * ends refresh rows or tokens for a grant: the person's key (shared), then the package keys by id, then the grant keys
+ * by id. A writer that holds a grant's key is the only one that can add or change that grant's refresh rows and
+ * tokens. That makes the cascades complete: under READ COMMITTED a statement that locks the active refresh rows sees
+ * only the rows committed when it started, so without the key a family created by a first code exchange, or the
+ * successor of a rotation, could commit after the cascade looked, and a later rotation of it would hold that row
+ * while it waited for the grant the cascade holds, and the cascade's own UPDATE would wait for that row. A package's
+ * members are read under the package key: members are only added while a package is created, before anyone can name
+ * it, and only lose members afterwards, so the set read under the key is the set the cascade must lock.
+ *
+ * Layer 2, row locks, in this order and within one table in ascending id order:
+ *
+ *   1. oauth_refresh_tokens   by refresh_token_hash
+ *   2. tokens                 by token_id
+ *   3. grant_package_members  by (package_id, grant_id)
+ *   4. grant_packages         by package_id
+ *   5. grants                 by grant_id
+ *
+ * The three cascades that end access (`revokeGrantStorage`, `markPackageRevokedCascade`, `endAppAccessPostgres`) take
+ * both layers through `lockAccessRows`. Refresh rotation and the first code exchange take layer 1 for the one grant
+ * or package of their family, then their own rows. The writers that end all of a person's access take the person's key
+ * exclusive and nothing else of layer 1. The writers that create a grant or package (single-grant approval, batch package
+ * approval, hosted package creation) take the person's key shared, before any other statement, then check under it that
+ * the person is not removed or paused (`requirePersonMayApprovePostgres`); a person-wide ending that took the key
+ * exclusive first has committed by then and the approval is refused, and one that waits for it ends what was created.
+ * Keep this order aligned with the existing access lock-order checks.
+ */
+async function lockAccessRows(
+  client: PostgresTransactionClient,
+  rows: { grantIds?: readonly string[]; packageIds?: readonly string[]; personKey: string }
+): Promise<{
+  members: { package_id: string; grant_id: string }[];
+  packages: { package_id: string; status: string }[];
+}> {
+  const packageIds = [...new Set(rows.packageIds ?? [])].sort();
+  const subject = rows.personKey;
+  const query: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
+  await lockPackageKeys(query, subject, packageIds);
+  const members = packageIds.length
+    ? (
+        await client.query<{ package_id: string; grant_id: string }>(
+          `SELECT package_id, grant_id FROM grant_package_members
+            WHERE status = 'active'
+              AND package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)
+            ORDER BY package_id, grant_id`,
+          [packageIds, subject]
+        )
+      ).rows
+    : [];
+  const grantIds = [...new Set([...(rows.grantIds ?? []), ...members.map((member) => member.grant_id)])].sort();
+  await lockGrantKeys(query, grantIds);
+  await client.query(
+    `SELECT refresh_token_hash FROM oauth_refresh_tokens
+      WHERE status = 'active' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+        AND subject_id = $3
+      ORDER BY refresh_token_hash FOR UPDATE`,
+    [grantIds, packageIds, subject]
+  );
+  await client.query(
+    `SELECT token_id FROM tokens
+      WHERE (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+        AND subject_id = $3
+      ORDER BY token_id FOR UPDATE`,
+    [grantIds, packageIds, subject]
+  );
+  if (packageIds.length === 0) {
+    return { members, packages: [] };
+  }
+  await client.query(
+    `SELECT package_id, grant_id FROM grant_package_members
+      WHERE status = 'active'
+        AND package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)
+      ORDER BY package_id, grant_id FOR UPDATE`,
+    [packageIds, subject]
+  );
+  const packages = await client.query<{ package_id: string; status: string }>(
+    `SELECT package_id, status FROM grant_packages
+      WHERE package_id = ANY($1::text[]) AND subject_id = $2
+      ORDER BY package_id FOR UPDATE`,
+    [packageIds, subject]
+  );
+  return { members, packages: packages.rows };
+}
+
 const postgresGrantPackageStore: GrantPackageStore = {
-  getPackageById: (packageId) =>
+  getPackageById: (packageId, subjectId) =>
     pgOne(
       `SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
               parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
          FROM grant_packages
-         WHERE package_id = $1`,
-      [packageId]
+         WHERE package_id = $1 AND subject_id = $2`,
+      [packageId, subjectId]
     ),
+  getPackageByIdInstanceWide: (packageId) =>
+    pgOne(`SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
+                  parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
+             FROM grant_packages WHERE package_id = $1`, [packageId]),
   getPackageIdForGrant: (grantId) =>
     pgOne(
       `SELECT package_id
@@ -9258,13 +9612,6 @@ const postgresGrantPackageStore: GrantPackageStore = {
        ) VALUES($1, $2, $3, 'active', $4::jsonb, $5, $6, $7, $8, $9, NULL)`,
       [packageId, subjectId, clientId, packageJson, parentPackageId, traceId, scenarioId, createdAt, approvedAt]
     ),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    pgExec(
-      `INSERT INTO grant_package_members(
-         package_id, grant_id, token_id, source_json, status, added_at, revoked_at
-       ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
-      [packageId, grantId, tokenId, sourceJson, addedAt]
-    ),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     pgExec(
       `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
@@ -9316,20 +9663,31 @@ const postgresGrantPackageStore: GrantPackageStore = {
     ),
   markPackageRevokedCascade: ({ packageId, revokedAt }) =>
     withPostgresTransaction(async (client) => {
-      // Lock refresh rows, tokens, members, then the parent to match refresh and consent redemption.
+      // The person's key, the package's key, its members' grant keys, then the rows in the order above.
+      const owner = await client.query<{ subject_id: string }>(
+        "SELECT subject_id FROM grant_packages WHERE package_id = $1",
+        [packageId]
+      );
+      if (!owner.rows[0]) {
+        return;
+      }
+      const subject = owner.rows[0].subject_id;
+      await lockAccessRows(client, { packageIds: [packageId], personKey: subject });
       await client.query(
-        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
+        [revokedAt, packageId, subject]
       );
       crashPoint("package-revoke:in-cascade");
-      await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1", [packageId]);
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1 AND subject_id = $2", [packageId, subject]);
       await client.query(
-        "UPDATE grant_package_members SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
+          WHERE package_id = $2 AND status = 'active'
+            AND EXISTS (SELECT 1 FROM grant_packages WHERE package_id = $2 AND subject_id = $3)`,
+        [revokedAt, packageId, subject]
       );
       await client.query(
-        "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
+        [revokedAt, packageId, subject]
       );
     }),
 };
@@ -9398,7 +9756,10 @@ function readAllMemberPages(
 }
 
 const sqliteGrantPackageStore: GrantPackageStore = {
-  getPackageById: (packageId) => getOne(referenceQueries.authGrantPackagesGetById, [packageId]),
+  getPackageById: (packageId, subjectId) =>
+    getOne(referenceQueries.authGrantPackagesGetById, [packageId, subjectId, subjectId]),
+  getPackageByIdInstanceWide: (packageId) =>
+    getOne(referenceQueries.authGrantPackagesGetById, [packageId, null, null]),
   getPackageIdForGrant: (grantId) => getOne(referenceQueries.authGrantPackageMembersGetPackageIdByGrant, [grantId]),
   insertChildGrant: ({
     grantId,
@@ -9448,8 +9809,6 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       createdAt,
       approvedAt,
     ]),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    exec(referenceQueries.authGrantPackageMembersInsert, [packageId, grantId, tokenId, sourceJson, addedAt]),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt]),
   listActiveMembers: (packageId) =>
@@ -9682,6 +10041,7 @@ const postgresTokenStore: TokenStore = {
                   )
                 END AS refresh_family_active,
                 t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
+                COALESCE(p.removed_at, p.paused_at) AS person_disabled_at,
                 t.owner_session_id_hash, s.expires_at AS owner_session_expires_at,
                 g.status AS grant_status,
                 g.grant_id AS persisted_grant_id,
@@ -9704,6 +10064,7 @@ const postgresTokenStore: TokenStore = {
          FROM tokens t
          LEFT JOIN grants g ON t.grant_id = g.grant_id
          LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
+         LEFT JOIN people p ON t.subject_id = p.subject_id
          LEFT JOIN owner_sessions s
            ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
          WHERE t.token_id = $1`,
@@ -9717,18 +10078,24 @@ const postgresTokenStore: TokenStore = {
     ),
   // REVIEWED-BOUNDED: live bearers per operator client are operator-scale
   // (small). The mirrored SQLite query's @max_rows=256 caps pathological growth.
-  listActiveByClientId: async (clientId) =>
+  listActiveByClientId: async (clientId, subjectId) =>
     (
       await postgresQuery(
         `SELECT token_id, token_kind, created_at, expires_at
        FROM tokens
-       WHERE client_id = $1 AND revoked = FALSE
+       WHERE client_id = $1 AND subject_id = $2 AND revoked = FALSE
        ORDER BY created_at DESC`,
-        [clientId]
+        [clientId, subjectId]
       )
     ).rows,
   revokeByClientId: (clientId) =>
-    pgExec("UPDATE tokens SET revoked = TRUE WHERE client_id = $1 AND revoked = FALSE", [clientId]),
+    // The rows are locked in token_id order, the order the cascades lock tokens in (`lockAccessRows`), so a client's
+    // tokens and a removal that holds some of them cannot wait on each other.
+    pgExec(
+      `UPDATE tokens SET revoked = TRUE
+        WHERE token_id IN (SELECT token_id FROM tokens WHERE client_id = $1 AND revoked = FALSE ORDER BY token_id FOR UPDATE)`,
+      [clientId]
+    ),
   revokeByTokenId: (tokenId, clientId) =>
     pgExec("UPDATE tokens SET revoked = TRUE WHERE token_id = $1 AND client_id = $2 AND revoked = FALSE", [
       tokenId,
@@ -9740,8 +10107,8 @@ const sqliteTokenStore: TokenStore = {
   getIntrospection: (token) => getOne<TokenIntrospectionRow>(referenceQueries.authTokensGetIntrospection, [token]),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
     exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt]),
-  listActiveByClientId: (clientId) =>
-    allowUnboundedReadAcknowledged(referenceQueries.authTokensListActiveByClientId, [clientId]),
+  listActiveByClientId: (clientId, subjectId) =>
+    allowUnboundedReadAcknowledged(referenceQueries.authTokensListActiveByClientId, [clientId, subjectId]),
   revokeByClientId: (clientId) => exec(referenceQueries.authTokensRevokeByClientId, [clientId]),
   revokeByTokenId: (tokenId, clientId) => exec(referenceQueries.authTokensRevokeByTokenId, [tokenId, clientId]),
 };
@@ -9830,19 +10197,35 @@ function normalizePackageRow(row: DbRow | null | undefined): GrantPackageNormali
  * Mirrors the column set used by `getGrantPackageForOwner` and includes
  * `parent_package_id` so the linkage chain can be walked.
  */
-async function getGrantPackageRow(packageId: unknown): Promise<GrantPackageNormalized | null> {
+async function getGrantPackageRow(packageId: unknown, scope: PersonScope): Promise<GrantPackageNormalized | null> {
   if (!isNonEmptyString(packageId)) {
     return null;
   }
-  const row = await getGrantPackageStore().getPackageById(packageId);
+  const row = await getGrantPackageStore().getPackageById(packageId, requirePersonScope(scope).personId);
   return normalizePackageRow(row);
 }
 
 /**
+ * The same row without a person, for the one caller that has none: a client's pushed request names a
+ * parent package before any person has approved it. The row is never returned to the caller;
+ * `requireValidParentPackageLinkage` turns every failure into one answer.
+ */
+async function getGrantPackageRowInstanceWide(packageId: unknown, scope: SystemScope): Promise<GrantPackageNormalized | null> {
+  if (!isNonEmptyString(packageId)) {
+    return null;
+  }
+  requireStorageScope(scope);
+  return normalizePackageRow(await getGrantPackageStore().getPackageByIdInstanceWide(packageId));
+}
+
+/**
  * Validate an incremental add-source `parent_package_id` against the staged
- * batch's client and owner. Fails closed (typed `invalid_request`) when the
- * parent is missing, belongs to a different client, belongs to a different
- * owner, or is not active. Returns the normalized parent package row when
+ * batch's client and, once a person approves, that person. Fails closed (typed
+ * `invalid_request`) when the parent is missing, belongs to a different client,
+ * belongs to a different person, or is not active, and gives ONE answer for all
+ * of them: a caller cannot learn that another client's or person's package exists.
+ * With a `subjectId` the row is read through that person's own packages, so a
+ * foreign package is never loaded. Returns the normalized parent package row when
  * valid. `parent_package_id` is lineage/cumulative-view metadata only; this
  * check governs whether a *new* package may record the link, never whether
  * the prior package's grants change (they never do).
@@ -9863,18 +10246,19 @@ async function requireValidParentPackageLinkage(
   if (!isNonEmptyString(parentPackageId)) {
     throw linkageError("parent_package_id must be a non-empty string");
   }
-  const parent = await getGrantPackageRow(parentPackageId);
-  if (!parent) {
-    throw linkageError(`parent_package_id ${parentPackageId} does not exist`);
-  }
-  if (isNonEmptyString(clientId) && parent.client_id !== clientId) {
-    throw linkageError("parent_package_id belongs to a different client; cross-client lineage is not allowed");
-  }
-  if (isNonEmptyString(subjectId) && parent.subject_id !== subjectId) {
-    throw linkageError("parent_package_id belongs to a different owner; cross-owner lineage is not allowed");
-  }
-  if (parent.status !== "active") {
-    throw linkageError(`parent_package_id ${parentPackageId} is ${parent.status}; cannot link to an inactive package`);
+  const parent = isNonEmptyString(subjectId)
+    ? normalizePackageRow(await getGrantPackageStore().getPackageById(parentPackageId, subjectId))
+    : await getGrantPackageRowInstanceWide(
+        parentPackageId,
+        systemScope("parent package check before a person approves: the answer never says why it failed")
+      );
+  if (
+    !parent ||
+    (isNonEmptyString(clientId) && parent.client_id !== clientId) ||
+    (isNonEmptyString(subjectId) && parent.subject_id !== subjectId) ||
+    parent.status !== "active"
+  ) {
+    throw linkageError("parent_package_id is not an active package of this client and owner");
   }
   return parent;
 }
@@ -10128,6 +10512,7 @@ async function persistHostedPackageAtomically(input: {
   };
   if (isPostgresStorageBackend()) {
     return withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, input.subjectId);
       await client.query(
         `INSERT INTO grant_packages(
            package_id, subject_id, client_id, status, package_json,
@@ -10144,6 +10529,7 @@ async function persistHostedPackageAtomically(input: {
           childParams(child)
         );
         child.token = (await insertPostgresGrantToken(client, tokenInput(child))).tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -10170,10 +10556,12 @@ async function persistHostedPackageAtomically(input: {
   // SQLite transactions must remain synchronous, including every spine insert.
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(input.subjectId);
     exec(referenceQueries.authGrantPackagesInsert, packageParams);
     for (const child of input.children) {
       exec(referenceQueries.authGrantsInsert, childParams(child));
       child.token = insertSqliteGrantTokenInCurrentTransaction(tokenInput(child)).tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, memberParams(child));
       for (const event of childEvents(child)) {
         emitRawSpineEvent(event as SpineEventInput, db);
@@ -10413,7 +10801,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
     return null;
   }
   const store = getGrantPackageStore();
-  const packageRow = await store.getPackageById(packageId);
+  const packageRow = await store.getPackageByIdInstanceWide(packageId);
   const grantPackage = normalizePackageRow(packageRow);
   if (grantPackage?.status !== "active") {
     return null;
@@ -10615,19 +11003,20 @@ async function listMemberLifecycleByPackage(
 }
 
 export async function listGrantPackagesForOwner(
-  opts: { limit?: number; cursor?: string } = {}
+  opts: { limit?: number; cursor?: string; scope: PersonScope }
 ): Promise<Record<string, unknown>> {
+  const subjectId = requirePersonScope(opts.scope).personId;
   const requestedLimit = opts.limit;
   const limit =
     typeof requestedLimit === "number" && Number.isInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 50;
   const cursor = decodeGrantPackageCursor(opts.cursor);
   let rows: GrantPackageListRow[];
   if (isPostgresStorageBackend()) {
-    const params: unknown[] = [];
-    let where = "";
+    const params: unknown[] = [subjectId];
+    let where = "WHERE gp.subject_id = $1";
     if (cursor) {
       params.push(cursor.created_at, cursor.package_id);
-      where = "WHERE (gp.created_at < $1 OR (gp.created_at = $1 AND gp.package_id < $2))";
+      where += " AND (gp.created_at < $2 OR (gp.created_at = $2 AND gp.package_id < $3))";
     }
     params.push(limit + 1);
     const limitPlaceholder = `$${params.length}`;
@@ -10647,7 +11036,7 @@ export async function listGrantPackagesForOwner(
       params
     ));
   } else {
-    rows = [...allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, [])];
+    rows = [...allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, [subjectId, subjectId])];
     if (cursor) {
       rows = rows.filter(
         (row) =>
@@ -10705,15 +11094,17 @@ export async function listGrantPackagesForOwner(
  * `/_ref/grant-packages` list. Owner-session-gated by the route. Returns a
  * non-negative integer.
  */
-export async function countGrantPackagesForOwner(): Promise<number> {
+export async function countGrantPackagesForOwner(scope: PersonScope): Promise<number> {
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     const row = await pgOne<{ package_count: number } & DbRow>(
-      "SELECT COUNT(*)::int AS package_count FROM grant_packages"
+      "SELECT COUNT(*)::int AS package_count FROM grant_packages WHERE subject_id = $1",
+      [subjectId]
     );
     const count = row ? Number(row.package_count) : 0;
     return Number.isFinite(count) ? count : 0;
   }
-  const row = getOne<{ package_count: number | string }>(referenceQueries.authGrantPackagesCount, []);
+  const row = getOne<{ package_count: number | string }>(referenceQueries.authGrantPackagesCount, [subjectId, subjectId]);
   const count = row ? Number(row.package_count) : 0;
   return Number.isFinite(count) ? count : 0;
 }
@@ -10728,12 +11119,13 @@ export async function countGrantPackagesForOwner(): Promise<number> {
  *
  * Returns `null` when the package id does not exist.
  */
-export async function getGrantPackageForOwner(packageId: unknown): Promise<Record<string, unknown> | null> {
+export async function getGrantPackageForOwner(packageId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
+  const subjectId = requirePersonScope(scope).personId;
   if (!isNonEmptyString(packageId)) {
     return null;
   }
   const store = getGrantPackageStore();
-  const packageRow = await store.getPackageById(packageId);
+  const packageRow = await store.getPackageById(packageId, subjectId);
   const grantPackage = normalizePackageRow(packageRow);
   if (!grantPackage) {
     return null;
@@ -10804,25 +11196,26 @@ export async function getGrantPackageForOwner(packageId: unknown): Promise<Recor
  * tree downward when assembling the cumulative per-client view. Returns
  * normalized package rows (no members).
  */
-async function listGrantPackagesByParent(packageId: string): Promise<GrantPackageNormalized[]> {
+async function listGrantPackagesByParent(packageId: string, scope: PersonScope): Promise<GrantPackageNormalized[]> {
   if (!isNonEmptyString(packageId)) {
     return [];
   }
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     const { rows } = await postgresQuery<GrantPackageListRow>(
       `SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
               parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
          FROM grant_packages
-         WHERE parent_package_id = $1
+         WHERE parent_package_id = $1 AND subject_id = $2
          ORDER BY created_at, package_id`,
-      [packageId]
+      [packageId, subjectId]
     );
     return rows.map(normalizePackageRow).filter((row): row is GrantPackageNormalized => row !== null);
   }
   // SQLite: the package count per deployment is bounded (small enumeration
   // table); filter the all-packages listing by parent in JS rather than add
   // another registered query.
-  const rows = allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, []);
+  const rows = allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, [subjectId, subjectId]);
   return rows
     .map(normalizePackageRow)
     .filter((pkg): pkg is GrantPackageNormalized => pkg?.parent_package_id === packageId);
@@ -10830,6 +11223,7 @@ async function listGrantPackagesByParent(packageId: string): Promise<GrantPackag
 
 async function findGrantPackageLineageRoot(
   start: GrantPackageNormalized,
+  scope: PersonScope,
   current: GrantPackageNormalized = start,
   visited = new Set<string>()
 ): Promise<GrantPackageNormalized> {
@@ -10837,17 +11231,17 @@ async function findGrantPackageLineageRoot(
     return current;
   }
   visited.add(current.package_id);
-  const parent = await getGrantPackageRow(current.parent_package_id);
+  const parent = await getGrantPackageRow(current.parent_package_id, scope);
   if (!parent || parent.client_id !== start.client_id || parent.subject_id !== start.subject_id) {
     return current;
   }
-  return findGrantPackageLineageRoot(start, parent, visited);
+  return findGrantPackageLineageRoot(start, scope, parent, visited);
 }
 
 async function collectGrantPackageLineageIds(
   queue: string[],
   clientId: string,
-  subjectId: string,
+  scope: PersonScope,
   seen = new Set<string>(),
   lineageIds: string[] = []
 ): Promise<string[]> {
@@ -10856,17 +11250,17 @@ async function collectGrantPackageLineageIds(
     return lineageIds;
   }
   if (seen.has(current)) {
-    return collectGrantPackageLineageIds(queue, clientId, subjectId, seen, lineageIds);
+    return collectGrantPackageLineageIds(queue, clientId, scope, seen, lineageIds);
   }
   seen.add(current);
   lineageIds.push(current);
-  const childPackages = await listGrantPackagesByParent(current);
+  const childPackages = await listGrantPackagesByParent(current, scope);
   for (const child of childPackages) {
-    if (child.client_id === clientId && child.subject_id === subjectId && !seen.has(child.package_id)) {
+    if (child.client_id === clientId && child.subject_id === scope.personId && !seen.has(child.package_id)) {
       queue.push(child.package_id);
     }
   }
-  return collectGrantPackageLineageIds(queue, clientId, subjectId, seen, lineageIds);
+  return collectGrantPackageLineageIds(queue, clientId, scope, seen, lineageIds);
 }
 
 /**
@@ -10887,30 +11281,29 @@ async function collectGrantPackageLineageIds(
  *
  * Returns `null` when the starting package id does not exist.
  */
-export async function getCumulativeClientAccessForPackage(packageId: unknown): Promise<Record<string, unknown> | null> {
+export async function getCumulativeClientAccessForPackage(packageId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
   if (!isNonEmptyString(packageId)) {
     return null;
   }
-  const start = await getGrantPackageRow(packageId);
+  const start = await getGrantPackageRow(packageId, scope);
   if (!start) {
     return null;
   }
 
   // Walk up to the lineage root. Bound the walk by a visited set so a
   // corrupt cycle cannot loop forever.
-  const root = await findGrantPackageLineageRoot(start);
+  const root = await findGrantPackageLineageRoot(start, scope);
 
   const clientId = root.client_id;
-  const subjectId = root.subject_id;
 
   // Walk the tree downward from the root, gathering same-client/owner packages.
-  const lineageIds = await collectGrantPackageLineageIds([root.package_id], clientId, subjectId);
+  const lineageIds = await collectGrantPackageLineageIds([root.package_id], clientId, scope);
 
   // Assemble per-package detail (with members) in lineage order.
   const packages: Record<string, unknown>[] = [];
   const cumulativeChildren: Record<string, unknown>[] = [];
   await forEachSequential(lineageIds, async (id) => {
-    const detail = await getGrantPackageForOwner(id);
+    const detail = await getGrantPackageForOwner(id, scope);
     if (!detail) {
       return;
     }
@@ -10940,7 +11333,7 @@ export async function getCumulativeClientAccessForPackage(packageId: unknown): P
     package_count: packages.length,
     packages,
     root_package_id: root.package_id,
-    subject_id: subjectId,
+    subject_id: scope.personId,
   };
 }
 
@@ -11342,25 +11735,123 @@ async function authorizationCodeBindingSupportsRefresh(
   return members.length > 0 && members.every((member) => member.grant_access_mode === "continuous");
 }
 
+interface OAuthCodeExchangeActivityRow extends DbRow {
+  readonly binding_status: string | null;
+  readonly grant_expires_at: string | null;
+  readonly token_expires_at: string | null;
+}
+
+/** An absent row means the exact issued token and current authorization did not match. */
+export function requireActiveOAuthCodeExchangeBinding(row: OAuthCodeExchangeActivityRow | null | undefined): void {
+  if (
+    row?.binding_status !== "active" ||
+    !tokenExpiryIsActive(row.token_expires_at) ||
+    !tokenExpiryIsActive(row.grant_expires_at)
+  ) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Issued grant token is no longer active");
+  }
+}
+
+const OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = `
+  SELECT t.expires_at AS token_expires_at, g.expires_at AS grant_expires_at,
+         COALESCE(g.status, gp.status) AS binding_status
+    FROM tokens t
+    LEFT JOIN grants g ON g.grant_id = t.grant_id AND g.subject_id = t.subject_id AND g.client_id = t.client_id
+    LEFT JOIN grant_packages gp
+      ON gp.package_id = t.package_id AND gp.subject_id = t.subject_id AND gp.client_id = t.client_id
+   WHERE t.token_id = $1 AND t.subject_id = $2 AND t.client_id = $3 AND t.token_kind = $4
+     AND COALESCE(t.grant_id, t.package_id) = $5 AND t.revoked = FALSE
+     AND ((t.token_kind = 'client' AND t.package_id IS NULL AND g.grant_id IS NOT NULL)
+       OR (t.token_kind = 'mcp_package' AND t.grant_id IS NULL AND gp.package_id IS NOT NULL))
+     AND NOT EXISTS (
+       SELECT 1 FROM people p
+        WHERE p.subject_id = t.subject_id AND (p.removed_at IS NOT NULL OR p.paused_at IS NOT NULL)
+     )
+     AND (t.refresh_family_id IS NULL OR EXISTS (
+       SELECT 1 FROM oauth_refresh_tokens r
+        WHERE r.family_id = t.refresh_family_id AND r.subject_id = t.subject_id AND r.client_id = t.client_id
+          AND r.status = 'active'
+     ))`;
+const SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = OAUTH_CODE_EXCHANGE_ACTIVITY_SQL.replace(/\$[1-5]/gu, "?");
+/** Match an issued code to its persisted access-token binding, including the grant/package kind. */
+const OAUTH_CODE_TOKEN_BINDING_SQL = `
+  c.token_id = t.token_id AND c.client_id = t.client_id
+  AND ((t.token_kind = 'client' AND c.grant_id = t.grant_id AND c.package_id IS NULL AND t.package_id IS NULL)
+    OR (t.token_kind = 'mcp_package' AND c.package_id = t.package_id AND c.grant_id IS NULL AND t.grant_id IS NULL))`;
+
+const OAUTH_CODE_EXCHANGE_CANDIDATE_SQL = `
+  SELECT t.subject_id
+    FROM oauth_authorization_codes c
+    JOIN tokens t ON ${OAUTH_CODE_TOKEN_BINDING_SQL}
+   WHERE c.code = $1 AND t.token_id = $2 AND t.client_id = $3 AND t.token_kind = $4
+     AND COALESCE(t.grant_id, t.package_id) = $5
+     AND c.status = 'issued' AND c.consumed_at IS NULL`;
+
+const OAUTH_CODE_EXCHANGE_CONSUME_SQL = `
+  UPDATE oauth_authorization_codes AS c
+     SET status = 'consumed', consumed_at = $1
+   WHERE c.code = $2 AND c.status = 'issued' AND c.consumed_at IS NULL
+     AND EXISTS (
+       SELECT 1 FROM tokens t
+        WHERE t.token_id = $3 AND t.subject_id = $4 AND t.client_id = $5
+          AND ${OAUTH_CODE_TOKEN_BINDING_SQL}
+     )`;
+const SQLITE_OAUTH_CODE_EXCHANGE_CANDIDATE_SQL = OAUTH_CODE_EXCHANGE_CANDIDATE_SQL.replace(/\$[1-5]/gu, "?");
+const SQLITE_OAUTH_CODE_EXCHANGE_CONSUME_SQL = OAUTH_CODE_EXCHANGE_CONSUME_SQL.replace(/\$[1-5]/gu, "?");
+
+interface OAuthCodeExchangeCandidate extends DbRow { readonly subject_id: string | null }
+
+
 async function consumeOAuthAuthorizationCodeAtomically({
+  clientId,
   code,
   consumedAt,
+  grantId,
+  packageId,
   refresh,
   tokenId,
 }: {
+  clientId: string;
   code: string;
   consumedAt: string;
+  grantId: string | null;
+  packageId: string | null;
   refresh: PreparedInitialOAuthRefreshToken | null;
   tokenId: string;
 }): Promise<void> {
+  const bindingId = packageId ?? grantId;
+  if (!isNonEmptyString(bindingId) || (packageId !== null && grantId !== null)) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is missing its grant binding");
+  }
+  const tokenKind = packageId ? "mcp_package" : "client";
+  const candidateParams = [code, tokenId, clientId, tokenKind, bindingId];
+  const requireExchangeSubject = (candidate: OAuthCodeExchangeCandidate | undefined): string => {
+    const subjectId = candidate?.subject_id;
+    if (!isNonEmptyString(subjectId) || (refresh && (
+      refresh.subjectId !== subjectId || refresh.clientId !== clientId
+      || (refresh.grantId ?? null) !== grantId || (refresh.packageId ?? null) !== packageId
+    ))) {
+      throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code has no matching issued access token");
+    }
+    return subjectId;
+  };
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {
-      const consumed = await client.query(
-        `UPDATE oauth_authorization_codes
-            SET status = 'consumed', consumed_at = $1
-          WHERE code = $2 AND status = 'issued' AND consumed_at IS NULL`,
-        [consumedAt, code]
+      // A plain read identifies the access keys; do not lock a row before
+      // taking those keys. The locked activity read and conditional consume
+      // revalidate the binding inside this same transaction.
+      const candidate = await client.query<OAuthCodeExchangeCandidate>(OAUTH_CODE_EXCHANGE_CANDIDATE_SQL, candidateParams);
+      const subjectId = requireExchangeSubject(candidate.rows[0]);
+      // Also lock the token: a direct token-only revoke does not necessarily take those keys.
+      const keyQuery: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
+      await lockPackageKeys(keyQuery, subjectId, packageId ? [packageId] : []);
+      await lockGrantKeys(keyQuery, grantId ? [grantId] : []);
+      const activity = await client.query<OAuthCodeExchangeActivityRow>(
+        `${OAUTH_CODE_EXCHANGE_ACTIVITY_SQL} FOR UPDATE OF t`,
+        [tokenId, subjectId, clientId, tokenKind, bindingId]
       );
+      requireActiveOAuthCodeExchangeBinding(activity.rows[0]);
+      const consumed = await client.query(OAUTH_CODE_EXCHANGE_CONSUME_SQL, [consumedAt, code, tokenId, subjectId, clientId]);
       if (consumed.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
       }
@@ -11381,7 +11872,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
           refresh.clientId,
           refresh.grantId ?? null,
           refresh.packageId ?? null,
-          refresh.subjectId,
+          subjectId,
           refresh.createdAt,
           refresh.expiresAt,
         ]
@@ -11389,8 +11880,8 @@ async function consumeOAuthAuthorizationCodeAtomically({
       const linked = await client.query(
         `UPDATE tokens
             SET refresh_family_id = $1, expires_at = $2
-          WHERE token_id = $3 AND refresh_family_id IS NULL`,
-        [refresh.familyId, accessTokenExpiresAt, tokenId]
+          WHERE token_id = $3 AND subject_id = $4 AND revoked = FALSE AND refresh_family_id IS NULL`,
+        [refresh.familyId, accessTokenExpiresAt, tokenId, subjectId]
       );
       if (linked.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code access token linkage failed");
@@ -11400,7 +11891,14 @@ async function consumeOAuthAuthorizationCodeAtomically({
   }
 
   writeTransaction(() => {
-    const consumed = exec(referenceQueries.authOauthAuthorizationCodesConsumeCode, [consumedAt, code]);
+    const db = getDb();
+    const candidate = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_CANDIDATE_SQL).get<OAuthCodeExchangeCandidate>(...candidateParams);
+    const subjectId = requireExchangeSubject(candidate);
+    const activity = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL).get<OAuthCodeExchangeActivityRow>(
+      tokenId, subjectId, clientId, tokenKind, bindingId
+    );
+    requireActiveOAuthCodeExchangeBinding(activity);
+    const consumed = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_CONSUME_SQL).run(consumedAt, code, tokenId, subjectId, clientId);
     if (!consumed.changes) {
       throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
     }
@@ -11419,7 +11917,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
         packageId: refresh.packageId,
         parentGeneration: null,
         refreshTokenHash: refresh.refreshTokenHash,
-        subjectId: refresh.subjectId,
+        subjectId,
       });
       const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
         refresh.familyId,
@@ -11443,7 +11941,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
       grantId: refresh.grantId,
       parentGeneration: null,
       refreshTokenHash: refresh.refreshTokenHash,
-      subjectId: refresh.subjectId,
+      subjectId,
     });
     const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
       refresh.familyId,
@@ -11522,8 +12020,11 @@ export async function exchangeOAuthAuthorizationCode({
       ? prepareOAuthRefreshTokenForAuthorizationCode(row, normalized.clientId, tokenInfo)
       : null;
   await consumeOAuthAuthorizationCodeAtomically({
+    clientId: normalized.clientId,
     code: normalized.code,
     consumedAt: nowIso(),
+    grantId: row.grant_id,
+    packageId: row.package_id,
     refresh,
     tokenId: row.token_id,
   });
@@ -11871,7 +12372,7 @@ function issueSqliteRefreshPackageAccessToken(
   accessTokenExpiresAt: string
 ): string {
   const packageRow = requireRefreshPackageRow(
-    getOne<GrantPackageListRow>(referenceQueries.authGrantPackagesGetById, [packageId]),
+    getOne<GrantPackageListRow>(referenceQueries.authGrantPackagesGetById, [packageId, row.subject_id, row.subject_id]),
     row
   );
   // Paged, like every other per-package member read: membership has no
@@ -11916,6 +12417,13 @@ function issueSqliteOAuthRefreshAccessToken(row: RefreshTokenRow, accessTokenExp
   throw refreshGrantUnavailable("Refresh token has no authorization binding");
 }
 
+let afterRefreshSuccessorForTest: (() => Promise<void>) | null = null;
+
+/** Test only: runs inside the Postgres rotation transaction, after the successor row is inserted and before commit. */
+export function __setAfterRefreshSuccessorForTest(hook: (() => Promise<void>) | null): void {
+  afterRefreshSuccessorForTest = hook;
+}
+
 async function rotatePostgresOAuthRefreshToken({
   clientId,
   refreshTokenHash,
@@ -11929,17 +12437,22 @@ async function rotatePostgresOAuthRefreshToken({
 }): Promise<RefreshRotationOutcome> {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The transaction keeps family validation, bearer issuance, event persistence, and rotation in one rollback boundary.
   return await withPostgresTransaction(async (client) => {
-    const familyResult = await client.query<{ family_id: string | null }>(
-      `SELECT family_id
+    // The family's binding and person never change, so they are read before the locks; the keys of that grant or
+    // package come first (`server/access-keys.ts`), then the row.
+    const bound = await client.query<{ family_id: string | null; grant_id: string | null; package_id: string | null; subject_id: string | null }>(
+      `SELECT family_id, grant_id, package_id, subject_id
          FROM oauth_refresh_tokens
         WHERE refresh_token_hash = $1`,
       [refreshTokenHash]
     );
-    const familyId = familyResult.rows[0]?.family_id;
-    if (!isNonEmptyString(familyId)) {
+    const familyId = bound.rows[0]?.family_id;
+    const subjectId = bound.rows[0]?.subject_id;
+    if (!isNonEmptyString(familyId) || !isNonEmptyString(subjectId)) {
       return { kind: "invalid" };
     }
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [familyId]);
+    const keyQuery: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
+    await lockPackageKeys(keyQuery, subjectId, isNonEmptyString(bound.rows[0]?.package_id) ? [bound.rows[0].package_id] : []);
+    await lockGrantKeys(keyQuery, isNonEmptyString(bound.rows[0]?.grant_id) ? [bound.rows[0].grant_id] : []);
     const result = await client.query<RefreshTokenRow>(
       `SELECT refresh_token_hash, family_id, generation, parent_generation, client_id,
               grant_id, package_id, subject_id, status, created_at, expires_at,
@@ -12026,6 +12539,7 @@ async function rotatePostgresOAuthRefreshToken({
         row.expires_at,
       ]
     );
+    await afterRefreshSuccessorForTest?.();
     return { accessToken, accessTokenExpiresAt, kind: "rotated", row };
   });
 }
@@ -12510,7 +13024,7 @@ export async function consumeConsentExchangeCode(
             grant = parsed;
             grantId = row.grant_id;
           } else {
-            const packageRow = sqliteGrantPackageStore.getPackageById(row.package_id || "") as DbRow | null;
+            const packageRow = sqliteGrantPackageStore.getPackageByIdInstanceWide(row.package_id || "") as DbRow | null;
             if (
               !(
                 packageRow &&
@@ -12580,14 +13094,18 @@ function describeStoredPendingRequest(request: unknown): { clientId: string; dat
 
 export async function denyGrant(
   deviceCode: string,
-  opts: { beforeCasHook?: () => void | Promise<void>; faultHook?: AuthorizationDecisionFaultHook } = {}
+  opts: {
+    beforeCasHook?: () => void | Promise<void>;
+    faultHook?: AuthorizationDecisionFaultHook;
+    scope: PersonScope;
+  }
 ): Promise<boolean> {
-  const pending = await getPendingConsentRow(deviceCode);
+  const subjectId = requirePersonScope(opts.scope).personId;
+  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true, surface: "link" });
   if (pending?.status !== "pending") {
     return false;
   }
   if (isExpired(pending)) {
-    await markPendingConsentExpired(deviceCode);
     return false;
   }
   // Denying needs nothing from the request body. A damaged request is denied with what is known:
@@ -12601,7 +13119,7 @@ export async function denyGrant(
     ? { clientId: described.clientId, data: { ...described.data, user_code: pending.user_code } }
     : { clientId: "unknown", data: {} };
   const deniedEvent: AuthSpineEventInput = {
-    actor_id: pending.subject_id || "owner_local",
+    actor_id: subjectId,
     actor_type: "subject",
     client_id: deniedContext.clientId,
     data: deniedContext.data,
@@ -12611,17 +13129,19 @@ export async function denyGrant(
     request_id: traceContext.request_id,
     scenario_id: traceContext.scenario_id,
     status: "denied",
+    subject_id: subjectId,
+    subject_type: "subject",
     trace_id: traceContext.trace_id,
   };
   await opts.beforeCasHook?.();
-  await getPendingConsentStore().markDeniedAtomically({
+  const result = await getPendingConsentStore().markDeniedAtomically({
     deniedAt: nowIso(),
     deviceCode,
     event: deniedEvent,
+    expectedOwnerState: { ...pending, subjectId },
     ...(opts.faultHook ? { faultHook: opts.faultHook } : {}),
   });
-
-  return true;
+  return result.changes === 1;
 }
 
 /**
@@ -12630,7 +13150,7 @@ export async function denyGrant(
  */
 export async function initiateOwnerDeviceAuthorization(
   clientId: unknown,
-  opts: { scenarioId?: string; baseUrl?: string; expiresIn?: number; interval?: number } = {}
+  opts: { scenarioId?: string; baseUrl?: string; expiresIn?: number; interval?: number; subjectId?: string | null } = {}
 ): Promise<Record<string, unknown>> {
   const traceContext = createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
   try {
@@ -12646,6 +13166,8 @@ export async function initiateOwnerDeviceAuthorization(
       throw err;
     }
 
+    const clientOwner = registeredClient.metadata.issuer_subject_id || null;
+    const subjectId = clientOwner ?? opts.subjectId ?? null;
     const deviceCode = generateId("dc_owner");
     const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
@@ -12660,6 +13182,7 @@ export async function initiateOwnerDeviceAuthorization(
       intervalSeconds: interval,
       requestId: traceContext.request_id,
       scenarioId: traceContext.scenario_id,
+      subjectId,
       traceId: traceContext.trace_id,
       userCode,
     });
@@ -12678,6 +13201,7 @@ export async function initiateOwnerDeviceAuthorization(
       request_id: traceContext.request_id,
       scenario_id: traceContext.scenario_id,
       status: "succeeded",
+      ...(subjectId ? { subject_id: subjectId, subject_type: "subject" } : {}),
       trace_id: traceContext.trace_id,
     });
 
@@ -12725,13 +13249,38 @@ export async function initiateOwnerDeviceAuthorization(
 /**
  * Look up an owner-device authorization request by user code for verification UI.
  */
+/**
+ * Legacy unbound codes can be used on an install with a single person. A
+ * shared install accepts only codes created for the current person.
+ */
+export async function getPersonalOwnerDeviceAuthorization(
+  selector: { userCode: string } | { approvalId: string },
+  scope: PersonScope
+): Promise<OwnerDeviceAuthRow | null> {
+  const subjectId = requirePersonScope(scope).personId;
+  const byCode = "userCode" in selector;
+  const column = byCode ? "user_code" : "approval_id";
+  const value = byCode ? selector.userCode : selector.approvalId;
+  const postgres = isPostgresStorageBackend();
+  const ownerBinding = postgres ? "$2" : ":owner";
+  const sql = `SELECT * FROM owner_device_auth
+    WHERE ${column} = ${postgres ? "$1" : ":selector"}
+      AND (subject_id = ${ownerBinding}
+        OR (subject_id IS NULL AND (SELECT COUNT(*) FROM people) = 1))`;
+  if (postgres) {
+    return await pgOne<OwnerDeviceAuthRow>(sql, [value, subjectId]);
+  }
+  return getDb().prepare(sql).get<OwnerDeviceAuthRow>({ owner: subjectId, selector: value }) ?? null;
+}
+
 export async function getOwnerDeviceAuthorizationByUserCode(
-  userCode: unknown
+  userCode: unknown,
+  scope: PersonScope
 ): Promise<Record<string, unknown> | null> {
-  if (!userCode) {
+  if (!userCode || typeof userCode !== "string") {
     return null;
   }
-  const row = await getOwnerDeviceAuthRowByUserCode(userCode);
+  const row = await getPersonalOwnerDeviceAuthorization({ userCode }, scope);
   if (!row) {
     return null;
   }
@@ -12776,18 +13325,22 @@ interface OwnerDeviceApprovalOptions {
  */
 export async function approveOwnerDeviceAuthorization(
   userCode: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
+  const subjectId = requirePersonScope(scope).personId;
   const pending = opts.approvalId
     ? await getOwnerDeviceAuthRowByApprovalId(opts.approvalId)
     : await getOwnerDeviceAuthRowByUserCode(userCode);
+  if (pending?.subject_id && pending.subject_id !== subjectId) {
+    throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+  }
   if (!pending || (opts.approvalId && pending.user_code !== userCode)) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
     throw err;
   }
-  return await approveOwnerDevicePending(pending, subjectId, opts, false);
+  return await approveOwnerDevicePending(pending, scope, opts, false);
 }
 
 /**
@@ -12798,7 +13351,7 @@ export async function approveOwnerDeviceAuthorization(
  */
 export async function issueFirstPartyOwnerBearer(
   clientId: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
   if (clientId !== CONSOLE_OWNER_CLIENT_ID) {
@@ -12824,15 +13377,16 @@ export async function issueFirstPartyOwnerBearer(
     trace_id: traceContext.trace_id,
     user_code: randomBytes(3).toString("hex").toUpperCase(),
   };
-  return await approveOwnerDevicePending(pending, subjectId, opts, true);
+  return await approveOwnerDevicePending(pending, scope, opts, true);
 }
 
 async function approveOwnerDevicePending(
   pending: OwnerDeviceAuthRow,
-  subjectId: string,
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions,
   insertPending: boolean
 ): Promise<Record<string, unknown>> {
+  const subjectId = requirePersonScope(scope).personId;
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
@@ -12900,10 +13454,14 @@ async function approveOwnerDevicePending(
 
 export async function denyOwnerDeviceAuthorization(
   userCode: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: { beforeCasHook?: () => void | Promise<void>; faultHook?: AuthorizationDecisionFaultHook } = {}
 ): Promise<void> {
+  const subjectId = requirePersonScope(scope).personId;
   const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
+  if (pending?.subject_id && pending.subject_id !== subjectId) {
+    throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+  }
   if (!pending) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
@@ -13537,7 +14095,7 @@ export async function introspect(
   }
   const row = await getTokenStore().getIntrospection(token);
 
-  if (!row) {
+  if (!row || row.person_disabled_at !== null) {
     return { active: false };
   }
 
@@ -13656,16 +14214,24 @@ interface GrantRevocationContext {
 
 async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
-  // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
+  // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {
+      const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [
+        grantId,
+      ]);
+      if (!owner.rows[0]) {
+        return;
+      }
+      const subject = owner.rows[0].subject_id;
+      await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
       await client.query(
-        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
-        [nowIso(), grantId]
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
+        [nowIso(), grantId, subject]
       );
       crashPoint("grant-revoke:in-cascade");
-      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1", [grantId]);
-      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1", [grantId]);
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
     });
     return;
   }
@@ -13730,5 +14296,227 @@ export async function revokeGrant(
   return {
     request_id: context.request_id || null,
     trace_id: row0?.trace_id || null,
+  };
+}
+
+const APP_ACCESS_GRANT_COLUMNS_PG = `client_id, subject_id, status, trace_id, scenario_id,
+                grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
+                client_id AS grant_client_id, access_mode AS grant_access_mode,
+                expires_at AS grant_expires_at,
+                grant_id, access_mode, expires_at,
+                grant_json::text AS grant_json,
+                storage_binding_json::text AS storage_binding_json`;
+
+function appAccessNotYoursError(what: string): AuthError {
+  return bindingError("access_denied", `${what} is not this owner's`);
+}
+
+interface EndedAppAccess {
+  memberGrantIds: Map<string, string[]>;
+  rows: GrantRevocationRow[];
+  /** The packages that went from active to revoked inside this transaction, and no others. */
+  endedPackageIds: string[];
+}
+
+
+/**
+ * Inside the transaction, in the lock order written above `lockAccessRows`: the person's key, the packages' keys, the
+ * members of those packages (read under the package keys, so the set is fixed), the keys of every grant to end, then
+ * the rows. Then check every grant is the person's, and write. Every write names the person and the checked ids, so
+ * a grant that is not the person's refuses the whole removal.
+ */
+async function endAppAccessPostgres(
+  scope: PersonScope,
+  requestedGrantIds: readonly string[],
+  packageIds: readonly string[],
+  revokedAt: string
+): Promise<EndedAppAccess> {
+  const subjectId = requirePersonScope(scope).personId;
+  return await withPostgresTransaction(async (client) => {
+    const { members, packages } = await lockAccessRows(client, {
+      grantIds: requestedGrantIds,
+      packageIds,
+      personKey: subjectId,
+    });
+    if (packages.length !== packageIds.length) {
+      throw appAccessNotYoursError("Package");
+    }
+    const memberGrantIds = new Map<string, string[]>();
+    for (const row of members) {
+      memberGrantIds.set(row.package_id, [...(memberGrantIds.get(row.package_id) ?? []), row.grant_id]);
+    }
+    const grantIds = [...new Set([...requestedGrantIds, ...members.map((row) => row.grant_id)])];
+    const granted = await client.query<GrantRevocationRow>(
+      `SELECT ${APP_ACCESS_GRANT_COLUMNS_PG} FROM grants
+        WHERE grant_id = ANY($1::text[]) AND subject_id = $2 ORDER BY grant_id FOR UPDATE`,
+      [grantIds, subjectId]
+    );
+    if (granted.rowCount !== grantIds.length) {
+      throw appAccessNotYoursError("Grant");
+    }
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, grantIds, subjectId]
+    );
+    crashPoint("grant-revoke:in-cascade");
+    await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    crashPoint("app-removal:after-grants-revoked");
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    await client.query(
+      "UPDATE tokens SET revoked = TRUE WHERE package_id = ANY($1::text[]) AND subject_id = $2",
+      [packageIds, subjectId]
+    );
+    await client.query(
+      `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
+        WHERE package_id = ANY($2::text[]) AND status = 'active'`,
+      [revokedAt, packageIds]
+    );
+    await client.query(
+      "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    return {
+      endedPackageIds: packages.filter((row) => row.status === "active").map((row) => row.package_id),
+      memberGrantIds,
+      rows: granted.rows,
+    };
+  });
+}
+
+/** The same steps for SQLite: one synchronous write transaction, so nothing can join the package in between. */
+function endAppAccessSqlite(
+  scope: PersonScope,
+  requestedGrantIds: readonly string[],
+  packageIds: readonly string[],
+  revokedAt: string
+): EndedAppAccess {
+  const subjectId = requirePersonScope(scope).personId;
+  return transaction(() => {
+    const db = getDb();
+    const endedPackageIds: string[] = [];
+    for (const packageId of packageIds) {
+      const row = db
+        .prepare("SELECT status FROM grant_packages WHERE package_id = ? AND subject_id = ?")
+        .get(packageId, subjectId) as { status: string } | undefined;
+      if (!row) {
+        throw appAccessNotYoursError("Package");
+      }
+      if (row.status === "active") {
+        endedPackageIds.push(packageId);
+      }
+    }
+    const memberGrantIds = new Map<string, string[]>();
+    for (const packageId of packageIds) {
+      const rows = db
+        .prepare("SELECT grant_id FROM grant_package_members WHERE package_id = ? AND status = 'active'")
+        .all(packageId) as { grant_id: string }[];
+      memberGrantIds.set(
+        packageId,
+        rows.map((row) => row.grant_id)
+      );
+    }
+    const grantIds = [...new Set([...requestedGrantIds, ...[...memberGrantIds.values()].flat()])];
+    const rows: GrantRevocationRow[] = [];
+    for (const grantId of grantIds) {
+      const row = getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+      if (!row || row.subject_id !== subjectId) {
+        throw appAccessNotYoursError("Grant");
+      }
+      rows.push(row);
+    }
+    for (const grantId of grantIds) {
+      db.prepare(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE grant_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, grantId, subjectId);
+      crashPoint("grant-revoke:in-cascade");
+      db.prepare("UPDATE tokens SET revoked = 1 WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
+      db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
+    }
+    crashPoint("app-removal:after-grants-revoked");
+    for (const packageId of packageIds) {
+      db.prepare(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE package_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, packageId, subjectId);
+      db.prepare("UPDATE tokens SET revoked = 1 WHERE package_id = ? AND subject_id = ?").run(packageId, subjectId);
+      db.prepare(
+        `UPDATE grant_package_members SET status = 'revoked', revoked_at = ?
+          WHERE package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ? AND subject_id = ?)
+            AND status = 'active'`
+      ).run(revokedAt, packageId, subjectId);
+      db.prepare(
+        "UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE package_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, packageId, subjectId);
+    }
+    return { endedPackageIds, memberGrantIds, rows };
+  });
+}
+
+/**
+ * End every grant and package an app removal selected, in ONE transaction: the owner's answer is either
+ * "all of it ended" or "none of it did". The package members are read and the ownership checked inside that
+ * transaction (see `endAppAccessPostgres`). Spine events are written after the commit; a failed event write is
+ * returned, never thrown, because the access has already ended and the answer must say so.
+ *
+ * Scope of "all of it": the packages named and every grant that is a member of one of them when the transaction
+ * runs (a grant that joined after the request was read is ended too), plus the individual grants named. The grant
+ * list works from the snapshot the caller read: a standalone grant issued to the same app after that read is not
+ * in it and is not ended; the app's next listing shows it and a second removal ends it.
+ */
+export async function endAppAccess(
+  scope: PersonScope,
+  input: { grantIds: readonly string[]; packageIds: readonly string[] },
+  context: GrantRevocationContext = {}
+): Promise<{ ended_grant_ids: string[]; ended_package_ids: string[]; event_failures: unknown[] }> {
+  const packageIds = [...new Set(input.packageIds)];
+  const requestedGrantIds = [...new Set(input.grantIds)];
+  const revokedAt = nowIso();
+  const ended = isPostgresStorageBackend()
+    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt)
+    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt);
+  const event_failures: unknown[] = [];
+  for (const row of ended.rows) {
+    if (row.status !== "active") {
+      continue; // it had already ended; no second "revoked" event
+    }
+    try {
+      await emitGrantRevoked(row, describePersistedGrantSource(row), row.grant_id, context);
+    } catch (err) {
+      event_failures.push(err);
+    }
+  }
+  // Only a package this call took from active to revoked, under the lock, is announced and counted: a second,
+  // concurrent removal finds it already revoked and changes nothing.
+  for (const packageId of ended.endedPackageIds) {
+    try {
+      await emitSpineEvent({
+        actor_id: "pdpp_as",
+        actor_type: "authorization_server",
+        data: { revoked_child_grants: ended.memberGrantIds.get(packageId) ?? [] },
+        event_type: "grant_package.revoked",
+        object_id: packageId,
+        object_type: "grant_package",
+        request_id: context.request_id || undefined,
+        scenario_id: context.scenario_id || undefined,
+        status: "succeeded",
+        trace_id: context.trace_id || undefined,
+      });
+    } catch (err) {
+      event_failures.push(err);
+    }
+  }
+  return {
+    ended_grant_ids: ended.rows.filter((row) => row.status === "active").map((row) => row.grant_id),
+    ended_package_ids: ended.endedPackageIds,
+    event_failures,
   };
 }

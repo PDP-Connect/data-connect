@@ -253,6 +253,7 @@ export function buildSettingsPractice(
 	const count = name === "sessions-thirteen" ? 13 : 2;
 	const inventory: OwnerSessionInventory = {
 		enabled: true,
+		isAdmin: true,
 		bearers: [],
 		sessions: Array.from({ length: count }, (_, index) => ({
 			id: `practice${String(index).padStart(8, "0")}`,
@@ -275,7 +276,7 @@ export function buildSettingsPractice(
 						: name === "ways"
 							? /Temporary address/
 							: name === "failed-path"
-								? /path is too long/
+								? /has a path that is too long/
 								: name === "windows"
 									? /isn't available on Windows yet/
 						: name.startsWith("failed-")

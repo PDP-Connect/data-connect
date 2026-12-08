@@ -8,8 +8,8 @@
 // run-grain writer (server/stores/run-history-writer.ts) has no
 // `run_history` row yet. This stage walks `spine_events` once per
 // run-lifecycle event batch, seq-ascending, folds each candidate's own
-// CONNECTION-SCOPED event window with the EXISTING `summarizeEvents`/
-// `summarizeRows` fold (unchanged fold logic — only the input window is
+// CONNECTION-SCOPED event window with the EXISTING `summarizeRunForBackfill`/
+// `postgresSummarizeRunForBackfill` fold (unchanged fold logic — only the input window is
 // pre-scoped; run_id alone is NOT a globally unique identity, see
 // openspec/changes/run-history-backfill-list-cutover), and inserts the
 // terminal result — never touching a run a live write has already landed
@@ -28,16 +28,16 @@
 
 import { exec, iterateDynamicSqlAcknowledged, referenceQueries } from "../../lib/db.ts";
 import {
-  fetchRowsForSummaries,
+  postgresLoadRunEventsForBackfill,
   type Summary as PostgresSpineSummary,
-  summarizeRows,
+  postgresSummarizeRunForBackfill,
 } from "../../lib/postgres-spine.ts";
 import {
   connectionIdFromEventData,
-  loadEventsForSummaries,
+  loadRunEventsForBackfill,
   type SpineEventRecord,
   type SpineSummary,
-  summarizeEvents,
+  summarizeRunForBackfill,
 } from "../../lib/spine.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 import {
@@ -54,7 +54,7 @@ import {
 
 // Mirrors the writer's RUN_STARTED_EVENT_TYPE / RUN_TERMINAL_EVENT_TYPES
 // (server/stores/run-history-writer.ts) plus the wider terminal set
-// lib/spine.ts's summarizeEvents fold itself recognizes
+// lib/spine.ts's summarizeRunForBackfill fold itself recognizes
 // (run.browser_surface_failed, run.abandoned) — the backfill discovers
 // candidate runs from ANY lifecycle event, then lets the unmodified fold
 // derive status from whatever window it finds.
@@ -473,19 +473,19 @@ async function backfillOneCandidate(
 // Fold every candidate's own CONNECTION-SCOPED event window (not merely
 // its run_id window, which run_id alone is not a unique identity — see
 // the CandidateRun header comment) with the unmodified fold
-// (summarizeEvents / summarizeRows), plus its terminal event's raw facts
+// (summarizeRunForBackfill / postgresSummarizeRunForBackfill), plus its terminal event's raw facts
 // data, in one batched pass per backend. Extracted out of
 // runRunHistoryBackfillRound to keep that function's cognitive complexity
 // bounded.
 //
 // Both backends fetch by run_id exactly as before (the SAME batched
-// fetch this stage always used — loadEventsForSummaries /
-// fetchRowsForSummaries, genuinely unmodified), then filter the returned
+// fetch this stage always used — loadRunEventsForBackfill /
+// postgresLoadRunEventsForBackfill, genuinely unmodified), then filter the returned
 // window down to the candidate's own connector_instance_id BEFORE
 // folding: Postgres via the real connector_instance_id column already on
 // each fetched row; SQLite via connectionIdFromEventData (the same
 // data.connector_instance_id/data.connection_id precedence
-// summarizeEvents itself uses internally to resolve connection_id,
+// summarizeRunForBackfill itself uses internally to resolve connection_id,
 // since SpineEventRecord does not carry the raw column). A candidate
 // with connectorInstanceId === null (legacy pre-migration run) matches
 // events whose own resolved connection id is also null/absent — the
@@ -503,7 +503,7 @@ async function loadCandidateFoldData(
 }> {
   const runIds = [...new Set(candidates.map((c) => c.runId))];
   if (postgres) {
-    const rowsByRunId = await fetchRowsForSummaries("run", "run_id", runIds);
+    const rowsByRunId = await postgresLoadRunEventsForBackfill(runIds);
     const summariesById = new Map<string, PostgresSpineSummary>();
     const terminalActorByCandidate = new Map<string, string | null>();
     for (const candidate of candidates) {
@@ -515,8 +515,8 @@ async function loadCandidateFoldData(
       }
       const key = candidateKey(candidate.runId, candidate.connectorInstanceId);
       terminalActorByCandidate.set(key, firstTerminalActorType(rows));
-      // biome-ignore lint/performance/noAwaitInLoops: bounded per-batch candidate count; summarizeRows itself issues at most one lease-lookup query per in-progress candidate.
-      summariesById.set(key, await summarizeRows(candidate.runId, rows));
+      // biome-ignore lint/performance/noAwaitInLoops: each candidate may need its own connection lease check.
+      summariesById.set(key, await postgresSummarizeRunForBackfill(candidate.runId, rows, candidate.connectorInstanceId));
     }
     return {
       summariesById,
@@ -524,7 +524,7 @@ async function loadCandidateFoldData(
       terminalDataByCandidate: await postgresTerminalDataByCandidate(candidates),
     };
   }
-  const eventsByRunId = loadEventsForSummaries("run", runIds);
+  const eventsByRunId = loadRunEventsForBackfill(runIds);
   const summariesById = new Map<string, SpineSummary>();
   const eventsByCandidate = new Map<string, SpineEventRecord[]>();
   const terminalActorByCandidate = new Map<string, string | null>();
@@ -538,7 +538,7 @@ async function loadCandidateFoldData(
     if (events.length === 0) {
       continue;
     }
-    const summary = summarizeEvents(events);
+    const summary = summarizeRunForBackfill(events, candidate.connectorInstanceId);
     if (summary) {
       summariesById.set(key, summary);
     }

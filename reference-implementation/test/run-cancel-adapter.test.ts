@@ -29,6 +29,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import type { MiddlewareHandler } from "../server/routes/_route-contract.ts";
 import { type MountRefRunCancelContext, mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
 
@@ -39,6 +40,7 @@ const REGEXP_1 = /controller exploded/;
 // ---------------------------------------------------------------------------
 
 interface FakeRequest {
+  readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>>;
   params: Record<string, string>;
 }
 
@@ -100,13 +102,14 @@ function makeCtx(overrides: Partial<MountRefRunCancelContext> = {}): MountRefRun
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
-    ownerSubjectId: "owner_local",
+    canAccessRun: () => Promise.resolve(true),
     pdppError: (res, status, code, message, param) => {
       (res as FakeResponse).status(status).json({ error: { code, message, ...(param ? { param } : {}) } });
     },
     requireOwnerSession: () => {
       /* intentionally empty */
     },
+    requireReadAuthority: () => undefined,
     ...overrides,
   };
 }
@@ -116,7 +119,7 @@ const ROUTE = "POST /_ref/runs/:runId/cancel";
 async function invokeRoute(app: FakeApp, req: FakeRequest, res: FakeResponse): Promise<void> {
   const handler = app.routes[ROUTE];
   assert.ok(handler, `expected a registered handler for ${ROUTE}`);
-  await handler(req, res);
+  await handler({ ...req, readAuthority: await mintReadAuthority("person_session", "owner_local") }, res);
 }
 
 function routeMiddleware(app: FakeApp): MiddlewareHandler[] {
@@ -141,14 +144,15 @@ test("run-cancel adapter: route is gated by requireOwnerSession before the handl
     seen.push("owner_session");
   };
   const app = makeApp();
-  mountRefRunCancel(app, makeCtx({ requireOwnerSession: ownerGate }));
+  const authorityGate = () => undefined;
+  mountRefRunCancel(app, makeCtx({ requireOwnerSession: ownerGate, requireReadAuthority: authorityGate }));
   // The owner-session middleware is registered on the route, ahead of the
   // handler — an unauthenticated request never reaches cancelRun because this
   // middleware rejects it first (its real implementation is exercised by the
   // server-level owner-auth suite).
   const middleware = routeMiddleware(app);
-  assert.equal(middleware.length, 1, "exactly one middleware is registered");
-  assert.equal(middleware[0], ownerGate, "requireOwnerSession is that middleware");
+  assert.equal(middleware.length, 2, "session and authority middleware are registered");
+  assert.deepEqual(middleware, [ownerGate, authorityGate]);
 });
 
 // ---------------------------------------------------------------------------
@@ -162,6 +166,7 @@ test("run-cancel adapter: no controller → 404 not_found", async () => {
   await invokeRoute(app, { params: { runId: "run_abc" } }, res);
   assert.equal(res._status, 404);
   assert.equal(bodyError(res).code, "not_found");
+  assert.equal(bodyError(res).message, "Controller is not configured on this server");
 });
 
 test("run-cancel adapter: cancel_requested → 202 run_cancel_ack", async () => {
@@ -200,6 +205,25 @@ test("run-cancel adapter: no_active_run → 404 no_active_run", async () => {
   );
   const res = makeRes();
   await invokeRoute(app, { params: { runId: "run_missing" } }, res);
+  assert.equal(res._status, 404);
+  assert.equal(bodyError(res).code, "no_active_run");
+  assert.equal(bodyError(res).param, "run_id");
+});
+
+test("run-cancel adapter: a run outside the reader's scope never reaches either canceller", async () => {
+  const app = makeApp();
+  const cancelRun = () => assert.fail("cancellation must not reach a run outside the reader's scope");
+  mountRefRunCancel(app, makeCtx({
+    cancelRun,
+    controller: { cancelRun },
+    canAccessRun: (runId, subjectId) => {
+      assert.equal(runId, "run_other");
+      assert.equal(subjectId, "owner_local");
+      return Promise.resolve(false);
+    },
+  }));
+  const res = makeRes();
+  await invokeRoute(app, { params: { runId: "run_other" } }, res);
   assert.equal(res._status, 404);
   assert.equal(bodyError(res).code, "no_active_run");
   assert.equal(bodyError(res).param, "run_id");

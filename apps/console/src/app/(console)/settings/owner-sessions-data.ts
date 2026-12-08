@@ -25,6 +25,7 @@ export interface OwnerBearerView {
 
 export interface OwnerSessionInventory {
   enabled: boolean;
+  isAdmin: boolean;
   sessions: OwnerSessionView[];
   bearers: OwnerBearerView[];
 }
@@ -41,7 +42,7 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     })
   );
   if (response.status === 404) {
-    return { enabled: false, sessions: [], bearers: [] };
+    return { enabled: false, isAdmin: false, sessions: [], bearers: [] };
   }
   if (response.status === 401) {
     await redirectToOwnerLogin("/settings");
@@ -50,11 +51,13 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     throw new Error(`Could not load owner sessions (${response.status}).`);
   }
   const body = (await response.json()) as {
+    isAdmin?: boolean;
     sessions?: OwnerSessionView[];
     bearers?: OwnerBearerView[];
   };
   return {
     enabled: true,
+    isAdmin: body.isAdmin === true,
     sessions: Array.isArray(body.sessions) ? body.sessions : [],
     bearers: Array.isArray(body.bearers) ? body.bearers : [],
   };

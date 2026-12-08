@@ -197,11 +197,30 @@ async function issueOwnerToken(asUrl: string, sessionCookie: string): Promise<st
   });
   assert.equal(deviceStatus, 200);
 
-  const approveResp = await fetch(`${asUrl}/device/approve`, {
+  // A form naming another account is refused; the signed-in person's own approval then goes through.
+  const refusedResp = await fetch(`${asUrl}/device/approve`, {
     body: JSON.stringify({
       subject_id: "owner_token_must_not_unlock_ref_reads",
       user_code: stringField(device, "user_code"),
     }),
+    headers: { "Content-Type": "application/json", Cookie: sessionCookie },
+    method: "POST",
+  });
+  assert.equal(refusedResp.status, 403);
+  assert.equal(((await refusedResp.json()) as JsonObject).error, "subject_not_permitted");
+  const { body: pendingBody, status: pendingStatus } = await fetchJson(`${asUrl}/oauth/token`, {
+    body: JSON.stringify({
+      client_id: clientId,
+      device_code: stringField(device, "device_code"),
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(pendingStatus, 400);
+  assert.equal(pendingBody.error, "authorization_pending");
+  const approveResp = await fetch(`${asUrl}/device/approve`, {
+    body: JSON.stringify({ user_code: stringField(device, "user_code") }),
     headers: { "Content-Type": "application/json", Cookie: sessionCookie },
     method: "POST",
   });

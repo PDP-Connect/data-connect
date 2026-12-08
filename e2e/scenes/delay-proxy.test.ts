@@ -37,6 +37,46 @@ test("one failed read leaves other requests open, but a server outage cuts both 
   }
 })
 
+test("page-scoped delay and outage affect matching reads only", { timeout: 5_000 }, async () => {
+  const forwarded: string[] = []
+  const upstream = createServer((request, response) => {
+    forwarded.push(`${request.method} ${request.url}`)
+    response.end("available")
+  })
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
+  const proxy = await startDelayProxy(0, url(upstream))
+  const origin = url(proxy.server)
+  const send = (path: string, method = "GET") => fetch(origin + path, { method, signal: AbortSignal.timeout(3_000) })
+  let signalDelayedRead!: () => void
+  const delayedReadArrived = new Promise<void>(resolve => { signalDelayedRead = resolve })
+  proxy.server.on("request", request => {
+    if (request.method === "GET" && request.url === "/delayed") signalDelayedRead()
+  })
+  try {
+    proxy.delayRead = /^\/delayed$/
+    proxy.delayMs = 1_000
+    const delayed = send("/delayed")
+    await delayedReadArrived
+    assert.equal(await (await send("/other")).text(), "available")
+    assert.equal(await (await send("/delayed", "POST")).text(), "available")
+    assert.deepEqual(forwarded, ["GET /other", "POST /delayed"])
+    assert.equal(await (await delayed).text(), "available")
+    assert.deepEqual(forwarded, ["GET /other", "POST /delayed", "GET /delayed"])
+
+    proxy.delayRead = undefined
+    proxy.delayMs = 0
+    proxy.unavailableRead = /^\/unavailable$/
+    const dropped = assert.rejects(send("/unavailable"), TypeError)
+    assert.equal(await (await send("/other")).text(), "available")
+    assert.equal(await (await send("/unavailable", "POST")).text(), "available")
+    await dropped
+    assert.deepEqual(forwarded.slice(3), ["GET /other", "POST /unavailable"])
+  } finally {
+    await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
+
 test("only a summary GET waits, then releases or fails within its own hold", { timeout: 10_000 }, async () => {
   const forwarded: string[] = []
   const upstream = createServer((request, response) => {

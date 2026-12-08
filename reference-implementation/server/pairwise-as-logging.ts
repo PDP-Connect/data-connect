@@ -87,13 +87,29 @@ interface ErrorLogger {
   error?: (record: Record<string, unknown>, message: string) => void;
 }
 
+const STATIC_CONNECTOR_ID = /^(?:https:\/\/registry\.pdpp\.dev\/connectors\/)?[a-z0-9][a-z0-9._-]{0,63}$/u;
+
 export function pairwiseBindingLogHooks(
   logger: ErrorLogger
-): Pick<PairwiseBindingProducerOptions, "onAttachError" | "onBackfillError"> {
+): Pick<PairwiseBindingProducerOptions, "onAttachError" | "onBackfillError" | "onOwnerSourceMissing"> {
+  const loggedMissingSource = new Set<string>();
   return {
-    onAttachError: (_info, err) => {
+    onOwnerSourceMissing: (connectorId) => {
+      if (loggedMissingSource.has(connectorId)) return;
+      loggedMissingSource.add(connectorId);
       logger.error?.(
-        { ...describeErrorForLog(err) },
+        STATIC_CONNECTOR_ID.test(connectorId) ? { connectorId } : {},
+        "pairwise bindings: active owner connector declares no source"
+      );
+    },
+    onAttachError: (_info, err, failure) => {
+      const connectorId = failure?.connectorId;
+      logger.error?.(
+        {
+          ...describeErrorForLog(err),
+          ...(connectorId && STATIC_CONNECTOR_ID.test(connectorId) ? { connectorId } : {}),
+          ...(failure ? { failureCode: `pairwise_${failure.stage}` } : {}),
+        },
         "pairwise bindings: could not build one binding; the answer went on without it"
       );
     },

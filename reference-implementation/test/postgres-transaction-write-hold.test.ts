@@ -36,10 +36,19 @@ interface FakeClient {
   asClient: () => PoolClient;
 }
 
+/** A promise settled from outside: the tests wait on it until the fake client sees its connection released. */
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function fakeClient(): FakeClient {
   const statements: string[] = [];
   const released: unknown[] = [];
-  const releaseObserved = Promise.withResolvers<void>();
+  const releaseObserved = deferred();
   const client = {
     query: (sql: string) => {
       statements.push(sql);
@@ -252,7 +261,7 @@ test("a COMMIT that does not answer within its phase limit inside a write is a c
 function scriptedTransaction(answer: (sql: string, cancel: AbortController) => Promise<unknown>) {
   const cancel = new AbortController();
   const released: unknown[] = [];
-  const releaseObserved = Promise.withResolvers<void>();
+  const releaseObserved = deferred();
   const statements: string[] = [];
   const pool = {
     connect: () =>

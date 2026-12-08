@@ -30,6 +30,7 @@ export const OWNER_SESSION_COOKIE = "pdpp_owner_session";
 
 interface RequestContext {
   readonly cookie: string | null;
+  readonly csrf: string | null;
   readonly renderCache: Map<unknown, unknown>;
 }
 
@@ -43,9 +44,9 @@ export class RedirectSignal extends Error {
   }
 }
 
-/** Run `fn` as one incoming browser request carrying `cookie` (or none). */
-export function asRequest<T>(cookie: string | null, fn: () => Promise<T>): Promise<T> {
-  return requestStore.run({ cookie, renderCache: new Map() }, fn);
+/** Run `fn` as one incoming browser request carrying `cookie` (or none), and `csrf` when the browser holds one. */
+export function asRequest<T>(cookie: string | null, fn: () => Promise<T>, csrf: string | null = null): Promise<T> {
+  return requestStore.run({ cookie, csrf, renderCache: new Map() }, fn);
 }
 
 export function installNextRequestMocks(t: typeof test, { renderCache = false } = {}): void {
@@ -75,8 +76,9 @@ export function installNextRequestMocks(t: typeof test, { renderCache = false } 
     namedExports: {
       cookies: async () => ({
         get(name: string) {
-          const cookie = requestStore.getStore()?.cookie ?? null;
-          return name === OWNER_SESSION_COOKIE && cookie ? { name, value: cookie } : undefined;
+          const request = requestStore.getStore();
+          const cookie = name === OWNER_SESSION_COOKIE ? request?.cookie : name === "pdpp_owner_csrf" ? request?.csrf : null;
+          return cookie ? { name, value: cookie } : undefined;
         },
       }),
       headers: async () => new Headers({ host: "localhost" }),

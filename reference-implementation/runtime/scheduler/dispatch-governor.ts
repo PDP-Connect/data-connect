@@ -627,18 +627,18 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // break a wedge, never fabricate one (which would suppress a legitimate
   // back-off).
   // A look-up that fails resumes nothing: the next tick asks again.
-  async function probeSavingStop(connectorId: string, connectorInstanceId: string) {
+  async function probeSavingStop(connectorId: string, connectorInstanceId: string, ownerSubjectId: string) {
     try {
-      const stop = await getSavingStop?.(connectorId, connectorInstanceId);
+      const stop = await getSavingStop?.(connectorId, connectorInstanceId, ownerSubjectId);
       return stop && Number.isFinite(stop.endedAt) ? stop : null;
     } catch {
       return null;
     }
   }
 
-  async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
+  async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string, ownerSubjectId: string): Promise<number | null> {
     try {
-      const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId);
+      const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId, ownerSubjectId);
       return typeof observed === "number" && Number.isFinite(observed) ? observed : null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -974,7 +974,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // invisible to `history` (only the scheduler's own dispatches land there).
     // Threading it into the back-off math lets a genuine recent success clear an
     // otherwise-immortal failure streak so automation resumes — the live wedge.
-    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key);
+    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.ownerSubjectId);
     const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
     const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 
@@ -1093,7 +1093,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // scheduler itself resumed: a run a person or the ordinary schedule starts carries none and begins a new chain.
     let savingResumeTry = 0;
     if (!eligible && !cooldownDefers) {
-      const savingStop = await probeSavingStop(connectorId, key);
+      const savingStop = await probeSavingStop(connectorId, key, schedule.ownerSubjectId);
       const step = savingStop ? savingStopStep(savingStop.tries) : null;
       if (savingStop && step?.nextDelayMs != null && now - savingStop.endedAt >= step.nextDelayMs) {
         eligible = true;

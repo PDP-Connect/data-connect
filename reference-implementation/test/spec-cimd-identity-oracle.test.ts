@@ -45,6 +45,7 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-oracle.test";
 const CONNECTOR_SOURCE_ID = "https://registry.pdpp.dev/connectors/spotify";
@@ -157,6 +158,7 @@ async function withCimdHarness(
     asPublicUrl: AS_PUBLIC_URL,
     dbPath: ":memory:",
     ignoreAmbientPublicUrls: true,
+    ownerAuthSubjectId: SUBJECT_ID,
     quiet: true,
     rsPort: 0,
     ...TEST_INTROSPECTION_SERVER_OPTS,
@@ -180,6 +182,7 @@ async function withCimdHarness(
     const documentId = await createCimdDocument({
       clientName: "CIMD Oracle Client",
       redirectUris: [`${AS_PUBLIC_URL}/callback`],
+      scope: scopeFor(SUBJECT_ID),
     });
     const cimdClientId = `${AS_PUBLIC_URL}/oauth/client-metadata/${documentId}`;
 
@@ -212,7 +215,6 @@ test("cimd oracle: an unregistered valid CIMD document is accepted as an identit
 
     const review = await jsonPost(`${asUrl}/consent/review`, {
       request_uri: par.body.request_uri,
-      subject_id: SUBJECT_ID,
     });
     assert.equal(review.status, 200, `consent review: ${JSON.stringify(review.body)}`);
 
@@ -285,7 +287,6 @@ test("cimd oracle: the trust signal the AS relied on is retained on the grant", 
     assert.equal(par.status, 201, `PAR: ${JSON.stringify(par.body)}`);
     const review = await jsonPost(`${asUrl}/consent/review`, {
       request_uri: par.body.request_uri,
-      subject_id: SUBJECT_ID,
     });
     assert.equal(review.status, 200, `consent review: ${JSON.stringify(review.body)}`);
     const approved = await jsonPost(`${asUrl}/consent/approve`, {

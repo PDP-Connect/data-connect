@@ -109,6 +109,11 @@ export interface PairwiseBackfillScope {
   ownerOrdinal?: number;
 }
 
+export interface PairwiseAttachFailure {
+  connectorId?: string | undefined;
+  stage: "owner_source" | "owner_handle" | "client_authority" | "attach";
+}
+
 export interface PairwiseBindingProducerOptions {
   /**
    * Told when the backfill cannot list one owner's instances, or cannot record one instance's authority; the
@@ -118,7 +123,9 @@ export interface PairwiseBindingProducerOptions {
    */
   onBackfillError?: (scope: PairwiseBackfillScope, error: unknown) => void;
   /** Told when `attach` could not build the bindings, or one owner instance's binding, and went on without it. */
-  onAttachError?: (info: IntrospectionInfo, error: unknown) => void;
+  onAttachError?: (info: IntrospectionInfo, error: unknown, failure?: PairwiseAttachFailure) => void;
+  /** Reports a source absence without owner or instance identifiers. */
+  onOwnerSourceMissing?: (connectorId: string) => void;
 }
 
 export function createPairwiseBindingProducer(
@@ -136,9 +143,9 @@ export function createPairwiseBindingProducer(
       // see above
     }
   }
-  function reportAttachError(info: IntrospectionInfo, error: unknown): void {
+  function reportAttachError(info: IntrospectionInfo, error: unknown, failure: PairwiseAttachFailure): void {
     try {
-      options.onAttachError?.(info, error);
+      options.onAttachError?.(info, error, failure);
     } catch {
       // see above
     }
@@ -233,14 +240,16 @@ export function createPairwiseBindingProducer(
     for (const internalId of internalIds) {
       // One instance whose declaration or storage fails is reported and skipped. It must not take the repair of the
       // grant's other instances, or the client bindings built after it, down with it (owner bindings isolate the same way).
+      let connectorId: string | undefined;
       try {
         const instance = await sources.getInstance(internalId);
         if (instance?.ownerSubjectId !== subjectId) {
           continue;
         }
+        connectorId = instance.connectorId;
         await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
       } catch (error) {
-        reportAttachError(info, error);
+        reportAttachError(info, error, { connectorId, stage: "client_authority" });
       }
     }
   }
@@ -274,15 +283,26 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const clientSector = context.resolveClientSector(OWNER_CLIENT_ID);
     const bindings: PairwiseInstanceBinding[] = [];
+    const missingSources = new Set<string>();
     for (const instance of await sources.listOwnerInstances(info)) {
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
       }
+      let stage: PairwiseAttachFailure["stage"] = "owner_source";
       try {
         const declared = await declaredFor(instance.connectorId);
         if (!declared) {
+          if (!missingSources.has(instance.connectorId)) {
+            missingSources.add(instance.connectorId);
+            try {
+              options.onOwnerSourceMissing?.(instance.connectorId);
+            } catch {
+              // Diagnostics never affect the answer.
+            }
+          }
           continue;
         }
+        stage = "owner_handle";
         bindings.push({
           instance_id: await getPairwiseV1Handle({
             clientId: OWNER_CLIENT_ID,
@@ -299,7 +319,7 @@ export function createPairwiseBindingProducer(
       } catch (error) {
         // One instance whose source cannot be resolved is a missing binding for that instance alone, and it is
         // reported: it is not the same as an instance whose connector declares no source.
-        reportAttachError(info, error);
+        reportAttachError(info, error, { connectorId: instance.connectorId, stage });
       }
     }
     return bindings;
@@ -320,7 +340,7 @@ export function createPairwiseBindingProducer(
       } catch (error) {
         // An unprovable mapping, or a storage error while proving it, is a missing binding: the RS answers 403
         // grant_invalid, and the introspection itself is not made to fail.
-        reportAttachError(info, error);
+        reportAttachError(info, error, { stage: "attach" });
       }
       return info;
     },

@@ -129,7 +129,7 @@ export const coverage = {
     "earlier setup found": { none: "Needs the same background service" },
     "self-hosted same-computer address": ["settings-default"],
     "service not running": ["settings-default"],
-    "other sections": ["settings-sections"],
+    "other sections": ["settings-sections", "people-sign-in-settings", "people-roster"],
   } satisfies Record<string, Entry>,
   Apps: {
     "named app waiting": ["app-request-on-apps"],

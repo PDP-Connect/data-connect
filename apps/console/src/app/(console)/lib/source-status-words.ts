@@ -4,9 +4,9 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
-import { personDay } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
@@ -80,6 +80,9 @@ export interface SourceStatusOptions {
   /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
+  /** The person's language and zone, for a time the words name ("has not synced since …"). Left out: the default language and `offset`. */
+  language?: string;
+  zone?: PersonZone;
   /**
    * Whether the data source's own page has an address where the person can
    * update its sign-in. Only that page knows (it reads the connector's setup
@@ -487,12 +490,12 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   // last try has failed none is coming and the page says so.
   const final = stop.bounded === true && savingStopStep(source.saving_resume_tries ?? 0)?.final === true;
   // A scheduled check runs again by itself; so does a saving stop, whoever started it (the scheduler resumes it).
-  const retryByItself = !final && scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
+  const retryByItself = !stop.connectorTerminal && !final && scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
-  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms });
+  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
-  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
+  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
   // While a try is coming the stop is DataConnect's to fix, not a problem to show; the last failed try is a fault for Home.
   const problem = stop.bounded === true && retryByItself ? false : stop.failure;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
@@ -522,6 +525,11 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && cause.signInPageUnexpected) {
+    const text = signInPageNeedsYou(name);
+    return { needsOwner: true, row: 16, words: text, tone: "attention", action: null,
+      sentence: { text, slot: null }, problem: true };
+  }
   if (failed && cause.stop) {
     return wordedStopAnswer(source, run, cause.stop, name, options.now);
   }
@@ -537,7 +545,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const lastSynced = lastSuccessfulSync(source);
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
     const sentence = thirdFailure && synced
-      ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
+      ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
         : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;

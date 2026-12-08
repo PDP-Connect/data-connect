@@ -8,6 +8,7 @@ import { DayCut } from "../history/day-cut-client.tsx";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
 import { pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
@@ -45,6 +46,8 @@ export default async function AppsPage({
   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
   const keysIncomplete = keyPage === null || keyPage.has_more === true;
   const now = currentTime();
+  const zone = await readPersonZone();
+  const language = await readPersonLanguage();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   const fullAccess: ListGroupData = {
     id: "full-access",
@@ -56,7 +59,7 @@ export default async function AppsPage({
       return {
         id: client.client_id,
         title: sharesAppName ? `${name} (script or tool)` : name,
-        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at)}`,
+        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at, zone, language, now)}`,
         href: "/server-checks/access-for-scripts-and-tools",
       };
     }),
@@ -89,6 +92,7 @@ export default async function AppsPage({
           <AppsGroups
             apps={apps}
             clock={clock}
+            language={language}
             fullAccess={fullAccess}
             demo={demo}
             now={now}

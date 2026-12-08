@@ -9,7 +9,7 @@
 	},
 	"connector_key": "character-ai",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/character-ai",
-	"version": "0.1.9",
+	"version": "0.1.18",
 	"display_name": "Character.AI",
 	"brand": {
 		"icon": "icon.svg",
@@ -83,7 +83,8 @@
 					},
 					"create_time": {
 						"type": "string",
-						"format": "date-time"
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
 					},
 					"last_interaction_time": {
 						"type": ["string", "null"],

@@ -104,7 +104,7 @@ test("a failure to list the owners, and a failure to list one owner's instances,
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });
 
-test("a storage error while attaching bindings logs a fixed reason and the class only", async () => {
+test("a storage error while attaching bindings logs a fixed stage and the class only", async () => {
   const log = capture();
   const context = new PairwiseAsIdentityContextSlot();
   context.ensureClientSector = async () => {
@@ -122,7 +122,7 @@ test("a storage error while attaching bindings logs a fixed reason and the class
     subject_id: SENTINEL,
   });
   assert.equal(log.records.length, 1);
-  assert.deepEqual(log.records[0]?.record, { errorClass: "other" }, "a grant id is not logged: nothing constrains it to a correlation id");
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other", failureCode: "pairwise_attach" }, "a grant id is not logged: nothing constrains it to a correlation id");
   assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
@@ -150,7 +150,7 @@ test("a storage error on one grant instance is logged the same way, per instance
   });
   // The failed instance is reported first, on its own; the rest of the fixture grant is too thin to be built, which is
   // reported after it and is not what this test is about.
-  assert.deepEqual(log.records[0]?.record, { errorClass: "other" });
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other", failureCode: "pairwise_client_authority" });
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });

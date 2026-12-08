@@ -41,6 +41,8 @@ export interface AppAccess {
   return_host: string | null;
   /** Where `return_host` came from; absent means unknown. Only a registered web redirect can vouch for an app. */
   return_host_from?: ReturnHostFrom | null;
+  /** A shared pathname of registered loopback web callbacks only; not an app identity. */
+  loopback_return_path?: string | null;
   returns_to_this_computer: boolean;
   domain_control_verified: boolean;
   sources: AppAccessSource[];
@@ -132,6 +134,27 @@ export function isLoopbackHost(host: string | null): boolean {
     return false;
   }
   return host === "localhost" || host === "localhost." || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/** Discard the entire address except the callback pathname, and do not group ambiguous registrations. */
+function loopbackRedirectPath(redirect: unknown): string | null {
+  const url = typeof redirect === "string" ? URL.parse(redirect) : null;
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
+    !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, "").toLowerCase())) {
+    return null;
+  }
+  return url.pathname;
+}
+
+/** True only when every registered redirect is an http(s) loopback address: one public or custom-scheme callback makes it false. */
+export function allRedirectsLoopback(redirectUris: unknown): boolean {
+  return Array.isArray(redirectUris) && redirectUris.length > 0 && redirectUris.every((redirect) => loopbackRedirectPath(redirect) !== null);
+}
+
+export function loopbackReturnPath(redirectUris: unknown): string | null {
+  if (!allRedirectsLoopback(redirectUris)) return null;
+  const paths = new Set((redirectUris as unknown[]).map(loopbackRedirectPath));
+  return paths.size === 1 ? [...paths][0]! : null;
 }
 
 export function jsonObject(value: unknown): Record<string, unknown> {
@@ -300,7 +323,11 @@ export function projectAppAccess(
         client_name_source: nameSource,
         return_host: host,
         return_host_from: returnHostFrom(metadata.redirect_uris, clientHost),
-        returns_to_this_computer: isLoopbackHost(host),
+        loopback_return_path: loopbackReturnPath(metadata.redirect_uris),
+        // Every registered redirect must be loopback, in any order; a registration with no redirects falls back to its host.
+        returns_to_this_computer: Array.isArray(metadata.redirect_uris) && metadata.redirect_uris.length > 0
+          ? allRedirectsLoopback(metadata.redirect_uris)
+          : isLoopbackHost(host),
         // Set below, from a stored trust signal only: never from the shape of the client ID.
         domain_control_verified: false,
         sources: [],

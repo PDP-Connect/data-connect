@@ -11,6 +11,7 @@ import { CONNECTION_CONDITION_REASONS } from "../runtime/connection-health.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   type CollectionReportEntry,
   type ConnectorRunSummary,
@@ -2692,6 +2693,7 @@ test("a failure streak dates the need only while it is the streak behind it", wi
 
 test("a source whose newest run stopped because DataConnect could not save projects which automatic try it was and the limit in effect, and none once a run did anything else", withTmpDb(async () => {
   seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
   // The run history table is what the page reads; the spine is what the scheduler reads the ordinal from. Both record every run.
@@ -2717,6 +2719,7 @@ test("a source whose newest run stopped because DataConnect could not save proje
 
 test("the limit in effect follows the storage hold limit when it is shorter than the saving wait", withTmpDb(async () => {
   seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
   const at = "2026-06-10T12:00:00.000Z";

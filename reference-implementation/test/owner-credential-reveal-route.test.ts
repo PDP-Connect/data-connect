@@ -7,8 +7,7 @@
  * owner-recovery-key-route.test.ts's FakeApp harness: this route is a pure
  * accessor over an in-memory password, so what matters here is that it
  * returns the configured password faithfully, refuses cleanly when owner
- * auth is disabled, and requires the same owner-bearer guards every other
- * `/v1/owner/*` route uses.
+ * auth is disabled, and registers the admin guard.
  */
 
 import assert from "node:assert/strict";
@@ -57,8 +56,7 @@ function mount(readOwnerPassword: () => string | null): FakeApp["routes"] {
     },
     isEligibleForReveal: () => true,
     readOwnerPassword,
-    requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
-    requireToken: (...args: unknown[]) => (args[2] as () => void)(),
+    requireAdmin: (...args: unknown[]) => (args[2] as () => void)(),
   });
   return app.routes;
 }
@@ -102,13 +100,11 @@ test("GET reveal surfaces an accessor throw as an error response, not a password
   assert.match(String((captured.body as { error: { message: string } }).error.message), /keychain unavailable/);
 });
 
-test("GET reveal registers requireToken and requireOwner ahead of the handler", async () => {
+test("GET reveal registers requireAdmin ahead of the handler", async () => {
   // FakeApp (matching owner-recovery-key-route.test.ts's own harness) only
   // captures the final positional arg as the handler; it does not invoke
   // registered middlewares, so this checks REGISTRATION order/count rather
-  // than runtime invocation -- the actual `requireToken`/`requireOwner`
-  // enforcement is exercised by those middlewares' own tests, the same
-  // boundary owner-recovery-key-route.test.ts already draws.
+  // than runtime invocation. The server test exercises the admin guard.
   const registeredArgs: unknown[] = [];
   const app = {
     get(_path: string, ...args: unknown[]) {
@@ -120,8 +116,15 @@ test("GET reveal registers requireToken and requireOwner ahead of the handler", 
     handleError: () => {},
     isEligibleForReveal: () => true,
     readOwnerPassword: () => "irrelevant",
-    requireOwner: () => {},
-    requireToken: () => {},
+    requireAdmin: () => {},
   });
-  assert.equal(registeredArgs.length, 3, "expected requireToken, requireOwner, and the handler");
+  assert.equal(registeredArgs.length, 2, "expected requireAdmin and the handler");
+});
+
+test("the reveal offer rule is one shared predicate: one person yes, two or more no", async () => {
+  const { ownerCredentialRevealPeopleAllowed } = await import("../server/routes/owner-credential-reveal.ts");
+  assert.equal(ownerCredentialRevealPeopleAllowed(0), true);
+  assert.equal(ownerCredentialRevealPeopleAllowed(1), true);
+  assert.equal(ownerCredentialRevealPeopleAllowed(2), false);
+  assert.equal(ownerCredentialRevealPeopleAllowed(5), false);
 });
