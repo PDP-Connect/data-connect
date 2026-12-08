@@ -60,10 +60,10 @@ mock.module("./remove-app-action.ts", {
     },
   },
 });
-const { AppsGroups } = await import("./apps-groups.tsx");
+const { AppsForSource, AppsGroups } = await import("./apps-groups.tsx");
 const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
 const { buildAppPractice } = await import("./app-practice.ts");
-const { groupGrantAccessByApp } = await import("./app-access.ts");
+const { appsReadingConnection, groupGrantAccessByApp } = await import("./app-access.ts");
 type Registration = import("../lib/ref-client.ts").AppAccess;
 
 /** A raw registration shaped like the one the Apps page loads, as in the reference implementation's app-access read. */
@@ -295,4 +295,34 @@ test("No longer have access is folded by default and shows at most three when op
   assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
   assert.ok(view.getByText("Gone 4"));
   assert.equal(view.queryByText("Gone 0"), null);
+});
+
+test("the Apps page filtered to one data source lists only its apps, under its heading, with a way back to all apps", () => {
+  const inventory = new Map([["mail", "Gmail"], ["music", "Music"]]);
+  const registrations = [
+    registration("https://mail-reader.example/client.json", { client_name: "Mail Reader", return_host: "mail-reader.example" }),
+    registration("https://music-reader.example/client.json", {
+      client_name: "Music Reader",
+      return_host: "music-reader.example",
+      sources: [{
+        source: { kind: "connector", id: "music-service", connector_id: "music-service", connection_id: "music" },
+        kinds: ["records"], in_force: true, first_issued_at: "2026-01-01T00:00:00Z", expires_at: null,
+        stopped_at: null, stopped_reason: null, last_read_at: "2026-12-05T00:00:00Z",
+        grant_ids: ["music-grant"], active_grant_ids: ["music-grant"], package_ids: [],
+      }],
+    }),
+  ];
+  const apps = groupGrantAccessByApp(registrations, Date.parse("2026-12-06T00:00:00Z"), [], inventory);
+  const filtered = appsReadingConnection(apps, inventory, "mail");
+  assert.ok(filtered);
+  assert.deepEqual(filtered.apps.map((app) => app.name), ["Mail Reader"]);
+  const view = render(React.createElement(AppsForSource, {
+    apps: filtered.apps, language: "en-US", now: Date.parse("2026-12-06T00:00:00Z"), sourceName: filtered.name,
+  }));
+  assert.ok(view.getByRole("heading", { name: "Apps that can read Gmail" }));
+  assert.equal(view.getByRole("link", { name: "Show all apps" }).getAttribute("href"), "/apps");
+  assert.ok(view.getByText("Mail Reader"));
+  assert.equal(view.queryByText("Music Reader"), null);
+  // An unknown source id is no filter: the page falls back to the normal, unfiltered list.
+  assert.equal(appsReadingConnection(apps, inventory, "no-such-source"), null);
 });

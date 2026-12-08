@@ -77,7 +77,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
           {allowed.length > SOURCE_APPS_PREVIEW ? (
-            <Row href="/apps" label="apps" name={`All ${allowed.length.toLocaleString("en-US")} apps`} />
+            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${allowed.length.toLocaleString("en-US")} apps`} />
           ) : null}
         </>
       ) : (

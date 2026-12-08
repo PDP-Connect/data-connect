@@ -83,7 +83,7 @@ test("a same-name registration returning elsewhere gets its own row and the warn
   assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
 });
 
-test("the data source page previews the three most recent apps and links to the Apps page, which lists all rows from the same inventory", async () => {
+test("the data source page previews the three most recent apps and links to the Apps page filtered to this data source, which lists all rows from the same inventory", async () => {
   // Issued dates set the recency order: Claude Code, Claude, the unconfirmed
   // registrations (2026-11-01, the fixture default), then the lookalike and Archive Reader.
   const inventory = [
@@ -104,13 +104,13 @@ test("the data source page previews the three most recent apps and links to the 
   const hrefs = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.getAttribute("href"));
   assert.equal(read(source).length, 3);
   assert.equal(read(list).length, 5);
-  const allApps = source.querySelectorAll('a[href="/apps"]');
+  const allApps = source.querySelectorAll('a[href="/apps?source=mail"]');
   assert.equal(allApps.length, 1);
   assert.equal(allApps[0]?.textContent, "All 5 apps");
   assert.equal(allApps[0]?.querySelector(".rr-g-row__second"), null);
   const exactlyThree = new JSDOM(await render(inventory.slice(0, -2))).window.document;
   assert.equal(read(exactlyThree).length, 3);
-  assert.equal(exactlyThree.querySelector('a[href="/apps"]'), null);
+  assert.equal(exactlyThree.querySelector('a[href="/apps?source=mail"]'), null);
   // The preview rows are Apps rows from the same inventory, with two
   // older apps left to the full list. The two pages
   // order rows by different rules, so this is a set relation, not a prefix.
