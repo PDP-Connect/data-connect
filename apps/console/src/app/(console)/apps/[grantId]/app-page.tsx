@@ -17,6 +17,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
+import { earlierRowsAfterRemoval } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -35,7 +36,7 @@ export function AppPage({
 }: {
   app: AppAccess;
   demo?: string;
-  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly clientId: string | null }[];
+  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly technicalHref: string; readonly clientId: string | null }[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -78,7 +79,7 @@ export function AppPage({
         </div>
       </div>
     ) : null;
-  const failure = (source: string, retry: () => void) =>
+  const failure = (source: string, retry: () => void, technicalHref = `/apps/${encodeURIComponent(app.hrefId)}/technical`) =>
     removal.error?.source === source ? (
       <div className="rr-g-stack" role="alert">
         <StateMark tone="attention">Access could not be removed.</StateMark>
@@ -86,7 +87,7 @@ export function AppPage({
           <Button tone="outlined" disabled={removal.busy} onClick={retry}>
             Try again
           </Button>
-          <Link className="underline" href={`/apps/${encodeURIComponent(app.hrefId)}/technical`}>
+          <Link className="underline" href={technicalHref}>
             What went wrong
           </Link>
         </div>
@@ -271,11 +272,10 @@ export function AppPage({
           </Row>
         </RowGroup>
       ) : null}
-      <EarlierConnections rows={earlier.flatMap((row) => {
+      <EarlierConnections rows={earlierRowsAfterRemoval(earlier, removal.removed).flatMap((row) => {
         const key = `earlier:${row.rowId}`;
-        if (removal.removed.includes(key)) return [];
         const clientId = row.clientId;
-        if (!clientId) return [{ key, words: row.words, href: row.href }];
+        if (row.removed || !clientId) return [{ key, words: row.words, href: row.href }];
         const remove = () => void removal.remove(key, undefined, [clientId]);
         return [{
           key,
@@ -284,7 +284,7 @@ export function AppPage({
           action: <Button aria-expanded={removal.question === key} disabled={removal.busy} onClick={() => removal.setQuestion(key)} tone="outlined">Remove connection</Button>,
           details: <>
             {question(key, "Remove this earlier connection?", "It will no longer be able to read your data. It keeps anything it already read.", remove, "Remove connection")}
-            {failure(key, remove)}
+            {failure(key, remove, row.technicalHref)}
           </>,
         }];
       })} />

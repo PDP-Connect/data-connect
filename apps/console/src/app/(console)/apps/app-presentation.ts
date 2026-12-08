@@ -89,8 +89,25 @@ export function earlierRemovalClientId(registration: {
     ? connection.clientId : null;
 }
 
+/** The technical page of an earlier registration, so its failure link never opens the primary's page. */
+export function earlierConnectionTechnicalHref(hrefId: string, demo?: string): string {
+  return `/apps/${encodeURIComponent(hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+}
+
+/** A removed earlier row keeps its link to its own page; only its action goes. */
+export function earlierRowsAfterRemoval<T extends { readonly rowId: string }>(
+  rows: readonly T[],
+  removedKeys: readonly string[],
+): (T & { readonly removed: boolean })[] {
+  return rows.map((row) => ({ ...row, removed: removedKeys.includes(`earlier:${row.rowId}`) }));
+}
+
+/**
+ * "Connected earlier" is said only when both registration dates are known and this one is strictly before the
+ * primary's. Otherwise the line names no order.
+ */
 export function earlierConnectionWords(
-  input: { readonly connectedAt: string | null; readonly lastRead: string | null },
+  input: { readonly connectedAt: string | null; readonly lastRead: string | null; readonly primaryConnectedAt?: string | null },
   zone: PersonZone,
   language: string,
   now: number,
@@ -98,5 +115,8 @@ export function earlierConnectionWords(
   const knownDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? personDate(value, zone, language, now) : null;
   const connected = knownDate(input.connectedAt);
   const used = knownDate(input.lastRead);
-  return `${connected ? `Connected earlier, on ${connected}` : "Connected earlier"} · ${used ? `last used ${used}` : "never used"}`;
+  const isEarlier = connected !== null && Number.isFinite(Date.parse(input.primaryConnectedAt ?? "")) &&
+    Date.parse(input.connectedAt ?? "") < Date.parse(input.primaryConnectedAt ?? "");
+  const head = isEarlier ? `Connected earlier, on ${connected}` : connected ? `Connected on ${connected}` : "Connection";
+  return `${head} · ${used ? `last used ${used}` : "never used"}`;
 }
