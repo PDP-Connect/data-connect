@@ -9,7 +9,7 @@
 	},
 	"connector_key": "usaa",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/usaa",
-	"version": "0.2.24",
+	"version": "0.2.34",
 	"display_name": "USAA",
 	"brand": {
 		"icon": "icon.svg",
@@ -140,14 +140,16 @@
 					},
 					"observed_on": {
 						"type": "string",
-						"format": "date",
-						"x_pdpp_role": "event-time"
+						"format": "date"
 					},
 					"balance_cents": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
+						"type": ["integer", "null"]
 					},
 					"available_balance_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": ["integer", "null"]
 					}
 				},
@@ -215,6 +217,9 @@
 						"x_pdpp_role": "event-time"
 					},
 					"amount": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": "integer"
 					},
 					"currency": {
@@ -234,6 +239,8 @@
 						"type": ["string", "null"]
 					},
 					"balance_after_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": ["integer", "null"]
 					},
 					"source": {
@@ -487,6 +494,8 @@
 						"x_pdpp_role": "primary-title"
 					},
 					"credit_limit_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": ["integer", "null"]
 					},
 					"annual_percent_rate": {
@@ -548,17 +557,21 @@
 					},
 					"observed_on": {
 						"type": "string",
-						"format": "date",
-						"x_pdpp_role": "event-time"
+						"format": "date"
 					},
 					"current_balance_cents": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
+						"type": ["integer", "null"]
 					},
 					"available_credit_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": ["integer", "null"]
 					},
 					"cash_rewards_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": ["integer", "null"]
 					},
 					"billing_status": {

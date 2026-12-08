@@ -86,6 +86,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Install-to-registry journey over a fresh database: Postgres is a fixture for registration and reuse, not schema bootstrap.
   "test/connector-install-registry-integration.test.ts",
   "test/connector-install-sql-persistence.test.ts",
+  "test/connector-instance-config-store-postgres-race.test.ts",
   "test/connector-instance-credential-revoke-postgres.test.ts",
   "test/connector-instance-delete-upsert-two-process-race.test.ts",
   "test/connector-instance-delete-vs-queued-write-fence.test.ts",
@@ -219,6 +220,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/ref-dataset-routes.test.ts",
   "test/ref-source-webhook-route.test.ts",
   "test/retained-size-read-model.test.ts",
+  // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/explore-browse-badge-query-cost.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",

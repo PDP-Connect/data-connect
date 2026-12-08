@@ -24,6 +24,11 @@
  *     Column/table names come from the fixed schema.
  */
 
+import { streamFeedRole } from "@pdpp/connector-protocol";
+import {
+  appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields,
+  postgresDeclaredContentSql, RECORD_TEXT_SPACE, sqliteDeclaredContentSql,
+} from "./browse-content.ts";
 import { randomUUID } from "node:crypto";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
 import type {
@@ -175,6 +180,80 @@ const POSTGRES_OWNER_TIMELINE_KIND = ownerTimelineKindPredicate(
   "SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind WHERE kind->>'name' = records.stream"
 );
 
+function browseManifestLookup(person: PersonScope, instance: string, backend: "sqlite" | "postgres") {
+  const [connectionParam, ownerParam] = backend === "sqlite" ? ["?", "?"] : ["$1", "$2"];
+  return {
+    sql: `SELECT registered.manifest
+          FROM connector_instances AS instance
+          JOIN connectors AS registered ON registered.connector_id = instance.connector_id
+          WHERE instance.connector_instance_id = ${connectionParam}
+            AND instance.owner_subject_id = ${ownerParam}`,
+    params: [instance, person.personId],
+  };
+}
+
+/** A stream's declaration plus its siblings: readable children are declared on the siblings. */
+interface BrowseDeclaration {
+  readonly stream: unknown;
+  readonly streams: readonly unknown[];
+}
+
+type TimelineBrowseStream = (instance: string, stream: string) => BrowseDeclaration | undefined;
+type AsyncTimelineBrowseStream = (instance: string, stream: string) => Promise<BrowseDeclaration | undefined>;
+
+/**
+ * The declarations of the connections one request reads. Listing the partitions returns them in the same
+ * statement (no extra read); a request that never listed them (the upcoming page) reads one connection's
+ * manifest on demand. The count only ever sees connections the request listed, so a connection whose first
+ * record arrives mid-request is in neither the pages nor the count.
+ */
+interface BrowseStore {
+  readonly enabled: boolean;
+  listed: boolean;
+  readonly streamsByInstance: Map<string, readonly unknown[]>;
+}
+
+function newBrowseStore(enabled: boolean): BrowseStore {
+  return { enabled, listed: false, streamsByInstance: new Map() };
+}
+
+function rememberManifests(store: BrowseStore, rows: readonly RecentBrowseManifest[]): void {
+  for (const { instance, manifest } of rows) {
+    const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as { streams?: unknown[] } | null;
+    store.streamsByInstance.set(instance, Array.isArray(parsed?.streams) ? parsed.streams : []);
+  }
+  store.listed = true;
+}
+
+function declarationFromStore(store: BrowseStore, instance: string, stream: string): BrowseDeclaration | undefined {
+  const streams = store.streamsByInstance.get(instance);
+  return store.enabled && streams ? { stream: streams.find((entry) => (entry as { name?: unknown }).name === stream), streams } : undefined;
+}
+
+function sqliteBrowseDeclarations(store: BrowseStore, person: PersonScope): TimelineBrowseStream {
+  return (instance, stream) => {
+    if (!store.enabled) return undefined;
+    if (!store.streamsByInstance.has(instance)) {
+      const { sql, params } = browseManifestLookup(person, instance, "sqlite");
+      const row = getDb().prepare(sql).get(...params) as { manifest?: unknown } | undefined;
+      rememberManifests(store, [{ instance, manifest: row?.manifest }]);
+    }
+    return declarationFromStore(store, instance, stream);
+  };
+}
+
+function postgresBrowseDeclarations(store: BrowseStore, person: PersonScope): AsyncTimelineBrowseStream {
+  return async (instance, stream) => {
+    if (!store.enabled) return undefined;
+    if (!store.streamsByInstance.has(instance)) {
+      const { sql, params } = browseManifestLookup(person, instance, "postgres");
+      const { rows } = await postgresQuery(sql, params);
+      rememberManifests(store, [{ instance, manifest: rows[0]?.manifest }]);
+    }
+    return declarationFromStore(store, instance, stream);
+  };
+}
+
 // ---------------------------------------------------------------------------
 // SQLite substrate
 // ---------------------------------------------------------------------------
@@ -306,28 +385,38 @@ function parsePostgresRecordJson(recordJson: unknown): unknown {
   return parseSqliteRecordJson(recordJson);
 }
 
-function sqliteListPartitions(person: PersonScope, scope?: ExploreTimelineScope): readonly ExploreTimelinePartition[] {
+function sqliteListPartitions(person: PersonScope, scope: ExploreTimelineScope | undefined, store: BrowseStore): readonly ExploreTimelinePartition[] {
   // REVIEWED-DYNAMIC: SELECT DISTINCT query with no caller-controlled values.
   // No LIMIT: all partitions must be enumerable so every record is reachable.
   const whereParts = ["deleted = 0"];
   const binds: (string | number)[] = [];
   appendSqliteScope(whereParts, binds, person, scope);
-  const sql = `
-    SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
+  const partitions = `SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
     FROM (
       SELECT DISTINCT connector_instance_id, connector_id, stream
       FROM records
       WHERE ${whereParts.join(" AND ")}
     ) AS records
-    WHERE ${SQLITE_OWNER_TIMELINE_KIND}
-  `;
+    WHERE ${SQLITE_OWNER_TIMELINE_KIND}`;
+  // With browse on, the same statement also returns the manifest of each listed connection, once.
+  const sql = store.enabled
+    ? `WITH parts AS (${partitions})
+       SELECT 'p' AS kind, connectorId, connectorType, stream, NULL AS manifest FROM parts
+       UNION ALL
+       SELECT 'm', instance.connector_instance_id, NULL, NULL, registered.manifest
+       FROM connector_instances AS instance JOIN connectors AS registered ON registered.connector_id = instance.connector_id
+       WHERE instance.connector_instance_id IN (SELECT connectorId FROM parts)`
+    : partitions;
   const results: ExploreTimelinePartition[] = [];
-  for (const row of iterateDynamicSqlAcknowledged<{ connectorId: string; connectorType: string; stream: string }>(
+  const manifests: RecentBrowseManifest[] = [];
+  for (const row of iterateDynamicSqlAcknowledged<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(
     sql,
     binds
   )) {
-    results.push({ connectorId: row.connectorId, connectorType: row.connectorType, stream: row.stream });
+    if (row.kind === "m") manifests.push({ instance: row.connectorId, manifest: row.manifest });
+    else results.push({ connectorId: row.connectorId, connectorType: row.connectorType, stream: row.stream });
   }
+  if (store.enabled) rememberManifests(store, manifests);
   return results;
 }
 
@@ -402,7 +491,8 @@ function appendSqlitePartitionPageCursor(
 
 function sqlitePartitionPageQuery(
   input: PartitionPageInput,
-  person: PersonScope
+  person: PersonScope,
+  browseStream: BrowseDeclaration | undefined
 ): {
   readonly sql: string;
   readonly binds: (string | number)[];
@@ -416,6 +506,7 @@ function sqlitePartitionPageQuery(
   appendSqlitePerson(whereParts, binds, person);
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
+  appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
   binds.push(limit + 1);
   return {
     binds,
@@ -432,7 +523,7 @@ function sqlitePartitionPageQuery(
   };
 }
 
-function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope): PartitionPageResult {
+function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): PartitionPageResult {
   // REVIEWED-DYNAMIC: keyset WHERE clause varies by cursor presence and
   // snapshot anchor; all values are bound as parameters.
   const { limit } = input;
@@ -446,7 +537,7 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
   // emitted_at, so ordering degrades gracefully to the prior behavior until the
   // semantic backfill runs. SNAPSHOT MEMBERSHIP stays on the monotonic ingest
   // sequence (id <= snapshotSeq) — ordering and membership are different keys.
-  const { sql, binds } = sqlitePartitionPageQuery(input, person);
+  const { sql, binds } = sqlitePartitionPageQuery(input, person, browseStream);
 
   const rawRows: Array<{
     connectorId: string;
@@ -488,17 +579,57 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
   return { hasMore, rows };
 }
 
-function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope): number {
-  // REVIEWED-DYNAMIC: aggregate query, value is parameterized.
-  // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
-  // with old emitted_at are correctly counted as "new since snapshot".
+type RecentBrowseManifest = { instance: string; manifest: unknown };
+type FeedDeclaration = Parameters<typeof streamFeedRole>[0];
+
+function browseDeclarationsJson(store: BrowseStore, mixed: boolean): string {
+  return JSON.stringify([...store.streamsByInstance].flatMap(([instance, rawStreams]) => {
+    const streams = rawStreams as FeedDeclaration[];
+    return streams.flatMap((stream) => {
+      const contentFields = declaredRecordContentFields(stream, streams);
+      const mixedHidden = mixed && streamFeedRole(stream, streams) !== "row";
+      return contentFields.length || mixedHidden
+        ? [{ instance, stream: stream.name, content_fields: contentFields, mixed_hidden: mixedHidden }]
+        : [];
+    });
+  }));
+}
+
+function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): number {
+  // Snapshot membership is the ingest sequence, independent of emitted time.
   const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
   const binds: (string | number)[] = [input.snapshotSeq];
   appendSqliteScope(whereParts, binds, person, input);
-  const sql = `SELECT COUNT(*) AS cnt FROM records WHERE ${whereParts.join(" AND ")}`;
-  for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) {
-    return row.cnt ?? 0;
+  let join = "";
+  if (store.enabled) {
+    if (!store.listed) {
+      // Only when the partitions were never listed on this request: one batch for the connections with newer records.
+      const declarations = getDb().prepare(`
+        WITH recent AS (
+          SELECT DISTINCT records.connector_instance_id, instance.connector_id
+          FROM records JOIN connector_instances AS instance USING (connector_instance_id)
+          WHERE instance.owner_subject_id = ? AND records.id > ? AND records.deleted = 0
+        )
+        SELECT recent.connector_instance_id AS instance, registered.manifest
+        FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
+      `).all(person.personId, input.snapshotSeq) as unknown as RecentBrowseManifest[];
+      rememberManifests(store, declarations);
+    }
+    binds.unshift(browseDeclarationsJson(store, !input.streams?.length));
+    join = `LEFT JOIN (
+      SELECT json_extract(value, '$.instance') AS instance, json_extract(value, '$.stream') AS declared_stream,
+             json_extract(value, '$.content_fields') AS content_fields, json_extract(value, '$.mixed_hidden') AS hidden
+      FROM json_each(?)
+    ) AS declarations ON declarations.instance = records.connector_instance_id AND declarations.declared_stream = records.stream`;
+    // A connection this request never listed has no declaration to judge it by: it is in neither the pages nor the count.
+    whereParts.push(`records.connector_instance_id IN (SELECT value FROM json_each(?))`);
+    binds.push(JSON.stringify([...store.streamsByInstance.keys()]));
+    whereParts.push(`COALESCE(declarations.hidden, 0) = 0 AND
+      (COALESCE(json_array_length(declarations.content_fields), 0) = 0 OR ${sqliteDeclaredContentSql("declarations")})`);
+    binds.push(RECORD_TEXT_SPACE);
   }
+  const sql = `SELECT COUNT(*) AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`;
+  for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) return row.cnt ?? 0;
   return 0;
 }
 
@@ -510,7 +641,7 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
 // (cost ~472K on the live 2.8M corpus). Per-partition heads are merged soonest-first
 // and capped; per-partition counts are summed. Surfaces future-dated rows (e.g. YNAB
 // future budget months) in a dedicated "Upcoming" section instead of above today.
-function sqliteFetchUpcoming(input: UpcomingFetchInput, person: PersonScope): UpcomingFetchResult {
+function sqliteFetchUpcoming(input: UpcomingFetchInput, person: PersonScope, browseStream: TimelineBrowseStream): UpcomingFetchResult {
   // REVIEWED-DYNAMIC: all caller values are parameterized binds.
   const semExpr = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
   const computeTotal = input.computeTotal !== false;
@@ -525,7 +656,7 @@ function sqliteFetchUpcoming(input: UpcomingFetchInput, person: PersonScope): Up
 
   input.partitions.forEach((partition, partitionIndex) => {
     const after = afterByKey.get(upcomingPartitionKey(partition.connectorId, partition.stream)) ?? null;
-    const fetched = sqliteFetchUpcomingPartition(input, person, semExpr, computeTotal, partition, partitionIndex, after);
+    const fetched = sqliteFetchUpcomingPartition(input, person, semExpr, computeTotal, partition, partitionIndex, after, browseStream(partition.connectorId, partition.stream));
     total += fetched.total;
     tagged.push(...fetched.tagged);
     partitionOverflow[partitionIndex] = fetched.overflow;
@@ -560,7 +691,8 @@ function sqliteUpcomingQuery(
   input: UpcomingFetchInput,
   semanticExpression: string,
   partition: ExploreTimelinePartition,
-  after: UpcomingPartitionPosition | null
+  after: UpcomingPartitionPosition | null,
+  browseStream: BrowseDeclaration | undefined
 ): SqliteUpcomingQuery {
   const binds: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
   let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${semanticExpression} > ? AND ${SQLITE_OWNER_TIMELINE_KIND}`;
@@ -568,7 +700,9 @@ function sqliteUpcomingQuery(
     where += ` AND (${semanticExpression} > ? OR (${semanticExpression} = ? AND record_key > ?))`;
     binds.push(after.lastSemanticTime, after.lastSemanticTime, after.lastRecordKey);
   }
-  return { binds, where };
+  const clauses = [where];
+  appendSqliteBrowsePredicate(clauses, binds, browseStream?.stream, browseStream?.streams ?? []);
+  return { binds, where: clauses.join(" AND ") };
 }
 
 function sqliteCountUpcomingRows(query: SqliteUpcomingQuery, person: PersonScope): number {
@@ -636,9 +770,10 @@ function sqliteFetchUpcomingPartition(
   computeTotal: boolean,
   partition: ExploreTimelinePartition,
   partitionIndex: number,
-  after: UpcomingPartitionPosition | null
+  after: UpcomingPartitionPosition | null,
+  browseStream: BrowseDeclaration | undefined
 ): UpcomingPartitionFetch {
-  const query = sqliteUpcomingQuery(input, semanticExpression, partition, after);
+  const query = sqliteUpcomingQuery(input, semanticExpression, partition, after, browseStream);
   const total = computeTotal ? sqliteCountUpcomingRows(query, person) : 0;
   const { tagged, overflow } = sqliteFetchUpcomingTaggedRows(input, person, semanticExpression, partitionIndex, query);
   return { overflow, tagged, total };
@@ -774,8 +909,10 @@ function compareUpcomingAsc(a: PartitionRow, b: PartitionRow): number {
   return byTime === 0 ? a.recordKey.localeCompare(b.recordKey) : byTime;
 }
 
-export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
+export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = false): ExploreTimelineDependencies {
   const person = requirePersonScope(scope);
+  const store = newBrowseStore(browseText);
+  const browseStream = sqliteBrowseDeclarations(store, person);
   return {
     projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
@@ -785,19 +922,19 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimel
       return Promise.resolve(projectParentFacts(entries, rows));
     },
     countNewSinceSnapshot(input) {
-      return Promise.resolve(sqliteCountNewSinceSnapshot(input, person));
+      return Promise.resolve(sqliteCountNewSinceSnapshot(input, person, store));
     },
     fetchPartitionPage(input) {
-      return Promise.resolve(sqliteFetchPartitionPage(input, person));
+      return Promise.resolve(sqliteFetchPartitionPage(input, person, browseStream(input.connectorId, input.stream)));
     },
     fetchSnapshotAnchor() {
       return Promise.resolve(sqliteFetchSnapshotAnchor(person));
     },
     fetchUpcoming(input) {
-      return Promise.resolve(sqliteFetchUpcoming(input, person));
+      return Promise.resolve(sqliteFetchUpcoming(input, person, browseStream));
     },
     listPartitions(filter) {
-      return Promise.resolve(sqliteListPartitions(person, filter));
+      return Promise.resolve(sqliteListPartitions(person, filter, store));
     },
     loadCursorBlob(handle) {
       return Promise.resolve(sqliteLoadCursorBlob(handle));
@@ -833,7 +970,8 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimel
  */
 async function postgresListPartitions(
   person: PersonScope,
-  scope?: ExploreTimelineScope
+  scope: ExploreTimelineScope | undefined,
+  store: BrowseStore
 ): Promise<readonly ExploreTimelinePartition[]> {
   // No LIMIT: all (connector_instance_id, stream) pairs must be returned so
   // every record is reachable.
@@ -865,8 +1003,10 @@ async function postgresListPartitions(
   const params: (string | number | readonly string[])[] = [];
   appendPostgresScope(whereParts, params, person, scope);
   const whereClause = whereParts.join(" AND ");
-  const result = await postgresQuery<{ connectorId: string; connectorType: string; stream: string }>(
-    `WITH RECURSIVE t AS (
+  const partitions = `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
+     FROM t AS records
+     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
+  const recursive = `WITH RECURSIVE t AS (
        (SELECT connector_instance_id, connector_id, stream FROM records
         WHERE ${whereClause}
         ORDER BY connector_instance_id, stream, deleted
@@ -880,17 +1020,23 @@ async function postgresListPartitions(
          LIMIT 1
        ) nxt
        WHERE t.connector_instance_id IS NOT NULL
-     )
-     SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
-     FROM t AS records
-     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`,
-    params
-  );
-  return result.rows.map((r: { connectorId: string; connectorType: string; stream: string }) => ({
-    connectorId: r.connectorId,
-    connectorType: r.connectorType,
-    stream: r.stream,
-  }));
+     )`;
+  // With browse on, the same statement also returns the manifest of each listed connection, once.
+  const sql = store.enabled
+    ? `${recursive}, parts AS (${partitions})
+       SELECT 'p' AS kind, "connectorId", "connectorType", stream, NULL::jsonb AS manifest FROM parts
+       UNION ALL
+       SELECT 'm', instance.connector_instance_id, NULL, NULL, registered.manifest
+       FROM connector_instances AS instance JOIN connectors AS registered ON registered.connector_id = instance.connector_id
+       WHERE instance.connector_instance_id IN (SELECT "connectorId" FROM parts)`
+    : `${recursive} ${partitions}`;
+  const result = await postgresQuery<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(sql, params);
+  if (store.enabled) {
+    rememberManifests(store, result.rows.filter((row) => row.kind === "m").map((row) => ({ instance: row.connectorId, manifest: row.manifest })));
+  }
+  return result.rows
+    .filter((row) => row.kind !== "m")
+    .map((r) => ({ connectorId: r.connectorId, connectorType: r.connectorType, stream: r.stream }));
 }
 
 async function postgresFetchSnapshotAnchor(person: PersonScope): Promise<{ snapshotSeq: number } | null> {
@@ -916,7 +1062,7 @@ async function postgresFetchSnapshotAnchor(person: PersonScope): Promise<{ snaps
 }
 
 function postgresPartitionPageNowCeilingClause(
-  params: (string | number)[],
+  params: (string | number | readonly string[])[],
   semanticExpression: string,
   nowCeiling: PartitionPageInput["nowCeiling"]
 ): string {
@@ -928,7 +1074,7 @@ function postgresPartitionPageNowCeilingClause(
 }
 
 function postgresPartitionPageCursorClause(
-  params: (string | number)[],
+  params: (string | number | readonly string[])[],
   semanticExpression: string,
   direction: PartitionPageDirection,
   afterPosition: PartitionPageInput["afterPosition"]
@@ -943,7 +1089,7 @@ function postgresPartitionPageCursorClause(
   return `AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
 }
 
-async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope): Promise<PartitionPageResult> {
+async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): Promise<PartitionPageResult> {
   const { connectorId, stream, snapshotSeq, afterPosition, limit, nowCeiling } = input;
   // Scan direction over semantic time. "desc" (default) = newest-first; "asc" =
   // the order=oldest re-page. The keyset seek predicate and ORDER BY flip with
@@ -960,7 +1106,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
-  const params: (string | number)[] = [connectorId, stream, snapshotSeq];
+  const params: (string | number | readonly string[])[] = [connectorId, stream, snapshotSeq];
   const personFilter = postgresPersonConnectionFilter(person, params.length + 1);
   params.push(personFilter.param);
 
@@ -969,6 +1115,8 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const nowClause = postgresPartitionPageNowCeilingClause(params, semExpr, nowCeiling);
   const cursorClause = postgresPartitionPageCursorClause(params, semExpr, direction, afterPosition);
 
+  const browseClauses: string[] = [];
+  appendPostgresBrowsePredicate(browseClauses, params, browseStream?.stream, browseStream?.streams ?? []);
   params.push(limit + 1);
 
   const orderDir = PARTITION_PAGE_DIRECTION_SQL[direction].order;
@@ -985,6 +1133,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
        AND ${personFilter.sql}
        ${nowClause}
        ${cursorClause}
+       ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
      ORDER BY ${semExpr} ${orderDir}, record_key ${orderDir}
      LIMIT $${params.length}`,
     params
@@ -1015,14 +1164,41 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   return { hasMore, rows };
 }
 
-async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope): Promise<number> {
-  // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
-  // with old emitted_at are correctly counted as "new since snapshot".
+async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): Promise<number> {
   const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
+  let join = "";
+  if (store.enabled) {
+    if (!store.listed) {
+      // Only when the partitions were never listed on this request: one batch for the connections with newer records.
+      const { rows } = await postgresQuery<RecentBrowseManifest>(`
+        WITH recent AS (
+          SELECT DISTINCT records.connector_instance_id, instance.connector_id
+          FROM records JOIN connector_instances AS instance USING (connector_instance_id)
+          WHERE instance.owner_subject_id = $1 AND records.id > $2 AND records.deleted = FALSE
+        )
+        SELECT recent.connector_instance_id AS instance, registered.manifest
+        FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
+      `, [person.personId, input.snapshotSeq]);
+      rememberManifests(store, rows);
+    }
+    const declarationsParam = params.push(browseDeclarationsJson(store, !input.streams?.length));
+    // The joined declaration's stream has its own column name: the owner-kind clause aliases a function `kind`, and
+    // the scope clauses use an unqualified `stream`.
+    join = `LEFT JOIN (SELECT d.instance, d.stream AS declared_stream, d.content_fields, d.mixed_hidden
+      FROM jsonb_to_recordset($${declarationsParam}::jsonb)
+        AS d(instance text, stream text, content_fields jsonb, mixed_hidden boolean)) AS declarations
+      ON declarations.instance = records.connector_instance_id AND declarations.declared_stream = records.stream`;
+    // A connection this request never listed has no declaration to judge it by: it is in neither the pages nor the count.
+    const knownParam = params.push([...store.streamsByInstance.keys()]);
+    whereParts.push(`records.connector_instance_id = ANY($${knownParam}::text[])`);
+    const spaceParam = params.push(RECORD_TEXT_SPACE);
+    whereParts.push(`NOT COALESCE(declarations.mixed_hidden, FALSE) AND
+      (COALESCE(jsonb_array_length(declarations.content_fields), 0) = 0 OR ${postgresDeclaredContentSql("declarations", 0, spaceParam)})`);
+  }
   const result = await postgresQuery(
-    `SELECT COUNT(*)::bigint AS cnt FROM records WHERE ${whereParts.join(" AND ")}`,
+    `SELECT COUNT(*)::bigint AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`,
     params
   );
   return Number(result.rows[0]?.cnt ?? 0);
@@ -1048,7 +1224,8 @@ export const POSTGRES_UPCOMING_PARTITION_CONCURRENCY = 4;
 async function postgresFetchUpcoming(
   input: UpcomingFetchInput,
   person: PersonScope,
-  options: { readonly onInFlightChange?: (inFlight: number) => void } = {}
+  options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
+  browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
   const semExpr = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
   const computeTotal = input.computeTotal !== false;
@@ -1057,9 +1234,9 @@ async function postgresFetchUpcoming(
   const partitionResults = await mapWithConcurrency(
     input.partitions,
     POSTGRES_UPCOMING_PARTITION_CONCURRENCY,
-    (partition, partitionIndex) => {
+    async (partition, partitionIndex) => {
       const after = afterByKey.get(upcomingPartitionKey(partition.connectorId, partition.stream)) ?? null;
-      return postgresFetchUpcomingPartition(input, person, semExpr, computeTotal, partition, partitionIndex, after);
+      return postgresFetchUpcomingPartition(input, person, semExpr, computeTotal, partition, partitionIndex, after, await browseStream(partition.connectorId, partition.stream));
     },
     options
   );
@@ -1083,7 +1260,7 @@ async function postgresFetchUpcoming(
 }
 
 interface PostgresUpcomingQuery {
-  readonly params: (string | number)[];
+  readonly params: (string | number | readonly string[])[];
   readonly where: string;
 }
 
@@ -1091,15 +1268,18 @@ function postgresUpcomingQuery(
   input: UpcomingFetchInput,
   semanticExpression: string,
   partition: ExploreTimelinePartition,
-  after: UpcomingPartitionPosition | null
+  after: UpcomingPartitionPosition | null,
+  browseStream: BrowseDeclaration | undefined
 ): PostgresUpcomingQuery {
   let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${semanticExpression} > $4 AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
-  const params: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
+  const params: (string | number | readonly string[])[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
   if (after && after.lastSemanticTime !== null && after.lastRecordKey !== null) {
     where += ` AND (${semanticExpression} > $5 OR (${semanticExpression} = $5 AND record_key > $6))`;
     params.push(after.lastSemanticTime, after.lastRecordKey);
   }
-  return { params, where };
+  const clauses = [where];
+  appendPostgresBrowsePredicate(clauses, params, browseStream?.stream, browseStream?.streams ?? []);
+  return { params, where: clauses.join(" AND ") };
 }
 
 async function postgresCountUpcomingRows(query: PostgresUpcomingQuery, person: PersonScope): Promise<number> {
@@ -1166,9 +1346,10 @@ async function postgresFetchUpcomingPartition(
   computeTotal: boolean,
   partition: ExploreTimelinePartition,
   partitionIndex: number,
-  after: UpcomingPartitionPosition | null
+  after: UpcomingPartitionPosition | null,
+  browseStream: BrowseDeclaration | undefined
 ): Promise<UpcomingPartitionFetch> {
-  const query = postgresUpcomingQuery(input, semanticExpression, partition, after);
+  const query = postgresUpcomingQuery(input, semanticExpression, partition, after, browseStream);
   const total = computeTotal ? await postgresCountUpcomingRows(query, person) : 0;
   const { tagged, overflow } = await postgresFetchUpcomingTaggedRows(
     input,
@@ -1180,8 +1361,10 @@ async function postgresFetchUpcomingPartition(
   return { overflow, tagged, total };
 }
 
-export function buildPostgresExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
+export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText = false): ExploreTimelineDependencies {
   const person = requirePersonScope(scope);
+  const store = newBrowseStore(browseText);
+  const browseStream = postgresBrowseDeclarations(store, person);
   return {
     async projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
@@ -1190,11 +1373,11 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope): ExploreTim
       const rows = await postgresQuery(query.sql, query.params);
       return projectParentFacts(entries, rows.rows);
     },
-    countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person),
-    fetchPartitionPage: (input) => postgresFetchPartitionPage(input, person),
+    countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person, store),
+    fetchPartitionPage: async (input) => postgresFetchPartitionPage(input, person, await browseStream(input.connectorId, input.stream)),
     fetchSnapshotAnchor: () => postgresFetchSnapshotAnchor(person),
-    fetchUpcoming: (input, options) => postgresFetchUpcoming(input, person, options),
-    listPartitions: (filter) => postgresListPartitions(person, filter),
+    fetchUpcoming: (input, options) => postgresFetchUpcoming(input, person, options, browseStream),
+    listPartitions: (filter) => postgresListPartitions(person, filter, store),
     loadCursorBlob: postgresLoadCursorBlob,
     saveCursorBlob: postgresSaveCursorBlob,
   };
@@ -1497,9 +1680,9 @@ export function buildExploreRecordBucketsDeps(scope: PersonScope): ExploreRecord
  * storage backend (Postgres or SQLite). Every read is limited to `scope`'s
  * person.
  */
-export function buildExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
+export function buildExploreTimelineDeps(scope: PersonScope, browseText = false): ExploreTimelineDependencies {
   if (isPostgresStorageBackend()) {
-    return buildPostgresExploreTimelineDeps(scope);
+    return buildPostgresExploreTimelineDeps(scope, browseText);
   }
-  return buildSqliteExploreTimelineDeps(scope);
+  return buildSqliteExploreTimelineDeps(scope, browseText);
 }

@@ -1,11 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import type { PersonClock } from "../history/day-cut.ts";
+import { personDate, personDay, personHistoryTime, type PersonClock, type PersonZone, zoneOfClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
-import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
+import { type AppAccess, appActiveConnections } from "./app-access.ts";
 import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
@@ -28,8 +28,20 @@ export function appReadsPhrase(app: AppAccess): string {
 }
 
 /** When an app last read, in the words a row shows: a time, or "Never read". */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
-  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
+function appReadTime(value: string, now: number, zone: PersonZone, language: string): string {
+  if (!Number.isFinite(Date.parse(value))) return "Time not available";
+  return personDay(value, zone) === personDay(now, zone)
+    ? personHistoryTime(value, zone, language, now)
+    : personDate(value, zone, language, now);
+}
+
+export function appLastReadPhrase(
+  app: Pick<AppAccess, "lastRead">,
+  now: number,
+  zone: PersonZone = 0,
+  language = "en-US"
+): string {
+  return app.lastRead ? `Read ${appReadTime(app.lastRead, now, zone, language)}` : "Never read";
 }
 
 /** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
@@ -52,20 +64,29 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; language: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
+  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
 ): ListRowData {
-  const { clock, demo, language, now, stopped = false, presentation } = options;
+  const { clock, demo, language = "en-US", now, stopped = false, presentation } = options;
+  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+  if (app.localSignIns && app.state === "reading" && !stopped) {
+    const count = appActiveConnections(app).length;
+    return {
+      id: app.hrefId, title: `${app.name} on this computer`,
+      second: `${count.toLocaleString("en-US")} sign-in${count === 1 ? "" : "s"} · not confirmed`,
+      href, label: "app",
+    };
+  }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
+  const zone = clock ? zoneOfClock(clock) : 0;
   const detail = [
     appOriginLine(app),
-    appLastReadPhrase(grouped ?? app, now),
+    appLastReadPhrase(grouped ?? app, now, zone, language),
     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
     grouped ? "" : appAccessEndingSoon(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
+    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${appReadTime(app.stoppedAt, now, zone, language)}` : ""}`
     : appSecondLine(app, detail);
-  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }
