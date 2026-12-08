@@ -67,6 +67,7 @@ on:
       - scripts/sync-skills.js
       - scripts/verify-bundled-personal-server.mjs
       - scripts/verify-reference-stack.mjs
+      - scripts/verify-installed-dependencies.mjs
       - scripts/verify-release-ref.mjs
       # tsc -b in the frontend build type-checks all of these (tsconfig.node.json).
       - scripts/mutation-falsification/**
@@ -260,8 +261,43 @@ jobs:
           node-version: "24.22.1"
           architecture: ${{ matrix.node_arch }}
 
+      # Installed dependency trees, restored on pull requests and integration
+      # pushes only and saved by integration pushes only (see "Save installed
+      # dependencies"). The key names every input the trees depend on. A miss,
+      # or a restore the next step cannot confirm, runs the same `npm ci`
+      # commands as before. Releases and manual runs always install.
+      - name: Name the installed dependency cache
+        id: installed-inputs
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "node=$(node -p process.versions.node)-$(node -p process.arch)" >> "$GITHUB_OUTPUT"
+          node scripts/verify-installed-dependencies.mjs --print-cache-paths
+
+      # A restore that errors (for example a tar failure on Windows links) must
+      # not fail the job: it leaves cache-hit unset, the verify step is skipped
+      # and the full `npm ci` path runs, which starts from a clean tree.
+      - name: Restore installed dependencies
+        id: installed-dependencies
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.installed-inputs.outputs.paths }}
+          key: installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+
+      - name: Verify restored dependencies
+        id: installed-dependencies-verify
+        if: steps.installed-dependencies.outputs.cache-hit == 'true'
+        continue-on-error: true
+        shell: bash
+        run: node scripts/verify-installed-dependencies.mjs
+
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
+        with:
+          npm-downloads: ${{ steps.installed-dependencies-verify.outputs.valid != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -310,18 +346,49 @@ jobs:
           echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
         run: npm ci
 
-      - name: Install and build playwright-runner
-        working-directory: playwright-runner
+      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # unpacking: build the workspace packages and run the root postinstall
+      # (connector check and platform registry).
+      - name: Finish restored frontend dependencies
+        if: steps.installed-dependencies-verify.outputs.valid == 'true'
+        shell: bash
         run: |
-          npm ci
-          npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+          npm run prepare --workspaces --if-present
+          npm run postinstall
 
-      - name: Install, test, and build personal-server
+      - name: Install playwright-runner dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        working-directory: playwright-runner
+        run: npm ci
+
+      - name: Install personal-server dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        working-directory: personal-server
+        run: npm ci
+
+      - name: Install PDPP runtime dependencies
+        run: node scripts/ensure-pdpp-runtime.js
+
+      # Save the trees as installed, before any build or test touches them:
+      # the personal-server build replaces symlinks in its node_modules.
+      - name: Save installed dependencies
+        # Pull requests never build Intel macOS, so nothing would restore its tree.
+        if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.installed-inputs.outputs.paths }}
+          key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}
+
+      - name: Build playwright-runner
+        working-directory: playwright-runner
+        run: npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+
+      - name: Test and build personal-server
         working-directory: personal-server
         run: |
-          npm ci
           npm run test:security
           npm run build
 
@@ -334,9 +401,6 @@ jobs:
       - name: Verify the personal-server artifact runs outside its build tree
         working-directory: personal-server
         run: node scripts/verify-artifact-relocatable.js
-
-      - name: Install PDPP runtime dependencies
-        run: node scripts/ensure-pdpp-runtime.js
 
       - name: Stage reference-stack roots
         shell: bash
@@ -373,6 +437,11 @@ jobs:
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
+          # The installed tree replaces the npm downloads on macOS and Windows.
+          # On Linux they stay: the reference test lanes share that cache key.
+          # A run that restored the tree installed nothing, so it has no
+          # downloads to save.
+          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-verify.outputs.valid != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash
