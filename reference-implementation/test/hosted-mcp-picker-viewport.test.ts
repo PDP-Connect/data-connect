@@ -276,7 +276,7 @@ for (const size of [
       assert.equal(facts.wholePage, true, "the page scrolls whole");
       // Scrolled to the end, the summary and both buttons are whole in the window.
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
-      assert.match(facts.summary, /^1 data source · if you allow now, access ends \d/u, "the same summary, with the term, sits beside the buttons");
+      assert.match(facts.summary, /^1 data source · if you allow now, access ends [A-Z][a-z]{2} \d/u, "the same summary, with the term, sits beside the buttons");
       const facts2 = await measure(page, { reach: false, top: false });
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
