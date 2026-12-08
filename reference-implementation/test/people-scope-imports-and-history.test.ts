@@ -18,6 +18,7 @@ import { type CountRow, sqliteCountIndexableTextValues } from "../server/search-
 import {
   claimManualImportSet,
   findManualImportSet,
+  getManualImportSetForRunFor,
   markManualImportSetCleaned,
   markManualImportSetReady,
   prepareManualImportRun,
@@ -195,4 +196,116 @@ test("SQLite only: person B counts none of person A's indexable text", async () 
   } finally {
     closeDb();
   }
+});
+
+async function setRow(id: string): Promise<Record<string, unknown>> {
+  const [row] = await rows<Record<string, unknown>>(
+    "SELECT owner_subject_id, connection_id, run_id, expires_at, released, cleaned, set_hash FROM manual_import_sets WHERE set_id = ?",
+    [id]
+  );
+  assert.ok(row);
+  return { ...row, released: Number(row.released), cleaned: Number(row.cleaned) };
+}
+
+eachBackend("person B gets no manual import set for person A's run", async () => {
+  await addConnection("cin_a", "person_a");
+  await addConnection("cin_b", "person_b");
+  const id = await claimManualImportSet(A, { connectorId: CONNECTOR, hash: "set-run", targetConnectionId: "cin_a" });
+  assert.ok(id);
+  assert.equal(await markManualImportSetReady(A, id, "cin_a"), true);
+  const run = await prepareManualImportRun(A, { connectionId: "cin_a", setId: id });
+  assert.ok(run?.start);
+
+  assert.equal(await getManualImportSetForRunFor(A, "cin_a", run.runId), id);
+  assert.equal(await getManualImportSetForRunFor(B, "cin_a", run.runId), null, "B gets no set for A's run");
+  await exec("UPDATE manual_import_sets SET released = 1 WHERE set_id = ?", [id]);
+  assert.equal(await getManualImportSetForRunFor(A, "cin_a", run.runId, { includeReleased: true }), id);
+  assert.equal(
+    await getManualImportSetForRunFor(B, "cin_a", run.runId, { includeReleased: true }),
+    null,
+    "B gets no set for A's run, released sets included"
+  );
+});
+
+eachBackend("person B cannot claim or change person A's manual import set by claiming it again", async () => {
+  await addConnection("cin_a", "person_a");
+  await addConnection("cin_b", "person_b");
+  const identity = { connectorId: CONNECTOR, hash: "set-claim", targetConnectionId: "cin_a" };
+  const id = await claimManualImportSet(A, identity);
+  assert.ok(id);
+  const before = await setRow(id);
+
+  assert.equal(await claimManualImportSet(B, identity, Date.now() + 60_000), null, "B's same-identity claim takes nothing");
+  assert.deepEqual(await setRow(id), before, "A's set is unchanged");
+  const owned = await rows<{ set_id: string }>("SELECT set_id FROM manual_import_sets WHERE set_hash = ?", ["set-claim"]);
+  assert.deepEqual(
+    owned.map((row) => row.set_id),
+    [id],
+    "no second set exists for that identity"
+  );
+  assert.equal(await findManualImportSet(B, identity), null, "B still does not find A's set");
+  assert.equal((await findManualImportSet(A, identity))?.set_id, id);
+});
+
+eachBackend("person B's prepare of person A's manual import set changes nothing", async () => {
+  await addConnection("cin_a", "person_a");
+  await addConnection("cin_b", "person_b");
+  const id = await claimManualImportSet(A, { connectorId: CONNECTOR, hash: "set-prepare", targetConnectionId: "cin_a" });
+  assert.ok(id);
+  assert.equal(await markManualImportSetReady(A, id, "cin_a"), true);
+  const before = await setRow(id);
+
+  // The first lookup binds the scope's person, so B finds no set of A's, with or without naming it.
+  assert.equal(await prepareManualImportRun(B, { connectionId: "cin_a", setId: id }), null);
+  assert.equal(await prepareManualImportRun(B, { connectionId: "cin_a" }), null);
+  assert.deepEqual(await setRow(id), before, "A's set has no run and the same expiry");
+
+  const run = await prepareManualImportRun(A, { connectionId: "cin_a", setId: id });
+  assert.ok(run?.start);
+  const running = await setRow(id);
+  assert.equal(running.run_id, run.runId);
+  // Once A's set holds a run, B is not told A's run id either.
+  assert.equal(await prepareManualImportRun(B, { connectionId: "cin_a", setId: id }), null);
+  assert.equal(await prepareManualImportRun(B, { connectionId: "cin_a" }), null);
+  assert.deepEqual(await setRow(id), running, "A's run is untouched");
+});
+
+eachBackend("person B's sync history day pages list none of person A's runs or days", async () => {
+  await addConnection("cin_a", "person_a");
+  await addConnection("cin_b", "person_b");
+  for (const [runId, connection, day] of [
+    ["run_a1", "cin_a", "2026-11-25"],
+    ["run_a2", "cin_a", "2026-11-24"],
+    ["run_a3", "cin_a", "2026-11-22"],
+    ["run_b1", "cin_b", "2026-11-25"],
+    ["run_b2", "cin_b", "2026-11-20"],
+  ] as const) {
+    await exec(
+      `INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted,
+         started_at, completed_at)
+       VALUES (?, ?, ?, '{}', 'succeeded', 1, ?, ?)`,
+      [runId, connection, CONNECTOR, `${day}T12:00:00.000Z`, `${day}T12:00:00.000Z`]
+    );
+  }
+  const range = { first: "2026-11-01", last: "2026-11-30", offset: 0, days: 1 };
+  const page = async (scope: typeof A, before?: string) => {
+    const result = await readSyncHistory({ ...range, scope, ...(before ? { before } : {}) });
+    assert.equal(result.mode, "days");
+    return {
+      first_day: result.first_day,
+      before_day: result.before_day,
+      rows: result.data.map((row) => {
+        const { day, connection_id } = row as { connection_id: string; day: string };
+        return `${day} ${connection_id}`;
+      }),
+    };
+  };
+
+  assert.deepEqual(await page(B), { first_day: "2026-11-20", before_day: "2026-11-25", rows: ["2026-11-25 cin_b"] });
+  assert.deepEqual(await page(B, "2026-11-25"), { first_day: "2026-11-20", before_day: null, rows: ["2026-11-20 cin_b"] });
+  assert.deepEqual((await page(B, "2026-11-20")).rows, [], "B has no day before its earliest");
+
+  assert.deepEqual(await page(A), { first_day: "2026-11-22", before_day: "2026-11-25", rows: ["2026-11-25 cin_a"] });
+  assert.deepEqual((await page(A, "2026-11-25")).rows, ["2026-11-24 cin_a"]);
+  assert.deepEqual((await page(A, "2026-11-24")).rows, ["2026-11-22 cin_a"]);
 });
