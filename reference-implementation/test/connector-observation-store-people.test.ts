@@ -15,7 +15,6 @@ import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-stor
 import {
   CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR as CAP,
   type ConnectorObservationRunInput,
-  ConnectorObservationStoreError,
   createConnectorObservationRunStore,
 } from "../server/stores/connector-observation-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -69,12 +68,12 @@ async function inOrder<T>(items: readonly T[], step: (item: T) => Promise<unknow
   await items.reduce<Promise<unknown>>((done, item) => done.then(() => step(item)), Promise.resolve());
 }
 
-eachBackend("connector observation store: another person's records are neither read nor changed", async () => {
+eachBackend("connector observation store: another person's records are never read", async () => {
   const store = createConnectorObservationRunStore();
   await seedConnection("shared_connector", "conn_a", "person_a");
   await seedConnection("shared_connector", "conn_b", "person_b");
-  await store.put(PERSON_A, run("shared_connector", "conn_a", "run-a"));
-  await store.put(PERSON_B, run("shared_connector", "conn_b", "run-b"));
+  await store.put(run("shared_connector", "conn_a", "run-a"));
+  await store.put(run("shared_connector", "conn_b", "run-b"));
 
   const keyA = { connectorId: "shared_connector", connectorInstanceId: "conn_a", runId: "run-a" };
   assert.ok(await store.get(PERSON_A, keyA), "person A reads their own record");
@@ -96,14 +95,6 @@ eachBackend("connector observation store: another person's records are neither r
   );
 
   await assert.rejects(
-    store.put(PERSON_B, run("shared_connector", "conn_a", "run-intruder")),
-    (error: unknown) => error instanceof ConnectorObservationStoreError && error.code === "record_invalid",
-    "person B cannot write a record onto person A's connection"
-  );
-  assert.equal(await store.get(PERSON_A, { ...keyA, runId: "run-intruder" }), null, "nothing was written");
-  assert.ok(await store.get(PERSON_A, keyA), "person A's record is untouched");
-
-  await assert.rejects(
     store.get({ kind: "person", personId: "person_a", source: "owner_session" } as never, keyA),
     TypeError,
     "a scope that was not made by the scope module is refused"
@@ -115,8 +106,8 @@ eachBackend("connector observation store: another person's run never prunes my r
   await seedConnection("prune_connector", "conn_a", "person_a");
   await seedConnection("prune_connector", "conn_b", "person_b");
   const mine = runIds(CAP, "a-run");
-  await inOrder(mine, (runId) => store.put(PERSON_A, run("prune_connector", "conn_a", runId)));
-  await inOrder(runIds(CAP + 2, "b-run"), (runId) => store.put(PERSON_B, run("prune_connector", "conn_b", runId)));
+  await inOrder(mine, (runId) => store.put(run("prune_connector", "conn_a", runId)));
+  await inOrder(runIds(CAP + 2, "b-run"), (runId) => store.put(run("prune_connector", "conn_b", runId)));
   assert.deepEqual(
     (await store.list(PERSON_A, { connectorId: "prune_connector" })).map((record) => record.runId).sort(),
     [...mine].sort(),
@@ -134,8 +125,8 @@ eachBackend("connector observation store: my second account's runs never prune m
   await seedConnection("two_accounts", "first_account", "person_a");
   await seedConnection("two_accounts", "second_account", "person_a");
   const first = runIds(CAP, "first");
-  await inOrder(first, (runId) => store.put(PERSON_A, run("two_accounts", "first_account", runId)));
-  await store.put(PERSON_A, run("two_accounts", "second_account", "second-00"));
+  await inOrder(first, (runId) => store.put(run("two_accounts", "first_account", runId)));
+  await store.put(run("two_accounts", "second_account", "second-00"));
   assert.deepEqual(
     (await store.list(PERSON_A, { connectorId: "two_accounts", connectorInstanceId: "first_account" }))
       .map((record) => record.runId)

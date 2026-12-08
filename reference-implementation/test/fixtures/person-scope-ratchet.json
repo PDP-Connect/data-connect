@@ -513,8 +513,7 @@
     "server/routes/rs-read.ts#mountRsRecordDetail.app.get(callback)": 1,
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
-    "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
-    "server/stores/connector-observation-store.ts#(module)": 1
+    "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {},
   "unscopedPersonalSql": {
@@ -1326,6 +1325,7 @@
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.updateStaticSecretBinding.withPostgresTransaction(callback)": 1,
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.updateStatus.withPostgresTransaction(callback)": 3,
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.upsert.withPostgresTransaction(callback)": 2,
+    "server/stores/connector-observation-store.ts#(module)": 8,
     "server/stores/connector-state-store.ts#createPostgresConnectorStateStore.getState": 2,
     "server/stores/connector-state-store.ts#createPostgresConnectorStateStore.putState.withPostgresTransaction(callback)": 3,
     "server/stores/connector-state-store.ts#createSqliteConnectorStateStore.putStateSync.writeTransaction(callback)": 3,

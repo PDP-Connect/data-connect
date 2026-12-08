@@ -795,11 +795,11 @@ async function terminalEventSeenAtStoreWrite(stub: Stub, runId: string): Promise
   const store = getDefaultConnectorObservationStore();
   const put = store.put.bind(store);
   let terminalSeen: boolean | null = null;
-  const spy = mock.method(store, "put", async (scope: Parameters<typeof store.put>[0], input: Parameters<typeof store.put>[1]) => {
+  const spy = mock.method(store, "put", async (input: Parameters<typeof store.put>[0]) => {
     // PostgreSQL returns a promise here, SQLite a page; await covers both.
     const page = await listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 500 });
     terminalSeen = page.events.some((event) => event.event_type === "run.failed");
-    return put(scope, input);
+    return put(input);
   });
   try {
     await runStub(stub, runId, manifest());
@@ -895,9 +895,9 @@ test("a cancel that lands while the record is being stored cannot split the reco
   const abort = new AbortController();
   const store = getDefaultConnectorObservationStore();
   const put = store.put.bind(store);
-  const spy = mock.method(store, "put", async (scope: Parameters<typeof store.put>[0], input: Parameters<typeof store.put>[1]) => {
+  const spy = mock.method(store, "put", async (input: Parameters<typeof store.put>[0]) => {
     abort.abort();
-    return put(scope, input);
+    return put(input);
   });
   try {
     await runStub(stub, "run_c020_cancel_during_put", manifest(), {}, { cancelSignal: abort.signal });

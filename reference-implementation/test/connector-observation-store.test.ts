@@ -346,7 +346,7 @@ async function seedAndPut(
   runIds: readonly string[]
 ): Promise<void> {
   await harness.seedConnection(connectorId, connectorInstanceId);
-  await inOrder(runIds, (runId) => storeOf().put(OWNER, runInput(connectorId, connectorInstanceId, runId)));
+  await inOrder(runIds, (runId) => storeOf().put(runInput(connectorId, connectorInstanceId, runId)));
 }
 
 async function contractPersistsExactSnapshot(harness: Harness): Promise<void> {
@@ -354,7 +354,7 @@ async function contractPersistsExactSnapshot(harness: Harness): Promise<void> {
   const i = uniq("i-persist");
   await harness.seedConnection(c, i);
   const input = runInput(c, i, "run-persist");
-  await storeOf().put(OWNER, input);
+  await storeOf().put(input);
 
   const expected = {
     ...(JSON.parse(JSON.stringify(input)) as ConnectorObservationRunInput),
@@ -405,9 +405,9 @@ async function contractNamespaceAndInstanceSeparation(harness: Harness): Promise
   await harness.seedConnection(c1, i1);
   await harness.seedConnection(c1, i2);
   await harness.seedConnection(c2, i3);
-  await storeOf().put(OWNER, runInput(c1, i1, "shared"));
-  await storeOf().put(OWNER, runInput(c1, i2, "shared"));
-  await storeOf().put(OWNER, runInput(c2, i3, "shared"));
+  await storeOf().put(runInput(c1, i1, "shared"));
+  await storeOf().put(runInput(c1, i2, "shared"));
+  await storeOf().put(runInput(c2, i3, "shared"));
 
   const fromI1 = await storeOf().get(OWNER, {
     connectorId: c1,
@@ -471,12 +471,12 @@ async function contractRetentionIsPerConnection(harness: Harness): Promise<void>
   // Retention is per connection (lead-approved): i1 overflows its own 8, i2 holds two.
   await inOrder(
     Array.from({ length: CAP + 2 }, (_, index) => index + 1),
-    (n) => storeOf().put(OWNER, runInput(c1, i1, `run-${pad(n)}`))
+    (n) => storeOf().put(runInput(c1, i1, `run-${pad(n)}`))
   );
-  await inOrder(["other-01", "other-02"], (runId) => storeOf().put(OWNER, runInput(c1, i2, runId)));
+  await inOrder(["other-01", "other-02"], (runId) => storeOf().put(runInput(c1, i2, runId)));
   await inOrder(
     Array.from({ length: 3 }, (_, index) => index + 1),
-    (n) => storeOf().put(OWNER, runInput(c2, i3, `run-${pad(n)}`))
+    (n) => storeOf().put(runInput(c2, i3, `run-${pad(n)}`))
   );
 
   const expectedRuns = Array.from({ length: CAP }, (_, index) => `run-${pad(CAP + 2 - index)}`);
@@ -553,7 +553,7 @@ async function contractOversizeRejectedBeforeMutation(harness: Harness): Promise
     },
   } as unknown as ConnectorObservationRunInput;
 
-  await expectStoreError(storeOf().put(OWNER, oversize), "record_oversize", "an oversize record is rejected");
+  await expectStoreError(storeOf().put(oversize), "record_oversize", "an oversize record is rejected");
   assert.equal(await harness.rowCount(c), CAP, "an oversize write does not change the row count");
   assert.deepEqual(await harness.retainedSequences(c), before, "an oversize write does not prune or renumber");
   assert.equal(
@@ -583,13 +583,13 @@ async function contractRepeatPutIsIdempotent(harness: Harness): Promise<void> {
   await harness.seedConnection(c1, i1);
   await harness.seedConnection(c2, i3);
   const original = runInput(c1, i1, "dup");
-  await storeOf().put(OWNER, original);
-  await storeOf().put(OWNER, original);
+  await storeOf().put(original);
+  await storeOf().put(original);
   assert.equal(await harness.rowCount(c1), 1, "a repeat put of the same run does not grow the row count");
 
   const conflicting: ConnectorObservationRunInput = { ...original, doneBasis: [] };
   await expectStoreError(
-    storeOf().put(OWNER, conflicting),
+    storeOf().put(conflicting),
     "record_conflict",
     "different content for the same run is rejected"
   );
@@ -601,7 +601,7 @@ async function contractRepeatPutIsIdempotent(harness: Harness): Promise<void> {
   assert.equal(stored?.diagnosis.category, "auth_rejected", "the stored record keeps its original content");
 
   const other = runInput(c2, i3, "dup");
-  await storeOf().put(OWNER, other);
+  await storeOf().put(other);
   const c1After = await storeOf().get(OWNER, {
     connectorId: c1,
     connectorInstanceId: i1,
@@ -632,7 +632,7 @@ async function contractValidationAndLimit(harness: Harness): Promise<void> {
   );
 
   await expectStoreError(
-    storeOf().put(OWNER, { ...runInput(c, i, "run-blank"), runId: "   " }),
+    storeOf().put({ ...runInput(c, i, "run-blank"), runId: "   " }),
     "record_invalid",
     "a blank run id is rejected"
   );
@@ -640,7 +640,7 @@ async function contractValidationAndLimit(harness: Harness): Promise<void> {
     ...runInput(c, i, "run-bad"),
     snapshot: { defects: [], truncated: false },
   } as unknown as ConnectorObservationRunInput;
-  await expectStoreError(storeOf().put(OWNER, missingFacts), "record_invalid", "a snapshot without facts is rejected");
+  await expectStoreError(storeOf().put(missingFacts), "record_invalid", "a snapshot without facts is rejected");
   await inOrder(
     [
       { action: "refresh_credentials", attribution: "runtime", origin: "done_error" },
@@ -651,7 +651,7 @@ async function contractValidationAndLimit(harness: Harness): Promise<void> {
     (suggestion) => {
       const input = runInput(c, i, "invalid-suggestion");
       return expectStoreError(
-        storeOf().put(OWNER, {
+        storeOf().put({
           ...input,
           snapshot: { ...input.snapshot, connector_suggestions: [suggestion] },
         } as unknown as ConnectorObservationRunInput),
@@ -662,7 +662,7 @@ async function contractValidationAndLimit(harness: Harness): Promise<void> {
   );
   const excessiveSuggestions = runInput(c, i, "excessive-suggestions");
   await expectStoreError(
-    storeOf().put(OWNER, {
+    storeOf().put({
       ...excessiveSuggestions,
       snapshot: {
         ...excessiveSuggestions.snapshot,
@@ -693,7 +693,7 @@ async function contractDeletingConnectionCascades(harness: Harness): Promise<voi
   const sibling = uniq("i-cascade-sibling");
   await seedAndPut(harness, c, deleted, ["run-01", "run-02"]);
   await harness.seedConnection(c, sibling);
-  await storeOf().put(OWNER, runInput(c, sibling, "run-03"));
+  await storeOf().put(runInput(c, sibling, "run-03"));
   assert.equal(await harness.rowCount(c), 3, "three runs are recorded before the deletion");
 
   await harness.deleteConnection(deleted);
@@ -730,7 +730,7 @@ async function contractRollsBackOnFault(harness: Harness): Promise<void> {
 
   await harness.installFault("prune");
   try {
-    await assert.rejects(storeOf().put(OWNER, runInput(c, i, "run-09")), PRUNE_FAULT, "a prune fault fails the write");
+    await assert.rejects(storeOf().put(runInput(c, i, "run-09")), PRUNE_FAULT, "a prune fault fails the write");
   } finally {
     await harness.removeFault("prune");
   }
@@ -747,14 +747,14 @@ async function contractRollsBackOnFault(harness: Harness): Promise<void> {
 
   await harness.installFault("insert");
   try {
-    await assert.rejects(storeOf().put(OWNER, runInput(c, i, "run-09")), INSERT_FAULT, "an insert fault fails the write");
+    await assert.rejects(storeOf().put(runInput(c, i, "run-09")), INSERT_FAULT, "an insert fault fails the write");
   } finally {
     await harness.removeFault("insert");
   }
   assert.equal(await harness.rowCount(c), CAP, "a failed insert leaves the retained rows as they were");
   assert.deepEqual(await harness.retainedSequences(c), before, "a failed insert leaves sequences unchanged");
 
-  await storeOf().put(OWNER, runInput(c, i, "run-09"));
+  await storeOf().put(runInput(c, i, "run-09"));
   assert.equal(await harness.rowCount(c), CAP, "after the faults are removed the write succeeds and prunes once");
 }
 
@@ -767,7 +767,7 @@ async function contractConcurrentPutsKeepRetention(harness: Harness): Promise<vo
   await harness.seedConnection(other, otherInstance);
   const total = 3 * CAP;
   const writes = Array.from({ length: total }, (_, index) =>
-    storeOf().put(OWNER, runInput(c, instances[index % instances.length] ?? "", `run-${pad(index + 1)}`))
+    storeOf().put(runInput(c, instances[index % instances.length] ?? "", `run-${pad(index + 1)}`))
   );
   await Promise.all(writes);
 
@@ -780,7 +780,7 @@ async function contractConcurrentPutsKeepRetention(harness: Harness): Promise<vo
   );
 
   const same = runInput(other, otherInstance, "same");
-  await Promise.all([storeOf().put(OWNER, same), storeOf().put(OWNER, same)]);
+  await Promise.all([storeOf().put(same), storeOf().put(same)]);
   assert.equal(await harness.rowCount(other), 1, "concurrent identical puts store one row");
 }
 
@@ -803,10 +803,10 @@ async function contractRejectsMalformedElements(harness: Harness): Promise<void>
     ["a defect carrying connector text", { ...base.snapshot, defects: [{ ...goodDefect, message: "private text" }] } as never],
   ];
   await inOrder(malformed, ([label, snapshot]) =>
-    expectStoreError(storeOf().put(OWNER, { ...base, runId: "run-bad-element", snapshot }), "record_invalid", label)
+    expectStoreError(storeOf().put({ ...base, runId: "run-bad-element", snapshot }), "record_invalid", label)
   );
   assert.equal(await harness.rowCount(c), 0, "a rejected record mutates nothing");
-  await storeOf().put(OWNER, base);
+  await storeOf().put(base);
   assert.equal(await harness.rowCount(c), 1, "the runtime-built record is still accepted");
 }
 
@@ -819,7 +819,7 @@ async function contractDiagnosisIsDerivedOnRead(harness: Harness): Promise<void>
   const i = uniq("i-derive");
   await harness.seedConnection(c, i);
   const input = runInput(c, i, "run-derive");
-  await storeOf().put(OWNER, input);
+  await storeOf().put(input);
   const key = { connectorId: c, connectorInstanceId: i, runId: "run-derive" };
   assert.equal((await storeOf().get(OWNER, key))?.diagnosis.category, "auth_rejected");
 
@@ -869,13 +869,13 @@ async function retainedRenameHistory(harness: Harness, postgres: boolean): Promi
   await harness.seedConnection("claude_code", instance);
   const current = runInput("claude-code", instance, "shared");
   const retired = { ...runInput("claude_code", instance, "shared"), doneBasis: [] };
-  await storeOf().put(OWNER, retired);
-  await storeOf().put(OWNER, current);
-  await storeOf().put(OWNER, runInput("claude_code", instance, "old-only"));
+  await storeOf().put(retired);
+  await storeOf().put(current);
+  await storeOf().put(runInput("claude_code", instance, "old-only"));
   const unrelatedInstance = uniq("unrelated");
   const unrelated = runInput("unrelated-history", unrelatedInstance, uniq("untouched"));
   await harness.seedConnection("unrelated-history", unrelatedInstance);
-  await storeOf().put(OWNER, unrelated);
+  await storeOf().put(unrelated);
   if (postgres) await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id = $1", [CONNECTOR_ID_RENAME_MIGRATION_ID]);
   await harness.reopen();
   const history = await storeOf().list(OWNER, { connectorId: "claude-code" });
@@ -889,7 +889,7 @@ async function retainedRenameHistory(harness: Harness, postgres: boolean): Promi
   else getDb().prepare("DELETE FROM connector_observation_runs WHERE connector_id = 'claude-code' AND run_id = 'shared'").run();
   assert.equal((await storeOf().get(OWNER, { connectorId: "claude-code", connectorInstanceId: instance, runId: "shared" }))?.connectorId, "claude_code");
   for (let i = 0; i < CAP; i++) {
-    await storeOf().put(OWNER, runInput("claude-code", instance, `later-${i}`));
+    await storeOf().put(runInput("claude-code", instance, `later-${i}`));
     if (i === CAP - 3) {
       assert.equal(await harness.rowCount("claude_code"), 1, "retired row survives while inside merged latest eight");
       assert.equal(await harness.rowCount("claude-code"), CAP - 1);
@@ -938,7 +938,7 @@ async function highRetiredRenameHistory(harness: Harness, postgres: boolean, mig
     assert.deepEqual(await harness.retainedSequences("claude_code"), [-7, -6, -5, -4, -3, -2, -1, 0], "retired order fits below current minimum 1");
   }
   const fresh = runInput("claude-code", instance, "fresh");
-  await storeOf().put(OWNER, fresh);
+  await storeOf().put(fresh);
   assert.ok(await storeOf().get(OWNER, fresh), "new canonical run survives its prune");
   assert.deepEqual((await storeOf().list(OWNER, { connectorId: "claude-code" })).map(row => row.runId), ["fresh", "shared-8", "shared-7", "shared-6", "shared-5", "shared-4", "shared-3", "shared-2"]);
   assert.equal(await harness.rowCount("claude_code"), migrate ? 0 : 7);
@@ -1092,13 +1092,13 @@ async function contractWriteWaitIsBounded(harness: Harness): Promise<void> {
   try {
     await lockTaken;
     const started = Date.now();
-    await assert.rejects(bounded.put(OWNER, runInput(c, i, "run-blocked")), "a put behind a stalled writer must fail");
+    await assert.rejects(bounded.put(runInput(c, i, "run-blocked")), "a put behind a stalled writer must fail");
     assert.ok(Date.now() - started < 5000, "the wait for the writer lock is bounded");
   } finally {
     release();
     await holder;
   }
-  await bounded.put(OWNER, runInput(c, i, "run-after"));
+  await bounded.put(runInput(c, i, "run-after"));
   assert.equal(await harness.rowCount(c), 1, "a later put succeeds once the lock is free");
 }
 
@@ -1142,8 +1142,8 @@ async function otherPersonRunKeepsRecords(postgres: boolean): Promise<void> {
   await seedOwnedConnection(postgres, c, mine, "person_a");
   await seedOwnedConnection(postgres, c, theirs, "person_b");
   const myRuns = Array.from({ length: CAP }, (_, n) => `a-run-${pad(n)}`);
-  await inOrder(myRuns, (runId) => storeOf().put(PERSON_A, runInput(c, mine, runId)));
-  await storeOf().put(PERSON_B, runInput(c, theirs, "b-run-00"));
+  await inOrder(myRuns, (runId) => storeOf().put(runInput(c, mine, runId)));
+  await storeOf().put(runInput(c, theirs, "b-run-00"));
 
   const kept = await storeOf().list(PERSON_A, { connectorId: c, connectorInstanceId: mine });
   assert.deepEqual(
