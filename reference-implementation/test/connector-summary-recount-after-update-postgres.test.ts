@@ -17,7 +17,9 @@ import {
 	initPostgresStorage,
 	postgresQuery,
 } from "../server/postgres-storage.ts";
+import { deleteRecord, ingestRecord } from "../server/records.ts";
 import {
+	getConnectorSummaryForRoute,
 	invalidateConnectorSummariesCache,
 	listConnectorSummaries,
 } from "../server/ref-control.ts";
@@ -87,6 +89,12 @@ async function summary() {
 		(entry) => entry.connector_instance_id === INSTANCE_ID,
 	);
 	assert.ok(found, "the connection must be listed");
+	const retained = await getConnectorSummaryForRoute(INSTANCE_ID, null, {
+		profile: "retained_count_summary",
+	});
+	assert.ok(retained);
+	assert.equal(retained.total_records_state, found.total_records_state);
+	assert.equal(retained.total_records, found.total_records);
 	return found;
 }
 
@@ -102,21 +110,25 @@ async function addRecords(from: number, count: number): Promise<void> {
 	);
 }
 
+async function seedConnection(): Promise<void> {
+	await registerConnector(manifest("1.0.0"), {
+		backfillRetrievalIndexes: false,
+	});
+	const now = new Date().toISOString();
+	await postgresQuery(
+		`INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES ($1, 'owner_local', $2, 'Recount probe', 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
+		[INSTANCE_ID, CONNECTOR_ID, now],
+	);
+}
+
 test("PostgreSQL: an update keeps the last count as stale, and the repair ends it", {
 	skip: POSTGRES_SKIP,
 }, async () => {
 	await withPostgres(async () => {
-		await registerConnector(manifest("1.0.0"), {
-			backfillRetrievalIndexes: false,
-		});
-		const now = new Date().toISOString();
-		await postgresQuery(
-			`INSERT INTO connector_instances(
-         connector_instance_id, owner_subject_id, connector_id, display_name, status,
-         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
-       ) VALUES ($1, 'owner_local', $2, 'Recount probe', 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
-			[INSTANCE_ID, CONNECTOR_ID, now],
-		);
+		await seedConnection();
 		await addRecords(0, 3);
 		await reconcileConnectorSummaryEvidence(null);
 		const before = await summary();
@@ -141,3 +153,62 @@ test("PostgreSQL: an update keeps the last count as stale, and the repair ends i
 		assert.equal(after.total_records_state, "known");
 	});
 });
+
+test("PostgreSQL: a source whose first count failed is never counted", {
+	skip: POSTGRES_SKIP,
+}, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		await postgresQuery("ALTER TABLE records RENAME TO records_unreadable");
+		try {
+			assert.equal((await reconcileConnectorSummaryEvidence(null)).failed, 1);
+		} finally {
+			await postgresQuery("ALTER TABLE records_unreadable RENAME TO records");
+		}
+		const stored = await postgresQuery(
+			"SELECT record_snapshot_state FROM connector_summary_evidence WHERE connector_instance_id = $1",
+			[INSTANCE_ID],
+		);
+		assert.equal(stored.rows[0]?.record_snapshot_state, "failed");
+		assert.equal((await summary()).total_records_state, "unobserved");
+	}));
+
+test("PostgreSQL: an update keeps a successfully scanned but unobserved count unobserved", {
+	skip: POSTGRES_SKIP,
+}, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
+		assert.equal((await summary()).total_records_state, "unobserved");
+
+		await registerConnector(manifest("2.0.0", "at"), {
+			backfillRetrievalIndexes: false,
+		});
+		assert.equal((await summary()).total_records_state, "unobserved");
+	}));
+
+test("PostgreSQL: a measured zero that is then marked for a recount stays a stale zero", {
+	skip: POSTGRES_SKIP,
+}, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		const target = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
+		await ingestRecord(target, {
+			data: { id: "m-1" },
+			emitted_at: new Date().toISOString(),
+			key: "m-1",
+			stream: "messages",
+		});
+		await deleteRecord(target, "messages", "m-1");
+		await reconcileConnectorSummaryEvidence(null);
+		const measured = await summary();
+		assert.equal(measured.total_records, 0);
+		assert.equal(measured.total_records_state, "known_zero");
+
+		await registerConnector(manifest("2.0.0", "at"), {
+			backfillRetrievalIndexes: false,
+		});
+		const pending = await summary();
+		assert.equal(pending.total_records, 0);
+		assert.equal(pending.total_records_state, "stale");
+	}));

@@ -21,9 +21,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
-import { markConnectorSummaryEvidenceDirty } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { deleteRecord, ingestRecord } from "../server/records.ts";
 import {
+	getConnectorSummaryForRoute,
 	invalidateConnectorSummariesCache,
 	listConnectorSummaries,
 } from "../server/ref-control.ts";
@@ -74,7 +75,7 @@ async function withTempDb(fn: () => Promise<void>): Promise<void> {
 	}
 }
 
-async function seedCountedConnection(records: number): Promise<void> {
+async function seedConnection(): Promise<void> {
 	await registerConnector(manifest("1.0.0"), {
 		backfillRetrievalIndexes: false,
 	});
@@ -95,6 +96,10 @@ async function seedCountedConnection(records: number): Promise<void> {
 			now,
 			now,
 		);
+}
+
+async function seedCountedConnection(records: number): Promise<void> {
+	await seedConnection();
 	addRecords(0, records);
 	await reconcileConnectorSummaryEvidence(null);
 }
@@ -122,9 +127,14 @@ async function summary() {
 		(entry) => entry.connector_instance_id === INSTANCE_ID,
 	);
 	assert.ok(found, "the connection must be listed");
+	const retained = await getConnectorSummaryForRoute(INSTANCE_ID, null, {
+		profile: "retained_count_summary",
+	});
+	assert.ok(retained);
+	assert.equal(retained.total_records_state, found.total_records_state);
+	assert.equal(retained.total_records, found.total_records);
 	return found;
 }
-
 
 test("an update keeps the last count and serves it as stale until the recount", () =>
 	withTempDb(async () => {
@@ -178,56 +188,46 @@ test("the recount ends the stale state and the number changes when it changed", 
 		assert.equal(after.total_records_state, "known");
 	}));
 
-async function connectWithFirstCountFailing(): Promise<void> {
-	await registerConnector(manifest("1.0.0"), {
-		backfillRetrievalIndexes: false,
-	});
-	const now = new Date().toISOString();
-	getDb()
-		.prepare(
-			`INSERT INTO connector_instances(
-         connector_instance_id, owner_subject_id, connector_id, display_name, status,
-         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
-       ) VALUES (?, ?, ?, ?, 'active', 'account', ?, '{}', ?, ?, NULL)`,
-		)
-		.run(INSTANCE_ID, OWNER, CONNECTOR_ID, "Recount probe", INSTANCE_ID, now, now);
-	// The records table is unreadable for the first count, so the count fails before any count succeeded.
-	getDb().exec("ALTER TABLE records RENAME TO records_unreadable");
-	try {
-		await reconcileConnectorSummaryEvidence(null);
-	} catch {
-		// A failed first count is the state under test; the failure is recorded on the evidence row.
-	}
-	getDb().exec("ALTER TABLE records_unreadable RENAME TO records");
-}
-
 test("a source whose first count failed is never counted, not a stale zero", () =>
 	withTempDb(async () => {
-		await connectWithFirstCountFailing();
+		await seedConnection();
+		// The records table is unreadable for the first count.
+		getDb().exec("ALTER TABLE records RENAME TO records_unreadable");
+		try {
+			assert.equal((await reconcileConnectorSummaryEvidence(null)).failed, 1);
+		} finally {
+			getDb().exec("ALTER TABLE records_unreadable RENAME TO records");
+		}
 		const stored = getDb()
-			.prepare(
-				"SELECT computed_at, total_records FROM connector_summary_evidence WHERE connector_instance_id = ?",
-			)
-			.get<{ computed_at: string | null; total_records: number }>(INSTANCE_ID);
-		assert.ok(stored, "the failed first count leaves an evidence row");
-		assert.equal(stored.computed_at, null, "no count ever succeeded");
-		assert.equal(stored.total_records, 0, "the column default is a zero that was never measured");
+			.prepare("SELECT record_snapshot_state FROM connector_summary_evidence WHERE connector_instance_id = ?")
+			.get<{ record_snapshot_state: string }>(INSTANCE_ID);
+		assert.equal(stored?.record_snapshot_state, "failed");
+		assert.equal((await summary()).total_records_state, "unobserved");
+	}));
 
-		const read = await summary();
-		assert.notEqual(
-			read.total_records_state,
-			"stale",
-			"a zero that was never measured is not a count waiting for its recount",
-		);
-		assert.equal(read.total_records_state, "unobserved");
+test("an update keeps a successfully scanned but unobserved count unobserved", () =>
+	withTempDb(async () => {
+		await seedConnection();
+		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
+		assert.equal((await summary()).total_records_state, "unobserved");
+
+		await registerConnector(manifest("2.0.0", "at"), {
+			backfillRetrievalIndexes: false,
+		});
+		assert.equal((await summary()).total_records_state, "unobserved");
 	}));
 
 test("a measured zero that is then marked for a recount stays a stale zero", () =>
 	withTempDb(async () => {
-		await seedCountedConnection(3);
-		// Every record is removed and the count is taken again: a zero that was measured.
-		getDb().prepare("DELETE FROM records WHERE connector_instance_id = ?").run(INSTANCE_ID);
-		await markConnectorSummaryEvidenceDirty({ connectorInstanceId: INSTANCE_ID, reason: "records removed" });
+		await seedConnection();
+		const target = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
+		await ingestRecord(target, {
+			data: { id: "m-1" },
+			emitted_at: new Date().toISOString(),
+			key: "m-1",
+			stream: "messages",
+		});
+		await deleteRecord(target, "messages", "m-1");
 		await reconcileConnectorSummaryEvidence(null);
 		const measured = await summary();
 		assert.equal(measured.total_records, 0);
