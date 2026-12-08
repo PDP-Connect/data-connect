@@ -599,6 +599,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;
   readonly webPushMarkSuccess: MutationQuery;
+  readonly webPushRevokeSignedOutSession: MutationQuery;
   readonly webPushRevokeSubscription: MutationQuery;
   readonly webPushUpsertSubscription: MutationQuery;
 }

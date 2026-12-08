@@ -720,7 +720,7 @@ test("an owner can inspect, answer and cancel a just-started run before its firs
 
 peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
 	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);
-	const { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } = await import(savedViewsUrl.href);
+	const { clearLegacySavedViewsAfterSignOut, parseSavedViews, SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } = await import(savedViewsUrl.href);
 	const storage = new Map<string, string>();
 	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
 	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
@@ -729,7 +729,12 @@ peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => 
 		body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST",
 	});
 	assert.equal(logout.status, 204, "control: A signs out");
-	if (/"storage"/i.test(logout.headers.get("clear-site-data") ?? "")) storage.clear();
+	// The console applies this narrow cleanup after the same successful logout response.
+	// Browser component coverage dispatches the actual form and verifies the wiring.
+	const scoped = savedViewsStorageKey("person:b");
+	storage.set(scoped, "B keeps their own view");
+	clearLegacySavedViewsAfterSignOut?.(logout.status, { removeItem: (key: string) => { storage.delete(key); } });
+	assert.equal(storage.get(scoped), "B keeps their own view");
 	assert.equal((await asB().as("/_ref/connections")).status, 200, "control: B is signed in");
 	const views = parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null);
 	assert.equal(views.length, 0, "B sees A's saved Explore view after sign-out");

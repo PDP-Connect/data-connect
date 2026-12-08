@@ -14,14 +14,14 @@ export default async function RunDetailPage({ params, searchParams }: { params: 
   const query = await searchParams;
   if (flowPreviewState("details",query)) return <RunTechnicalPage params={params} searchParams={Promise.resolve(query)} />;
   const { runId } = await params;
-  const { model,offset } = await loadOneSync(decodeURIComponent(runId),query);
+  const { model,offset,language } = await loadOneSync(decodeURIComponent(runId),query);
   if (!model) notFound();
   const practice = practiceEnabled(query.demo);
   return (
     <RecordroomShellWithPalette>
       <DayCut />
       <RunDetailPoller enabled={!practice && (model.outcome === "syncing" || model.outcome === "needs_you")} readAt={Date.now()}>
-        <OneSyncView model={model} offset={offset} practice={practice} />
+        <OneSyncView model={model} offset={offset} language={language} practice={practice} />
       </RunDetailPoller>
     </RecordroomShellWithPalette>
   );

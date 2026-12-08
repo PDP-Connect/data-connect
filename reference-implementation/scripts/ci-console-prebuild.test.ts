@@ -18,6 +18,7 @@ const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation.yml");
 const POSTGRES_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation-postgres.yml");
+const CONSOLE_CACHE_ACTION_PATH = join(REPO_ROOT, ".github/actions/console-build-cache/action.yml");
 const MUTATION_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/mutation.yml");
 const REFERENCE_DEPENDENCY_ACTION_PATH = join(REPO_ROOT, ".github/actions/reference-dependencies/action.yml");
 const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
@@ -190,8 +191,6 @@ test("console build paths have one helper and every reader uses it", async () =>
 
 test("each reference lane builds only in shards that read console output and clears stale output first", async () => {
   const workflows: string[] = [];
-  const consoleCacheKeys: string[] = [];
-  const consoleCacheRestoreKeys: string[] = [];
   for (const lane of REFERENCE_LANES) {
     const workflow = await readFile(lane.workflowPath, "utf8");
     workflows.push(workflow);
@@ -211,33 +210,8 @@ test("each reference lane builds only in shards that read console output and cle
     assert.match(workspaceBuild, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
     assert.match(clear, /run: rm -rf apps\/console\/\.next/);
     assert.equal(restoreCache.match(/^ {8}if:.*$/m)?.[0]?.trim(), `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`);
-    assert.match(restoreCache, /uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);
-    assert.deepEqual(
-      [...restoreCache.matchAll(/^ {10}path: (.+)$/gm)].map((match) => match[1]),
-      [CONSOLE_CACHE_PATH],
-      "restore only Next's incremental cache, never the test-read build output"
-    );
-    assert.match(restoreCache, /key: next-build-cache-v1-/);
-    consoleCacheKeys.push(restoreCache.match(/^ {10}key: (.+)$/m)?.[1] ?? "");
-    assert.match(restoreCache, /hashFiles\('package-lock\.json'\)/);
-    assert.match(restoreCache, /apps\/console\/\*\*/);
-    assert.match(restoreCache, /!apps\/console\/node_modules\/\*\*/);
-    assert.match(restoreCache, /!apps\/console\/\.next\/\*\*/);
-    assert.match(restoreCache, /packages\/\*\*/);
-    assert.match(restoreCache, /!packages\/\*\*\/dist\/\*\*/);
-    assert.match(restoreCache, /reference-implementation\/\*\*/);
-    assert.match(restoreCache, /!reference-implementation\/\*\*\/dist\/\*\*/);
-    assert.match(restoreCache, /src\/lib\/open-resource\.ts/);
-    assert.match(restoreCache, /public\/\*\*/);
-    assert.match(restoreCache, /docs\/agent-skills/);
-    assert.match(restoreCache, /scripts\/dev-origins\.ts/);
-    assert.match(restoreCache, /\.npmrc/);
-    assert.match(restoreCache, /node24\.22\.1-workers1-ask-e2e-empty/);
-    assert.match(restoreCache, /restore-keys:/);
-    const restoreKeys = restoreCache.split("restore-keys:")[1] ?? "";
-    consoleCacheRestoreKeys.push(restoreKeys.match(/^\s*(next-build-cache-v1-[^\n]+)/m)?.[1] ?? "");
-    assert.match(restoreKeys, /next-build-cache-v1-/);
-    assert.match(restoreKeys, /hashFiles\('package-lock\.json'\)/);
+    assert.match(restoreCache, /id: console-cache/);
+    assert.match(restoreCache, /uses: \.\/\.github\/actions\/console-build-cache/);
     assert.match(build, /run: npm --prefix apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
     assert.match(build, /PDPP_WEB_BUILD_WORKERS: "1"/);
@@ -283,19 +257,43 @@ test("each reference lane builds only in shards that read console output and cle
   const postgresShard = workflowJob(postgresWorkflow, "test-postgres-shard");
   const proofJob = workflowJob(postgresWorkflow, "verify-console-distdir");
   const proofCache = workflowStep(proofJob, "Restore Console build cache");
+  assert.match(proofCache, /uses: \.\/\.github\/actions\/console-build-cache/);
+
+  // Every Console build shares one Next cache: its key lives only in the shared action.
+  const action = await readFile(CONSOLE_CACHE_ACTION_PATH, "utf8");
+  assert.match(action, /uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);
   assert.deepEqual(
-    [...proofCache.matchAll(/^ {10}path: (.+)$/gm)].map((match) => match[1]),
-    [CONSOLE_CACHE_PATH]
+    [...action.matchAll(/^ {8}path: (.+)$/gm)].map((match) => match[1]),
+    [CONSOLE_CACHE_PATH],
+    "restore only Next's incremental cache, never the test-read build output"
   );
-  assert.match(proofCache, /key: next-build-cache-v1-/);
-  consoleCacheKeys.push(proofCache.match(/^ {10}key: (.+)$/m)?.[1] ?? "");
-  const proofRestoreKeys = proofCache.split("restore-keys:")[1] ?? "";
-  consoleCacheRestoreKeys.push(proofRestoreKeys.match(/^\s*(next-build-cache-v1-[^\n]+)/m)?.[1] ?? "");
-  assert.notEqual(consoleCacheKeys[0], "");
-  assert.equal(consoleCacheKeys[0], consoleCacheKeys[1]);
-  assert.equal(consoleCacheKeys[0], consoleCacheKeys[2], "all Console builds must share the same Next cache");
-  assert.equal(consoleCacheRestoreKeys[0], consoleCacheRestoreKeys[1]);
-  assert.equal(consoleCacheRestoreKeys[0], consoleCacheRestoreKeys[2]);
+  for (const input of [
+    /key: next-build-cache-v1-/,
+    /hashFiles\('package-lock\.json'\)/,
+    /apps\/console\/\*\*/,
+    /!apps\/console\/node_modules\/\*\*/,
+    /!apps\/console\/\.next\/\*\*/,
+    /packages\/\*\*/,
+    /!packages\/\*\*\/dist\/\*\*/,
+    /reference-implementation\/\*\*/,
+    /!reference-implementation\/\*\*\/dist\/\*\*/,
+    /src\/lib\/open-resource\.ts/,
+    /public\/\*\*/,
+    /docs\/agent-skills/,
+    /scripts\/dev-origins\.ts/,
+    /\.npmrc/,
+    /node24\.22\.1-workers1-ask-e2e-empty/,
+  ]) {
+    assert.match(action, input);
+  }
+  const restoreKeys = action.split("restore-keys:")[1] ?? "";
+  assert.match(restoreKeys, /next-build-cache-v1-/);
+  assert.match(restoreKeys, /hashFiles\('package-lock\.json'\)/);
+  assert.match(action, /cache-primary-key:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-primary-key \}\}/);
+  assert.match(action, /cache-hit:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-hit \}\}/);
+  for (const workflow of workflows) {
+    assert.doesNotMatch(workflow, /next-build-cache-v1-/, "restore the Console cache through the shared action");
+  }
 
   const cacheSave = workflowStep(postgresShard, "Save Console build cache");
   assert.match(cacheSave, /uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);

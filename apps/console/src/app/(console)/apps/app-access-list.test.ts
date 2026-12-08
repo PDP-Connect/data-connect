@@ -9,25 +9,25 @@ import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { buildAppPractice } from "./app-practice.ts";
 test("whole app rows open the app, name its data, and have no actions menu", () => {
   const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: "2026-11-30T12:00:00Z" }));
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.parse("2026-11-30T13:00:00Z"), apps }));
   assert.match(html, /ChatGPT/); assert.match(html, /Gmail/); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/apps\/practice-access"/); assert.doesNotMatch(html, /More actions/);
 });
 test("every app row says when it last read, or Never read, and ends in a chevron", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps: [{ ...app, lastRead: "2026-11-30T12:00:00Z" }, { ...app, hrefId: "other", name: "Other", lastRead: null }] }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.parse("2026-11-30T13:00:00Z"), apps: [{ ...app, lastRead: "2026-11-30T12:00:00Z" }, { ...app, hrefId: "other", name: "Other", lastRead: null }] }));
   assert.equal(html.match(/rr-g-row__chevron/g)?.length, 2);
   assert.match(html, /Read 1 hour ago/); assert.match(html, /Never read/);
   assert.doesNotMatch(html, /rr-g-row__time/);
 });
 test("stopped rows do not promise present access", () => {
   const apps = buildAppPractice("one").apps; for (const app of apps) { app.state = "stopped"; app.stoppedReason = "removed"; }
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps, stopped: true }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps, stopped: true }));
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
 test("a verified app says where it connected through, with no badge and no 'verified' word", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
   assert.match(html, /Connected through chatgpt\.com/);
   assert.doesNotMatch(html, /verified|couldn.t confirm/i);
 });
@@ -38,20 +38,20 @@ test("only a row with nothing verifiable carries the warning, never the whole li
     { ...app, hrefId: "good", name: "ChatGPT", verified: true, verifiedHost: "chatgpt.com" },
     { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null },
   ];
-  const rows = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
+  const rows = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
   assert.equal(rows.length, 2);
   const [good, bad] = rows as [string, string];
   assert.doesNotMatch(good, /not confirmed/);
   assert.match(bad, /not confirmed/);
   assert.doesNotMatch(bad, /Not verified|Connected through/);
-  const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
+  const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
   assert.doesNotMatch(stopped, /not confirmed/);
 });
 
 test("apps that no longer have access show at most three", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const apps = Array.from({ length: 7 }, (_, index) => ({ ...app, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const }));
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps, stopped: true }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps, stopped: true }));
   assert.equal(html.match(/href="\/apps\/gone-/g)?.length, 3);
   assert.doesNotMatch(html, /Show all/);
 });
@@ -77,7 +77,7 @@ test("the app's read time is the same on both sides of a hydration clock boundar
   const readAt = Date.parse("2026-11-30T12:00:00Z");
   const now = readAt + 44_000;
   const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: new Date(readAt).toISOString() }));
-  const props = { apps, now };
+  const props = { apps, language: "en-US", now };
   const clock = context.mock.method(Date, "now", () => now);
   const html = renderToStaticMarkup(React.createElement(AppAccessList, props));
   clock.mock.mockImplementation(() => readAt + 46_000);
@@ -97,8 +97,8 @@ test("Apps appends the nearest live deadline and keeps the existing row facts", 
   const late = { ...source, in_force: true, expires_at: "2026-12-10T18:00:00Z" };
   const permanent = { ...source, in_force: true, expires_at: null };
   const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
-    renderToStaticMarkup(React.createElement(AppAccessList, { now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
-  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends 3 Dec at 06:23/);
+    renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
+  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends Dec 3 at 06:23/);
   assert.doesNotMatch(render([late, permanent]), /Ends /);
   assert.doesNotMatch(render([soon], null), /Ends /);
 });
