@@ -37,6 +37,8 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { systemScope } from "./person-scope.ts";
+import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -72,6 +74,7 @@ interface SqliteDatabase {
   prepare: (sql: string) => SqliteStatement;
   transaction: <T>(fn: () => T) => (() => T) & { immediate: () => T };
   serialize: () => Buffer;
+  readonly inTransaction: boolean;
 }
 type VectorIndexKind = "sqlite-vec" | "blob-flat";
 type DatabaseHandle = SqliteDatabase & { vectorIndexKind: VectorIndexKind };
@@ -7294,7 +7297,12 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // (safe baseline — the column default also ensures new rows without an
   // explicit value start at 1). See docs/research/slvp-ideal-stuck-run-liveness-2026-06-14.md §2.6 / §8.
   addColumnIfMissing(raw, "controller_active_runs", "run_generation", "INTEGER NOT NULL DEFAULT 1");
-  raw.transaction(() => ensureConnectorSummarySourceRevisionPrimitive(raw)).immediate();
+  raw
+    .transaction(() => {
+      ensureConnectorSummarySourceRevisionPrimitive(raw);
+      installSqliteRecordLiveCounts(systemScope("record live count triggers"), raw);
+    })
+    .immediate();
 }
 
 /**
