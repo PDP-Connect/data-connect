@@ -21,7 +21,7 @@ async function stoppedPage(viewerIsRunOwner: boolean | undefined) {
     outcome: "stopped",
     ...(viewerIsRunOwner === undefined ? {} : { viewerIsRunOwner }),
   };
-  return textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model: model as never, offset: 0, practice: true })));
+  return textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: model as never, offset: 0, practice: true })));
 }
 
 test("typed owner-cancelled evidence uses canonical words only for a verified owner", async () => {

@@ -11,6 +11,7 @@ import {
   revokeOwnerClientTokenAction,
   revokeOwnerTokenAction,
 } from "./actions.ts"
+import { usePersonDate } from "../../history/person-date-context.tsx"
 import { useViewerTimeZone } from "../../explore/use-viewer-time-zone.ts"
 import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
@@ -118,6 +119,7 @@ function TokenRow({
   practice: boolean
 }) {
   const zone = useViewerTimeZone(0)
+  const { language } = usePersonDate()
   const [show, setShow] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [groupError, setGroupError] = useState<string | null>(null)
@@ -141,7 +143,7 @@ function TokenRow({
       label="token"
       name={group.name}
       onClick={() => setOpen(!open)}
-      second={`Can read everything · ${madeDate(group.createdAt, zone)}${group.count > 1 ? ` · ${group.count} tokens` : ""}`}
+      second={`Can read everything · ${madeDate(group.createdAt, zone, language)}${group.count > 1 ? ` · ${group.count} tokens` : ""}`}
     >
       {open ? (
         <div className="rr-g-group__body">
@@ -174,7 +176,7 @@ function TokenRow({
                       <Row
                         action={<RemoveOne token={token} name={`${group.name} token ${index + 1}`} practice={practice} />}
                         name={`Token ${index + 1}`}
-                        second={madeDate(token.createdAt, zone)}
+                        second={madeDate(token.createdAt, zone, language)}
                       />
                     </li>
                   ))}

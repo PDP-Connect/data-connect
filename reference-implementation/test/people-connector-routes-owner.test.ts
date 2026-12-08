@@ -100,12 +100,12 @@ async function snapshotOfA() {
 for (const [method, path, body] of connectionRoutes(":id")) {
 	test(`${method} ${path.replace(":id", "<connection>")}: B acting on A's connection is answered like an unknown connection, and A's is unchanged`, async () => {
 		const before = await snapshotOfA();
-		const init = (_id: string) => ({
+		const init = () => ({
 			...(body === undefined ? {} : { body: body as Record<string, unknown> }),
 			method,
 		});
-		const theirs = await b().as(path.replace(":id", A().connectionId), init(A().connectionId));
-		const unknown = await b().as(path.replace(":id", UNKNOWN), init(UNKNOWN));
+		const theirs = await b().as(path.replace(":id", A().connectionId), init());
+		const unknown = await b().as(path.replace(":id", UNKNOWN), init());
 		assert.notEqual(theirs.status, 500, theirs.text);
 		assert.deepEqual(shape(theirs, A().connectionId), shape(unknown, UNKNOWN));
 		assert.equal(await snapshotOfA(), before, "A's connection is unchanged");

@@ -88,6 +88,7 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
+import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
 
 const DEFAULT_RETURN_TO = "/owner/login";
 
@@ -177,6 +178,7 @@ export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
   onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
+  onSessionSignedOut?: (subjectId: string, sessionIdHash: string) => Promise<void>;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -339,14 +341,14 @@ function renderLoginPage({
     <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
-    <p class="hosted-ui-muted">${credentialSource === "desktop"
+    ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
+      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
-    ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
   </div>
+  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
   const body = [
@@ -696,6 +698,7 @@ interface OwnerAuthRouteContext {
   readonly loginRateLimiter: OwnerLoginRateLimiter;
   readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
   readonly notifySessionLogout: (req: AuthRequest) => void;
+  readonly onSessionSignedOut: (subjectId: string, sessionIdHash: string) => Promise<void>;
   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
   readonly rejectUnknownPerson: (submitted: string) => Promise<OwnerPasswordMatch>;
@@ -925,6 +928,34 @@ function replyLogoutCsrfFailure(req: AuthRequest, res: AuthResponse, providerNam
     });
 }
 
+function replyLogoutSessionChanged(req: AuthRequest, res: AuthResponse, providerName: string): void {
+  if (wantsHtml(req)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(409).send(
+      renderHostedDocument({
+        body: renderPageIntro({
+          eyebrow: "Owner approval UI",
+          lede: "This browser session changed. Reload the page before signing out.",
+          title: "Sign-out not done",
+        }),
+        providerName,
+        title: `${providerName} — Sign-out not done`,
+      })
+    );
+    return;
+  }
+  res
+    .status(409)
+    .setHeader("Content-Type", "application/json")
+    .json({
+      error: {
+        code: "session_changed",
+        message: "The session this sign-out was for is not the current session.",
+        type: "invalid_request",
+      },
+    });
+}
+
 function sendOwnerLoginPage(
   res: AuthResponse,
   providerName: string,
@@ -1134,7 +1165,24 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
     replyLogoutCsrfFailure(req, res, context.providerName);
     return;
   }
+  const endingSession = context.enabled ? await context.session.readSessionRecord(req) : null;
+  // Console forms name the session they were drawn for. Validate that binding
+  // before revocation or any cookie changes; older clients may omit it.
+  if (context.enabled && req.body && Object.hasOwn(req.body, "session_ref")) {
+    if (!endingSession || endingSession.publicId !== req.body.session_ref) {
+      replyLogoutSessionChanged(req, res, context.providerName);
+      return;
+    }
+  }
   await context.session.revokeSession(req);
+  if (endingSession) {
+    try {
+      await context.onSessionSignedOut(endingSession.sub, endingSession.idHash);
+    } catch {
+      // Sign-out still clears the session on a storage failure. Never log endpoints or session data.
+      console.warn("Could not revoke web push registrations during owner sign-out.");
+    }
+  }
   context.session.clearSession(res, req);
   context.rotateCsrfCookie(req, res);
   context.notifySessionLogout(req);
@@ -1419,6 +1467,7 @@ export function createOwnerAuthPlaceholder({
   peopleStore,
   onPersonAccessChanged,
   onPersonAdminAccessLost,
+  onSessionSignedOut = revokeWebPushForSignedOutSession,
 }: OwnerAuthPlaceholderOptions): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
@@ -1712,6 +1761,7 @@ export function createOwnerAuthPlaceholder({
       ensureCsrfToken,
       loginRateLimiter,
       notifySessionLogout,
+      onSessionSignedOut,
       passwordMatches,
       providerName,
       providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
@@ -1930,9 +1980,15 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        const session = await context.session.readSessionRecord(req);
+        if (!session || session.sub !== current.sub) {
+          denyOwnerAccess(req, res);
+          return;
+        }
         res.status(200).json({
           object: "owner_account",
           name: person.name,
+          sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
         });

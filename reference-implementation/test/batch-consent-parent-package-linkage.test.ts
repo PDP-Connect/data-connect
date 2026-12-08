@@ -325,7 +325,13 @@ test("parent linkage: a later same-client ceremony links a new package and issue
       { parent_package_id: rootPackageId }
     );
     assert.equal(second.status, 201);
-    const added = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
+    const addSourceLink = unwrapBody(second).request_uri;
+    assert.ok(addSourceLink);
+    // The rightful owner's add-source request stays available through its app link.
+    const ownerPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(addSourceLink)}`);
+    assert.equal(ownerPage.status, 200);
+    await ownerPage.text();
+    const added = await approveBatch(asUrl, addSourceLink, [0]);
     assert.equal(added.status, 200);
     const addedPackageId = unwrapBody(added).package_id;
     assert.ok(addedPackageId?.startsWith("gpkg_"));
@@ -555,7 +561,7 @@ test("parent linkage: a single-entry request without parent_package_id stays on 
   });
 });
 
-test("parent linkage: another person's package answers exactly as an id that names nothing", async () => {
+test("parent linkage: an ownership change stops an already staged add-source review", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     const first = await par(asUrl, [
       detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
@@ -575,18 +581,10 @@ test("parent linkage: another person's package answers exactly as an id that nam
     getDb().prepare("UPDATE grant_packages SET subject_id = 'another_person' WHERE package_id = ?").run(rootPackageId);
     const foreign = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
 
-    const unknown = await par(
-      asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }])],
-      { parent_package_id: "gpkg_names_nothing" }
-    );
-    assert.equal(foreign.status, 400);
-    assert.equal(unknown.status, 400);
-    assert.deepEqual(
-      { code: unwrapBody(foreign).error?.code, message: unwrapBody(foreign).error?.message },
-      { code: unwrapBody(unknown).error?.code, message: unwrapBody(unknown).error?.message },
-      "a foreign package is not told apart from a missing one"
-    );
-    assert.match(unwrapBody(foreign).error?.message ?? "", NOT_A_PARENT);
+    // Staging still validates the package shape; link review now stops before showing or issuing it.
+    assert.equal(foreign.status, 404);
+    assert.equal(foreign.body, null, "the generic not-found page has no JSON grant or package payload");
+    const count = getDb().prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number };
+    assert.equal(count.n, 1, "the stopped review did not issue another package");
   });
 });

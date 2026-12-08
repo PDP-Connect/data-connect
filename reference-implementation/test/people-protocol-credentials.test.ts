@@ -219,9 +219,8 @@ test(DEVICE_CODE_PROOF, async () => {
   const forB = await poll("B");
   assert.equal(forB.status, 200, forB.text);
   assert.equal((await introspectToken(forB.body.access_token)).body.subject_id, B.subject);
-  // A's own approval then gives A's own token, not B's.
+  // Poll pacing applies only while pending; once approved A can redeem immediately.
   await approveOwnerDeviceAuthorization(String(started.A.user_code), scopeFor(A.subject));
-  await new Promise((resolve) => setTimeout(resolve, 1200));
   const forA = await poll("A");
   assert.equal(forA.status, 200, forA.text);
   assert.equal((await introspectToken(forA.body.access_token)).body.subject_id, A.subject);
