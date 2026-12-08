@@ -32,7 +32,11 @@ const PLACEHOLDER_NAME = "admin";
 
 function claimText(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const text = value.replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim();
+	const printable = Array.from(value, (character) => {
+		const code = character.codePointAt(0) ?? 0;
+		return code < 0x20 || code === 0x7f ? " " : character;
+	}).join("");
+	const text = printable.replace(/\s+/gu, " ").trim();
 	return text.length >= 1 && text.length <= MAX_CLAIM_LENGTH ? text : null;
 }
 
