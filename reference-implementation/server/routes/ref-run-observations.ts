@@ -15,7 +15,7 @@
 // exports nothing: it returns the stored record to the owner session that
 // asked, and nothing else reads it.
 
-import { personScopeFromCheckedSubject } from "../person-scope.ts";
+import type { PersonScope } from "../person-scope.ts";
 import type { ConnectorObservationRunStore } from "../stores/connector-observation-store.ts";
 import {
   getDefaultConnectorObservationStore,
@@ -50,7 +50,7 @@ interface ConnectorInstanceLookup {
 
 export interface MountRefRunObservationsContext {
   createRequestConnectorInstanceStore: () => ConnectorInstanceLookup;
-  getOwnerSubjectId: (req: unknown) => string;
+  getOwnerScope: (req: unknown) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
@@ -104,15 +104,15 @@ export function mountRefRunObservations(app: AppLike, ctx: MountRefRunObservatio
       }
 
       // Ownership first. The three misses (unknown, foreign, other connector) are indistinguishable.
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const scope = ctx.getOwnerScope(req);
       const instance = await ctx.createRequestConnectorInstanceStore().get(connectorInstanceId);
-      if (!instance || instance.ownerSubjectId !== ownerSubjectId || instance.connectorId !== connectorId) {
+      if (!instance || instance.ownerSubjectId !== scope.personId || instance.connectorId !== connectorId) {
         return ctx.pdppError(res, 404, "not_found", `Run observations not found: ${runId}`, "run_id");
       }
 
       const store = ctx.store ?? getDefaultConnectorObservationStore();
       // The same owner the ownership check above compared against.
-      const record = await store.get(personScopeFromCheckedSubject(ownerSubjectId, "owner_session"), {
+      const record = await store.get(scope, {
         connectorId,
         connectorInstanceId,
         runId,
