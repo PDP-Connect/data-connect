@@ -47,6 +47,15 @@ jobs:
           bash scripts/ci/prune-superseded-caches.sh caches.json > superseded.txt
           echo "$(wc -l < superseded.txt) superseded entries"
           # Delete by ID: a key can hold several versions, and only this one was selected.
+          # An entry already gone (GitHub evicted it) is fine; any other failure fails the run
+          # after the remaining deletes, so a lost permission or a rate limit shows as red.
+          failed=0
           while IFS=$'\t' read -r id key; do
-            gh cache delete "$id" --repo "$REPO" || echo "::warning::could not delete $id $key"
+            if ! out=$(gh api -X DELETE "repos/$REPO/actions/caches/$id" 2>&1); then
+              case "$out" in
+                *"HTTP 404"*) echo "already gone: $id $key" ;;
+                *) echo "::error::could not delete $id $key: $out"; failed=$((failed + 1)) ;;
+              esac
+            fi
           done < superseded.txt
+          [ "$failed" -eq 0 ]

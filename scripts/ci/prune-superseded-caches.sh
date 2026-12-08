@@ -7,22 +7,24 @@
 # plus the cached paths, and the Windows release job caches npm downloads from a Dev Drive
 # path under the same key as other jobs), and deleting by key would remove all of them.
 #
-# Entries are grouped by family and version. A family is a key without the hash that changes
-# from one save to the next:
+# Entries are grouped by family and version. Each group keeps two entries: the newest saved,
+# which a restore by prefix picks, and the most recently used, which current builds read by
+# exact key. A family is a key without the hash that changes from one save to the next:
 #   - Console build cache (next-build-cache-vN-...-LOCKHASH-SOURCEHASH): each integration merge
 #     saves a new source hash. Builds restore the exact key or the newest entry under the
-#     lockfile's prefix, and Next's compiler cache stays valid when it is older. The most
-#     recently used entry per lockfile is kept, and an older one is deleted once no build has
-#     used it for an hour, so a build that restored it moments before the list is not left
-#     without it. Entries for other lockfiles are their own family, so a pull request based on
+#     lockfile's prefix, and Next's compiler cache stays valid when it is older. Any other
+#     entry is deleted once no build has used it for an hour, so a build that restored it
+#     moments before the list keeps it. Entries for other lockfiles are their own family, so a pull request based on
 #     an older lockfile keeps its cache.
 #   - npm download and installed-package caches (node-cache-..., node-modules-vN-...,
-#     scene-node-modules-vN-...): the lockfile hash changes. The most recently used entry is
-#     kept, and an older one is deleted only after 24 hours unused. Pull requests read the
+#     scene-node-modules-vN-...): the lockfile hash changes. Any other entry is deleted only
+#     after 24 hours unused. Pull requests read the
 #     current lockfile's entries all day, so a late save of an older lockfile cannot outlast
 #     them, and a pull request still on the previous lockfile keeps its cache meanwhile.
-# "Used" is the later of the save and the last read. Ranking by save time alone would let an
-# older run that saves late outrank the entry current builds read.
+# "Used" is the later of the save and the last read. Keeping only the newest saved would let
+# an older run that saves late displace the entry current builds read.
+# A delete that races a restore costs that build a cache miss, not a failure: actions/cache
+# treats a failed restore as a miss.
 # Other caches (the Rust caches manage their own keys) and other refs are never printed.
 #
 # Usage: prune-superseded-caches.sh CACHES_JSON [NOW]
@@ -46,10 +48,13 @@ jq -r --arg now "$now" '
   | map(select(.ref == "refs/heads/integration"))
   | map(select(.key | test("^(next-build-cache-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
   | map(. + {group: ((.key | family) + " " + (.version // "")),
+             created: (.created_at | epoch),
              used: ([.created_at, (.last_accessed_at // .created_at)] | map(epoch) | max)})
   | group_by(.group)[]
+  | (max_by(.created).id) as $newest
   | sort_by(.used)
   | .[:-1][]
+  | select(.id != $newest)
   | select($now_s - .used > (if (.key | startswith("next-build-cache-v")) then 3600 else 24 * 3600 end))
   | "\(.id)\t\(.key)"
 ' "$caches_json"
