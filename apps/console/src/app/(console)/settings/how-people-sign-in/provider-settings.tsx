@@ -60,7 +60,8 @@ export function ProviderSettings({
     );
   }
 
-  const providerLabel = fields.label.trim() || "your sign-in service";
+  const buttonName = fields.label.trim();
+  const providerLabel = buttonName || "your sign-in service";
   const returnAddress = loopback(callback) ? null : callback;
   const setup = (
     <>
@@ -86,6 +87,7 @@ export function ProviderSettings({
             type="url"
             value={fields.issuer}
           />
+          <p className="rr-g-prose">Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect.</p>
           <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
           <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
         </Field>
@@ -132,12 +134,11 @@ export function ProviderSettings({
             Use a client without a secret
           </label>
         ) : null}
-        <Field id="provider-label" label="Name on the button">
+        <Field id="provider-label" label="Name on the button" help={'People see this on the sign-in page, as "Sign in with <name>".'}>
           <input
             disabled={settings.busy}
             id="provider-label"
             maxLength={100}
-            placeholder="Pocket ID"
             onChange={(event) => settings.changeField("label", event.currentTarget.value)}
             required
             value={fields.label}
@@ -151,7 +152,7 @@ export function ProviderSettings({
           canSave={settings.tested && !registrationBlocked}
           canTest={canTest}
           save={settings.enable}
-          saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
+          saveLabel={active ? "Save" : buttonName ? `Turn on ${buttonName}` : "Turn on the sign-in service"}
         />
         {feedback ? <p role="alert">{feedback}</p> : null}
         {feedback && dependentRefusals.has(feedback) ? <AddPasswordHint /> : null}

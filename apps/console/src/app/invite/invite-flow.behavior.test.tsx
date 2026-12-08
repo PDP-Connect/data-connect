@@ -164,6 +164,7 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
       assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+      assert.match(container.textContent ?? "", /Sign in with Vana, or set a password\./u);
       assert.equal(providerReads, 1);
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);

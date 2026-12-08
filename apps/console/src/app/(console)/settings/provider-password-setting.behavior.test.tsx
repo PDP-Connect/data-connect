@@ -50,7 +50,7 @@ const button = (root: HTMLElement, text: string) => [...root.querySelectorAll("b
 
 test("says plainly that there is no password yet, and offers to add one without asking for a current password", async () => {
   await withSetting(linked, {}, async (root) => {
-    assert.match(root.textContent ?? "", /You haven’t set a password of your own/u)
+    assert.match(root.textContent ?? "", /You sign in through Pocket ID\. You haven’t set a password of your own/u)
     assert.doesNotMatch(root.textContent ?? "", /disabled/iu)
     assert.equal(root.querySelector("form"), null, "nothing is asked until the button is pressed")
     const add = button(root, "Add a password")
@@ -120,7 +120,7 @@ test("each refusal keeps the form open and says what to do", async () => {
 
 test("when the service is off, or not linked to them, there is nothing to confirm with, so no form is offered", async () => {
   await withSetting({ provider: null }, {}, (root) => {
-    assert.match(root.textContent ?? "", /haven’t set a password/u)
+    assert.match(root.textContent ?? "", /You sign in through a sign-in service\. You haven’t set a password of your own/u)
     assert.equal(button(root, "Add a password"), undefined)
   })
   await withSetting({ ...linked, linked: false }, {}, (root) => assert.equal(button(root, "Add a password"), undefined))
