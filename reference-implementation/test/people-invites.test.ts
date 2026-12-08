@@ -158,6 +158,8 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal(everyone.length, 2);
   const invited = everyone.find((person) => person.signInName === result.signInName);
   assert.equal(invited?.hasRecoveryCode, true);
+  const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE person_id = ?", [invited?.personId]);
+  assert.equal(source?.name_source, "invite", "joining without typing a name keeps the admin's invitation name, which is not the person's own choice");
   assert.equal(invited?.isAdmin, false);
   assert.ok(invited?.lastSignedInAt);
   assert.equal((await request(previewPath, { token })).status, 404);

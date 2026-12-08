@@ -1210,9 +1210,9 @@ CREATE TABLE IF NOT EXISTS people (
   person_id          TEXT PRIMARY KEY,
   subject_id         TEXT NOT NULL UNIQUE,
   name               TEXT NOT NULL,
-  -- Where the name came from: the placeholder ('default'), typed in DataConnect ('typed') or taken
-  -- from the sign-in service ('provider'). Only the first and last are replaced by a service's name.
-  name_source        TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider')),
+  -- Where the name came from: the placeholder ('default'), an admin's invitation ('invite'), the person
+  -- themself ('typed') or the sign-in service ('provider'). Only 'typed' is never replaced by a service's name.
+  name_source        TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider')),
   sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
   verifier_json      TEXT,
   recovery_code_hash TEXT,
@@ -7063,15 +7063,23 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
-  // Existing names were all chosen by someone, except the install owner's placeholder: the person the install
-  // was adopted with (or, before adoption, its only and earliest person) while still called "Admin". Another
-  // person who chose "Admin" for themself keeps it as typed.
-  if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider'))")) {
-    raw.exec(`UPDATE people SET name_source = 'typed'
-      WHERE NOT (name = 'Admin' AND subject_id = COALESCE(
+  // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
+  // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
+  // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
+  // 'typed': the invitation record is gone, so a person who joined with a password and kept the invited name
+  // cannot be told from one who typed it, and keeping it is the safe side.
+  if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider'))")) {
+    raw.exec(`UPDATE people SET name_source = CASE
+      WHEN name = 'Admin' AND subject_id = COALESCE(
         (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
         (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
-      ))`);
+      ) THEN 'default'
+      WHEN verifier_json IS NULL AND EXISTS (SELECT 1 FROM people_oidc_identities i WHERE i.person_id = people.person_id)
+        AND subject_id <> COALESCE(
+          (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+          (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+        ) THEN 'invite'
+      ELSE 'typed' END`);
   }
   addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");

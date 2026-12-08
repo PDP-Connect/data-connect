@@ -75,6 +75,21 @@ test("a claim that is blank, too long or the word Admin is not used as a name", 
 	assert.equal(profileFromClaims({ name: "  Sam \n\t Rivera " }).name, "Sam Rivera");
 });
 
+test("control characters in a claim, a NUL included, are cleaned out of the name and contact", () => {
+	assert.deepEqual(
+		profileFromClaims({ name: "Sam\u0000 Rivera", email: "sam\u0000@example.test" }),
+		{ name: "Sam Rivera", contact: "sam @example.test", email: "sam\u0000@example.test" },
+	);
+	assert.equal(profileFromClaims({ name: "\u0000\u0000", preferred_username: "sam" }).name, "sam", "a name that is only control characters is blank");
+});
+
+eachBackend("a name with a NUL character is cleaned and stored, and the update does not fail", async () => {
+	const owner = await createPeopleStore().adoptInstallOwner("owner-nul");
+	await link(owner.personId, "sub-nul");
+	await applyServiceProfile(signIn("sub-nul", { name: "Sam\u0000 Rivera", email: "sam@example.test" }));
+	assert.deepEqual(await stored("owner-nul"), { name: "Sam Rivera", name_source: "provider", contact: "sam@example.test" });
+});
+
 eachBackend("a person on the default name takes the service's name on their next sign-in", async () => {
 	const owner = await createPeopleStore().adoptInstallOwner("owner-default-name");
 	assert.equal(owner.name, "Admin");
@@ -127,6 +142,26 @@ eachBackend("with no name claim the username is the name, then the email, then t
 	assert.deepEqual(await stored("nothing"), { name: "Admin", name_source: "default", contact: "admin" });
 });
 
+eachBackend("the name an admin typed on an invitation is replaced at the first service sign-in, then follows the service", async () => {
+	const person = await createPeopleStore().createPerson({
+		isAdmin: false, name: "Mom", nameSource: "invite", signInName: null, subjectId: "invited-person", verifier: null,
+	});
+	await link(person.personId, "sub-invited");
+	await applyServiceProfile(signIn("sub-invited", { name: "Maya Rivera" }));
+	assert.equal((await stored("invited-person")).name, "Maya Rivera");
+	await applyServiceProfile(signIn("sub-invited", { name: "Maya R. Chen" }));
+	assert.deepEqual(await stored("invited-person"), { name: "Maya R. Chen", name_source: "provider", contact: null });
+});
+
+eachBackend("the name on an invitation stays when the service gives no name", async () => {
+	const person = await createPeopleStore().createPerson({
+		isAdmin: false, name: "Mom", nameSource: "invite", signInName: null, subjectId: "invited-quiet", verifier: null,
+	});
+	await link(person.personId, "sub-quiet");
+	await applyServiceProfile(signIn("sub-quiet", {}));
+	assert.deepEqual(await stored("invited-quiet"), { name: "Mom", name_source: "invite", contact: null });
+});
+
 eachBackend("a sign-in updates only the person it belongs to", async () => {
 	const store = createPeopleStore();
 	const first = await store.adoptInstallOwner("owner-one");
@@ -153,6 +188,8 @@ async function assertLegacyNamesUpgrade(options: {
 	if (options.adopted) {
 		await store.createPerson({ isAdmin: false, name: "Admin", signInName: null, subjectId: "upgrade-also-admin", verifier: null });
 		await store.createPerson({ isAdmin: false, name: "Blake Chen", signInName: null, subjectId: "upgrade-blake", verifier: null });
+		const invited = await store.createPerson({ isAdmin: false, name: "Mom", signInName: null, subjectId: "upgrade-invited", verifier: null });
+		await link(invited.personId, "sub-upgrade-invited");
 	} else {
 		await sqlAll("UPDATE people_install_state SET adopted_subject_id = NULL RETURNING singleton");
 	}
@@ -163,9 +200,10 @@ async function assertLegacyNamesUpgrade(options: {
 		...(options.adopted ? [
 			{ subject_id: "upgrade-also-admin", name_source: "typed" },
 			{ subject_id: "upgrade-blake", name_source: "typed" },
+			{ subject_id: "upgrade-invited", name_source: "invite" },
 		] : []),
 		{ subject_id: "upgrade-owner", name_source: "default" },
-	], "only the install owner's placeholder is the default name; a person who chose Admin keeps it");
+	], "only the install owner's placeholder is the default name; a person who chose Admin keeps it; a person with no password who signs in through a service has an invitation name");
 	await sqlAll("SELECT contact FROM people_oidc_identities LIMIT 1");
 }
 

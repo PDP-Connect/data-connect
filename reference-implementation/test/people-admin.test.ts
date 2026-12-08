@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
-import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import { createPeopleInvite, createPeopleStore, redeemPeopleInvite, sqlAll } from "../server/stores/people-store.ts";
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -103,6 +103,8 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
   assert.equal(providerEntry?.signInContact, "guest@provider.example.test");
   assert.equal(providerPerson.name, "Provider guest", "the invitation's name stays the person's name");
+  const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE subject_id = ?", [providerPerson.subjectId]);
+  assert.equal(source?.name_source, "invite", "an invitation's name is the admin's, not the person's own choice");
 
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;

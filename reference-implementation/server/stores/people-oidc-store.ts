@@ -29,8 +29,9 @@ type ServiceProfile = Pick<OidcIdentity, "contact" | "name">;
 
 /**
  * Keep the service's contact for the person, and let its name be theirs unless they chose their own.
- * A name from the service follows the service on every sign-in; a name typed in DataConnect never changes;
- * a person still on the default name takes the service's at once. Both updates find the person through
+ * A name from the service follows the service on every sign-in; a name the person typed never changes;
+ * a person still on the default name, or on the name an admin typed on their invitation, takes the service's
+ * at once. Both updates find the person through
  * the identity, so they touch only the person who signed in.
  */
 function profileUpdates(issuer: string, subject: string, profile: ServiceProfile): Array<[string, unknown[]]> {
@@ -42,7 +43,7 @@ function profileUpdates(issuer: string, subject: string, profile: ServiceProfile
 		updates.push([
 			`UPDATE people SET name = ?, name_source = 'provider'
 			WHERE person_id = (SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?)
-				AND name_source IN ('default', 'provider') AND (name <> ? OR name_source <> 'provider')`,
+				AND name_source IN ('default', 'invite', 'provider') AND (name <> ? OR name_source <> 'provider')`,
 			[profile.name, issuer, subject, profile.name],
 		]);
 	}

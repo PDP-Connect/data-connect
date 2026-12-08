@@ -213,15 +213,17 @@ export interface FenceTransaction {
 export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
+	/** Where the name came from. Default: the person chose it. */
+	readonly nameSource?: "invite" | "typed";
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
 }
 
-// A person made here has a name someone typed: the admin in an invitation, or the person when they join.
+// 'invite' is a name an admin typed on an invitation; 'typed' is a name the person chose.
 const INSERT_PERSON = `INSERT INTO people(
 	person_id, subject_id, name, name_source, sign_in_name, verifier_json, is_admin, created_at, recovery_code_hash
-) VALUES(?, ?, ?, 'typed', ?, ?, ?, ?, ?)`;
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 function personValues(
 	personId: string,
@@ -233,6 +235,7 @@ function personValues(
 		personId,
 		input.subjectId,
 		input.name,
+		input.nameSource ?? "typed",
 		input.signInName?.toLowerCase() ?? null,
 		input.verifier ? JSON.stringify(parseOwnerPasswordVerifier(input.verifier)) : null,
 		input.isAdmin ? 1 : 0,
@@ -616,6 +619,8 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 		personValues(personId, {
 			isAdmin: false,
 			name: "name" in input ? input.name || invitedName : invitedName,
+			// Only a name the person typed themself is theirs; otherwise it is the admin's invitation name.
+			nameSource: "name" in input && input.name ? "typed" : "invite",
 			signInName: "signInName" in input ? input.signInName : null,
 			subjectId,
 			verifier: "verifier" in input ? input.verifier : null,
