@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { relativeTime } from "@pdpp/display/relative-time";
+import { DEFAULT_LANGUAGE } from "../../history/day-cut.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../lib/collection-report.ts";
 import type {
   DeviceSourceInstance,
@@ -85,7 +87,7 @@ export function buildRecoveryDemoModel(
     collectionReport.map((entry) => [entry.stream, formatStreamCollectionFacts(entry)])
   );
   const renderedVerdict: RefRenderedVerdict = {
-    annotations: [{ kind: "freshness", text: "collector checked in 12 minutes ago" }],
+    annotations: [{ kind: "freshness", text: `collector checked in ${relativeTime(Date.now() - 12 * 60_000, { now: Date.now(), language: DEFAULT_LANGUAGE, zone: 0 })}` }],
     channel: "attention",
     detail: { suppressed: [] },
     forward_statement: "The local collector has saved records that did not upload to this server.",

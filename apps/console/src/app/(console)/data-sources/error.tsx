@@ -7,29 +7,22 @@ import { useEffect, useState } from "react";
 import { createReadErrorBoundary, type ReadErrorProps } from "../components/read-error-boundary.tsx";
 import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { ListLoadingSkeleton } from "../components/route-loading.tsx";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import type { PersonZone } from "../history/day-cut.ts";
 import { readLastRecordsReadAt } from "../sources/last-known-read.ts";
 import { shouldRetrySourcesReadError } from "../sources/read-error-classification.ts";
 
-/** Quiet, second/minute-granularity "how long ago" — no day-scale rounding, this page polls every few seconds. */
-function formatUpdatedAgo(at: number | null, nowMs: number): string | null {
-  if (at === null) {
+/** The page polls every few seconds, so the caption is the one relative phrase from the shared writer. */
+function formatUpdatedAgo(at: number | null, nowMs: number, language: string, zone: PersonZone): string | null {
+  if (at === null || !Number.isFinite(nowMs - at) || nowMs < at) {
     return null;
   }
-  const deltaMs = nowMs - at;
-  if (!Number.isFinite(deltaMs) || deltaMs < 0) {
-    return null;
-  }
-  if (deltaMs < 5000) {
-    return "Updated just now";
-  }
-  if (deltaMs < 60_000) {
-    return `Updated ${Math.round(deltaMs / 1000)}s ago`;
-  }
-  const minutes = Math.round(deltaMs / 60_000);
-  return `Updated ${minutes}m ago`;
+  return `Updated ${relativeTime(at, { now: nowMs, language, zone })}`;
 }
 
 function SourcesRecovering() {
+  const { language, zone } = usePersonDate();
   const [updatedAgoLabel, setUpdatedAgoLabel] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,11 +31,11 @@ function SourcesRecovering() {
     if (lastKnownAt === null) {
       return;
     }
-    const tick = () => setUpdatedAgoLabel(formatUpdatedAgo(lastKnownAt, Date.now()));
+    const tick = () => setUpdatedAgoLabel(formatUpdatedAgo(lastKnownAt, Date.now(), language, zone));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [language, zone]);
 
   return (
     <div data-testid="sources-read-recovering">

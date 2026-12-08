@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { parseTimestampValue } from "@pdpp/display";
-import { clockLabel, personDateWithYear, personDay, personOffsetAt, personTime, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+import { clockLabel, DEFAULT_LANGUAGE, personDateWithYear, personDay, personOffsetAt, personTime, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
 export type ViewerTimeZone = PersonZone;
 
@@ -39,7 +39,7 @@ export function recordClockLabel(value: string, clock: PersonClock): string | nu
 }
 
 /** A declared instant as an absolute date and clock in the reader's zone, not the import time. */
-export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = "en-GB"): { dateTime: string; label: string } | null {
+export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = DEFAULT_LANGUAGE): { dateTime: string; label: string } | null {
   const parsed = parseTimestampValue(value);
   if (parsed?.kind !== "instant") return null;
   const date = personDateWithYear(personDay(parsed.dateTime, zone), language, true);
