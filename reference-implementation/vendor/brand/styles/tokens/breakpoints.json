@@ -1,0 +1,21 @@
+{
+  "$comment": "The widths where a layout switches, in CSS pixels. A name is a switch point: the narrow layout applies at or below it, the wide one above it, give or take 1px. Names sm, md, lg and xl equal Tailwind's default `sm:`, `md:`, `lg:`, `xl:` variants (40rem, 48rem, 64rem, 80rem). `viewport` entries are media queries; `container` entries are container queries on a named or anonymous container.",
+  "viewport": {
+    "watch": 240,
+    "phone-narrow": 560,
+    "phone": 600,
+    "sm": 640,
+    "md": 768,
+    "tablet": 860,
+    "tablet-wide": 900,
+    "laptop-narrow": 980,
+    "lg": 1024,
+    "desktop-narrow": 1200,
+    "xl": 1280,
+    "wide": 1440
+  },
+  "container": {
+    "chip": 308,
+    "list": 880
+  }
+}
