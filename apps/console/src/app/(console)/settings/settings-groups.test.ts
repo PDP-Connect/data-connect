@@ -34,7 +34,8 @@ test("a row's status goes under its label", () => {
     assert.equal(label?.textContent, "Example setting");
     const beneath = label?.nextElementSibling;
     const status = timeInDetails ? beneath?.firstElementChild : beneath;
-    assert.ok(status?.matches(".rr-g-row__second"), "status follows the label in the same text group");
+    assert.ok(status, "status exists beneath the label");
+    assert.ok(status.matches(".rr-g-row__second"), "status follows the label in the same text group");
     assert.equal(status.textContent, "Its current status");
     const count = row?.querySelector(".rr-g-row__time");
     assert.equal(row?.querySelectorAll(".rr-g-row__time").length, 1);
