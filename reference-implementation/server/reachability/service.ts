@@ -1307,11 +1307,14 @@ export class ReachabilityService {
         }
       }
     } catch {
-      if (!signal.aborted) {
-        this.proofLost.add(handleKey(handle));
-        this.reasons.set(handle.id, "route_observation_unavailable");
-        if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
-      }
+      // Handled below with a watch that ended: either way the route is no longer observed.
+    }
+    // Only a stop, a terminal event or shutdown aborts the watch on purpose. A watch that
+    // failed or simply ended leaves the route unobserved, so its address stops counting.
+    if (!signal.aborted) {
+      this.proofLost.add(handleKey(handle));
+      this.reasons.set(handle.id, "route_observation_unavailable");
+      if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
     }
   }
   // The library's watcher reports changes, not polls, and a proof timestamp is
