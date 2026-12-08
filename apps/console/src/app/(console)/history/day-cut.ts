@@ -8,6 +8,7 @@ import {
   formatReadDayHeading,
   formatReadTime,
   isValidPersonZone,
+  personDayWindow,
   personDate as sharedDate,
   personDateTime as sharedDateTime,
   readStoredTime,
@@ -98,18 +99,19 @@ export function dayLabel(day: string, offset: PersonZone, language: string, now 
   return formatReadDayHeading(read, language, personDay(now, offset).slice(0, 4));
 }
 
-function clockLabelFrom(read: ReadTime, offset: number): string {
+function clockLabelFrom(read: ReadTime, offset: PersonZone): string {
   if (read.kind === "calendar-day") return "";
   if (read.kind === "unreadable" || (read.kind === "instant" && !isValidPersonZone(offset))) return TIME_NOT_AVAILABLE;
+  if (typeof offset === "string") return formatReadTime(read, offset, "en-GB", "2-digit");
   const frame = new Date(read.kind === "wall-time" ? read.wallMs : read.ms + offset * 60_000);
   return Number.isFinite(frame.getTime()) ? frame.toISOString().split("T")[1]?.slice(0, 5) ?? "" : TIME_NOT_AVAILABLE;
 }
 
-export function clockLabel(at: string, offset: number): string {
+export function clockLabel(at: string, offset: PersonZone): string {
   return clockLabelFrom(readStoredTime(at), offset);
 }
 
-export function historyTime(at: string | null, offset: number, now = Date.now()): string {
+export function historyTime(at: string | null, offset: PersonZone, now = Date.now()): string {
   if (!at) { return ""; }
   const read = readStoredTime(at);
   if (read.kind === "instant" && readTimeDayDistance(read, now, offset) === 0) {
@@ -132,8 +134,12 @@ export function personHistoryTime(at: string | null, zone: PersonZone, language:
   return formatReadTime(read, zone, language);
 }
 
-export function historyRange(offset: number, now = Date.now()) {
-  return { first: "1970-01-01", last: personDay(now,offset), offset };
+export function historyQueryZone(offset: number, zone: PersonZone): { offset: number; time_zone?: string } {
+  return typeof zone === "string" ? { offset, time_zone: zone } : { offset: zone };
+}
+
+export function historyRange(offset: number, now = Date.now(), zone: PersonZone = offset) {
+  return { first: "1970-01-01", last: personDayWindow(now, zone)?.day ?? "", ...historyQueryZone(offset, zone) };
 }
 export function visibleDays(rows: { day: string }[], count: number): string[] {
   return [...new Set(rows.map(row => row.day))].sort().reverse().slice(0,count);

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dayLabel, historyDayCount, historyHref, personDate, personDateSettings, personDateTime, personDay, personDayHeading, personLanguage, personOffset, personTime, sentenceDayLabel } from "./day-cut.ts";
 import * as history from "./day-cut.ts";
+import { personDayWindow } from "@pdpp/display/date-words";
 test("the person's cookie overrides the server; missing and invalid cookies use the server", () => {
   assert.equal(personOffset("120", -360), 120);
   for (const value of [undefined,"","bad","-721","841","2.5"]) { assert.equal(personOffset(value, -360),-360); }
@@ -11,6 +12,18 @@ test("the person's cookie overrides the server; missing and invalid cookies use 
   assert.equal(personOffset("840", -360), 840);
   assert.equal(personDay("2026-11-24T23:30:00Z",120),"2026-11-25");
   assert.equal(personDay("2026-11-24T23:30:00Z",-360),"2026-11-24");
+});
+test("history day keys and half-open query bounds follow clock changes and fixed offsets", () => {
+  for (const [at, zone, day, start, end] of [
+    ["2026-03-08T04:30:00Z", "America/New_York", "2026-03-07", "2026-03-07T05:00:00Z", "2026-03-08T05:00:00Z"],
+    ["2026-03-08T16:00:00Z", "America/New_York", "2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"],
+    ["2026-11-01T07:30:00Z", "America/Los_Angeles", "2026-11-01", "2026-11-01T07:00:00Z", "2026-11-02T08:00:00Z"],
+    ["2026-11-01T19:00:00Z", 330, "2026-11-02", "2026-11-01T18:30:00Z", "2026-11-02T18:30:00Z"],
+  ] as const) {
+    const window = personDayWindow(at, zone);
+    assert.equal(window?.day, day);
+    assert.deepEqual(window.bounds(), [Date.parse(start), Date.parse(end)]);
+  }
 });
 test("day paging validates URL input and filters reset the day count", () => {
   assert.equal(historyDayCount("14"),14); assert.equal(historyDayCount("bad"),7);

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-calendar.ts";
 import { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
 
 export { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
@@ -73,6 +74,20 @@ export function dayOfReadTime(read: ReadTime, zone: PersonZone): string | undefi
   return read.kind === "instant" ? instantDay(read.ms, zone) : read.day;
 }
 
+/** A civil day key and its half-open instant range, in the same viewer zone. */
+export function personDayWindow(at: PersonTimeValue, zone: PersonZone): { day: string; bounds: () => [startMs: number, endMs: number] } | null {
+  const day = dayOfReadTime(readStoredTime(at), zone);
+  if (!day || !isValidPersonZone(zone)) return null;
+  return {
+    day,
+    bounds: () => {
+      if (typeof zone === "string") return [startOfZoneDayMs(day, zone), startOfNextZoneDayMs(day, zone)];
+      const start = Date.parse(day) - zone * MINUTE_MS;
+      return [start, start + DAY_MS];
+    },
+  };
+}
+
 /** Count civil-day boundaries instead of 24-hour intervals, including daylight-saving changes. */
 export function readTimeDayDistance(read: ReadTime, now: number, zone: PersonZone): number {
   const today = instantDay(now, zone);
@@ -135,11 +150,11 @@ export function personTime(at: PersonTimeValue, zone: PersonZone, language: stri
   return formatReadTime(readStoredTime(at), zone, language);
 }
 
-export function formatReadTime(read: ReadTime, zone: PersonZone, language: string): string {
+export function formatReadTime(read: ReadTime, zone: PersonZone, language: string, hour: "numeric" | "2-digit" = "numeric"): string {
   if (read.kind === "calendar-day") return "";
   if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
   const frame = clockFrame(read, zone);
-  return frame ? dateFormatter(language, frame.timeZone, { hour: "numeric", minute: "2-digit" }).format(frame.ms) : TIME_NOT_AVAILABLE;
+  return frame ? dateFormatter(language, frame.timeZone, { hour, minute: "2-digit" }).format(frame.ms) : TIME_NOT_AVAILABLE;
 }
 
 /** A date with no time of day is written as a date. A wall time needs neither zone nor clock. */

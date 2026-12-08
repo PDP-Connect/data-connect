@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatReadDate, formatReadDateTime, isValidPersonZone, readTimeDayDistance, TIME_NOT_AVAILABLE, type PersonZone } from "./date-words.ts";
-import { readStoredTime, type PersonTimeValue } from "./read-stored-time.ts";
+import { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
 
 type RelativeTimeOptions = { now: number; language: string; zone: PersonZone };
 
 /** The phrase only. The caller supplies any lead-in, e.g. “Updated”. */
-export function relativeTime(value: PersonTimeValue, { now, language, zone }: RelativeTimeOptions): string {
-  const read = readStoredTime(value);
+export function relativeTime(value: PersonTimeValue, options: RelativeTimeOptions): string {
+  return formatReadRelativeTime(readStoredTime(value), options);
+}
+
+export function formatReadRelativeTime(read: ReadTime, { now, language, zone }: RelativeTimeOptions): string {
   if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
   if (read.kind === "wall-time") return formatReadDateTime(read, zone, language, now);
 

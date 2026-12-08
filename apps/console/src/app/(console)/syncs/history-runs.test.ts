@@ -64,9 +64,9 @@ for (const [at, offset, expectedDay, expectedClock] of [
   assert.ok(html.includes(`day=${expectedDay}`), html);
 });
 
-for (const [zone, now, at, offset, day, heading] of [
-  ["America/New_York", "2026-03-08T16:00:00Z", "2026-03-08T04:30:00Z", -240, "2026-03-07", "Yesterday"],
-  ["America/Los_Angeles", "2026-11-01T16:00:00Z", "2026-11-01T07:30:00Z", -480, "2026-11-01", "Today"],
+for (const [zone, now, at, offset, day, heading, clock] of [
+  ["America/New_York", "2026-03-08T16:00:00Z", "2026-03-08T04:30:00Z", -240, "2026-03-07", "Yesterday", "23:30"],
+  ["America/Los_Angeles", "2026-11-01T16:00:00Z", "2026-11-01T07:30:00Z", -480, "2026-11-01", "Today", "00:30"],
 ] as const) test(`a sync at ${at} belongs under ${heading} in ${zone}`, (t) => {
   t.mock.method(Date, "now", () => Date.parse(now))
   const history = syncDayPractice("three", 0)
@@ -78,6 +78,7 @@ for (const [zone, now, at, offset, day, heading] of [
   const html = renderToStaticMarkup(React.createElement(HistoryRuns, props))
   assert.match(html, new RegExp(`>${heading}<`))
   assert.ok(html.includes(`day=${day}`), html)
+  assert.ok(html.includes(`>${clock}<`), html)
 })
 
 test("the daily fold opens the source's separate syncs and identifies a partial count", () => {
