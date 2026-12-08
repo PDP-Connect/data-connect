@@ -798,10 +798,11 @@ export function WebPushSettings({
         sent?: number;
         unavailable?: boolean;
       };
+      const sent = body.sent ?? 0;
       if (body.unavailable) {
         setTestStatus("Web Push is unavailable on the server.");
-      } else if ((body.sent ?? 0) > 0) {
-        setTestStatus(`Test notification sent to ${countWords(body.sent, { one: "subscription", other: "subscriptions" }, "en-US")}.`);
+      } else if (sent > 0) {
+        setTestStatus(`Test notification sent to ${countWords(sent, { one: "subscription", other: "subscriptions" }, "en-US")}.`);
       } else if (body.failed) {
         setTestStatus("Push provider did not accept the test notification. Re-enable Web Push for this browser.");
       } else if ((body.attempted ?? 0) === 0) {
