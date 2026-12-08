@@ -1,0 +1,431 @@
+diff --git a/reference-implementation/server/ref-control.ts b/reference-implementation/server/ref-control.ts
+--- a/reference-implementation/server/ref-control.ts
++++ b/reference-implementation/server/ref-control.ts
+@@ -14,5 +14,5 @@
+ 
+ import { labelsForConnectionBindings } from "./account-labels.ts";
+-import { type PersonScope, personScopeFromOwnerSession } from "./person-scope.ts";
++import type { PersonScope } from "./person-scope.ts";
+ import { projectBindingForWire } from "./connection-identity.ts";
+ import { isIP } from "node:net";
+@@ -2054,5 +2054,5 @@
+ 
+ async function getConnectorDetailGapProjection(
+-  scope: PersonScope,
++  scope: PersonScope | undefined,
+   connectorId: string,
+   connectorInstanceId?: string
+@@ -2090,5 +2090,5 @@
+       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
+       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
+-      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
++      openGapCounts: connectorInstanceId && scope ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
+       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
+       unreliable: false,
+@@ -5071,5 +5071,5 @@
+  * connector-id facts.
+  */
+-async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
++async function loadPageProductEvidence(scope: PersonScope | undefined, connectorInstanceIds: readonly string[]): Promise<{
+   readonly product: PageProductEvidence;
+   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
+@@ -5111,5 +5111,5 @@
+       () => null
+     ),
+-    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null),
++    scope ? Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null) : null,
+     getDefaultConnectorAttentionStore()
+       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
+@@ -6398,4 +6398,5 @@
+   /** Owner whose configured, owner-visible connections are projected. */
+   readonly ownerSubjectId?: string;
++  readonly scope?: PersonScope | undefined;
+   /**
+    * A previously read owner-visible inventory. Supplying it makes inventory
+@@ -8028,4 +8029,5 @@
+     readonly activeVisibleConnectionCount?: number;
+     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
++    readonly scope?: PersonScope | undefined;
+   } = {}
+ ): Promise<ConnectorSummary | null> {
+@@ -8157,5 +8159,5 @@
+         )
+       : getConnectorDetailGapProjection(
+-          personScopeFromOwnerSession({}, instance.ownerSubjectId),
++          options.scope,
+           connectorId,
+           connectorInstanceId
+@@ -8829,4 +8831,5 @@
+         includeRunSummaries,
+         ownerSubjectId,
++        scope: options.scope,
+         rows: options.visibleConnections.slice(offset, offset + CONNECTOR_SUMMARY_PAGE_LIMIT_MAX),
+       });
+@@ -8845,4 +8848,5 @@
+       limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
+       ownerSubjectId,
++      scope: options.scope,
+     });
+     summaries.push(...page.data);
+@@ -9234,5 +9238,7 @@
+     ownerSubjectId,
+     rows,
+-  }: {
++    scope,
++  }: {
++    readonly scope?: PersonScope | undefined;
+     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
+     readonly onProjectedSummary?: (input: {
+@@ -9247,5 +9253,5 @@
+   const pageIds = rows.map((row) => row.connectorInstanceId);
+   const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
+-    loadPageProductEvidence(personScopeFromOwnerSession({}, ownerSubjectId), pageIds),
++    loadPageProductEvidence(scope, pageIds),
+     loadConnectorSummaryProjectionDeps(controller, {
+       connectorIds: rows.map((row) => row.connectorId),
+@@ -9287,4 +9293,5 @@
+       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
+         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
++        scope,
+         onRuntimeProjected: (projectedRuntime) => {
+           runtime = projectedRuntime;
+@@ -9340,4 +9347,5 @@
+   readonly limit: number;
+   readonly ownerSubjectId: string;
++  readonly scope?: PersonScope | undefined;
+   /**
+    * Named semantic profile (Fable ruling §8). `undefined` = the full
+@@ -9382,4 +9390,5 @@
+     ownerSubjectId,
+     profile,
++    scope,
+   }: ListConnectorSummaryPageOptions
+ ): Promise<
+@@ -9402,4 +9411,5 @@
+       ownerSubjectId,
+       rows: identityPage.rows,
++      scope,
+     });
+   }
+@@ -9449,5 +9459,7 @@
+     limit,
+     ownerSubjectId,
+-  }: {
++    scope,
++  }: {
++    readonly scope?: PersonScope | undefined;
+     readonly after?: ConnectorIdentityPageBoundary | null;
+     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
+@@ -9461,4 +9473,5 @@
+     ownerSubjectId,
+     rows: identityPage.rows,
++    scope,
+   });
+   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
+@@ -9589,20 +9602,20 @@
+   routeId: string,
+   controller: ControllerLike | null | undefined,
+-  options: { readonly profile: "identity_inventory" }
++  options: { readonly profile: "identity_inventory"; readonly scope?: PersonScope | undefined }
+ ): Promise<ConnectorIdentityInventorySummary | null>;
+ export function getConnectorSummaryForRoute(
+   routeId: string,
+   controller: ControllerLike | null | undefined,
+-  options: { readonly profile: "retained_count_summary" }
++  options: { readonly profile: "retained_count_summary"; readonly scope?: PersonScope | undefined }
+ ): Promise<ConnectorRetainedCountSummary | null>;
+ export function getConnectorSummaryForRoute(
+   routeId: string,
+   controller?: ControllerLike | null,
+-  options?: { readonly profile?: ConnectorSummaryPageProfile }
++  options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }
+ ): Promise<ConnectorSummary | null>;
+ export async function getConnectorSummaryForRoute(
+   routeId: string,
+   controller?: ControllerLike | null,
+-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
++  options: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined } = {}
+ ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
+   const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
+@@ -9635,4 +9648,5 @@
+   // is not a factor in either including the row or counting its siblings.
+   return projectConnectorSummaryForInstance(match, deps, {
++    scope: options.scope,
+     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
+   });
+@@ -9704,5 +9718,6 @@
+ export async function getConnectorDetail(
+   connectorId: string,
+-  controller?: ControllerLike | null
++  controller?: ControllerLike | null,
++  scope?: PersonScope
+ ): Promise<ConnectorDetail> {
+   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
+@@ -9735,4 +9750,5 @@
+   );
+   const summary = await projectConnectorSummaryForInstance(match, deps, {
++    scope,
+     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
+   });
+diff --git a/reference-implementation/server/routes/ref-connectors.ts b/reference-implementation/server/routes/ref-connectors.ts
+--- a/reference-implementation/server/routes/ref-connectors.ts
++++ b/reference-implementation/server/routes/ref-connectors.ts
+@@ -23,4 +23,5 @@
+ // implementation.
+ 
++import type { PersonScope } from "../person-scope.ts";
+ import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
+ import {
+@@ -195,11 +196,12 @@
+   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
+   ensureRequestId: (res: RouteResponse) => string;
+-  getConnectorDetail: (connectorId: string) => Promise<Record<string, unknown> | null>;
+-  getConnectorSummaryForRoute: (
+-    routeId: string,
+-    options?: { readonly profile?: ConnectorSummaryPageProfile }
+-  ) => Promise<unknown | null> | unknown | null;
+-  getFleetHealthVerdict: () => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+-  getOwnerSubjectId: (req: unknown) => string;
++  getConnectorDetail: (connectorId: string, scope?: PersonScope) => Promise<Record<string, unknown> | null>;
++  getConnectorSummaryForRoute: (
++    routeId: string,
++    options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }
++  ) => Promise<unknown | null> | unknown | null;
++  getFleetHealthVerdict: (scope?: PersonScope) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
++  getOwnerSubjectId: (req: unknown) => string;
++  ownerPersonScope?: (req: unknown) => PersonScope;
+   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
+   getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
+@@ -208,5 +210,6 @@
+   listConnectorSummaryPage?: (
+     ownerSubjectId: string,
+-    request: ConnectorSummaryPageRequest
++    request: ConnectorSummaryPageRequest,
++    scope?: PersonScope
+   ) =>
+     | Promise<{
+@@ -435,4 +438,5 @@
+   }
+   const profile = rawProfile as ConnectorSummaryPageProfile | undefined;
++  const scope = ctx.ownerPersonScope?.(req);
+   const envelope = await executeRefConnectorsList({
+     getRuntimeStatus: ctx.getRuntimeStatus,
+@@ -440,9 +444,11 @@
+       let summary: unknown;
+       if (profile === "identity_inventory") {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
+-      } else if (profile === "retained_count_summary") {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
+-      } else {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector);
++        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(scope ? { scope } : {}) });
++      } else if (profile === "retained_count_summary") {
++        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(scope ? { scope } : {}) });
++      } else {
++        summary = scope
++          ? await ctx.getConnectorSummaryForRoute(connectionSelector, { scope })
++          : await ctx.getConnectorSummaryForRoute(connectionSelector);
+       }
+       if (summary === null || summary === undefined) {
+@@ -505,5 +511,6 @@
+           return;
+         }
+-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
++        const scope = ctx.ownerPersonScope?.(req);
++        const ownerSubjectId = scope?.personId ?? ctx.getOwnerSubjectId(req);
+         // Non-null: `parseConnectorSummaryPageRequest` returns null only when
+         // none of limit/cursor/connector_id are present, and `limit` is
+@@ -537,5 +544,5 @@
+           listConnectorSummaries: () => [],
+           listConnectorSummariesPage: () =>
+-            listConnectorSummaryPage(ownerSubjectId, pageRequest) as unknown as RefConnectorsListPage,
++            (scope ? listConnectorSummaryPage(ownerSubjectId, pageRequest, scope) : listConnectorSummaryPage(ownerSubjectId, pageRequest)) as unknown as RefConnectorsListPage,
+         });
+         res.json(envelope);
+@@ -571,7 +578,7 @@
+     { contract: "refGetFleetHealth" },
+     ctx.requireOwnerSession,
+-    async (_req: RouteRequest, res: RouteResponse) => {
+-      try {
+-        res.json(await ctx.getFleetHealthVerdict());
++    async (req: RouteRequest, res: RouteResponse) => {
++      try {
++        res.json(await ctx.getFleetHealthVerdict(ctx.ownerPersonScope?.(req)));
+       } catch (err) {
+         ctx.handleError(res, err);
+@@ -602,5 +609,5 @@
+             getConnectorDetail: async (id) => {
+               try {
+-                const detail = await ctx.getConnectorDetail(id);
++                const detail = await ctx.getConnectorDetail(id, ctx.ownerPersonScope?.(req));
+                 if (!detail) {
+                   return null;
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -6173,9 +6173,9 @@
+     emitSpineEvent,
+     ensureRequestId,
+-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
+-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
+-      getConnectorSummaryForRoute(routeId, controller, options),
+-    getFleetHealthVerdict: async () => {
+-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
++    getConnectorDetail: (id: string, scope?: PersonScope) => getConnectorDetail(id, controller, scope),
++    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }) =>
++      getConnectorSummaryForRoute(routeId, controller, options),
++    getFleetHealthVerdict: async (scope?: PersonScope) => {
++      const ownerSubjectId = scope?.personId ?? (ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID);
+       // Inventory and summaries consume one owner-visible snapshot. This
+       // boundary removes internal rows before reconciliation and preserves
+@@ -6186,4 +6186,5 @@
+         ownerSubjectId,
+         visibleConnections: inventory,
++        scope,
+       });
+       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
+@@ -6199,4 +6200,5 @@
+     },
+     getOwnerSubjectId,
++    ownerPersonScope,
+     getRuntimeStatus,
+     getSchedule: async (connectorId: string, options: unknown) =>
+@@ -6215,5 +6217,6 @@
+         profile?: ConnectorSummaryPageProfile;
+         sourcesVisibility?: boolean;
+-      }
++      },
++      scope?: PersonScope
+     ) => {
+       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
+@@ -6230,4 +6233,5 @@
+           limit: page.limit,
+           ownerSubjectId,
++          scope,
+         });
+         return envelope;
+@@ -6254,4 +6258,5 @@
+           limit: page.limit,
+           ownerSubjectId,
++          scope,
+           profile: page.profile,
+         });
+@@ -6263,4 +6268,5 @@
+           limit: page.limit,
+           ownerSubjectId,
++          scope,
+           profile: page.profile,
+         });
+@@ -6272,4 +6278,5 @@
+           limit: page.limit,
+           ownerSubjectId,
++          scope,
+         });
+       }
+diff --git a/reference-implementation/test/connector-detail-gap-store.test.ts b/reference-implementation/test/connector-detail-gap-store.test.ts
+--- a/reference-implementation/test/connector-detail-gap-store.test.ts
++++ b/reference-implementation/test/connector-detail-gap-store.test.ts
+@@ -79,4 +79,6 @@
+     const gaps = createSqliteConnectorDetailGapStore();
+     const connectorId = "fixture_scope_connector";
++    // Count queries require durable owned connections; their connector is a schema FK.
++    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+     const now = "2026-07-29T12:00:00.000Z";
+     const firstOwner = "fixture_person_one";
+diff --git a/reference-implementation/test/connector-detail-gap-permanent-store.test.ts b/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
+--- a/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
++++ b/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
+@@ -32,5 +32,7 @@
+ import test from "node:test";
+ import { openGapCountsByStream } from "../server/collection-report-gap-details.ts";
+-import { closeDb, initDb } from "../server/db.ts";
++import { closeDb, getDb, initDb } from "../server/db.ts";
++import { personScopeFromOwnerSession } from "../server/person-scope.ts";
++import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+ import {
+@@ -51,4 +53,5 @@
+ interface BackendContext {
+   readonly connectorId: string;
++  readonly seedCountConnections: () => Promise<void>;
+   /** Drops the `retryable` column and re-runs schema bootstrap, simulating a pre-field database. */
+   readonly downgradeThenReopen: () => Promise<void>;
+@@ -60,4 +63,10 @@
+ const NOW = "2026-10-15T00:00:00.000Z";
+ const LATER = "2026-12-31T00:00:00.000Z";
++const COUNT_OWNER = "fixture_gap_store_owner";
++const COUNT_IDS = ["cin_perm_store_main", "cin_perm_store_other"] as const;
++const countScope = () => personScopeFromOwnerSession({}, COUNT_OWNER);
++const countInstances = (connectorId: string) => COUNT_IDS.map(connectorInstanceId => ({
++  connectorId, connectorInstanceId, ownerSubjectId: COUNT_OWNER, sourceBindingKey: connectorInstanceId,
++}));
+ 
+ let backendSequence = 0;
+@@ -73,6 +82,13 @@
+     const dbPath = join(dir, "pdpp.sqlite");
+     initDb(dbPath);
+-    const ctx: BackendContext = {
+-      connectorId: uniqueConnectorId("perm_store_sqlite"),
++    const connectorId = uniqueConnectorId("perm_store_sqlite");
++    const ctx: BackendContext = {
++      connectorId,
++      seedCountConnections: () => {
++        getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
++        const instances = createSqliteConnectorInstanceStore();
++        for (const row of countInstances(connectorId)) assert.ok(instances.upsert(row));
++        return Promise.resolve();
++      },
+       downgradeThenReopen: () => {
+         closeDb();
+@@ -116,4 +132,11 @@
+     const ctx: BackendContext = {
+       connectorId,
++      seedCountConnections: async () => {
++        await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2)", [connectorId, "{}"]);
++        const instances = createPostgresConnectorInstanceStore();
++        const [first, second] = countInstances(connectorId);
++        assert.ok(await instances.upsert(first!));
++        assert.ok(await instances.upsert(second!));
++      },
+       downgradeThenReopen: async () => {
+         await postgresQuery("ALTER TABLE connector_detail_gaps DROP COLUMN IF EXISTS retryable");
+@@ -133,4 +156,6 @@
+     } finally {
+       await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [ctx.connectorId]);
++      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [ctx.connectorId]);
++      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [ctx.connectorId]);
+       await closePostgresStorage();
+       closeDb();
+@@ -185,4 +210,5 @@
+   test(`[${backend.name}] the count counts logical items once across grants, and leaves out collector-runner gaps`, async () => {
+     await backend.run(async (ctx) => {
++      await ctx.seedCountConnections();
+       // The same item under two grants is one item; a different item is another.
+       await seed(ctx, { grantId: "grant_1", reason: "temporary_unavailable", recordKey: "same", retryable: true });
+@@ -193,5 +219,5 @@
+       await seed(ctx, { reason: "temporary_unavailable", recordKey: "r2", retryable: true, stream: "local_collector/outbox" });
+       await seed(ctx, { locatorKind: "local_collector_gap", reason: "temporary_unavailable", recordKey: "r3", retryable: true, stream: "demo" });
+-      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main"]);
++      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main"]);
+       const rows = read.get("cin_perm_store_main") ?? [];
+       assert.deepEqual(rows.map((row) => `${row.stream}:${row.count}`), ["messages:2"]);
+@@ -201,4 +227,5 @@
+   test(`[${backend.name}] one GROUP BY counts a connection's open gaps exactly, by status, reason and retryable flag`, async () => {
+     await backend.run(async (ctx) => {
++      await ctx.seedCountConnections();
+       for (const key of ["a", "b", "c"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key, retryable: true });
+       for (const key of ["d", "e"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key });
+@@ -208,5 +235,5 @@
+       assert.ok(stuck);
+       assert.ok(await ctx.store.markGapQuarantined(stuck.gap_id, "pending", stuck.attempt_count, { reason: "quarantined" }));
+-      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main", "cin_perm_store_other"]);
++      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main", "cin_perm_store_other"]);
+       const key = (row: { reason: string | null; retryable: boolean | null; status: string }) => `${row.status}/${row.reason}/${row.retryable}`;
+       assert.deepEqual(
+@@ -219,5 +246,5 @@
+         { pending: 5, permanentItems: 2, permanentReasons: [{ count: 1, reason: "not_found" }, { count: 1, reason: null }], setAside: 1 }
+       );
+-      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds([])).size, 0);
++      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), [])).size, 0);
+     });
+   });

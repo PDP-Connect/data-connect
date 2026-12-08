@@ -1,0 +1,406 @@
+diff --git a/apps/console/src/app/(console)/apps/page.tsx b/apps/console/src/app/(console)/apps/page.tsx
+--- a/apps/console/src/app/(console)/apps/page.tsx
++++ b/apps/console/src/app/(console)/apps/page.tsx
+@@ -8,7 +8,7 @@
+ import { unstable_rethrow } from "next/navigation";
+ import { StateMark } from "../components/state-mark.tsx";
+ import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+-import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
++import { readPersonDateSettings } from "../history/server-day.ts";
+ import { madeDate } from "../deployment/tokens/token-model.ts";
+ import { pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
+ import { AppsGroups } from "./apps-groups.tsx";
+@@ -45,8 +45,7 @@
+   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
+   const keysIncomplete = keyPage === null || keyPage.has_more === true;
+   const now = currentTime();
+-  const zone = await readPersonZone();
+-  const language = await readPersonLanguage();
++  const { language, zone } = await readPersonDateSettings();
+   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
+   const fullAccess: ListGroupData = {
+     id: "full-access",
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
+@@ -32,7 +32,7 @@
+ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
+ import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
+ import { WarningsBanner } from "../../../components/warnings-banner.tsx";
+-import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
++import { readPersonDateSettings } from "../../../history/server-day.ts";
+ import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
+ import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
+ import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
+@@ -141,8 +141,7 @@
+   searchParams: Promise<Record<string, string | string[] | undefined>>;
+ }) {
+   const { connector, stream } = await params;
+-  const zone = await readPersonZone();
+-  const language = await readPersonLanguage();
++  const { language, zone } = await readPersonDateSettings();
+   const resolvedSearchParams = await searchParams;
+   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
+   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -17,7 +17,7 @@
+ import { RecordRow } from "../../../../components/record-row.tsx";
+ import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
+ import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
+-import { readPersonLanguage, readPersonZone } from "../../../../history/server-day.ts";
++import { readPersonDateSettings } from "../../../../history/server-day.ts";
+ import { Field } from "../../../../components/field.tsx";
+ import { Row, RowGroup } from "../../../../components/row.tsx";
+ import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
+@@ -413,7 +413,7 @@
+ 
+ /** Supply one request clock to all of the record's date labels and related rows. */
+ async function readRecordPageClock() {
+-  const [zone, language] = await Promise.all([readPersonZone(), readPersonLanguage()]);
++  const { language, zone } = await readPersonDateSettings();
+   return { language, now: Date.now(), zone };
+ }
+ 
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/technical/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/technical/page.tsx
+--- a/apps/console/src/app/(console)/data-sources/[connector]/technical/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/technical/page.tsx
+@@ -1,7 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
++import { readPersonDateSettings } from "../../../history/server-day.ts";
+ import type { StreamManifestEntry } from "@pdpp/display";
+ import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
+ import { navTrail } from "../../../components/navigation-trail.ts";
+@@ -31,6 +31,7 @@
+ 					true,
+ 				)
+ 			: await loadConnectorPageModel(decodeURIComponent(connector));
++	const { language, zone } = await readPersonDateSettings();
+ 	return (
+ 		<RecordroomShellWithPalette>
+ 			<TechnicalPage
+@@ -49,8 +50,8 @@
+         <SourceTechnicalDetails
+ 					model={model}
+ 					now={new Date().toISOString()}
+-					language={await readPersonLanguage()}
+-					zone={await readPersonZone()}
++					language={language}
++					zone={zone}
+ 					dangerError={sp.error}
+ 					dangerMessage={sp.message}
+ 				/>
+diff --git a/apps/console/src/app/(console)/activity/day/load-read-day.ts b/apps/console/src/app/(console)/activity/day/load-read-day.ts
+--- a/apps/console/src/app/(console)/activity/day/load-read-day.ts
++++ b/apps/console/src/app/(console)/activity/day/load-read-day.ts
+@@ -2,12 +2,12 @@
+ // SPDX-License-Identifier: Apache-2.0
+ import { loadActivity } from "../load-activity.ts";
+ import { listAppHistory } from "../../lib/ref-client.ts";
+-import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+ import { historyHref, personDay } from "../../history/day-cut.ts";
+ import { practiceNow,historyPracticeSources, practiceEnabled, readPractice } from "../../history/practice.ts";
+ import { practiceHistoryApps } from "../../history/history-apps.ts";
+ export async function loadReadDay(params: Record<string,string | undefined>) {
+-  const practice = practiceEnabled(params.demo); const offset = await readPersonOffset(); const language = await readPersonLanguage();
++  const practice = practiceEnabled(params.demo); const offset = await readPersonOffset(); const { language } = await readPersonDateSettings();
+   const { apps,sources } = practice ? { apps: practiceHistoryApps(params.fixture ?? "mixed"),sources: historyPracticeSources() } : await loadActivity({date:params.day});
+   const app = apps.find(app=>app.hrefId===params.app) ?? (practice?apps[0]:undefined);
+   const day = params.day ?? (practice ? personDay(Date.now(),offset) : "");
+diff --git a/apps/console/src/app/(console)/data-sources/page.tsx b/apps/console/src/app/(console)/data-sources/page.tsx
+--- a/apps/console/src/app/(console)/data-sources/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/page.tsx
+@@ -1,6 +1,6 @@
+ import { unstable_rethrow } from "next/navigation";
+ import { PendingButton } from "../components/pending-button.tsx";
+-import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../history/server-day.ts";
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ import type { ReactNode } from "react";
+@@ -179,7 +179,7 @@
+ 
+   const summaries = [...page.items];
+   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
+-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset() });
++  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:(await readPersonDateSettings()).language,offset:await readPersonOffset() });
+   const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
+   // The poller is mounted unconditionally; `running` (derived from any active
+   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
+diff --git a/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.ts b/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.ts
+--- a/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.ts
++++ b/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.ts
+@@ -3,7 +3,7 @@
+ import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
+ import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
+ import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
+-import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+ import { historyRange } from "../../history/day-cut.ts";
+ import { loadHistorySources, sourceName } from "../../history/load-sources.ts";
+ import { historyKindName } from "../../history/source-names.ts";
+@@ -15,7 +15,7 @@
+ import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
+ export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; language: string }> {
+   const offset = await readPersonOffset();
+-  const language = await readPersonLanguage();
++  const { language } = await readPersonDateSettings();
+   if (practiceEnabled(params.demo)) {
+     const model=oneSyncPractice(params.demo as string);
+     if(params.demo==="history-sync") {
+diff --git a/apps/console/src/app/(console)/syncs/day/load-sync-day.ts b/apps/console/src/app/(console)/syncs/day/load-sync-day.ts
+--- a/apps/console/src/app/(console)/syncs/day/load-sync-day.ts
++++ b/apps/console/src/app/(console)/syncs/day/load-sync-day.ts
+@@ -1,12 +1,12 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ import { listSyncHistory } from "../../lib/ref-client.ts";
+-import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+ import { personDay, historyHref } from "../../history/day-cut.ts";
+ import { syncPractice, practiceNow, historyPracticeSources, practiceEnabled, syncDayPractice } from "../../history/practice.ts";
+ import { loadHistorySources, sourceName } from "../../history/load-sources.ts";
+ export async function loadSyncDay(params: Record<string,string | undefined>) {
+-  const offset = await readPersonOffset(); const language = await readPersonLanguage(); const practice = practiceEnabled(params.demo);
++  const offset = await readPersonOffset(); const { language } = await readPersonDateSettings(); const practice = practiceEnabled(params.demo);
+   const day = params.day ?? (practice ? personDay(Date.now(),offset) : "");
+   if (!day) return null;
+   if (!params.connection_id && (!practice || params.demo==="all-sources")) {
+diff --git a/apps/console/src/app/(console)/syncs/load-sync-history.ts b/apps/console/src/app/(console)/syncs/load-sync-history.ts
+--- a/apps/console/src/app/(console)/syncs/load-sync-history.ts
++++ b/apps/console/src/app/(console)/syncs/load-sync-history.ts
+@@ -7,11 +7,11 @@
+ import { currentRunsOrUnread } from "./current-runs.ts";
+ import { visibleDays, historyRange } from "../history/day-cut.ts";
+ import { loadHistorySources } from "../history/load-sources.ts";
+-import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../history/server-day.ts";
+ import { practiceEnabled, syncPractice } from "../history/practice.ts";
+ export async function loadSyncHistory(params: Record<string,string | undefined>) {
+   const offset = await readPersonOffset();
+-  const language = await readPersonLanguage();
++  const { language } = await readPersonDateSettings();
+   if (practiceEnabled(params.demo)) {
+     const model = syncPractice(params.demo as string,offset);
+     if (model.history.mode === "days") { model.history.data = model.history.data.filter(row => (!params.connection_id || row.connection_id === params.connection_id) && (params.only_problems !== "true" || syncDayProblem(row))); }
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-apps.tsx b/apps/console/src/app/(console)/sources/[connector]/source-apps.tsx
+--- a/apps/console/src/app/(console)/sources/[connector]/source-apps.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-apps.tsx
+@@ -3,7 +3,7 @@
+ import { readServerData } from "../../lib/server-read.ts";
+ import { StateMark } from "../../components/state-mark.tsx";
+ import { historyRange, personDate } from "../../history/day-cut.ts";
+-import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+ import type { AppAccess } from "../../apps/app-access.ts";
+ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+@@ -39,7 +39,7 @@
+ 
+ export async function SourceApps({ connectionId }: { connectionId: string }) {
+   const offset = await readPersonOffset();
+-  const language = await readPersonLanguage();
++  const { language } = await readPersonDateSettings();
+   const [read, inventory, lastReads] = await Promise.all([
+     readServerData(listAppAccess()),
+     readServerData(loadSourceNames()),
+diff --git a/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts b/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
+--- a/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
++++ b/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
+@@ -6,7 +6,7 @@
+ import { groupAppHistory } from "../../history/history-apps.ts";
+ import { loadHistorySources } from "../../history/load-sources.ts";
+ import { appPractice, historyPracticeSources, practiceEnabled } from "../../history/practice.ts";
+-import { readPersonClock, readPersonLanguage } from "../../history/server-day.ts";
++import { readPersonClock, readPersonDateSettings } from "../../history/server-day.ts";
+ import { historyRange } from "../../history/day-cut.ts";
+ export async function loadRecentReading(app: AppAccess, demo?: string, readingHistory?: AppHistory) {
+   const { offset, timeZone } = await readPersonClock();
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -13,7 +13,7 @@
+ import { RecordRow, RecordRunRow } from "../../components/record-row.tsx";
+ import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
+ import { recordTimeValue } from "../../explore/record-calendar-day.ts";
+-import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+ import { buttonClass } from "../../components/button.tsx";
+ import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
+ import { sourceRecordCount } from "../../lib/source-record-count.ts";
+@@ -528,6 +528,7 @@
+         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
+         readConnectorUpdates
+       );
++  const { language, zone } = await readPersonDateSettings();
+   return (
+     <ConnectorPageView
+       addAnotherAccountAction={addAnotherAccountAction}
+@@ -535,12 +536,12 @@
+       dangerError={sp.error}
+       dangerMessage={sp.message}
+       model={model}
+-      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} connectionId={model.connectionId} language={await readPersonLanguage()} /> : <Suspense fallback={null}><SourceApps connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
++      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} connectionId={model.connectionId} language={language} /> : <Suspense fallback={null}><SourceApps connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
+       otherAccounts={otherAccounts}
+       now={now}
+       offset={practiceModel ? 0 : await readPersonOffset()}
+-      zone={practiceModel ? 0 : await readPersonZone()}
+-      language={await readPersonLanguage()}
++      zone={practiceModel ? 0 : zone}
++      language={language}
+       updateDemo={updateDemo}
+       updates={updates}
+       practiceState={practiceModel ? sp.demo : undefined}
+diff --git a/apps/console/src/app/(console)/connect-an-app/technical/page.tsx b/apps/console/src/app/(console)/connect-an-app/technical/page.tsx
+--- a/apps/console/src/app/(console)/connect-an-app/technical/page.tsx
++++ b/apps/console/src/app/(console)/connect-an-app/technical/page.tsx
+@@ -1,7 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-import { readPersonLanguage } from "../../history/server-day.ts";
++import { readPersonDateSettings } from "../../history/server-day.ts";
+ import { navTrail } from "../../components/navigation-trail.ts";
+ import { PendingButton } from "../../components/pending-button.tsx";
+ import { IcField, IcInput } from "@pdpp/brand-react";
+@@ -450,7 +450,7 @@
+       </details>
+ 
+       <Section title="Connected apps">
+-        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={await readPersonLanguage()} now={now} />
++        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={(await readPersonDateSettings()).language} now={now} />
+       </Section>
+       </TechnicalPage>
+     </RecordroomShellWithPalette>
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -13,7 +13,7 @@
+ import { loadApps } from "./apps/load-apps.ts";
+ import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
+ import { DayCut } from "./history/day-cut-client.tsx";
+-import { readPersonLanguage } from "./history/server-day.ts";
++import { readPersonDateSettings } from "./history/server-day.ts";
+ import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+@@ -283,7 +283,7 @@
+   timezoneOffset: number | null;
+   timeZone?: string;
+ }) {
+-  const [read, language] = await Promise.all([records, readPersonLanguage()]);
++  const [read, { language }] = await Promise.all([records, readPersonDateSettings()]);
+   if (read.kind === "choices-unavailable") {
+     return <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup>;
+   }
+@@ -319,7 +319,7 @@
+   skipped: boolean;
+ }) {
+   const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
+-  const language = await readPersonLanguage();
++  const { language } = await readPersonDateSettings();
+   const clock = reportedPersonClock(day, timeZone);
+   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
+   const timezoneOffset = offset === null ? null : -offset;
+diff --git a/apps/console/src/app/(console)/connect/load-connect-polling.behavior.test.ts b/apps/console/src/app/(console)/connect/load-connect-polling.behavior.test.ts
+--- a/apps/console/src/app/(console)/connect/load-connect-polling.behavior.test.ts
++++ b/apps/console/src/app/(console)/connect/load-connect-polling.behavior.test.ts
+@@ -23,7 +23,7 @@
+   namedExports: { liveDashboardDataSource: { listConnectorSummaries: () => Promise.resolve({ data: [] }) } },
+ });
+ mock.module("../lib/rs-client.ts", { namedExports: { listConnectorManifests: () => Promise.resolve([]) } });
+-mock.module("../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: () => Promise.resolve(0) } });
++mock.module("../history/server-day.ts", { namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonLanguage: async () => "en-US", readPersonOffset: () => Promise.resolve(0) } });
+ mock.module("../apps/load-source-names.ts", {
+   namedExports: { loadSourceNames: () => Promise.resolve(new Map()) },
+ });
+diff --git a/apps/console/src/app/(console)/connect/technical/assistant-address.behavior.test.ts b/apps/console/src/app/(console)/connect/technical/assistant-address.behavior.test.ts
+--- a/apps/console/src/app/(console)/connect/technical/assistant-address.behavior.test.ts
++++ b/apps/console/src/app/(console)/connect/technical/assistant-address.behavior.test.ts
+@@ -29,7 +29,7 @@
+     ReferenceServerUnreachableError: class extends Error {},
+   },
+ });
+-mock.module("../../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US" } });
++mock.module("../../history/server-day.ts", { namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonLanguage: async () => "en-US" } });
+ mock.module("../load-server-address.ts", { namedExports: { loadServerAddress: async () => serverAddress } });
+ mock.module("../../lib/ref-client.ts", {
+   namedExports: {
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.child-record-rows.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.child-record-rows.behavior.test.ts
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.child-record-rows.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.child-record-rows.behavior.test.ts
+@@ -11,7 +11,7 @@
+   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+ });
+ mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, {
+-  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => "America/New_York" },
++  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: "America/New_York" }), readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => "America/New_York" },
+ });
+ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
+   namedExports: {
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+@@ -15,7 +15,7 @@
+ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+ });
+-mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
++mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
+ 
+ // The pinned ChatGPT manifest with the declarations the connector repo still has to add.
+ const manifest = { streams: chatgptStreams() };
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-date-zone.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-date-zone.behavior.test.ts
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-date-zone.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-date-zone.behavior.test.ts
+@@ -17,7 +17,7 @@
+ // Today is 5 December (New York is on UTC-5, saved as -300); the record is from June (UTC-4).
+ const ZONE = "America/New_York";
+ mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, {
+-  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => -300, readPersonZone: async () => ZONE },
++  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: ZONE }), readPersonLanguage: async () => "en-US", readPersonOffset: async () => -300, readPersonZone: async () => ZONE },
+ });
+ 
+ // 04:30 UTC on 15 June is 00:30 on the 15th in New York (UTC-4), and 23:30 on the 14th at today's offset (UTC-5).
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+@@ -13,7 +13,7 @@
+ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+ });
+-mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
++mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
+ 
+ const streams = [
+   {
+diff --git a/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.test.ts b/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.test.ts
+--- a/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.test.ts
++++ b/apps/console/src/app/(console)/syncs/[runId]/load-one-sync.test.ts
+@@ -11,7 +11,7 @@
+ mock.module("server-only",{namedExports:{}});
+ import * as navigation from "next/navigation";
+ mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});
+-mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
++mock.module("../../history/server-day.ts",{exports:{ readPersonDateSettings: async () => ({ language: "en-US", zone: 120 }),readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
+ mock.module("../../history/load-sources.ts",{exports:{loadHistorySources:async()=>[{id:"mail-account",connector:"gmail",name:"Gmail (work)",interruptedRunId}],sourceName:()=>"Gmail (work)"}});
+ test("an old sync remains readable without retained events and does not invent kinds or a trigger",async()=>{
+   const {loadOneSync}=await import("./load-one-sync.ts");
+diff --git a/apps/console/src/app/(console)/syncs/restored-read-rules.test.ts b/apps/console/src/app/(console)/syncs/restored-read-rules.test.ts
+--- a/apps/console/src/app/(console)/syncs/restored-read-rules.test.ts
++++ b/apps/console/src/app/(console)/syncs/restored-read-rules.test.ts
+@@ -29,7 +29,7 @@
+   namedExports: { loadHistorySources: async () => [] },
+ });
+ mock.module(new URL("../history/server-day.ts", import.meta.url).href, {
+-  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0 },
++  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0 },
+ });
+ mock.module(new URL("./load-history-runs.ts", import.meta.url).href, {
+   namedExports: { loadHistoryRuns: async () => ({ runs: [], moreRuns: [] }) },

@@ -1,0 +1,337 @@
+diff --git a/apps/console/src/app/(console)/activity/activity-view.tsx b/apps/console/src/app/(console)/activity/activity-view.tsx
+index 21b06c1b9..d2a591df0 100644
+--- a/apps/console/src/app/(console)/activity/activity-view.tsx
++++ b/apps/console/src/app/(console)/activity/activity-view.tsx
+@@ -10,7 +10,7 @@ import type { AccessChange } from "../lib/ref-client.ts";
+ import type { AppAccess } from "../apps/app-access.ts";
+ import { appSourceName } from "../apps/app-access.ts";
+ import { approvalAllowed, approvalRefused } from "@pdpp/display";
+-import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
++import { dayLabel, historyHref, personHistoryTime, visibleDays, type PersonZone } from "../history/day-cut.ts";
+ import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
+ import type { NamedAppDay } from "../history/history-apps.ts";
+ import { newestFirst } from "../lib/newest-read.ts";
+@@ -98,23 +98,23 @@ export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): s
+   if (names.length <= 2) { return names.join(" and "); }
+   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+ }
+-export function activityDayGroups({rows,changes,apps,sources,offset,language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
++export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;zone?:PersonZone;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
+   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
+   const items = activityItems({rows,changes,apps,sources,params});
+   const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
+   return visibleDays(items,days).map(day => ({
+     id: day,
+-    heading: dayLabel(day,offset,language),
++    heading: dayLabel(day,zone,language),
+     rows: items.filter(item=>item.day===day).map((item): ListRowData => {
+       if ("row" in item && item.row) {
+-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: historyTime(item.row.last_at,offset) };
++        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language) };
+       }
+       if ("refusal" in item && item.refusal) {
+-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: historyTime(item.at,offset) };
++        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language) };
+       }
+       const change = (item as {change: AccessChange & {count:number}}).change;
+       const app = byClient.get(change.client_id) as AppAccess;
+-      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: historyTime(item.at,offset) };
++      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language) };
+     }),
+   }));
+ }
+@@ -129,9 +129,9 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
+ export function appFilterOptions(apps: AppAccess[]) {
+   return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
+ }
+-export function ActivityView({ rows, changes, apps, sources, offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
++export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
+-  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
++  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; zone?: PersonZone; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
+ }) {
+   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
+   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
+@@ -151,6 +151,6 @@ export function ActivityView({ rows, changes, apps, sources, offset, language, d
+         />
+       </RowGroup>
+     )}
+-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
++    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} zone={zone} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+   </ListPage>;
+ }
+diff --git a/apps/console/src/app/(console)/activity/load-activity.ts b/apps/console/src/app/(console)/activity/load-activity.ts
+index 4468aa551..8622f47ff 100644
+--- a/apps/console/src/app/(console)/activity/load-activity.ts
++++ b/apps/console/src/app/(console)/activity/load-activity.ts
+@@ -3,7 +3,7 @@
+ import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
+ import { listAppHistory, listAppAccess } from "../lib/ref-client.ts";
+ import { groupGrantAccessByApp } from "../apps/app-access.ts";
+-import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
++import { readPersonDateSettings, readPersonOffset } from "../history/server-day.ts";
+ import { historyRange } from "../history/day-cut.ts";
+ import { activityPageDays } from "./activity-page-days.ts";
+ import { loadHistorySources } from "../history/load-sources.ts";
+@@ -11,7 +11,7 @@ import { historyPracticeSources, practiceEnabled } from "../history/practice.ts"
+ import { practiceAppHistory } from "../history/history-apps.ts";
+ export async function loadActivity(params: Record<string,string | undefined>) {
+   const offset = await readPersonOffset();
+-  const language = await readPersonLanguage();
++  const { language, zone } = await readPersonDateSettings();
+   if (practiceEnabled(params.demo)) {
+     const {history,apps} = practiceAppHistory(params.demo as string,offset);
+     if (history.mode === "days") {
+@@ -22,7 +22,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
+         history.changes = history.changes.filter(row=>row.connection_id===params.connection_id);
+       }
+     }
+-    return { history, apps, sources: historyPracticeSources(), offset, language };
++    return { history, apps, sources: historyPracticeSources(), offset, language, zone };
+   }
+   const [registrations,sources,history] = await Promise.all([
+     listAppAccess(),loadHistorySources(),
+@@ -35,5 +35,5 @@ export async function loadActivity(params: Record<string,string | undefined>) {
+     history.data=history.data.filter(row=>selected?.clientIds.includes(row.client_id));
+     history.changes=history.changes.filter(row=>selected?.clientIds.includes(row.client_id));
+   }
+-  return { history, apps, sources, offset, language };
++  return { history, apps, sources, offset, language, zone };
+ }
+diff --git a/apps/console/src/app/(console)/activity/load-earlier-activity.tsx b/apps/console/src/app/(console)/activity/load-earlier-activity.tsx
+index 97279d7b4..80ef16304 100644
+--- a/apps/console/src/app/(console)/activity/load-earlier-activity.tsx
++++ b/apps/console/src/app/(console)/activity/load-earlier-activity.tsx
+@@ -6,5 +6,5 @@ import {ActivityDays} from "./activity-view.tsx";
+ import {groupAppHistory} from "../history/history-apps.ts";
+ export async function loadEarlierActivity(params:Record<string,string|undefined>,before:string) {
+   const model=await loadActivity({...params,before});const history=model.history;
+-  return {content:<ActivityDays rows={history.mode==="days"?groupAppHistory(history.data,model.apps):[]} changes={history.mode==="days"?history.changes:[]} apps={model.apps} sources={model.sources} offset={model.offset} language={model.language} params={params} demo={params.demo} />,next:history.before_day ?? null,firstDay:history.first_day};
++  return {content:<ActivityDays rows={history.mode==="days"?groupAppHistory(history.data,model.apps):[]} changes={history.mode==="days"?history.changes:[]} apps={model.apps} sources={model.sources} offset={model.offset} language={model.language} zone={model.zone} params={params} demo={params.demo} />,next:history.before_day ?? null,firstDay:history.first_day};
+ }
+diff --git a/apps/console/src/app/(console)/activity/page.tsx b/apps/console/src/app/(console)/activity/page.tsx
+index ac480a10a..4a70e9554 100644
+--- a/apps/console/src/app/(console)/activity/page.tsx
++++ b/apps/console/src/app/(console)/activity/page.tsx
+@@ -17,5 +17,5 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
+   let model: Awaited<ReturnType<typeof loadActivity>>;
+   try { model = await loadActivity(params); }
+   catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Activity"><p>Activity couldn’t load. <a href="/activity">Try again</a>.</p></ListPage></RecordroomShellWithPalette>; }
+-  return <RecordroomShellWithPalette><DayCut /><ActivityView rows={model.history.mode === "days" ? groupAppHistory(model.history.data,model.apps) : []} changes={model.history.mode === "days" ? model.history.changes : []} apps={model.apps} sources={model.sources} offset={model.offset} language={model.language} days={activityPageDays(params)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierActivity.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
++  return <RecordroomShellWithPalette><DayCut /><ActivityView rows={model.history.mode === "days" ? groupAppHistory(model.history.data,model.apps) : []} changes={model.history.mode === "days" ? model.history.changes : []} apps={model.apps} sources={model.sources} offset={model.offset} language={model.language} zone={model.zone} days={activityPageDays(params)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierActivity.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
+ }
+diff --git a/apps/console/src/app/(console)/history/day-cut.test.ts b/apps/console/src/app/(console)/history/day-cut.test.ts
+index e063effd0..572bbfc02 100644
+--- a/apps/console/src/app/(console)/history/day-cut.test.ts
++++ b/apps/console/src/app/(console)/history/day-cut.test.ts
+@@ -3,6 +3,7 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ import { dayLabel, historyDayCount, historyHref, personDate, personDateSettings, personDateTime, personDay, personDayHeading, personLanguage, personOffset, personTime, sentenceDayLabel } from "./day-cut.ts";
++import * as history from "./day-cut.ts";
+ test("the person's cookie overrides the server; missing and invalid cookies use the server", () => {
+   assert.equal(personOffset("120", -360), 120);
+   for (const value of [undefined,"","bad","841","2.5"]) { assert.equal(personOffset(value, -360),-360); }
+@@ -14,6 +15,17 @@ test("day paging validates URL input and filters reset the day count", () => {
+   assert.equal(historyHref("/sync-history", { days: "14", connection_id: "mail" }, { days: undefined, only_problems: "true" }), "/sync-history?connection_id=mail&only_problems=true");
+ });
+ 
++test("Activity history times use the historical zone offset and negotiated language", () => {
++  const { personHistoryTime } = history;
++  assert.equal(typeof personHistoryTime, "function");
++  const january = "2026-01-15T05:30:00Z";
++  const july = Date.parse("2026-07-15T12:00:00Z");
++  assert.equal(personHistoryTime(january, "America/New_York", "en-US", july), "12:30 AM");
++  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", july), "0:30");
++  assert.equal(personHistoryTime(january, -240, "en-US", july), "1:30 AM");
++  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", Date.parse(january) + 120_000), "vor 2 Minuten");
++});
++
+ 
+ // One clock for every case: 7 December 2026, noon UTC. 5 September 2026 13:00 UTC is this year; the same day in 2025 is not.
+ const NOW = Date.UTC(2026, 11, 7, 12);
+diff --git a/apps/console/src/app/(console)/history/day-cut.ts b/apps/console/src/app/(console)/history/day-cut.ts
+index 8b213e2e6..45637cece 100644
+--- a/apps/console/src/app/(console)/history/day-cut.ts
++++ b/apps/console/src/app/(console)/history/day-cut.ts
+@@ -100,6 +100,17 @@ export function historyTime(at: string | null, offset: number, now = Date.now())
+   }
+   return clockLabel(at, offset);
+ }
++/** A history time in the same locale and zone as other dates on the page. */
++export function personHistoryTime(at: string | null, zone: PersonZone, language: string, now = Date.now()): string {
++  if (!at) return "";
++  if (personDay(at, zone) === personDay(now, zone)) {
++    const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
++    if (minutes === 0 && language === "en-US") return "Just now";
++    if (minutes < 60) return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-minutes, "minute");
++  }
++  return personTime(at, zone, language);
++}
++
+ export function historyRange(offset: number, now = Date.now()) {
+   return { first: "1970-01-01", last: personDay(now,offset), offset };
+ }
+diff --git a/apps/console/src/app/(console)/schedules/schedule-row.tsx b/apps/console/src/app/(console)/schedules/schedule-row.tsx
+index 972281a79..68c43c31c 100644
+--- a/apps/console/src/app/(console)/schedules/schedule-row.tsx
++++ b/apps/console/src/app/(console)/schedules/schedule-row.tsx
+@@ -13,6 +13,7 @@ import { ConnectorMark } from "../components/connector-mark.tsx";
+ import { SourceStatusText } from "../components/source-status-text.tsx";
+ import { connectionDisplayName } from "../lib/connection-display-name.ts";
+ import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
++import { usePersonDate } from "../history/person-date-context.tsx";
+ import { sourceStatusWords } from "../lib/source-status-words.ts";
+ import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
+ import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
+@@ -135,6 +136,7 @@ function ScheduleEditButton({
+ }
+ 
+ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
++  const dates = usePersonDate();
+   const router = useRouter();
+   const [observedAt] = useState(() => Date.now());
+   const [isPending, startTransition] = useTransition();
+@@ -248,7 +250,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
+   // ineligible, so the scheduler skips it. Surface the reason instead of
+   // implying the row is running.
+   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
+-  const sourceStatus = sourceStatusWords(summary, { now: new Date() });
++  const sourceStatus = sourceStatusWords(summary, { ...dates, now: new Date() });
+   const frequency = localDevice
+     ? "On this device"
+     : schedule
+diff --git a/apps/console/src/app/(console)/settings/reachability-consent.test.ts b/apps/console/src/app/(console)/settings/reachability-consent.test.ts
+index 364338bfd..ad0201290 100644
+--- a/apps/console/src/app/(console)/settings/reachability-consent.test.ts
++++ b/apps/console/src/app/(console)/settings/reachability-consent.test.ts
+@@ -10,12 +10,22 @@ import { renderToStaticMarkup } from "react-dom/server";
+ import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
+   type: "json",
+ };
+-import { SetupApprovalCard } from "./reachability-consent.tsx";
++import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
++import { PersonDateProvider } from "../history/person-date-context.tsx";
+ import { TurnOnCard } from "./turn-on.tsx";
+ 
+ // The shared Button (vendored, classic JSX runtime) reads the React global while rendering.
+ Object.assign(globalThis, { React });
+ 
++test("the approval disclosure uses the supplied language and zone on first render", () => {
++  const markup = renderToStaticMarkup(createElement(PersonDateProvider, {
++    settings: { language: "de-DE", zone: "America/Chicago" },
++    children: createElement(PlainDisclosure, { value: { summary: "Ends 2024-12-07T02:00:00Z" } }),
++  }));
++  assert.match(markup, /Ends 6\. Dez\. 2024, 20:00/);
++  assert.doesNotMatch(markup, /Dec 7|2:00 AM/);
++});
++
+ const turnOnCard = (candidate: ReturnType<typeof projectCandidate>) =>
+   createElement(TurnOnCard, { review: { id: "review-1", kind: "route", candidate }, busy: false, changed: null, onTurnOn: () => {} });
+ 
+diff --git a/apps/console/src/app/(console)/settings/reachability-consent.tsx b/apps/console/src/app/(console)/settings/reachability-consent.tsx
+index ae2413d87..6d2a06551 100644
+--- a/apps/console/src/app/(console)/settings/reachability-consent.tsx
++++ b/apps/console/src/app/(console)/settings/reachability-consent.tsx
+@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
+ import { Diagnostics } from "./diagnostics.tsx";
+ import { isKnownFalseCondition } from "./known-false-conditions.ts";
+ import { usePersonDate } from "../history/person-date-context.tsx";
+-import { formatLocalTime, humanizeKey, plain, verbatimValue } from "./plain-text.ts";
++import { formatLocalTime, humanizeKey, plain, verbatimValue, type LocalTimeOptions } from "./plain-text.ts";
+ import { Button } from "../components/button.tsx";
+ 
+ type Fact = ReturnType<typeof projectFact>;
+@@ -25,10 +25,11 @@ export function splitFacts(facts: Fact[]): { shown: Fact[]; unknown: number } {
+ }
+ 
+ export function UnknownFactsCount({ count, service }: { count: number; service: string }) {
++  const dates = usePersonDate();
+   if (count === 0) return null;
+   return (
+     <p className="pdpp-caption">
+-      {count} {count === 1 ? "fact" : "facts"} {plain(service)} doesn't publish.
++      {count} {count === 1 ? "fact" : "facts"} {plain(service, dates)} doesn't publish.
+     </p>
+   );
+ }
+@@ -41,19 +42,19 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
+   return (
+     <div className="grid gap-4">
+       {groups.map((group) => (
+-        <section aria-label={plain(group)} key={group}>
+-          <h4 className="pdpp-label">{plain(group)}</h4>
++        <section aria-label={plain(group, dates)} key={group}>
++          <h4 className="pdpp-label">{plain(group, dates)}</h4>
+           <dl className="grid gap-3">
+             {facts
+               .filter((fact) => fact.group === group)
+               .map((fact) => (
+                 <div key={fact.id}>
+-                  <dt className="pdpp-label">{plain(fact.label)}</dt>
++                  <dt className="pdpp-label">{plain(fact.label, dates)}</dt>
+                   <dd className="pdpp-caption whitespace-pre-wrap break-words">
+-                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value), dates)) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
++                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value), dates)) : (fact.reason ? `Unknown: ${plain(fact.reason, dates)}` : "Unknown")}
+                   </dd>
+                   <dd className="pdpp-caption text-muted-foreground">
+-                    {plain(fact.source)}
++                    {plain(fact.source, dates)}
+                     {fact.asOf ? ` · ${formatLocalTime(fact.asOf, dates)}` : " · Date not recorded"}
+                   </dd>
+                 </div>
+@@ -145,8 +146,8 @@ export function readDisclosure(value: unknown, providerId?: string | null): { se
+   return { sentences: found, unreadable };
+ }
+ 
+-const asSentence = (text: string) => {
+-  const sentence = plain(text).trim();
++const asSentence = (text: string, dates?: LocalTimeOptions) => {
++  const sentence = plain(text, dates).trim();
+   const cased = `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
+   return /[.!?]$/.test(cased) ? cased : `${cased}.`;
+ };
+@@ -155,12 +156,12 @@ const asSentence = (text: string) => {
+  * The sentences a disclosure holds, in reading order, found by walking it (see readDisclosure), so the
+  * text is shown wherever the host puts it. Sentences in `except` are already on screen and are left out.
+  */
+-export function disclosureSentences(value: unknown, except: readonly string[] = [], providerId?: string | null): string[] {
+-  const seen = new Set(except.filter((line) => line.trim() !== "").map(asSentence));
++export function disclosureSentences(value: unknown, except: readonly string[] = [], providerId?: string | null, dates?: LocalTimeOptions): string[] {
++  const seen = new Set(except.filter((line) => line.trim() !== "").map((line) => asSentence(line, dates)));
+   const sentences: string[] = [];
+   for (const text of readDisclosure(value, providerId).sentences) {
+-    if (plain(text).trim() === "") continue;
+-    const sentence = asSentence(text);
++    if (plain(text, dates).trim() === "") continue;
++    const sentence = asSentence(text, dates);
+     if (!seen.has(sentence)) {
+       seen.add(sentence);
+       sentences.push(sentence);
+@@ -177,7 +178,8 @@ export function DisclosureDetails({ value, providerId, open }: { value: unknown;
+ }
+ 
+ export function PlainDisclosure({ value, except, providerId }: { value: unknown; except?: readonly string[]; providerId?: string | null }) {
+-  const sentences = disclosureSentences(value, except, providerId);
++  const dates = usePersonDate();
++  const sentences = disclosureSentences(value, except, providerId, dates);
+   if (sentences.length === 0) return null;
+   return (
+     <ul className="grid gap-2">
+@@ -235,6 +237,7 @@ export function SetupApprovalCard({
+   children?: React.ReactNode;
+   buttonLabel?: string;
+ }) {
++  const dates = usePersonDate();
+   const [approvedDigest, setApprovedDigest] = useState<string | null>(null);
+   const consent = action.consent;
+   const complete =
+@@ -247,7 +250,7 @@ export function SetupApprovalCard({
+   const checked = approvedDigest === consent?.consentFactsDigest;
+   return (
+     <section aria-label="Setup approval" className="grid gap-4 rounded-lg border p-4">
+-      <h3 className="pdpp-label">{plain(action.label)}</h3>
++      <h3 className="pdpp-label">{plain(action.label, dates)}</h3>
+       {children}
+       {complete ? (
+         <>

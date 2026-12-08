@@ -1,0 +1,107 @@
+diff --git a/docker/neko/install-patchright-chromium.sh b/docker/neko/install-patchright-chromium.sh
+--- a/docker/neko/install-patchright-chromium.sh
++++ b/docker/neko/install-patchright-chromium.sh
+@@ -42,7 +42,17 @@
+   const browsers = JSON.parse(fs.readFileSync(dir + "browsers.json", "utf8"));
+   const chromium = browsers.browsers.find((b) => b.name === "chromium");
+   if (!chromium) throw new Error("no chromium descriptor in patchright browsers.json");
+-  process.stdout.write(`${chromium.revision} ${chromium.browserVersion}`);
++  const revision = chromium.revision;
++  const version = chromium.browserVersion;
++  if (
++    (typeof revision !== "string" && !Number.isSafeInteger(revision)) ||
++    !/^[0-9]+$/.test(String(revision)) ||
++    typeof version !== "string" ||
++    !/^[0-9]+(?:\.[0-9]+){3}$/.test(version)
++  ) {
++    throw new Error("invalid chromium revision/version in patchright browsers.json");
++  }
++  process.stdout.write(`${revision} ${version}`);
+ ')
+ EOF
+ 
+diff --git a/docker/neko/start-chromium.sh b/docker/neko/start-chromium.sh
+--- a/docker/neko/start-chromium.sh
++++ b/docker/neko/start-chromium.sh
+@@ -47,12 +47,18 @@
+ SCREEN_WIDTH="${SCREEN%%x*}"
+ SCREEN_HEIGHT_WITH_RATE="${SCREEN#*x}"
+ SCREEN_HEIGHT="${SCREEN_HEIGHT_WITH_RATE%%@*}"
++case "${SCREEN}" in
++  *x*) ;;
++  *) SCREEN_WIDTH= ;;
++esac
+ case "${SCREEN_WIDTH}:${SCREEN_HEIGHT}" in
+-  *[!0-9:]*|:*)
+-    SCREEN_WIDTH=1440
+-    SCREEN_HEIGHT=900
+-    ;;
++  *[!0-9:]*|:*|*:|*:*:*) SCREEN_WIDTH= ;;
+ esac
++if ! [ "${SCREEN_WIDTH}" -gt 0 ] 2>/dev/null ||
++   ! [ "${SCREEN_HEIGHT}" -gt 0 ] 2>/dev/null; then
++  SCREEN_WIDTH=1440
++  SCREEN_HEIGHT=900
++fi
+ WIDTH="${SCREEN_WIDTH}"
+ HEIGHT="${SCREEN_HEIGHT}"
+ 
+diff --git a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+--- a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
++++ b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+@@ -242,6 +242,55 @@
+   assert.match(startScript, TOP_LEVEL_REGEX_18);
+ });
+ 
++test("Chromium sizing falls back for missing or malformed dimensions", async () => {
++  const source = await readFile(NEKO_CHROMIUM_START, "utf8");
++  const from = source.indexOf("\nSCREEN=");
++  const to = source.indexOf("\n# Binary selection", from);
++  assert.ok(from >= 0 && to > from, "startup script has a sizing block");
++  const sizing = source.slice(from, to);
++  const sizeFor = (input: string) => {
++    const result = spawnSync("/bin/sh", ["-eu", "-c", sizing + '\nprintf "%s,%s" "$WIDTH" "$HEIGHT"'], {
++      encoding: "utf8",
++      env: { NEKO_DESKTOP_SCREEN: input },
++    });
++    assert.equal(result.status, 0, result.stderr);
++    return result.stdout;
++  };
++
++  assert.equal(sizeFor("390x844@30"), "390,844");
++  assert.equal(sizeFor("1280x720"), "1280,720");
++  for (const input of ["", "1600", "1440x", "x900", "1440x0", "14:40x900", "1440x9x0", "+1440x900"]) {
++    assert.equal(sizeFor(input), "1440,900", input);
++  }
++});
++
++test("Patchright Chromium installer rejects malformed descriptor fields before use", async () => {
++  const source = await readFile(join(REPO_ROOT, "docker/neko/install-patchright-chromium.sh"), "utf8");
++  const from = source.indexOf("$(node -e '") + "$(node -e '".length;
++  const to = source.indexOf("\n')", from);
++  assert.ok(source.includes("$(node -e '") && to > from, "installer has a descriptor reader");
++  const readDescriptor = source.slice(from, to);
++  const evaluate = (revision: unknown, browserVersion: unknown) => {
++    const fixture = JSON.stringify({ browsers: [{ name: "chromium", revision, browserVersion }] });
++    return spawnSync(
++      process.execPath,
++      ["-e", 'const fake = Object.assign(() => ({ readFileSync: () => process.argv[1] }), { resolve: () => "package.json" });\n' +
++        "new Function('require', " + JSON.stringify(readDescriptor) + ")(fake);", fixture],
++      { encoding: "utf8" },
++    );
++  };
++
++  const valid = evaluate("1217", "145.0.0.1");
++  assert.equal(valid.status, 0, valid.stderr);
++  assert.equal(valid.stdout, "1217 145.0.0.1");
++  for (const [revision, version] of [["", "145.0.0.1"], [[], "145.0.0.1"], ["1217", "145.0.0"], ["1217", null]]) {
++    const invalid = evaluate(revision, version);
++    assert.notEqual(invalid.status, 0);
++    assert.equal(invalid.stdout, "");
++    assert.match(invalid.stderr, /invalid chromium revision\/version/);
++  }
++});
++
+ test("Chromium resize watcher only grows undersized visible windows", async (t) => {
+   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
+   const lines = startScript.split("\n");

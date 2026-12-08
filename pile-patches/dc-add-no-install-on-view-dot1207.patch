@@ -1,0 +1,273 @@
+diff --git a/apps/console/src/app/(console)/data-sources/add/[connector]/page.tsx b/apps/console/src/app/(console)/data-sources/add/[connector]/page.tsx
+index bc2e9a1ea..b8271f146 100644
+--- a/apps/console/src/app/(console)/data-sources/add/[connector]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/add/[connector]/page.tsx
+@@ -20,8 +20,8 @@ export const dynamic = "force-dynamic";
+ 
+ /**
+  * "Connect <Name>" (design "Page 2"). A row on the list opens this page. If the
+- * service is not on this computer yet, the page gets it ready by itself; once
+- * it is ready, the form of its kind opens without a click.
++ * service is not on this computer yet, the Add button starts installation.
++ * Once the service is ready, its setup form opens.
+  */
+ export default async function ConnectServicePage({ params }: { params: Promise<{ connector: string }> }) {
+   const { connector: rawKey } = await params;
+@@ -70,7 +70,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
+     const install = action?.kind === "install" && card.installModel
+       ? { connectorId: card.installModel.connectorId, digest: action.digest }
+       : null;
+-    body = <ConnectTask {...service}><GettingReady connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
++    body = <ConnectTask {...service}><GettingReady key={entry.connectorKey} connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
+   }
+   const refusal = development ? <CannotBeAddedHere {...service} block={addSourceBlockCopy(entry.displayName, "testing")} /> : null;
+   return (
+diff --git a/apps/console/src/app/(console)/sources/add/connect-copy.ts b/apps/console/src/app/(console)/sources/add/connect-copy.ts
+index e424a5b78..3bbcf59b1 100644
+--- a/apps/console/src/app/(console)/sources/add/connect-copy.ts
++++ b/apps/console/src/app/(console)/sources/add/connect-copy.ts
+@@ -18,6 +18,8 @@ export const installFailureCopy = {
+ } as const;
+ 
+ export const gettingReadyCopy = {
++  add: (name: string) => `Add ${name}`,
++  installingNext: (name: string) => `The first time this can take up to a minute. DataConnect will check whether ${name} is ready after installing.`,
+   installing: (name: string) => `Installing support for ${name}…`,
+   checking: (name: string) => `Checking that ${name} is ready…`,
+   failure: {
+diff --git a/apps/console/src/app/(console)/sources/add/getting-ready.test.ts b/apps/console/src/app/(console)/sources/add/getting-ready.test.ts
+index 1cb3b1725..18f712534 100644
+--- a/apps/console/src/app/(console)/sources/add/getting-ready.test.ts
++++ b/apps/console/src/app/(console)/sources/add/getting-ready.test.ts
+@@ -7,6 +7,9 @@ import * as navigation from "next/navigation";
+ import * as React from "react";
+ import { createElement } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
++import { createRoot } from "react-dom/client";
++import { JSDOM } from "jsdom";
++import { amazon, notInstalled } from "./add-flow-fixtures.ts";
+ import { bannedCopyProblems, visibleText } from "./banned-copy.ts";
+ import { type GettingReadyDeps, getServiceReady, type ReadinessCheck } from "./getting-ready.ts";
+ 
+@@ -16,8 +19,113 @@ mock.module("next/navigation", {
+   namedExports: { ...navigation, useRouter: () => ({ refresh() {}, replace() {}, push() {} }) },
+ });
+ 
++const installCalls: [string, string][] = [];
++const readinessCalls: string[] = [];
++let installOk = true;
++mock.module("./connector-install-actions.ts", {
++  namedExports: { installConnectorAction: async (id: string, digest: string) => {
++    installCalls.push([id, digest]);
++    return { ok: installOk };
++  } },
++});
++mock.module("./service-ready-actions.ts", {
++  namedExports: { serviceReadinessAction: async (key: string) => {
++    readinessCalls.push(key);
++    return { href: "/connect/browser-session/amazon", state: "ready" };
++  } },
++});
++
+ const bodyModule = import("./getting-ready.tsx");
+ 
++async function mount(element: React.ReactNode, check: (container: HTMLElement) => Promise<void>) {
++  const dom = new JSDOM('<div id="root"></div>');
++  const globals = { self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
++  const previous = Object.getOwnPropertyDescriptors(globalThis);
++  for (const [key, value] of Object.entries(globals)) {
++    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
++  }
++  const container = dom.window.document.getElementById("root")!;
++  const root = createRoot(container);
++  try {
++    await React.act(async () => root.render(createElement(React.StrictMode, null, element)));
++    await check(container);
++  } finally {
++    await React.act(async () => root.unmount());
++    for (const key of Object.keys(globals)) {
++      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
++      else Reflect.deleteProperty(globalThis, key);
++    }
++    dom.window.close();
++  }
++}
++
++test("an uninstalled service does not install on mount, then installs once on Add", async () => {
++  const { GettingReady } = await bodyModule;
++  installCalls.length = 0;
++  readinessCalls.length = 0;
++  installOk = false;
++  try {
++    await mount(createElement(GettingReady, {
++      connectorKey: "amazon", install: { connectorId: "amazon", digest: "sha256:aaaa" }, name: "Amazon",
++    }), async (container) => {
++      assert.deepEqual(installCalls, [], "opening the page is not permission to install");
++      assert.deepEqual(readinessCalls, []);
++      const buttons = Array.from(container.querySelectorAll("button"));
++      assert.deepEqual(buttons.map((button) => button.textContent), ["Add Amazon"]);
++      await React.act(async () => buttons[0]?.click());
++      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
++      assert.match(container.textContent ?? "", /Couldn't install support for Amazon\./);
++      assert.equal(container.querySelector("button")?.textContent, "Try again");
++      installOk = true;
++      await React.act(async () => container.querySelector("button")?.click());
++      assert.equal(installCalls.length, 1, "retry finds the service ready without another install");
++      assert.deepEqual(readinessCalls, ["amazon"]);
++    });
++  } finally {
++    installOk = true;
++  }
++});
++
++test("an already installed service checks readiness on mount without installing", async () => {
++  const { GettingReady } = await bodyModule;
++  installCalls.length = 0;
++  readinessCalls.length = 0;
++  await mount(createElement(GettingReady, { connectorKey: "amazon", install: null, name: "Amazon" }), async (container) => {
++    assert.deepEqual(installCalls, []);
++    assert.deepEqual(readinessCalls, ["amazon"]);
++    assert.doesNotMatch(container.textContent ?? "", /Add Amazon/);
++  });
++});
++
++test("opening the actual add route for an uninstalled service does not install, even after mount", async (t) => {
++  const entry = { ...amazon, registrationStatus: undefined };
++  t.mock.module("../../components/recordroom-shell-with-palette.tsx", {
++    namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },
++  });
++  t.mock.module("./add-source-list.tsx", { namedExports: { AddSourceLoadFailed: () => null } });
++  t.mock.module("./program-connect.tsx", { namedExports: { ProgramConnect: () => null } });
++  t.mock.module("./add-source-catalog-read.ts", {
++    namedExports: {
++      findCatalogEntry: () => entry,
++      readAddSourceCatalog: async () => ({
++        catalog: [entry], catalogTransientlyUnavailable: false, lifecycleFor: () => notInstalled("amazon"),
++      }),
++    },
++  });
++  const { default: ConnectServicePage } = await import("../../data-sources/add/[connector]/page.tsx");
++  installCalls.length = 0;
++  readinessCalls.length = 0;
++  const page = await ConnectServicePage({ params: Promise.resolve({ connector: "amazon" }) });
++  const html = renderToStaticMarkup(page);
++  assert.deepEqual(installCalls, []);
++  await mount(page, async (container) => {
++    assert.deepEqual(installCalls, [], "the page + mounted control must not install");
++    assert.deepEqual(readinessCalls, []);
++    assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
++    assert.match(html, />Add Amazon<\/button>/);
++  });
++});
++
+ /** A clock the test moves by hand, so no test waits in real time. */
+ function fakeClock() {
+   let now = 0;
+@@ -40,7 +148,7 @@ function deps(overrides: Partial<GettingReadyDeps> & Pick<GettingReadyDeps, "che
+   };
+ }
+ 
+-// Design "Getting ready": "When ready, the form appears on the same page without a click."
++// Once the person starts installation, continue to the form when the service is ready.
+ test("getting ready: installs once, then opens the form when the server reports ready", async () => {
+   let installs = 0;
+   let checks = 0;
+@@ -170,7 +278,7 @@ test("installation and readiness show distinct progress", async () => {
+   const installing = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "installing" } }));
+   const checking = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
+   assert.match(installing, /Installing support for Amazon…/);
+-  assert.match(installing, /The first time this can take up to a minute\. The form opens by itself when it is ready\./);
++  assert.match(installing, /The first time this can take up to a minute\. DataConnect will check whether Amazon is ready after installing\./);
+   assert.doesNotMatch(checking, /The first time this can take up to a minute/);
+   assert.match(checking, /Checking that Amazon is ready…/);
+ });
+diff --git a/apps/console/src/app/(console)/sources/add/getting-ready.tsx b/apps/console/src/app/(console)/sources/add/getting-ready.tsx
+index eb945e5b9..827866da6 100644
+--- a/apps/console/src/app/(console)/sources/add/getting-ready.tsx
++++ b/apps/console/src/app/(console)/sources/add/getting-ready.tsx
+@@ -14,7 +14,7 @@ import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from ".
+ import { serviceReadinessAction } from "./service-ready-actions.ts";
+ 
+ export type GettingReadyView =
+-  | { readonly kind: "installing" | "checking" }
++  | { readonly kind: "idle" | "installing" | "checking" }
+   | Exclude<GettingReadyOutcome, { kind: "ready" | "blocked" }>;
+ 
+ export function GettingReadyBody({ name, onRetry, view }: {
+@@ -22,6 +22,9 @@ export function GettingReadyBody({ name, onRetry, view }: {
+   onRetry: () => void;
+   view: GettingReadyView;
+ }) {
++  if (view.kind === "idle") {
++    return <Button onClick={onRetry} tone="filled" type="button">{gettingReadyCopy.add(name)}</Button>;
++  }
+   if (view.kind !== "installing" && view.kind !== "checking") {
+     return (
+       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
+@@ -40,7 +43,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
+     <div data-testid="getting-ready" role="status">
+       <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
+       <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
+-      {view.kind === "installing" ? <p>The first time this can take up to a minute. The form opens by itself when it is ready.</p> : null}
++      {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext(name)}</p> : null}
+     </div>
+   );
+ }
+@@ -51,18 +54,30 @@ export function GettingReady({ connectorKey, install, name }: {
+   name: string;
+ }) {
+   const router = useRouter();
+-  const [view, setView] = useState<GettingReadyView>({ kind: install ? "installing" : "checking" });
++  const [view, setView] = useState<GettingReadyView>({ kind: "checking" });
+   const [attempt, setAttempt] = useState(0);
+   const started = useRef<number | null>(null);
+ 
+   useEffect(() => {
++    // Opening an add page permits reads, not an install. The first click starts it.
++    if (install && attempt === 0) return;
+     // One run per attempt; strict mode mounts twice and must not install twice.
+     if (started.current === attempt) return;
+     started.current = attempt;
+-    setView({ kind: install && attempt === 0 ? "installing" : "checking" });
++    setView({ kind: install && attempt === 1 ? "installing" : "checking" });
++    let showAddAfterCheck = false;
+     void getServiceReady({
+-      check: () => serviceReadinessAction(connectorKey),
+-      checkFirst: attempt > 0,
++      check: async () => {
++        const result = await serviceReadinessAction(connectorKey);
++        // If an installed service now needs installing, refresh to show Add
++        // instead of letting a readiness check grant permission to install.
++        if (!install && result.state === "install") {
++          showAddAfterCheck = true;
++          return { state: "blocked" };
++        }
++        return result;
++      },
++      checkFirst: attempt > (install ? 1 : 0),
+       install: (latestTarget) => {
+         const target = latestTarget ?? install;
+         if (!target) return Promise.resolve({ ok: false });
+@@ -72,8 +87,13 @@ export function GettingReady({ connectorKey, install, name }: {
+       needsInstall: install !== null,
+       onChecking: () => setView({ kind: "checking" }),
+     }).then((outcome: GettingReadyOutcome) => {
+-      if (outcome.kind === "blocked") router.refresh();
+-      else if (outcome.kind === "ready") {
++      if (outcome.kind === "blocked") {
++        if (showAddAfterCheck) {
++          started.current = 0;
++          setAttempt(0);
++        }
++        router.refresh();
++      } else if (outcome.kind === "ready") {
+         if (outcome.href === addSourceHref(connectorKey)) router.refresh();
+         else router.replace(outcome.href);
+       } else setView(outcome);
+@@ -81,5 +101,5 @@ export function GettingReady({ connectorKey, install, name }: {
+   }, [attempt, connectorKey, install, router]);
+ 
+   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+-  return <GettingReadyBody name={name} onRetry={retry} view={view} />;
++  return <GettingReadyBody name={name} onRetry={retry} view={install && attempt === 0 ? { kind: "idle" } : view} />;
+ }

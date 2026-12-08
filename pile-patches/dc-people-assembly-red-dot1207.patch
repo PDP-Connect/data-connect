@@ -1,0 +1,149 @@
+diff --git a/reference-implementation/server/postgres-storage.ts b/reference-implementation/server/postgres-storage.ts
+--- a/reference-implementation/server/postgres-storage.ts
++++ b/reference-implementation/server/postgres-storage.ts
+@@ -3083,6 +3083,6 @@
+       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
+       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+-      DO $ BEGIN
+-        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
++      DO $$ BEGIN
++        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
+           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
+         END IF;
+diff --git a/reference-implementation/test/fixtures/people/access-manifest.json b/reference-implementation/test/fixtures/people/access-manifest.json
+--- a/reference-implementation/test/fixtures/people/access-manifest.json
++++ b/reference-implementation/test/fixtures/people/access-manifest.json
+@@ -2703,5 +2703,13 @@
+ 			"adminGate": "session"
+ 		},
+-		"RS POST /v1/owner/reachability/setups/adopt": {
++		"RS POST /v1/owner/reachability/setups/abandon": {
++			"class": "admin",
++			"evidence": "replayed",
++			"result": "refused",
++			"status": 403,
++			"readAuthority": "function",
++			"adminGate": "session"
++		},
++		"RS POST /v1/owner/reachability/setups/adopt": {
+ 			"class": "admin",
+ 			"evidence": "replayed",
+@@ -4105,5 +4113,12 @@
+ 			"kind": "install_maintenance"
+ 		},
+-		"job handle postgresRunHistoryIndexMaintenanceDone": {
++		"job handle postgresRelationKeyIndexMaintenanceDone": {
++			"class": "public",
++			"evidence": "read",
++			"result": "not_applicable",
++			"reason": "Reconciles relationship-key indexes declared by installed manifests; no actor or person scope is selected.",
++			"kind": "install_maintenance"
++		},
++		"job handle postgresRunHistoryIndexMaintenanceDone": {
+ 			"class": "public",
+ 			"evidence": "read",
+@@ -4295,5 +4310,12 @@
+ 			"kind": "webhook"
+ 		},
+-		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
++		"job timer server/index.ts#relationKeyIndexManifestTimer": {
++			"class": "public",
++			"evidence": "read",
++			"result": "not_applicable",
++			"reason": "Checks whether the declared relationship-key index set changed; no person is selected.",
++			"kind": "install_maintenance"
++		},
++		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
+ 			"class": "person",
+ 			"evidence": "test",
+@@ -4309,5 +4331,12 @@
+ 			"kind": "install_maintenance"
+ 		},
+-		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {
++		"job interval server/postgres-relation-key-indexes.ts#retry": {
++			"class": "public",
++			"evidence": "read",
++			"result": "not_applicable",
++			"reason": "Retries a cancellation signal for an outstanding maintenance statement, not a person's request.",
++			"kind": "install_maintenance"
++		},
++		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {
+ 			"class": "public",
+ 			"evidence": "read",
+diff --git a/reference-implementation/test/people-access-manifest.test.ts b/reference-implementation/test/people-access-manifest.test.ts
+--- a/reference-implementation/test/people-access-manifest.test.ts
++++ b/reference-implementation/test/people-access-manifest.test.ts
+@@ -68,10 +68,10 @@
+ 	cannot_drive: 131,
+ 	green_guard: 180,
+-	not_applicable: 103,
+-	refused: 186,
+-};
+-
+-/** How many entries each class holds. A route cannot change class without a reviewer changing this. */
+-const CLASS_BUDGET = { admin: 83, person: 443, public: 75 };
++	not_applicable: 106,
++	refused: 187,
++};
++
++/** How many entries each class holds. A route cannot change class without a reviewer changing this. */
++const CLASS_BUDGET = { admin: 84, person: 443, public: 78 };
+ 
+ /**
+diff --git a/reference-implementation/test/helpers/people/world.ts b/reference-implementation/test/helpers/people/world.ts
+--- a/reference-implementation/test/helpers/people/world.ts
++++ b/reference-implementation/test/helpers/people/world.ts
+@@ -540,20 +540,21 @@
+ 	});
+ 
+-	// A push subscription.
+-	const pushEndpoint = `https://push.example.invalid/sub/${label}`;
+-	const push = await call(`${world.asUrl}/_ref/web-push/subscriptions`, {
+-		body: JSON.stringify({
+-			platform: "test",
+-			subscription: {
+-				endpoint: pushEndpoint,
+-				keys: { auth: `auth-${label}`, p256dh: `key-${label}` },
+-			},
+-		}),
+-		headers: {
+-			Accept: "application/json",
+-			"Content-Type": "application/json",
+-			Cookie: sessionCookie,
+-		},
+-		method: "POST",
++	// A push subscription.
++	const pushEndpoint = `https://push.example.invalid/sub/${label}`;
++	const push = await call(`${world.asUrl}/_ref/web-push/subscriptions`, {
++		body: JSON.stringify({
++			platform: "test",
++			subscription: {
++				endpoint: pushEndpoint,
++				keys: { auth: `auth-${label}`, p256dh: `key-${label}` },
++			},
++		}),
++		headers: {
++			Accept: "application/json",
++			"Content-Type": "application/json",
++			Cookie: sessionCookie,
++			Origin: "http://console.people.invalid",
++		},
++		method: "POST",
+ 	});
+ 	assert.equal(push.status, 201, JSON.stringify(push.body));
+diff --git a/reference-implementation/test/fixtures/people/read-seam-ratchet.json b/reference-implementation/test/fixtures/people/read-seam-ratchet.json
+--- a/reference-implementation/test/fixtures/people/read-seam-ratchet.json
++++ b/reference-implementation/test/fixtures/people/read-seam-ratchet.json
+@@ -41,3 +41,3 @@
+ 			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerShowOnToday ( app , { handleError , ownerSubjectId": 1,
+ 			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerLiveRs ( app , { callerSeesAdminTopics : async": 1,
+-			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
++			"fn startServerOwned | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+@@ -44,1 +44,1 @@
+-			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
++			"fn startServerOwned | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
+@@ -45,3 +45,3 @@
+-			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
++			"fn startServerOwned | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+ 			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , schedulerClearInterval , schedulerSetInterval , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; schedulerClearInterval ? : ServerOpts [ \"schedulerClearInterval\" ] ; schedulerSetInterval ? : ServerOpts [ \"schedulerSetInterval\" ] ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
+ 		},

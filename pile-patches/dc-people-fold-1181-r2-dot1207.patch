@@ -1,0 +1,112 @@
+diff --git a/reference-implementation/server/auth.ts b/reference-implementation/server/auth.ts
+--- a/reference-implementation/server/auth.ts
++++ b/reference-implementation/server/auth.ts
+@@ -9461,7 +9461,6 @@
+  */
+ async function lockAccessRows(
+   client: PostgresTransactionClient,
+-<<<<<<< HEAD
+   rows: { grantIds?: readonly string[]; packageIds?: readonly string[]; personKey: string }
+ ): Promise<{
+   members: { package_id: string; grant_id: string }[];
+@@ -9484,45 +9483,6 @@
+     : [];
+   const grantIds = [...new Set([...(rows.grantIds ?? []), ...members.map((member) => member.grant_id)])].sort();
+   await lockGrantKeys(query, grantIds);
+-=======
+-  rows: { grantIds?: readonly string[]; packageIds?: readonly string[] }
+-): Promise<{ package_id: string; status: string }[]> {
+-  return await lockAccessRowsOwnedBy(client, rows, null);
+-}
+-
+-/** The same locks, taking only the rows one person owns. */
+-async function lockPersonAccessRows(
+-  client: PostgresTransactionClient,
+-  scope: PersonScope,
+-  rows: { grantIds?: readonly string[]; packageIds?: readonly string[] }
+-): Promise<{ package_id: string; status: string }[]> {
+-  return await lockAccessRowsOwnedBy(client, rows, requirePersonScope(scope).personId);
+-}
+-
+-async function lockAccessRowsOwnedBy(
+-  client: PostgresTransactionClient,
+-  rows: { grantIds?: readonly string[]; packageIds?: readonly string[] },
+-  ownedBy: string | null
+-): Promise<{ package_id: string; status: string }[]> {
+-  const grantIds = [...(rows.grantIds ?? [])].sort();
+-  const packageIds = [...(rows.packageIds ?? [])].sort();
+-  const subject = ownedBy;
+-  const boundFamilyKeys = async (): Promise<string[]> =>
+-    (
+-      await client.query<{ key: string }>(
+-        `SELECT DISTINCT hashtextextended(family_id, 0) AS key FROM oauth_refresh_tokens
+-          WHERE status <> 'revoked' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+-            AND ($3::text IS NULL OR subject_id = $3)
+-          ORDER BY key`,
+-        [grantIds, packageIds, subject]
+-      )
+-    ).rows.map((row) => row.key);
+-  // One statement per lock, in key order: `SELECT pg_advisory_xact_lock(..) FROM ..` does not promise an order.
+-  const lockedFamilyKeys = await boundFamilyKeys();
+-  for (const key of lockedFamilyKeys) {
+-    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [key]);
+-  }
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+   await client.query(
+     `SELECT refresh_token_hash FROM oauth_refresh_tokens
+       WHERE status = 'active' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+@@ -14270,28 +14230,11 @@
+   revokedAt: string
+ ): Promise<EndedAppAccess> {
+   const subjectId = requirePersonScope(scope).personId;
+-<<<<<<< HEAD
+   return await withPostgresTransaction(async (client) => {
+     const { members, packages } = await lockAccessRows(client, {
+       grantIds: requestedGrantIds,
+       packageIds,
+       personKey: subjectId,
+-=======
+-  let candidateGrantIds: string[] = [];
+-  return await withAccessLocks(async (client, pass) => {
+-    if (packageIds.length && pass === 0) {
+-      const owned = await client.query<{ grant_id: string }>(
+-        `SELECT gm.grant_id FROM grant_package_members gm
+-          WHERE gm.package_id = ANY($1::text[]) AND gm.status = 'active'
+-            AND gm.package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)`,
+-        [packageIds, subjectId]
+-      );
+-      candidateGrantIds = owned.rows.map((row) => row.grant_id);
+-    }
+-    const packages = await lockPersonAccessRows(client, scope, {
+-      grantIds: [...new Set([...requestedGrantIds, ...candidateGrantIds])],
+-      packageIds,
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+     });
+     if (packages.length !== packageIds.length) {
+       throw appAccessNotYoursError("Package");
+diff --git a/reference-implementation/test/fixtures/person-scope-ratchet.json b/reference-implementation/test/fixtures/person-scope-ratchet.json
+--- a/reference-implementation/test/fixtures/person-scope-ratchet.json
++++ b/reference-implementation/test/fixtures/person-scope-ratchet.json
+@@ -513,7 +513,7 @@
+     "server/auth.ts#listMemberLifecycleByPackage": 1,
+     "server/auth.ts#markDeniedAtomically.withPostgresTransaction(callback)": 1,
+     "server/auth.ts#markExpired": 2,
+-    "server/auth.ts#markPackageRevokedCascade.withAccessLocks(callback)": 3,
++    "server/auth.ts#markPackageRevokedCascade.withPostgresTransaction(callback)": 3,
+     "server/auth.ts#moveSourceIdentityPostgres": 5,
+     "server/auth.ts#moveSourceIdentitySqlite": 5,
+     "server/auth.ts#persistApprovalReviewArtifact": 2,
+@@ -524,13 +524,8 @@
+     "server/auth.ts#revokeByClientId": 1,
+     "server/auth.ts#revokeByTokenId": 1,
+     "server/auth.ts#revokeClientAccessArtifacts": 2,
+-<<<<<<< HEAD
+     "server/auth.ts#revokeGrantStorage.withPostgresTransaction(callback)": 3,
+     "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 5,
+-=======
+-    "server/auth.ts#revokeGrantStorage.withAccessLocks(callback)": 3,
+-    "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 6,
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+     "server/auth.ts#updateLastPolled": 2,
+     "server/connector-id-rename-migration.ts#collisionWrites": 2,
+     "server/connector-id-rename-migration.ts#migrateRenamedConnectorIdsPostgres": 1,

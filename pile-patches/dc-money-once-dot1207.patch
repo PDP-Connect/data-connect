@@ -1,0 +1,52 @@
+diff --git a/reference-implementation/test/ynab-shipped-transaction-money.test.ts b/reference-implementation/test/ynab-shipped-transaction-money.test.ts
+new file mode 100644
+index 000000000..6f0c1ffde
+--- /dev/null
++++ b/reference-implementation/test/ynab-shipped-transaction-money.test.ts
+@@ -0,0 +1,46 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import test from "node:test";
++import { deriveDeclaredFieldTypes, formatRecordFieldValue } from "../vendor/display/src/record/record-format.ts";
++
++const manifest = JSON.parse(
++  readFileSync(new URL("./fixtures/shipped-manifests/connectors/ynab/manifest.json", import.meta.url), "utf8")
++);
++
++for (const [amount, expected] of [[-10_000, "-$10.00"], [-21_000_000, "-$21,000.00"]] as const) {
++  test(`the shipped YNAB transaction declaration formats ${amount} as money`, () => {
++    const stream = manifest.streams.find(({ name }: { name: string }) => name === "transactions");
++    assert.ok(stream);
++    const properties = stream.schema.properties;
++    const field = properties.amount;
++    const record: Record<string, unknown> = {
++      id: "transaction-fixture",
++      budget_id: "budget-fixture",
++      account_id: "account-fixture",
++      account_name: "Checking",
++      date: "2026-03-02",
++      payee_name: "Bluebird Bakery",
++      amount,
++    };
++    const currencyField = field.x_pdpp_currency_field;
++    if (typeof currencyField === "string" && Object.hasOwn(properties, currencyField)) {
++      record[currencyField] = "USD";
++    }
++    const types = deriveDeclaredFieldTypes({
++      field_capabilities: {
++        amount: {
++          type: field.x_pdpp_type,
++          currency: field.x_pdpp_currency,
++          currency_field: currencyField,
++        },
++      },
++    });
++
++    const formatted = formatRecordFieldValue(record.amount, "amount", types.amount, field.type, record);
++    assert.deepEqual(formatted, { kind: "amount", positive: false, text: expected });
++    assert.equal(field.x_pdpp_role, "amount");
++  });
++}

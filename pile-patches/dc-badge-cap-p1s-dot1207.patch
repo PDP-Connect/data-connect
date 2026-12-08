@@ -1,0 +1,52 @@
+diff --git a/reference-implementation/test/explore-new-records-cap.test.ts b/reference-implementation/test/explore-new-records-cap.test.ts
+index d6bde5d61..fcb411922 100644
+--- a/reference-implementation/test/explore-new-records-cap.test.ts
++++ b/reference-implementation/test/explore-new-records-cap.test.ts
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
+ import test from "node:test";
+ import { closeDb, getDb, initDb } from "../server/db.ts";
+ import { buildPostgresExploreTimelineDeps, buildSqliteExploreTimelineDeps, NEW_SINCE_SNAPSHOT_CAP } from "../server/explore-timeline-substrate.ts";
+@@ -92,6 +93,39 @@ test("a page lookup that warmed one connection does not make the count skip the
+   }
+ });
+ 
++test("a warmed browse count excludes a sparse tail under the shipped Gmail declaration", async () => {
++  const manifestSource = readFileSync(new URL("./fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8");
++  const { connector_id: connectorId } = JSON.parse(manifestSource) as { connector_id: string };
++  const stream = "message_bodies";
++  initDb(":memory:");
++  try {
++    const person = personScopeFromOwnerToken({});
++    const db = getDb();
++    db.prepare("INSERT INTO connectors(connector_id,manifest) VALUES(?,?)").run(connectorId, manifestSource);
++    const connection = db.prepare(`INSERT INTO connector_instances(connector_instance_id,owner_subject_id,connector_id,display_name,
++      source_kind,source_binding_key,created_at,updated_at) VALUES(?,?,?,'Gmail fixture','account',?,?,?)`);
++    connection.run("fixture-gmail-owner", person.personId, connectorId, "gmail-owner", stamp, stamp);
++    connection.run("fixture-gmail-other", "someone-else", connectorId, "gmail-other", stamp, stamp);
++    const insert = db.prepare(`INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at)
++      VALUES(?,?,?,?,?,?)`);
++    const add = (instance: string, id: string, bodyText: string) =>
++      insert.run(connectorId, instance, stream, id, JSON.stringify({ id, body_text: bodyText, message_received_at: stamp }), stamp);
++    db.exec("BEGIN");
++    add("fixture-gmail-owner", "owner-visible", "Synthetic visible text");
++    add("fixture-gmail-other", "other-visible", "Synthetic other owner's text");
++    for (let i = 0; i < 100_000; i += 1) add("fixture-gmail-owner", `empty-${i}`, "");
++    db.exec("COMMIT");
++    const deps = buildSqliteExploreTimelineDeps(person, true);
++    // Warm the normal partition census, as the production timeline does.
++    await deps.listPartitions({});
++    assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 1, "only the owner's visible body qualifies");
++    assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 1 }), 0, "the sparse tail and foreign visible row do not qualify");
++    // Correctness only: LIMIT 1001 does not bound rows examined for this corpus.
++  } finally {
++    closeDb();
++  }
++});
++
+ const POSTGRES_URL = configuredPostgresTestUrl;
+ 
+ test("Postgres: the count is capped, and concurrent lookups of one connection share one statement", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {

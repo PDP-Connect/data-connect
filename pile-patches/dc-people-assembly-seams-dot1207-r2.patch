@@ -1,0 +1,440 @@
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -5686,12 +5686,12 @@
+   const refWebPushContext = {
+     configuredWebBaseUrl,
+     fanoutTestWebPush,
+-    getOwnerSubjectId,
+     getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
+     handleError,
+     ownerAuthEnabled: ownerAuth.enabled,
+     pdppError,
+     requireOwnerSession: ownerAuth.requireOwnerSession,
++    requireReadAuthority,
+     webPushConfig,
+     webPushStore,
+   };
+@@ -8686,11 +8686,16 @@
+     store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
+   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
+ 
++  const requireShowOnTodayReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
++    { people: createPeopleStore(), readSession: async () => null },
++    { purpose: "person_data", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
++  );
+   mountOwnerShowOnToday(app, {
+     handleError,
+-    ownerSubjectId: getOwnerTokenSubjectId,
+     pdppError,
+     requireOwner,
++    // The HTTP adapter supplies headers; retain the original marked middleware.
++    requireReadAuthority: requireShowOnTodayReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
+     requireToken,
+     store: createOwnerShowOnTodayStore(),
+   });
+diff --git a/reference-implementation/server/routes/owner-show-on-today.ts b/reference-implementation/server/routes/owner-show-on-today.ts
+--- a/reference-implementation/server/routes/owner-show-on-today.ts
++++ b/reference-implementation/server/routes/owner-show-on-today.ts
+@@ -1,10 +1,11 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
++import { ownDataOwner, type ReadAuthority } from "../read-authority.ts"
+ import type { OwnerShowOnTodayStore } from "../stores/owner-show-on-today-store.ts"
+ import type { PdppErrorFn, RouteArg } from "./_route-contract.ts"
+ 
+-interface Req { body?: unknown; tokenInfo?: { subject_id?: string | null } }
++interface Req { body?: unknown; tokenInfo?: { subject_id?: string | null }; readAuthority?: ReadAuthority }
+ interface Res { json(body: unknown): unknown; status(code: number): Res }
+ type Handler<Request extends Req, Response extends Res> = (req: Request, res: Response) => unknown | Promise<unknown>
+ type Middleware<Request, Response> = (req: Request, res: Response, next: () => void) => unknown
+@@ -17,7 +18,7 @@
+   store: OwnerShowOnTodayStore
+   requireToken: Middleware<Request, Response>
+   requireOwner: Middleware<Request, Response>
+-  ownerSubjectId: (req: Request) => string
++  requireReadAuthority: Middleware<Request, Response>
+   pdppError: PdppErrorFn
+   handleError: (res: Response, err: Error) => void
+ }
+@@ -26,10 +27,10 @@
+   app: App<Request, Response>,
+   ctx: MountOwnerShowOnTodayContext<Request, Response>,
+ ): void {
+-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
++  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireReadAuthority] as const
+   app.get("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
+     try {
+-      res.json({ data: await ctx.store.listHidden(ctx.ownerSubjectId(req)), object: "show_on_today_preferences" })
++      res.json({ data: await ctx.store.listHidden(ownDataOwner(req)), object: "show_on_today_preferences" })
+     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
+   })
+   app.post("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
+@@ -39,7 +40,7 @@
+       return
+     }
+     try {
+-      await ctx.store.set(ctx.ownerSubjectId(req), body.connectionId, body.stream, body.show)
++      await ctx.store.set(ownDataOwner(req), body.connectionId, body.stream, body.show)
+       res.json({ data: { connectionId: body.connectionId, stream: body.stream, show: body.show }, object: "show_on_today_preference" })
+     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
+   })
+diff --git a/reference-implementation/server/routes/web-push.ts b/reference-implementation/server/routes/web-push.ts
+--- a/reference-implementation/server/routes/web-push.ts
++++ b/reference-implementation/server/routes/web-push.ts
+@@ -14,6 +14,7 @@
+ // endpoint is the operator's "ping my browser" smoke check; it requires
+ // VAPID to be configured.
+ 
++import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+ import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
+ 
+ interface WebPushConfig {
+@@ -63,6 +64,7 @@
+ 
+ interface RouteRequest {
+   readonly body?: unknown;
++  readonly readAuthority?: ReadAuthority;
+   get: (name: string) => string | undefined;
+ }
+ 
+@@ -83,11 +85,11 @@
+   configuredWebBaseUrl?: () => string | null;
+   fanoutTestWebPush: FanoutTestWebPush;
+   getOwnerSessionIdHash?: (req: unknown) => Promise<string | null>;
+-  getOwnerSubjectId: (req: unknown) => string;
+   handleError: (res: unknown, err: unknown) => void;
+   ownerAuthEnabled?: boolean;
+   pdppError: PdppErrorFn;
+   requireOwnerSession: MiddlewareHandler;
++  requireReadAuthority: MiddlewareHandler;
+   webPushConfig: WebPushConfig;
+   webPushStore: WebPushStore;
+ }
+@@ -119,8 +121,8 @@
+ export function mountRefWebPushListSubscriptions(app: AppLike, ctx: MountRefWebPushContext): void {
+   // List the operator's own subscriptions. Scoped by owner subject id so
+   // multiple operator browsers register independently without leaking.
+-  app.get("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+-    const ownerSubjectId = ctx.getOwnerSubjectId(req);
++  app.get("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
++    const ownerSubjectId = ownDataOwner(req);
+     res.json({
+       data: await ctx.webPushStore.list(ownerSubjectId),
+       has_more: false,
+@@ -133,13 +135,13 @@
+   // Register a Web Push subscription. The browser-side subscription
+   // payload is required; metadata fields are best-effort hints used by
+   // the operator console to label devices in the management view.
+-  app.post("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
++  app.post("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
+     try {
+       if (!ctx.webPushConfig.enabled) {
+         ctx.pdppError(res, 503, "web_push_unavailable", ctx.webPushConfig.unavailableReason);
+         return;
+       }
+-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
++      const ownerSubjectId = ownDataOwner(req);
+       const ownerSessionIdHash = await ctx.getOwnerSessionIdHash?.(req) ?? null;
+       if (ctx.ownerAuthEnabled && !ownerSessionIdHash) {
+         ctx.pdppError(res, 401, "owner_session_required", "Sign in to register this browser.");
+@@ -175,14 +177,14 @@
+   // Revoke by endpoint. The browser already knows its own endpoint URL,
+   // so we accept it in the request body and let the store decide whether
+   // a record existed to revoke (`deleted: boolean`).
+-  app.delete("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
++  app.delete("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
+     const body = bodyOf(req);
+     const endpoint = body && typeof body.endpoint === "string" ? body.endpoint : null;
+     if (!endpoint) {
+       ctx.pdppError(res, 400, "invalid_request", "endpoint is required");
+       return;
+     }
+-    const ownerSubjectId = ctx.getOwnerSubjectId(req);
++    const ownerSubjectId = ownDataOwner(req);
+     const revoked = await ctx.webPushStore.revoke(ownerSubjectId, endpoint);
+     res.json({ deleted: Boolean(revoked), object: "web_push_subscription_deleted" });
+   });
+@@ -193,13 +195,13 @@
+   // to every subscription owned by the requesting owner subject and
+   // report counts. Best-effort: a transport failure marks that
+   // subscription stale without failing the request.
+-  app.post("/_ref/web-push/test", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
++  app.post("/_ref/web-push/test", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
+     try {
+       if (!ctx.webPushConfig.enabled) {
+         ctx.pdppError(res, 503, "web_push_unavailable", ctx.webPushConfig.unavailableReason);
+         return;
+       }
+-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
++      const ownerSubjectId = ownDataOwner(req);
+       const result = await ctx.fanoutTestWebPush({
+         config: ctx.webPushConfig,
+         ownerSubjectId,
+diff --git a/reference-implementation/test/fixtures/people/read-seam-ratchet.json b/reference-implementation/test/fixtures/people/read-seam-ratchet.json
+--- a/reference-implementation/test/fixtures/people/read-seam-ratchet.json
++++ b/reference-implementation/test/fixtures/people/read-seam-ratchet.json
+@@ -11,7 +11,6 @@
+ 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
+ 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
+ 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
+-			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , getOwnerSessionIdHash": 1,
+ 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
+ 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
+ 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
+@@ -38,11 +37,10 @@
+ 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionDiagnostics ( app , { AmbiguousConnectionError , canonicalConnectorKey": 1,
+ 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionIntent ( app , { canonicalConnectorKey , createTraceContext": 1,
+ 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectorTemplates ( app , { canonicalConnectorKey , configuredProviderAuthConnectorKeys": 1,
+-			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerShowOnToday ( app , { handleError , ownerSubjectId": 1,
+ 			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerLiveRs ( app , { callerSeesAdminTopics : async": 1,
+-			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+-			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
+-			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
++			"fn startServerOwned | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
++			"fn startServerOwned | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
++			"fn startServerOwned | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+ 			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , schedulerClearInterval , schedulerSetInterval , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; schedulerClearInterval ? : ServerOpts [ \"schedulerClearInterval\" ] ; schedulerSetInterval ? : ServerOpts [ \"schedulerSetInterval\" ] ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
+ 		},
+ 		"server/manifest-resolution.ts": {
+@@ -202,13 +200,6 @@
+ 			"fn buildSearchHelpers > fn getOwnerSubjectId | ctx . getOwnerTokenSubjectId ( req )": 1,
+ 			"fn buildSearchHelpers > fn resolveOwnerScopeForConnector | owner_subject_id : ctx . getOwnerTokenSubjectId ( req ) @ ( { owner_subject_id : ctx . getOwnerTokenSubjectId (": 1
+ 		},
+-		"server/routes/web-push.ts": {
+-			"<top level> | getOwnerSubjectId": 1,
+-			"fn mountRefWebPushListSubscriptions > app.get(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
+-			"fn mountRefWebPushCreateSubscription > app.post(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
+-			"fn mountRefWebPushDeleteSubscription > app.delete(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.delete> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
+-			"fn mountRefWebPushTest > app.post(\"/_ref/web-push/test\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
+-		},
+ 		"server/scheduler-manager-factory.ts": {
+ 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
+ 			"fn createReferenceSchedulerManager | { controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveDefaultConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) , createConnectorInstanceStore , createConnectorInstanceCredentialStore , storageTargetForConnectorNamespace , getLatestConnectorRunSummary , getManifestRefreshPolicy } : SchedulerManagerOptions @ export function createReferenceSchedulerManager ( { controller , connectorEnvironmentPolicy": 1
+diff --git a/reference-implementation/test/fixtures/people/access-manifest.json b/reference-implementation/test/fixtures/people/access-manifest.json
+--- a/reference-implementation/test/fixtures/people/access-manifest.json
++++ b/reference-implementation/test/fixtures/people/access-manifest.json
+@@ -51,7 +51,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 200 with none of A's things.",
+-			"readAuthority": "pending:S2",
++			"readAuthority": "function",
+ 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
+ 		},
+ 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
+@@ -678,7 +678,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 200 with none of A's things.",
+-			"readAuthority": "pending:S2"
++			"readAuthority": "function"
+ 		},
+ 		"AS GET /connectors/:connectorId": {
+ 			"class": "public",
+@@ -1344,7 +1344,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 201 with none of A's things.",
+-			"readAuthority": "pending:S2",
++			"readAuthority": "function",
+ 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
+ 		},
+ 		"AS POST /_ref/web-push/test": {
+@@ -1352,7 +1352,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 200 with none of A's things.",
+-			"readAuthority": "pending:S2",
++			"readAuthority": "function",
+ 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
+ 		},
+ 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
+@@ -2174,7 +2174,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 200 with none of A's things.",
+-			"readAuthority": "pending:S2"
++			"readAuthority": "function"
+ 		},
+ 		"RS GET /v1/schema": {
+ 			"class": "person",
+@@ -2769,7 +2769,7 @@
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+ 			"reason": "Replayed: B answered 200 with none of A's things.",
+-			"readAuthority": "pending:S2"
++			"readAuthority": "function"
+ 		},
+ 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+ 			"class": "person",
+diff --git a/reference-implementation/test/people-access-manifest.test.ts b/reference-implementation/test/people-access-manifest.test.ts
+--- a/reference-implementation/test/people-access-manifest.test.ts
++++ b/reference-implementation/test/people-access-manifest.test.ts
+@@ -101,7 +101,7 @@
+  * this number; a new route cannot start as pending without a reviewer raising it.
+  */
+ 
+-const READ_AUTHORITY_BUDGET = { function: 159, "pending:S2": 156, "pending:S3": 4 };
++const READ_AUTHORITY_BUDGET = { function: 166, "pending:S2": 150, "pending:S3": 4 };
+ 
+ 
+ let world: PeopleWorld;
+@@ -422,6 +422,7 @@
+ 		"AS DELETE /_ref/connections/:connectorInstanceId",
+ 		"AS DELETE /_ref/connections/:connectorInstanceId/schedule",
+ 		"AS DELETE /_ref/connectors/:connectorId/schedule",
++		"AS DELETE /_ref/web-push/subscriptions",
+ 		"AS DELETE /oauth/register/:clientId",
+ 		"AS GET /_ref/approvals",
+ 		"AS GET /_ref/approvals/:approvalId",
+@@ -466,6 +467,7 @@
+ 		"AS GET /_ref/sync-history",
+ 		"AS GET /_ref/traces",
+ 		"AS GET /_ref/traces/:traceId",
++		"AS GET /_ref/web-push/subscriptions",
+ 		"AS GET /consent",
+ 		"AS GET /device",
+ 		"AS GET /oauth/client-metadata/:id",
+@@ -508,6 +510,8 @@
+ 		"AS POST /_ref/runs/:runId/interaction",
+ 		"AS POST /_ref/runs/:runId/run-interaction-stream",
+ 		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
++		"AS POST /_ref/web-push/subscriptions",
++		"AS POST /_ref/web-push/test",
+ 		"AS POST /consent/approve",
+ 		"AS POST /consent/deny",
+ 		"AS POST /consent/review",
+@@ -541,6 +545,7 @@
+ 		"RS GET /v1/owner/remote-access/config",
+ 		"RS GET /v1/owner/remote-access/inspect",
+ 		"RS GET /v1/owner/remote-access/inspect/:providerId",
++		"RS GET /v1/owner/show-on-today",
+ 		"RS POST /v1/owner/app-config",
+ 		"RS POST /v1/owner/autostart",
+ 		"RS POST /v1/owner/connector-install/install",
+@@ -571,11 +576,13 @@
+ 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel",
+ 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff",
+ 		"RS POST /v1/owner/reachability/setups",
++		"RS POST /v1/owner/reachability/setups/abandon",
+ 		"RS POST /v1/owner/reachability/setups/adopt",
+ 		"RS POST /v1/owner/reachability/setups/adopt-draft",
+ 		"RS POST /v1/owner/reachability/state-paths/fix",
+ 		"RS POST /v1/owner/remote-access/config",
+ 		"RS POST /v1/owner/remote-access/console-port",
++		"RS POST /v1/owner/show-on-today",
+ 		],
+ 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
+ 	);
+diff --git a/reference-implementation/test/people-own-sign-in.test.ts b/reference-implementation/test/people-own-sign-in.test.ts
+--- a/reference-implementation/test/people-own-sign-in.test.ts
++++ b/reference-implementation/test/people-own-sign-in.test.ts
+@@ -291,3 +291,73 @@
+ 		"one person's pairing code is not reused for another person",
+ 	);
+ });
++
++test("Today preferences read and save only the signed-in person's own choices", async () => {
++	const { A, B } = world.people;
++	const request = (owner: typeof A, method: "GET" | "POST", json?: Record<string, unknown>) =>
++		fetch(`${world.rsUrl}/v1/owner/show-on-today`, {
++			method,
++			headers: {
++				Authorization: `Bearer ${owner.ownerToken}`,
++				...(json ? { "Content-Type": "application/json" } : {}),
++			},
++			...(json ? { body: JSON.stringify(json) } : {}),
++		});
++	for (const person of [A, B]) {
++		const data = { connectionId: person.connectionId, stream: "records", show: false };
++		const response = await request(person, "POST", data);
++		assert.equal(response.status, 200);
++		assert.deepEqual(await response.json(), { data, object: "show_on_today_preference" });
++	}
++	for (const person of [A, B]) {
++		const response = await request(person, "GET");
++		assert.equal(response.status, 200);
++		assert.deepEqual(await response.json(), {
++			data: [{ connectionId: person.connectionId, stream: "records" }],
++			object: "show_on_today_preferences",
++		});
++	}
++});
++
++test("both people register, list, remove and test only their own browser push", async () => {
++	const { a, b } = await twoPeople();
++	const browserA = "https://push.example.invalid/sub/people-regression-a";
++	const browserB = "https://push.example.invalid/sub/people-regression-b";
++	const pushPath = "/_ref/web-push/subscriptions";
++	const responseHas = async (cookie: string, endpoint: string) => {
++		const listed = await get(cookie, pushPath);
++		assert.equal(listed.status, 200);
++		return (listed.body as { data: { endpoint: string }[] }).data.some((row) => row.endpoint === endpoint);
++	};
++	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
++		const saved = await post(cookie, pushPath, {
++			platform: "test",
++			subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } },
++		});
++		assert.equal(saved.status, 201);
++		assert.equal((saved.body as { subscription: { endpoint: string } }).subscription.endpoint, endpoint);
++	}
++	assert.equal(await responseHas(a, browserA), true);
++	assert.equal(await responseHas(b, browserB), true);
++	assert.equal(await responseHas(a, browserB), false);
++	assert.equal(await responseHas(b, browserA), false);
++	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
++		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint } });
++		assert.equal(removed.status, 200);
++		assert.equal((removed.body as { deleted: boolean }).deleted, true);
++		assert.equal(await responseHas(cookie, endpoint), false);
++	}
++	// Remove the world fixtures before Ping, so this test never contacts a service.
++	for (const [cookie, person] of [[a, world.people.A], [b, world.people.B]] as const) {
++		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint: person.pushEndpoint } });
++		assert.equal(removed.status, 200);
++		const listed = await get(cookie, pushPath);
++		assert.equal(listed.status, 200);
++		assert.deepEqual((listed.body as { data: unknown[] }).data, []);
++	}
++	for (const cookie of [a, b]) {
++		const ping = await post(cookie, "/_ref/web-push/test");
++		assert.equal(ping.status, 200);
++		assert.equal((ping.body as { attempted: number }).attempted, 0);
++	}
++});
+diff --git a/reference-implementation/test/show-on-today-store.test.ts b/reference-implementation/test/show-on-today-store.test.ts
+--- a/reference-implementation/test/show-on-today-store.test.ts
++++ b/reference-implementation/test/show-on-today-store.test.ts
+@@ -7,6 +7,7 @@
+ import { closeDb, getDb, initDb } from "../server/db.ts"
+ import { createOwnerShowOnTodayStore } from "../server/stores/owner-show-on-today-store.ts"
+ import { mountOwnerShowOnToday } from "../server/routes/owner-show-on-today.ts"
++import { mintReadAuthority } from "./helpers/people/read-authority.ts"
+ 
+ before(() => { initDb(":memory:") })
+ after(() => { closeDb() })
+@@ -45,7 +46,7 @@
+       store: createOwnerShowOnTodayStore(),
+       requireToken: (() => undefined) as never,
+       requireOwner: (() => undefined) as never,
+-      ownerSubjectId: (req: { tokenInfo?: { subject_id?: string | null } }) => req.tokenInfo?.subject_id ?? "",
++      requireReadAuthority: ((_req, _res, next) => next()),
+       pdppError: (() => undefined) as never,
+       handleError: ((_res: unknown, error: Error) => { throw error }) as never,
+     })
+@@ -55,9 +56,9 @@
+       await routes.get(key)!(req as never, res as never)
+       return body as { data: unknown }
+     }
+-    await invoke("POST /v1/owner/show-on-today", { body: { connectionId: "connection", stream: "mail", show: false }, tokenInfo: { subject_id: ownerA } })
+-    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: ownerA } })).data, [{ connectionId: "connection", stream: "mail" }])
+-    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: ownerB } })).data, [])
++    await invoke("POST /v1/owner/show-on-today", { body: { connectionId: "connection", stream: "mail", show: false }, readAuthority: await mintReadAuthority("person_token", ownerA) })
++    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { readAuthority: await mintReadAuthority("person_token", ownerA) })).data, [{ connectionId: "connection", stream: "mail" }])
++    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { readAuthority: await mintReadAuthority("person_token", ownerB) })).data, [])
+   } finally {
+     getDb().prepare("DELETE FROM owner_show_on_today_preferences WHERE owner_subject_id IN (?, ?)").run(ownerA, ownerB)
+   }

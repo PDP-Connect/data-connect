@@ -1,0 +1,102 @@
+diff --git a/apps/console/src/app/(console)/components/shell-account.test.tsx b/apps/console/src/app/(console)/components/shell-account.test.tsx
+--- a/apps/console/src/app/(console)/components/shell-account.test.tsx
++++ b/apps/console/src/app/(console)/components/shell-account.test.tsx
+@@ -19,13 +19,8 @@
+   return <output>{useOwnerPreferencesScope()}</output>;
+ }
+ 
+-<<<<<<< HEAD
+-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, url = "http://localhost/") {
++function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null, url = "http://localhost/") {
+   dom = new JSDOM("<!doctype html><html><body></body></html>", { url });
+-=======
+-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
+-  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+   host = dom.window.document.createElement("div");
+   dom.window.document.body.append(host);
+   const browserGlobals: Record<string, unknown> = {
+@@ -511,7 +506,7 @@
+   test(`a remembered view whose account answer has ${label} says the session could not be verified, with a retry`, async () => {
+     let sessionChanges = 0;
+     mount(async () => Response.json(account), () => { sessionChanges += 1; }, { kind: "signed", preferencesScope: "scope-maya" },
+-      "http://localhost/explore?q=old-filter&saved_view_scope=person%3\u0061scope-maya");
++      null, "http://localhost/explore?q=old-filter&saved_view_scope=person%3\u0061scope-maya");
+     await flush();
+     assert.equal(sessionChanges, 0, "reloading would meet the same answer");
+     assert.doesNotMatch(host?.textContent ?? "", /Home content|Checking your session/);
+diff --git a/apps/console/src/app/(console)/components/shell-account.tsx b/apps/console/src/app/(console)/components/shell-account.tsx
+--- a/apps/console/src/app/(console)/components/shell-account.tsx
++++ b/apps/console/src/app/(console)/components/shell-account.tsx
+@@ -146,10 +146,9 @@
+     }
+ 
+     /**
+-<<<<<<< HEAD
+      * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in for the page
+-     * until the answer arrives. A background check leaves the page and everything typed on it alone: it replaces the
+-     * page only when the answer is a different session or no answer at all.
++     * until the answer arrives. Background checks include confirmation of the first server-rendered account.
++     * They leave a confirmed page and everything typed on it alone unless the account changes or cannot be verified.
+      */
+     function refreshAccount(background = false) {
+       if (sessionChangeDetected) return;
+@@ -159,19 +158,6 @@
+       controller = nextController;
+       checking = true;
+       if (!background) {
+-=======
+-     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in
+-     * for the page until the answer arrives. A confirming check (the first one, after the server drew the
+-     * page from its own read) leaves the page alone: it replaces it only on a different or missing answer.
+-     */
+-    function refreshAccount(confirming = false) {
+-      if (sessionChangeDetected) return;
+-      if (!confirming) clearAccount();
+-      const nextController = new AbortController();
+-      controller = nextController;
+-      checking = true;
+-      if (!confirming) {
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+         setChecking(true);
+         setUnavailable(false);
+       }
+diff --git a/reference-implementation/test/owner-auth.test.ts b/reference-implementation/test/owner-auth.test.ts
+--- a/reference-implementation/test/owner-auth.test.ts
++++ b/reference-implementation/test/owner-auth.test.ts
+@@ -18,13 +18,16 @@
+   markConnectorLifecycleUninstalled,
+ } from "../server/connector-lifecycle-lock.ts";
+ import { closeDb, getDb, initDb } from "../server/db.ts";
+-import { startServer } from "../server/index.ts";
++import { buildAsApp, startServer } from "../server/index.ts";
+ import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
+ import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
++import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+-import { createPeopleStore } from "../server/stores/people-store.ts";
++import { changePersonAccess, createPeopleStore } from "../server/stores/people-store.ts";
+ import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/stores/owner-password-verifier-store.ts";
+ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
++import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
++import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+ 
+ // Regexes for the server-page copy assertions (hoisted for lint/performance/useTopLevelRegex).
+ const SERVER_PAGES_RE_1 = /Choose a less common password\./u;
+@@ -1477,7 +1480,6 @@
+   });
+ });
+ 
+-<<<<<<< HEAD
+ async function checkOwnerPreferencesScope(): Promise<void> {
+   const people = createPeopleStore();
+   const open = buildAsApp({ ...TEST_INTROSPECTION_SERVER_OPTS });
+@@ -1593,8 +1595,6 @@
+   }
+ });
+ 
+-=======
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+ test("owner-auth: session inventory lists revocable devices and owner device-flow bearers without exposing bearer values", async () => {
+   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
+     const first = await login(asUrl, TEST_PASSWORD);

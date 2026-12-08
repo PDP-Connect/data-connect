@@ -1,0 +1,222 @@
+diff --git a/reference-implementation/server/browse-content.ts b/reference-implementation/server/browse-content.ts
+index 33e678cee..a3c279d77 100644
+--- a/reference-implementation/server/browse-content.ts
++++ b/reference-implementation/server/browse-content.ts
+@@ -46,9 +46,11 @@ export function appendPostgresBrowseFields(where: string[], binds: unknown[], fi
+ }
+ 
+ // Column references are fixed, not derived from a connector or request.
+-export function sqliteDeclaredContentSql(source: "bound" | "declarations"): string {
++type RecordJsonColumn = "record_json" | "records.record_json" | "content_child.record_json";
++
++export function sqliteDeclaredContentSql(source: "bound" | "declarations", record: RecordJsonColumn = "record_json"): string {
+   const fields = source === "bound" ? "?" : "declarations.content_fields";
+-  return `EXISTS (SELECT 1 FROM json_each(record_json) AS content
++  return `EXISTS (SELECT 1 FROM json_each(${record}) AS content
+     WHERE content.key IN (SELECT value FROM json_each(${fields}))
+       AND CASE content.type
+         WHEN 'null' THEN 0 WHEN 'false' THEN 0
+@@ -58,11 +60,11 @@ export function sqliteDeclaredContentSql(source: "bound" | "declarations"): stri
+         ELSE 1 END)`;
+ }
+ 
+-export function postgresDeclaredContentSql(source: "bound" | "declarations", fieldsParam: number, spaceParam: number): string {
++export function postgresDeclaredContentSql(source: "bound" | "declarations", fieldsParam: number, spaceParam: number, record: RecordJsonColumn = "record_json"): string {
+   const membership = source === "bound"
+     ? `content.k = ANY($${fieldsParam}::text[])`
+     : "content.k IN (SELECT jsonb_array_elements_text(declarations.content_fields))";
+-  return `EXISTS (SELECT 1 FROM jsonb_each(record_json) AS content(k, value)
++  return `EXISTS (SELECT 1 FROM jsonb_each(${record}) AS content(k, value)
+     WHERE ${membership} AND CASE jsonb_typeof(content.value)
+       WHEN 'null' THEN FALSE
+       WHEN 'boolean' THEN content.value = 'true'::jsonb
+@@ -71,3 +73,101 @@ export function postgresDeclaredContentSql(source: "bound" | "declarations", fie
+       WHEN 'object' THEN content.value <> '{}'::jsonb
+       ELSE TRUE END)`;
+ }
++
++// Relations are compiled from the connector's own manifest, not from row data.
++export interface DeclaredBrowseChild {
++  readonly stream: string;
++  readonly foreignKey: string;
++  readonly fields: readonly string[];
++}
++
++function object(value: unknown): Record<string, unknown> {
++  return value !== null && typeof value === "object" && !Array.isArray(value)
++    ? value as Record<string, unknown>
++    : {};
++}
++
++export function declaredBrowseChildren(manifest: unknown, parentName: string): readonly DeclaredBrowseChild[] {
++  const streams = object(manifest).streams;
++  if (!Array.isArray(streams)) return [];
++  const byName = new Map(streams.map(object).flatMap(stream =>
++    typeof stream.name === "string" ? [[stream.name, stream] as const] : []));
++  const relationships = byName.get(parentName)?.relationships;
++  if (!Array.isArray(relationships)) return [];
++  const result: DeclaredBrowseChild[] = [];
++  const seen = new Set<string>();
++  for (const relation of relationships.map(object)) {
++    const { stream, foreign_key: foreignKey, cardinality } = relation;
++    if ((cardinality !== "has_one" && cardinality !== "has_many") ||
++        typeof stream !== "string" || typeof foreignKey !== "string" || !foreignKey) continue;
++    const child = byName.get(stream);
++    const fields = declaredRecordContentFields(child);
++    if (!fields.length || !Object.hasOwn(object(object(child?.schema).properties), foreignKey)) continue;
++    const identity = JSON.stringify([stream, foreignKey]);
++    if (seen.has(identity)) continue;
++    seen.add(identity);
++    result.push({ stream, foreignKey, fields });
++  }
++  return result;
++}
++
++// Keep exact and prefix probes separate. A SQL OR on record_key can make SQLite
++// use only the first two index terms and scan the entire child stream per parent.
++function childKeyTest(exact: boolean): string {
++  return exact
++    ? "content_child.record_key = records.record_key"
++    : "content_child.record_key >= records.record_key || ':' AND content_child.record_key < records.record_key || ';'";
++}
++
++/**
++ * Append a filtered-record predicate for an unaliased, already person-scoped outer
++ * records query. A child must be on the same connection and at the same snapshot
++ * boundary; a different connection (including another person's) cannot match.
++ * As before, no own declaration means unknown, not contentless.
++ */
++export function appendSqliteBrowseFieldsWithChildren(
++  where: string[], binds: unknown[], ownFields: readonly string[],
++  children: readonly DeclaredBrowseChild[], snapshotSeq: number
++): void {
++  if (ownFields.length === 0) return;
++  const matches = [sqliteDeclaredContentSql("bound", "records.record_json")];
++  binds.push(JSON.stringify(ownFields), RECORD_TEXT_SPACE);
++  for (const child of children) {
++    for (const exact of [true, false]) {
++      matches.push(`EXISTS (SELECT 1 FROM records AS content_child
++        WHERE content_child.connector_instance_id = records.connector_instance_id
++          AND content_child.stream = ? AND ${childKeyTest(exact)}
++          AND content_child.deleted = 0 AND content_child.id <= ?
++          AND EXISTS (SELECT 1 FROM json_each(content_child.record_json) AS fk
++            WHERE fk.key = ? AND fk.type IN ('text', 'integer', 'real')
++              AND CAST(fk.atom AS TEXT) = records.record_key)
++          AND ${sqliteDeclaredContentSql("bound", "content_child.record_json")})`);
++      binds.push(child.stream, snapshotSeq, child.foreignKey, JSON.stringify(child.fields), RECORD_TEXT_SPACE);
++    }
++  }
++  where.push(`(${matches.join(" OR ")})`);
++}
++
++export function appendPostgresBrowseFieldsWithChildren(
++  where: string[], binds: unknown[], ownFields: readonly string[],
++  children: readonly DeclaredBrowseChild[], snapshotSeq: number
++): void {
++  if (ownFields.length === 0) return;
++  binds.push(ownFields, RECORD_TEXT_SPACE);
++  const spaceParam = binds.length;
++  const matches = [postgresDeclaredContentSql("bound", binds.length - 1, spaceParam, "records.record_json")];
++  for (const child of children) {
++    const first = binds.length + 1;
++    binds.push(child.stream, snapshotSeq, child.foreignKey, child.fields);
++    for (const exact of [true, false]) {
++      matches.push(`EXISTS (SELECT 1 FROM records AS content_child
++        WHERE content_child.connector_instance_id = records.connector_instance_id
++          AND content_child.stream = $${first}::text AND ${childKeyTest(exact)}
++          AND content_child.deleted = FALSE AND content_child.id <= $${first + 1}::bigint
++          AND jsonb_typeof(content_child.record_json -> $${first + 2}::text) IN ('string', 'number')
++          AND (content_child.record_json ->> $${first + 2}::text) = records.record_key
++          AND ${postgresDeclaredContentSql("bound", first + 3, spaceParam, "content_child.record_json")})`);
++    }
++  }
++  where.push(`(${matches.join(" OR ")})`);
++}
+diff --git a/reference-implementation/test/browse-content-child-probes.test.ts b/reference-implementation/test/browse-content-child-probes.test.ts
+new file mode 100644
+index 000000000..044db5463
+--- /dev/null
++++ b/reference-implementation/test/browse-content-child-probes.test.ts
+@@ -0,0 +1,82 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { DatabaseSync, type SQLInputValue } from "node:sqlite";
++import test from "node:test";
++import {
++  appendPostgresBrowseFieldsWithChildren,
++  appendSqliteBrowseFieldsWithChildren,
++  declaredBrowseChildren,
++  declaredRecordContentFields,
++} from "../server/browse-content.ts";
++
++const slack = JSON.parse(readFileSync(new URL("./fixtures/shipped-manifests/connectors/slack/manifest.json", import.meta.url), "utf8"));
++const message = slack.streams.find((stream: { name: string }) => stream.name === "messages");
++const ownFields = declaredRecordContentFields(message);
++const children = declaredBrowseChildren(slack, "messages");
++
++test("the shipped Slack declaration identifies readable attachment and reaction children", () => {
++  assert.ok(ownFields.includes("text"));
++  assert.deepEqual(children.map(({ stream, foreignKey }) => [stream, foreignKey]), [
++    ["message_attachments", "message_id"],
++    ["reactions", "message_id"],
++  ]);
++  assert.ok(children.find(({ stream }) => stream === "message_attachments")?.fields.includes("fallback"));
++});
++
++test("SQLite: a contentful child must be in the exact or prefix probe, scope, and snapshot", () => {
++  const db = new DatabaseSync(":memory:");
++  try {
++    db.exec(`CREATE TABLE records (
++      id INTEGER PRIMARY KEY, connector_instance_id TEXT NOT NULL, stream TEXT NOT NULL,
++      record_key TEXT NOT NULL, deleted INTEGER NOT NULL, record_json TEXT NOT NULL
++    );
++    CREATE INDEX idx_records_lookup ON records(connector_instance_id, stream, record_key);`);
++    const insert = db.prepare("INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)");
++    const owner = "conn-owner";
++    const ids = ["exact", "prefix", "blank", "empty", "badfk", "other", "future", "deleted", "unrelated", "own"];
++    const messageKey = (kind: string) => `C01:1750000000.${kind}`;
++    for (const [i, name] of ids.entries()) insert.run(i + 1, owner, "messages", messageKey(name), 0, JSON.stringify({ id: messageKey(name), text: name === "own" ? "own text" : "" }));
++    const child = (id: number, name: string, suffix: string, fkName: string, content: string, connection = owner, deleted = 0) =>
++      insert.run(id, connection, "message_attachments", messageKey(name) + suffix, deleted, JSON.stringify({ message_id: messageKey(fkName), fallback: content }));
++    child(20, "exact", "", "exact", "file name");
++    child(21, "prefix", ":0", "prefix", "child text");
++    child(22, "blank", ":0", "blank", "  ");
++    child(23, "badfk", ":0", "blank", "do not include");
++    child(24, "other", ":0", "other", "do not include", "conn-different-person");
++    child(80, "future", ":0", "future", "do not include");
++    child(25, "deleted", ":0", "deleted", "do not include", owner, 1);
++    child(26, "unrelated", "-0", "unrelated", "do not include");
++
++    const where = ["connector_instance_id = ?", "stream = ?", "id <= ?", "deleted = 0"];
++    const binds: unknown[] = [owner, "messages", 50];
++    appendSqliteBrowseFieldsWithChildren(where, binds, ownFields, children, 50);
++    const sql = `SELECT record_key FROM records WHERE ${where.join(" AND ")} ORDER BY record_key`;
++    const values = binds as SQLInputValue[];
++    const rows = db.prepare(sql).all(...values) as { record_key: string }[];
++    assert.deepEqual(rows.map(({ record_key }) => record_key), ["exact", "own", "prefix"].map(messageKey));
++    const plan = db.prepare("EXPLAIN QUERY PLAN " + sql).all(...values) as { detail: string }[];
++    const probes = plan.map(({ detail }) => detail).filter(detail => detail.includes("content_child"));
++    assert.equal(probes.length, 2 * children.length);
++    assert.equal(probes.filter(detail => /idx_records_lookup.*record_key=\?/.test(detail)).length, children.length);
++    assert.equal(probes.filter(detail => /idx_records_lookup.*record_key>\? AND record_key<\?/.test(detail)).length, children.length);
++  } finally {
++    db.close();
++  }
++});
++
++test("Postgres binds child definition and snapshot and emits separate composite-index probes", () => {
++  const where: string[] = [];
++  const binds: unknown[] = ["existing-parent-scope"];
++  appendPostgresBrowseFieldsWithChildren(where, binds, ownFields, children, 50);
++  const predicate = where.join(" ");
++  assert.match(predicate, /content_child\.connector_instance_id = records\.connector_instance_id/);
++  assert.match(predicate, /content_child\.record_key = records\.record_key/);
++  assert.match(predicate, /content_child\.record_key >= records\.record_key \|\| ':' AND content_child\.record_key < records\.record_key \|\| ';'/);
++  assert.match(predicate, /content_child\.deleted = FALSE AND content_child\.id <= \$5::bigint/);
++  assert.match(predicate, /content_child\.record_json ->> \$6::text\) = records\.record_key/);
++  assert.ok(!predicate.includes("message_attachments") && !predicate.includes("message_id"));
++  assert.deepEqual(binds.slice(3, 7), ["message_attachments", 50, "message_id", children[0]?.fields]);
++});

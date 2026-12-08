@@ -1,0 +1,107 @@
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+index 8c9ee9119..4797f7dba 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
+ import { JSDOM } from "jsdom";
+ import { mock, test } from "node:test";
+ import * as navigation from "next/navigation";
+@@ -221,6 +222,50 @@ test("connected sources show What is here only when there is a record detail or
+   }
+ });
+ 
++test("an interrupted WhatsApp chat export ends with one upload action in the notice", async () => {
++  const { ConnectorPageView } = await import("./source-page.tsx");
++  const base = buildRecoveryDemoModel(16, false);
++  const manifest = JSON.parse(readFileSync(new URL(
++    "../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json",
++    import.meta.url
++  ), "utf8")) as typeof base.manifest & { connector_id: string; connector_key: string; display_name: string };
++  assert.equal(manifest.setup?.modality, "manual_or_upload");
++  const connectionId = "cin_whatsapp_export";
++  const uploadHref = `/connect/manual-upload/${manifest.connector_key}?connection_id=${connectionId}`;
++  const source = {
++    ...base.source,
++    acquisition_coverage: null,
++    connector_id: manifest.connector_id,
++    connector_display_name: manifest.display_name,
++    display_name: manifest.display_name,
++    source_kind: "manual" as const,
++    last_successful_run: null,
++    last_run: {
++      ...base.source.last_run!,
++      status: "abandoned" as const,
++      terminal_reason: "controller_terminated_before_run_finished",
++      failure_reason: null,
++      trigger_kind: "manual",
++    },
++  };
++  const model = {
++    ...base, connectionId, connectorId: manifest.connector_key,
++    connectorInstanceId: connectionId, manifest, manualUploadHref: uploadHref,
++    schedule: null, source,
++  };
++  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
++    model, now: NOW.toISOString(), updateDemo: null,
++  }))).window.document;
++  const sentence = doc.querySelector('[data-testid="source-state-sentence"]');
++  assert.match(sentence?.textContent ?? "", /DataConnect closed while this sync was running\./);
++  assert.doesNotMatch(sentence?.textContent ?? "", /try again on its own|sync again/i);
++  const actions = [...doc.querySelectorAll('[data-testid="source-actions"] a, [data-testid="source-actions"] button')];
++  assert.equal(actions.length, 1);
++  assert.equal(actions[0]?.textContent?.trim(), "Add an export");
++  assert.equal(actions[0]?.getAttribute("href"), uploadHref);
++  assert.equal(doc.querySelectorAll(`a[href="${uploadHref}"]`).length, 1);
++});
++
+ test("technical page keeps the two acknowledgement journeys and original evidence", async () => {
+   const { SourceTechnicalDetails } = await import("./source-page.tsx");
+   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: buildRecoveryDemoModel(16, true), now: NOW.toISOString() })));
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+index 6fe88bc6a..5ed646545 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -897,6 +897,16 @@ export function ConnectorPageView({
+     )
+   );
+   const pageStatusAction = sourceStatus.action;
++  const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
++  const lastRun = source.last_run;
++  // A file export cannot sync on its own; move its existing upload link to
++  // the interrupted run's notice instead of repeating it below the records.
++  const interruptedExportHref =
++    source.source_kind === "manual" && !archived && !revoked && !paused && !restoring && !running &&
++    sourceStatus.row === 16 && pageStatusAction === null && lastRun?.status === "abandoned" &&
++    (lastRun.failure_reason ?? lastRun.terminal_reason) === "controller_terminated_before_run_finished"
++      ? manualUploadHref
++      : null;
+   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
+   const deviceStepsAvailable = hasDeviceLocalRemediation;
+   const recordTotal = sourceRecordCount(source);
+@@ -904,9 +914,11 @@ export function ConnectorPageView({
+   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
+   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
+ 
+-  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
++  const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
+   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
+-  const headerActions = (
++  const headerActions = interruptedExportHref ? (
++    <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>{uploadLabel}</Link>
++  ) : (
+           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
+             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
+           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
+@@ -953,7 +965,7 @@ export function ConnectorPageView({
+       </Suspense>
+       {!neverConnected ? <SourceRecords action={browseRecords} model={model} zone={zone}>
+         {manualUploadHref ? <div className="rr-g-buttons">
+-          <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
++          {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
+           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
+         </div> : null}
+       </SourceRecords> : null}

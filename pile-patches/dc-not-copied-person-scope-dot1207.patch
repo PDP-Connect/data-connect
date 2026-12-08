@@ -1,0 +1,170 @@
+diff --git a/reference-implementation/server/stores/connector-detail-gap-store.ts b/reference-implementation/server/stores/connector-detail-gap-store.ts
+--- a/reference-implementation/server/stores/connector-detail-gap-store.ts
++++ b/reference-implementation/server/stores/connector-detail-gap-store.ts
+@@ -192,4 +192,5 @@
+ import { getDb } from "../db.ts";
+ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
++import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+ import {
+   getStorageBackendKind,
+@@ -1679,6 +1680,8 @@
+     // local_collector_gap) that ref-control keeps out of the data streams.
+     countOpenGapsByStreamForConnectorInstanceIds(
+-      connectorInstanceIds: readonly (string | null | undefined)[]
+-    ): Promise<Map<string, OpenGapCountRow[]>> {
++      scope: PersonScope,
++      connectorInstanceIds: readonly (string | null | undefined)[]
++    ): Promise<Map<string, OpenGapCountRow[]>> {
++      const { personId } = requirePersonScope(scope);
+       const ids = exactConnectorInstanceIds(connectorInstanceIds);
+       const result = new Map<string, OpenGapCountRow[]>();
+@@ -1695,9 +1698,10 @@
+              FROM connector_detail_gaps
+              WHERE connector_instance_id IN (${placeholders}) AND status IN ('pending', 'terminal')
++               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = ?)
+                AND substr(stream, 1, 16) NOT IN ('local-collector/', 'local_collector/')
+                AND ifnull(CASE WHEN json_valid(detail_locator_json) THEN json_extract(detail_locator_json, '$.kind') END, '') <> 'local_collector_gap'
+            ) WHERE item_rank = 1
+            GROUP BY connector_instance_id, stream, status, reason, retryable`,
+-          chunk
++          [...chunk, personId]
+         )) {
+           addOpenGapCountRow(result, row);
+@@ -2475,6 +2479,8 @@
+ 
+     async countOpenGapsByStreamForConnectorInstanceIds(
+-      connectorInstanceIds: readonly (string | null | undefined)[]
+-    ): Promise<Map<string, OpenGapCountRow[]>> {
++      scope: PersonScope,
++      connectorInstanceIds: readonly (string | null | undefined)[]
++    ): Promise<Map<string, OpenGapCountRow[]>> {
++      const { personId } = requirePersonScope(scope);
+       const ids = exactConnectorInstanceIds(connectorInstanceIds);
+       const result = new Map<string, OpenGapCountRow[]>();
+@@ -2492,9 +2498,10 @@
+            FROM connector_detail_gaps
+            WHERE connector_instance_id = ANY($1::text[]) AND status IN ('pending', 'terminal')
++               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = $2)
+              AND left(stream, 16) NOT IN ('local-collector/', 'local_collector/')
+              AND COALESCE(detail_locator_json->>'kind', '') <> 'local_collector_gap'
+          ) AS open_items WHERE item_rank = 1
+          GROUP BY connector_instance_id, stream, status, reason, retryable`,
+-        [ids]
++        [ids, personId]
+       );
+       for (const row of query.rows) {
+diff --git a/reference-implementation/server/ref-control.ts b/reference-implementation/server/ref-control.ts
+--- a/reference-implementation/server/ref-control.ts
++++ b/reference-implementation/server/ref-control.ts
+@@ -14,4 +14,5 @@
+ 
+ import { labelsForConnectionBindings } from "./account-labels.ts";
++import { type PersonScope, personScopeFromOwnerSession } from "./person-scope.ts";
+ import { projectBindingForWire } from "./connection-identity.ts";
+ import { isIP } from "node:net";
+@@ -783,4 +784,5 @@
+   /** Exact open (pending and terminal) gap counts by stream, status, reason and retryable flag, per connection. */
+   countOpenGapsByStreamForConnectorInstanceIds?: (
++    scope: PersonScope,
+     connectorInstanceIds: readonly string[]
+   ) => Promise<Map<string, readonly OpenGapCountRow[]>> | Map<string, readonly OpenGapCountRow[]>;
+@@ -2052,4 +2054,5 @@
+ 
+ async function getConnectorDetailGapProjection(
++  scope: PersonScope,
+   connectorId: string,
+   connectorInstanceId?: string
+@@ -2087,5 +2090,5 @@
+       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
+       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
+-      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, connectorInstanceId) : null,
++      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
+       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
+       unreliable: false,
+@@ -2109,4 +2112,5 @@
+ async function getOpenGapCounts(
+   store: ConnectorDetailGapStoreLike,
++  scope: PersonScope,
+   connectorInstanceId: string
+ ): Promise<ReadonlyMap<string, OpenGapStreamCounts> | null> {
+@@ -2115,5 +2119,5 @@
+   }
+   try {
+-    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds([connectorInstanceId]));
++    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId]));
+     return openGapCountsByStream(read.get(connectorInstanceId) ?? []);
+   } catch {
+@@ -5067,5 +5071,5 @@
+  * connector-id facts.
+  */
+-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
++async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
+   readonly product: PageProductEvidence;
+   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
+@@ -5107,5 +5111,5 @@
+       () => null
+     ),
+-    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(ids)).catch(() => null),
++    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null),
+     getDefaultConnectorAttentionStore()
+       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
+@@ -8152,5 +8156,9 @@
+           }
+         )
+-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId),
++      : getConnectorDetailGapProjection(
++          personScopeFromOwnerSession({}, instance.ownerSubjectId),
++          connectorId,
++          connectorInstanceId
++        ),
+     pageProductEvidence
+       ? Promise.resolve(
+@@ -9239,5 +9247,5 @@
+   const pageIds = rows.map((row) => row.connectorInstanceId);
+   const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
+-    loadPageProductEvidence(pageIds),
++    loadPageProductEvidence(personScopeFromOwnerSession({}, ownerSubjectId), pageIds),
+     loadConnectorSummaryProjectionDeps(controller, {
+       connectorIds: rows.map((row) => row.connectorId),
+diff --git a/reference-implementation/test/connector-detail-gap-store.test.ts b/reference-implementation/test/connector-detail-gap-store.test.ts
+--- a/reference-implementation/test/connector-detail-gap-store.test.ts
++++ b/reference-implementation/test/connector-detail-gap-store.test.ts
+@@ -20,5 +20,6 @@
+   sanitizeDetailGapMetadata,
+ } from "../server/stores/connector-detail-gap-store.ts";
+-import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
++import { personScopeFromOwnerSession } from "../server/person-scope.ts";
++import { createSqliteConnectorInstanceStore, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+ 
+ // `runtime/index.ts` (the ambient signature for the still-JS runtime
+@@ -72,4 +73,30 @@
+ }
+ 
++test(
++  "open gap counts stay with each owning person",
++  withTempDb(async () => {
++    const instances = createSqliteConnectorInstanceStore();
++    const gaps = createSqliteConnectorDetailGapStore();
++    const connectorId = "fixture_scope_connector";
++    const now = "2026-07-29T12:00:00.000Z";
++    const firstOwner = "fixture_person_one";
++    const secondOwner = "fixture_person_two";
++    const first = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: firstOwner, now });
++    const second = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: secondOwner, now });
++    const seed = (connectorInstanceId: string, stream: string) => gaps.upsertPendingGap({
++      connectorId, connectorInstanceId, now, reason: "other", recordKey: "fixture-item", stream,
++    });
++    assert.ok(await seed(first.connectorInstanceId, "files"));
++    assert.ok(await seed(second.connectorInstanceId, "messages"));
++    const selected = [first.connectorInstanceId, second.connectorInstanceId];
++    const count = async (owner: string) => {
++      const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(personScopeFromOwnerSession({}, owner), selected);
++      return [...counts].map(([connection, rows]) => [connection, rows.map(({ stream, count }) => ({ stream, count }))]);
++    };
++    assert.deepEqual(await count(firstOwner), [[first.connectorInstanceId, [{ stream: "files", count: 1 }]]]);
++    assert.deepEqual(await count(secondOwner), [[second.connectorInstanceId, [{ stream: "messages", count: 1 }]]]);
++  })
++);
++
+ type DetailGapStoreForTest = ReturnType<typeof createSqliteConnectorDetailGapStore>;
+ // `DetailGap` is a module-private interface in the source store — redeclared

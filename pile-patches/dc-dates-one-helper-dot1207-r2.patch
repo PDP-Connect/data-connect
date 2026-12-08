@@ -1,0 +1,17 @@
+diff --git a/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts b/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
+--- a/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
++++ b/apps/console/src/app/(console)/apps/[grantId]/load-recent-reading.ts
+@@ -7,9 +7,8 @@
+ import { loadHistorySources } from "../../history/load-sources.ts";
+ import { appPractice, historyPracticeSources, practiceEnabled } from "../../history/practice.ts";
+-import { readPersonClock, readPersonLanguage } from "../../history/server-day.ts";
+-import { historyRange } from "../../history/day-cut.ts";
+-export async function loadRecentReading(app: AppAccess, demo?: string, readingHistory?: AppHistory) {
+-  const { offset, timeZone } = await readPersonClock();
+-  const language = await readPersonLanguage();
++import { readPersonDateSettings } from "../../history/server-day.ts";
++import { historyRange } from "../../history/day-cut.ts";
++export async function loadRecentReading(app: AppAccess, demo?: string, readingHistory?: AppHistory) {
++  const { offset, timeZone, language } = await readPersonDateSettings();
+   if (practiceEnabled(demo)) {
+     const history = readingHistory ?? appPractice(demo === "app-never-read" || app.state !== "reading" ? "unread" : "app",offset,Date.now(),app.sourceAccess);

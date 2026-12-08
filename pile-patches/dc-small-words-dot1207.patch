@@ -1,0 +1,139 @@
+diff --git a/apps/console/src/app/(console)/lib/gap-reason-sentence.ts b/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+index 195bef6ea..99d883673 100644
+--- a/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
++++ b/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+@@ -61,10 +61,21 @@ function singularNoun(plural: string): string | null {
+  * retriable", connector diagnosis) belongs in the folded technical details.
+  * Returns null when there is no item.
+  */
+-export function setAsideItemsSentence(streamLabels: readonly (string | null)[]): string | null {
++export function setAsideItemsSentence(
++  streamLabels: readonly (string | null)[],
++  source?: { connectorId: string; displayName: string }
++): string | null {
+   const count = streamLabels.length;
+   if (count === 0) return null;
+-  const labels = new Set(streamLabels.map((label) => label?.trim().replace(/^your\s+/i, "").toLowerCase() ?? null));
++  const labels = new Set(streamLabels.map((label) => {
++    const noun = label?.trim().replace(/^your\s+/i, "").toLowerCase();
++    if (!noun || !source?.displayName.trim()) return noun ?? null;
++    // A kind can begin with the service name. Keep common nouns lowercase,
++    // but use the same spelling/case as the heading for the service prefix.
++    const prefix = [source.displayName.trim().toLowerCase(), source.connectorId.toLowerCase()]
++      .find((name) => name && noun.startsWith(`${name} `));
++    return prefix ? `${source.displayName.trim()}${noun.slice(prefix.length)}` : noun;
++  }));
+   const kind = labels.size === 1 ? ([...labels][0] ?? null) : null;
+   if (count === 1) {
+     const noun = (kind && singularNoun(kind)) || "item";
+diff --git a/apps/console/src/app/(console)/lib/source-status-words.ts b/apps/console/src/app/(console)/lib/source-status-words.ts
+index 5ca348111..c676cf893 100644
+--- a/apps/console/src/app/(console)/lib/source-status-words.ts
++++ b/apps/console/src/app/(console)/lib/source-status-words.ts
+@@ -478,9 +478,13 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
+  */
+ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
+   const copied = recordCount(run.records_accepted);
++  const closed = (run.failure_reason ?? run.terminal_reason) === "controller_terminated_before_run_finished";
+   const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+   const sentence = stopSentence(stop, name, { copied, retryByItself });
+-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
++  const canRetryNow = (closed ? !retryByItself : offersSyncAgain(stop, retryByItself)) && canStartSync(source);
++  const syncAgain = canRetryNow
++    ? action("sync_now", closed || stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false)
++    : null;
+   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
+ }
+ 
+diff --git a/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx b/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
+index 9249349f0..3cec4bf7d 100644
+--- a/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
++++ b/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
+@@ -91,8 +91,21 @@ test("a scheduled sync that stops for these codes keeps its records and says it
+     }
+ });
+ 
+-test("without an armed retry the page says nothing of retrying and offers Sync again, never Try again", () => {
+-  for (const entry of RETRYING)
++test("app close offers exactly one next step: a scheduled retry or Try again", () => {
++  const closed = { code: "controller_terminated_before_run_finished", status: "abandoned", accepted: 1 } as const;
++  const automatic = page({ ...closed, trigger: "scheduled" });
++  assert.equal(automatic.sentence.text, `${CLOSED} Copied at least 1 record. ${ON_ITS_OWN}`);
++  assert.equal(automatic.action, null);
++  for (const input of [{ ...closed, trigger: "manual" }, { ...closed, trigger: "scheduled", armed: false }]) {
++    const answer = page(input);
++    assert.equal(answer.sentence.text, `${CLOSED} Copied at least 1 record.`);
++    assert.equal(answer.action?.kind, "sync_now");
++    assert.equal(answer.action.label, "Try again");
++  }
++});
++
++test("without an armed retry the other notices offer Sync again, never Try again", () => {
++  for (const entry of RETRYING.filter((item) => item.head !== CLOSED))
+     for (const code of entry.codes) {
+       const byPerson = page({ code, status: entry.status, trigger: "manual", accepted: 1200 });
+       assert.equal(byPerson.words, `${entry.head}${entry.kept ? " Copied at least 1,200 records." : ""}`, code);
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+index 8c9ee9119..9e5c98046 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+@@ -1027,3 +1027,18 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
+   const runs = connectionRecentRunsForTest(model.source);
+   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
+ });
++
++test("the source set-aside copy uses the display name from the heading", async () => {
++  const model = buildRecoveryDemoModel(16, true);
++  model.connectorId = "usaa";
++  model.source.connector_id = "usaa";
++  model.source.display_name = "USAA";
++  model.source.connector_display_name = "USAA";
++  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
++  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
++    model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
++    const document = (await sourcePage(model)).window.document;
++    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
++    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
++  }
++});
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+index 6fe88bc6a..c3f96e27c 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -894,7 +894,8 @@ export function ConnectorPageView({
+   const setAsideLine = setAsideItemsSentence(
+     (source.collection_report ?? []).flatMap((entry) =>
+       Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
+-    )
++    ),
++    { connectorId, displayName: serviceName }
+   );
+   const pageStatusAction = sourceStatus.action;
+   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
+diff --git a/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx b/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+index c694f5d36..f46602667 100644
+--- a/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
++++ b/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+@@ -29,7 +29,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
+   const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
+   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
+   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
+-  const setAsideSentence = setAsideItemsSentence(m.setAside ?? []);
++  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { connectorId: m.connector, displayName: m.currentSource?.serviceName ?? m.name });
+   const sentence = m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
+     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
+     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
+diff --git a/apps/console/src/app/(console)/syncs/set-aside-status.test.tsx b/apps/console/src/app/(console)/syncs/set-aside-status.test.tsx
+index c35a27d38..8b2adf14e 100644
+--- a/apps/console/src/app/(console)/syncs/set-aside-status.test.tsx
++++ b/apps/console/src/app/(console)/syncs/set-aside-status.test.tsx
+@@ -66,6 +66,9 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
+   assert.match(run, /Finished with gaps\./);
+   assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
+   assert.doesNotMatch(run, /quarantined|not retriable|diagnosis|Retry/);
++  const usaa = { ...model, connector: "usaa", name: "USAA", setAside: ["usaa transactions"] };
++  const usaaRun = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model: usaa, offset: 0, practice: true })));
++  assert.match(usaaRun, /1 USAA transaction could not be copied/);
+ });
+ 
+ test("the shared derivation only turns a finished run into 'with gaps'", () => {

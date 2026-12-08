@@ -1,0 +1,190 @@
+diff --git a/reference-implementation/scripts/ci-console-prebuild.test.ts b/reference-implementation/scripts/ci-console-prebuild.test.ts
+index ca15c05d9..9b74e8145 100644
+--- a/reference-implementation/scripts/ci-console-prebuild.test.ts
++++ b/reference-implementation/scripts/ci-console-prebuild.test.ts
+@@ -3,7 +3,7 @@
+ 
+ import assert from "node:assert/strict";
+ import { execFileSync } from "node:child_process";
+-import { mkdtemp, readFile, rm } from "node:fs/promises";
++import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import test from "node:test";
+@@ -400,18 +400,32 @@ test("the stacked People PRs run the PostgreSQL shards", async () => {
+   assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
+ 
+   // A change to a document is not one of the lane's inputs, so only the base decides.
+-  for (const [base, expected] of [
+-    ["people/session-isolation-group4-1203", "run=true"],
+-    ["feat/people", "run=true"],
+-    ["feature/unrelated", "run=false"],
+-  ] as const) {
+-    const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
+-      cwd: repoRoot,
+-      encoding: "utf8",
+-      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+-      input: "docs/260224-product-language.md\n",
+-    });
+-    assert.equal(decided.trim(), expected, base);
++  // Give bash a file as stdin: a gate that can decide from the base alone may
++  // exit without reading, which races spawnSync writing an input pipe (EPIPE).
++  const fixtureDir = await mkdtemp(join(tmpdir(), "postgres-lane-paths-"));
++  try {
++    const fixturePath = join(fixtureDir, "changed-paths");
++    await writeFile(fixturePath, "docs/260224-product-language.md\n");
++    for (const [base, expected] of [
++      ["people/session-isolation-group4-1203", "run=true"],
++      ["feat/people", "run=true"],
++      ["feature/unrelated", "run=false"],
++    ] as const) {
++      const input = await open(fixturePath, "r");
++      try {
++        const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
++          cwd: repoRoot,
++          encoding: "utf8",
++          env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
++          stdio: [input.fd, "pipe", "pipe"],
++        });
++        assert.equal(decided.trim(), expected, base);
++      } finally {
++        await input.close();
++      }
++    }
++  } finally {
++    await rm(fixtureDir, { force: true, recursive: true });
+   }
+ });
+ 
+diff --git a/reference-implementation/test/helpers/console-build.ts b/reference-implementation/test/helpers/console-build.ts
+index e59df2fc0..63e47f42e 100644
+--- a/reference-implementation/test/helpers/console-build.ts
++++ b/reference-implementation/test/helpers/console-build.ts
+@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
+ const REFERENCE_IMPL_DIR = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+ const REPO_ROOT = dirname(REFERENCE_IMPL_DIR);
+ 
++export const DEFAULT_CONSOLE_BUILD_DIR = ".next";
++
+ export interface ConsoleBuildPaths {
+   buildIdPath: string;
+   prerenderManifestPath: string;
+@@ -25,7 +27,7 @@ function pathsForDistDir(repoRoot: string, distDir: string): ConsoleBuildPaths {
+ 
+ export function requireConsoleBuild(
+   repoRoot: string = REPO_ROOT,
+-  distDir: string = ".next"
++  distDir: string = DEFAULT_CONSOLE_BUILD_DIR
+ ): ConsoleBuildPaths {
+   const paths = pathsForDistDir(repoRoot, distDir);
+   const missing = Object.values(paths).filter((path) => !existsSync(path));
+diff --git a/reference-implementation/test/helpers/people/generic-replay.ts b/reference-implementation/test/helpers/people/generic-replay.ts
+index e935712f6..6ce8093ee 100644
+--- a/reference-implementation/test/helpers/people/generic-replay.ts
++++ b/reference-implementation/test/helpers/people/generic-replay.ts
+@@ -33,6 +33,7 @@ import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner
+ import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
+ import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+ import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
++import { drainConnectorInstanceIndexWorkForTests } from "../../../server/records.ts";
+ import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
+ import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
+ import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
+@@ -1652,6 +1653,9 @@ export async function driveRoutes(
+ 		const request = build(key, world, targets);
+ 		const mutating = request.method !== "GET";
+ 		const before = mutating ? await snapshotA() : "";
++		// A previous canonical write may be acknowledged before its index work
++		// settles. Finish those real jobs before attributing a change to B.
++		if (mutating) await drainConnectorInstanceIndexWorkForTests();
+ 		const rowsBefore = mutating ? await hashRows() : undefined;
+ 		// Each leg saves what it saw before the next one starts. A leg that fails
+ 		// makes only its own claim unobserved; it never erases what an earlier leg found.
+@@ -1760,6 +1764,8 @@ export async function driveRoutes(
+ 		let changedA = false;
+ 		if (mutating) {
+ 			try {
++				// A change queued by B still belongs to B, not the next window.
++				await drainConnectorInstanceIndexWorkForTests();
+ 				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
+ 			} catch {
+ 				unobserved.push("rows");
+@@ -1818,7 +1824,9 @@ export async function driveRoutes(
+ 			let anonBefore: { pages: string; rows: Awaited<ReturnType<typeof hashRows>> } | undefined;
+ 			if (mutating) {
+ 				try {
+-					anonBefore = { pages: await snapshotA(), rows: await hashRows() };
++					const pages = await snapshotA();
++					await drainConnectorInstanceIndexWorkForTests();
++					anonBefore = { pages, rows: await hashRows() };
+ 				} catch {
+ 					unobserved.push("rows");
+ 				}
+@@ -1845,6 +1853,7 @@ export async function driveRoutes(
+ 			}
+ 			if (anonBefore) {
+ 				try {
++					await drainConnectorInstanceIndexWorkForTests();
+ 					const moved = changedTables(anonBefore.rows, await hashRows());
+ 					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
+ 				} catch {
+diff --git a/reference-implementation/test/helpers/people/world.ts b/reference-implementation/test/helpers/people/world.ts
+index 16b8f8019..4d8489265 100644
+--- a/reference-implementation/test/helpers/people/world.ts
++++ b/reference-implementation/test/helpers/people/world.ts
+@@ -662,6 +662,8 @@ async function seedPerson(
+ export interface PeopleWorldOptions {
+ 	/** A private database for this world; defaults to the admitted PostgreSQL test database, if any. */
+ 	readonly databaseUrl?: string;
++	/** Keep independent timed writes out of a request-attribution replay. */
++	readonly stopPeriodicConnectorMaintenance?: boolean;
+ 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
+ 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
+ 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
+@@ -830,6 +832,9 @@ export async function startPeopleWorld(
+ 			unavailableReason: null,
+ 		},
+ 	});
++	// Do this before seeding A or B: the timer could otherwise start an
++	// evidence write at any point in the full replay, independently of its calls.
++	if (options.stopPeriodicConnectorMaintenance) server.stopConnectorMaintenanceSweep();
+ 	const asUrl = `http://localhost:${server.asPort}`;
+ 	const rsUrl = `http://localhost:${server.rsPort}`;
+ 	const credentialSourceA = options.appManagedPassword ? "app" : "env";
+diff --git a/reference-implementation/test/people-access-replay.test.ts b/reference-implementation/test/people-access-replay.test.ts
+index 6e54747f2..49c6368b0 100644
+--- a/reference-implementation/test/people-access-replay.test.ts
++++ b/reference-implementation/test/people-access-replay.test.ts
+@@ -71,7 +71,10 @@ let seeded: Targets | undefined;
+ let rowScope: HashScope | undefined;
+ 
+ before(async () => {
+-	world = await startPeopleWorld();
++	world = await startPeopleWorld({ stopPeriodicConnectorMaintenance: true });
++	// The boot sweep can insert evidence rows asynchronously for either person.
++	// Let that server-owned work finish before attributing any writes to a route.
++	await world.server.startupSummaryEvidenceSweepDone;
+ 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
+ 	seam = await driveConsoleSeam(world);
+ 	const driven = Object.entries(manifest.entries)
+diff --git a/reference-implementation/test/people-retired-summary-tables.test.ts b/reference-implementation/test/people-retired-summary-tables.test.ts
+index 24e751a46..04a367571 100644
+--- a/reference-implementation/test/people-retired-summary-tables.test.ts
++++ b/reference-implementation/test/people-retired-summary-tables.test.ts
+@@ -17,6 +17,7 @@ import { readdirSync, readFileSync } from "node:fs";
+ import { join, relative } from "node:path";
+ import test from "node:test";
+ import { fileURLToPath } from "node:url";
++import { DEFAULT_CONSOLE_BUILD_DIR } from "./helpers/console-build.ts";
+ 
+ const ROOT = fileURLToPath(new URL("..", import.meta.url));
+ const RETIRED = ["dataset_summary_projection", "dataset_summary_stream_projection", "retained_size_global"];
+@@ -33,7 +34,7 @@ const DECLARES_ONLY = new Set([
+ const SCHEMA_FILES = new Set(["server/db.ts", "server/postgres-storage.ts"]);
+ 
+ const SOURCE_DIRS = ["cli", "lib", "operations", "runtime", "scripts", "server", "vendor"];
+-const SKIPPED_DIRS = new Set(["node_modules", "dist", "test", "tests", "__tests__", ".next"]);
++const SKIPPED_DIRS = new Set(["node_modules", "dist", "test", "tests", "__tests__", DEFAULT_CONSOLE_BUILD_DIR]);
+ 
+ function sourceFiles(dir: string): string[] {
+   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

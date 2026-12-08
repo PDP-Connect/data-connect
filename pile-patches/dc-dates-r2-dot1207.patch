@@ -1,0 +1,585 @@
+diff --git a/apps/console/src/app/(console)/activity/day/page.tsx b/apps/console/src/app/(console)/activity/day/page.tsx
+--- a/apps/console/src/app/(console)/activity/day/page.tsx
++++ b/apps/console/src/app/(console)/activity/day/page.tsx
+@@ -1,5 +1,6 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { readPersonZone } from "../../history/server-day.ts";
+ import { notFound } from "next/navigation";
+ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+ import { DayCut } from "../../history/day-cut-client.tsx";
+@@ -11,5 +12,5 @@
+   const params=await searchParams;
+   const model=await loadReadDay(params);
+   if(!model)notFound();
+-  return <RecordroomShellWithPalette><DayCut /><ReadDayView {...model} loadMore={loadMoreReads.bind(null,params)} /></RecordroomShellWithPalette>;
++  return <RecordroomShellWithPalette><DayCut /><ReadDayView {...model} zone={await readPersonZone()} loadMore={loadMoreReads.bind(null,params)} /></RecordroomShellWithPalette>;
+ }
+diff --git a/apps/console/src/app/(console)/sync-history/day/page.tsx b/apps/console/src/app/(console)/sync-history/day/page.tsx
+--- a/apps/console/src/app/(console)/sync-history/day/page.tsx
++++ b/apps/console/src/app/(console)/sync-history/day/page.tsx
+@@ -1,5 +1,6 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { readPersonZone } from "../../history/server-day.ts";
+ import { notFound } from "next/navigation";
+ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+ import { DayCut } from "../../history/day-cut-client.tsx";
+@@ -11,5 +12,5 @@
+   const params=await searchParams;
+   const model=await loadSyncDay(params);
+   if(!model)notFound();
+-  return <RecordroomShellWithPalette><DayCut /><SyncDayView {...model} loadMore={loadMoreSyncs.bind(null,params)} /></RecordroomShellWithPalette>;
++  return <RecordroomShellWithPalette><DayCut /><SyncDayView {...model} zone={await readPersonZone()} loadMore={loadMoreSyncs.bind(null,params)} /></RecordroomShellWithPalette>;
+ }
+diff --git a/apps/console/src/app/(console)/sync-history/page.tsx b/apps/console/src/app/(console)/sync-history/page.tsx
+--- a/apps/console/src/app/(console)/sync-history/page.tsx
++++ b/apps/console/src/app/(console)/sync-history/page.tsx
+@@ -1,5 +1,6 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { readPersonZone } from "../history/server-day.ts";
+ import Link from "next/link";
+ import { unstable_rethrow, redirect } from "next/navigation";
+ import { ListPage } from "../components/page-kinds.tsx";
+@@ -19,5 +20,5 @@
+   let model: Awaited<ReturnType<typeof loadSyncHistory>>;
+   try { model = await loadSyncHistory(params); }
+   catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Sync history"><p>Couldn’t load sync history. <Link href={historyHref("/sync-history", params, {})}>Reload</Link></p></ListPage></RecordroomShellWithPalette>; }
+-  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView runs={model.runs} moreRuns={model.moreRuns} rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} nowUnread={model.nowUnread} offset={model.offset} language={model.language} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
++  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView zone={await readPersonZone()} runs={model.runs} moreRuns={model.moreRuns} rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} nowUnread={model.nowUnread} offset={model.offset} language={model.language} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
+ }
+diff --git a/apps/console/src/app/(console)/sync-history/[runId]/page.tsx b/apps/console/src/app/(console)/sync-history/[runId]/page.tsx
+--- a/apps/console/src/app/(console)/sync-history/[runId]/page.tsx
++++ b/apps/console/src/app/(console)/sync-history/[runId]/page.tsx
+@@ -1,5 +1,6 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { readPersonZone } from "../../history/server-day.ts";
+ import { notFound } from "next/navigation";
+ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+ import { DayCut } from "../../history/day-cut-client.tsx";
+@@ -21,7 +22,7 @@
+     <RecordroomShellWithPalette>
+       <DayCut />
+       <RunDetailPoller enabled={!practice && (model.outcome === "syncing" || model.outcome === "needs_you")} readAt={Date.now()}>
+-        <OneSyncView model={model} offset={offset} language={language} practice={practice} />
++        <OneSyncView zone={await readPersonZone()} model={model} offset={offset} language={language} practice={practice} />
+       </RunDetailPoller>
+     </RecordroomShellWithPalette>
+   );
+diff --git a/apps/console/src/app/(console)/syncs/day/load-more-syncs.tsx b/apps/console/src/app/(console)/syncs/day/load-more-syncs.tsx
+--- a/apps/console/src/app/(console)/syncs/day/load-more-syncs.tsx
++++ b/apps/console/src/app/(console)/syncs/day/load-more-syncs.tsx
+@@ -1,10 +1,11 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ "use server";
++import { readPersonZone } from "../../history/server-day.ts";
+ import { loadSyncDay } from "./load-sync-day.ts";
+ import { SyncDayRows } from "./sync-day-view.tsx";
+ export async function loadMoreSyncs(params:Record<string,string|undefined>,cursor:string) {
+   const model=await loadSyncDay({...params,cursor});
+   if(!model)throw Error("This day could not be loaded");
+-  return {content:<SyncDayRows {...model} />,next:model.nextCursor ?? null};
++  return {content:<SyncDayRows {...model} zone={await readPersonZone()} />,next:model.nextCursor ?? null};
+ }
+diff --git a/apps/console/src/app/(console)/syncs/load-earlier-sync-days.tsx b/apps/console/src/app/(console)/syncs/load-earlier-sync-days.tsx
+--- a/apps/console/src/app/(console)/syncs/load-earlier-sync-days.tsx
++++ b/apps/console/src/app/(console)/syncs/load-earlier-sync-days.tsx
+@@ -1,9 +1,10 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ "use server";
++import { readPersonZone } from "../history/server-day.ts";
+ import { loadSyncHistory } from "./load-sync-history.ts";
+ import { HistoryRuns } from "./history-runs.tsx";
+ export async function loadEarlierSyncDays(params: Record<string,string | undefined>, before: string) {
+   const model=await loadSyncHistory({...params,before});
+-  return {content:<HistoryRuns rows={model.runs} more={model.moreRuns} sources={model.sources} offset={model.offset} language={model.language} demo={params.demo} />,next:model.history.before_day ?? null,firstDay:model.history.data.length ? model.history.first_day : null};
++  return {content:<HistoryRuns zone={await readPersonZone()} rows={model.runs} more={model.moreRuns} sources={model.sources} offset={model.offset} language={model.language} demo={params.demo} />,next:model.history.before_day ?? null,firstDay:model.history.data.length ? model.history.first_day : null};
+ }
+diff --git a/apps/console/src/app/(console)/activity/day/read-day-view.tsx b/apps/console/src/app/(console)/activity/day/read-day-view.tsx
+--- a/apps/console/src/app/(console)/activity/day/read-day-view.tsx
++++ b/apps/console/src/app/(console)/activity/day/read-day-view.tsx
+@@ -6,14 +6,14 @@
+ import { Row, RowGroup } from "../../components/row.tsx";
+ import type { AppReadEntry } from "../../lib/ref-client.ts";
+ import type { AppAccess } from "../../apps/app-access.ts";
+-import { sentenceDayLabel } from "../../history/day-cut.ts";
++import { sentenceDayLabel, type PersonZone } from "../../history/day-cut.ts";
+ import type { HistorySource } from "../../history/source-names.ts";
+ import { ReadDayPager, type ReadPage } from "./read-day-pager.tsx";
+ // biome-ignore lint/performance/noBarrelFile: Preserve the existing read-line grouping entry point for callers.
+ export {groupReadLines} from "./read-day-rows.tsx";
+-export function ReadDayView({app,day,offset,language,rows,sources,discovery=[],nextCursor,loadMore,pageKey,startsAtBeginning=true}:{startsAtBeginning?:boolean;app:AppAccess;day:string;offset:number;language:string;rows:AppReadEntry[];sources:HistorySource[];pageKey?:string;discovery?:AppReadEntry[];moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<ReadPage>}) {
+-  return <ThingPage mark={<ConnectorMark connectorId={app.name} name={app.name} />} technical={`/activity/technical?client_id=${encodeURIComponent(app.clientIds[0] ?? "")}`} title={`${app.name}, ${sentenceDayLabel(day,offset,language)}`} trail={navTrail("/activity", { label: `${app.name}, ${sentenceDayLabel(day,offset,language)}` })}>
+-    <ReadDayPager key={pageKey ?? `${day}:${app.hrefId}`} rows={rows} discovery={discovery} sources={sources} offset={offset} nextCursor={nextCursor} loadMore={loadMore} startsAtBeginning={startsAtBeginning} />
++export function ReadDayView({app,day,offset,zone=offset,language,rows,sources,discovery=[],nextCursor,loadMore,pageKey,startsAtBeginning=true}:{startsAtBeginning?:boolean;app:AppAccess;day:string;offset:number;zone?:PersonZone;language:string;rows:AppReadEntry[];sources:HistorySource[];pageKey?:string;discovery?:AppReadEntry[];moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<ReadPage>}) {
++  return <ThingPage mark={<ConnectorMark connectorId={app.name} name={app.name} />} technical={`/activity/technical?client_id=${encodeURIComponent(app.clientIds[0] ?? "")}`} title={`${app.name}, ${sentenceDayLabel(day,zone,language)}`} trail={navTrail("/activity", { label: `${app.name}, ${sentenceDayLabel(day,zone,language)}` })}>
++    <ReadDayPager key={pageKey ?? `${day}:${app.hrefId}`} rows={rows} discovery={discovery} sources={sources} offset={offset} zone={zone} language={language} nextCursor={nextCursor} loadMore={loadMore} startsAtBeginning={startsAtBeginning} />
+     <RowGroup><Row href={`/apps/${encodeURIComponent(app.hrefId)}`} name={`See ${app.name}`} /></RowGroup>
+   </ThingPage>;
+ }
+diff --git a/apps/console/src/app/(console)/activity/day/read-day-pager.tsx b/apps/console/src/app/(console)/activity/day/read-day-pager.tsx
+--- a/apps/console/src/app/(console)/activity/day/read-day-pager.tsx
++++ b/apps/console/src/app/(console)/activity/day/read-day-pager.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { DEFAULT_LANGUAGE, type PersonZone } from "../../history/day-cut.ts";
+ import {useState} from "react";
+ import type {AppReadEntry} from "../../lib/ref-client.ts";
+ import type {HistorySource} from "../../history/source-names.ts";
+@@ -8,7 +9,7 @@
+ import { Button } from "../../components/button.tsx";
+ export interface ReadPage {rows:AppReadEntry[];next:string|null}
+ /** Keep the raw page join until grouping, so identical boundary reads become one line. */
+-export function ReadDayPager({rows,discovery,sources,offset,nextCursor,loadMore,startsAtBeginning=true}:{startsAtBeginning?:boolean;rows:AppReadEntry[];discovery:AppReadEntry[];sources:HistorySource[];offset:number;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<ReadPage>}) {
++export function ReadDayPager({rows,discovery,sources,offset,zone=offset,language=DEFAULT_LANGUAGE,nextCursor,loadMore,startsAtBeginning=true}:{startsAtBeginning?:boolean;rows:AppReadEntry[];discovery:AppReadEntry[];sources:HistorySource[];offset:number;zone?:PersonZone;language?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<ReadPage>}) {
+   const [extra,setExtra]=useState<AppReadEntry[]>([]);
+   const [next,setNext]=useState(nextCursor ?? null);
+   const [busy,setBusy]=useState(false);const [error,setError]=useState(false);
+@@ -17,9 +18,9 @@
+     setBusy(true);setError(false);
+     try {const page=await loadMore(next);setExtra(previous=>[...previous,...page.rows]);setNext(page.next);} catch {setError(true);} finally {setBusy(false);}
+   }
+-  return <><ReadDayRows rows={[...rows,...extra]} sources={sources} offset={offset} complete={!next && startsAtBeginning} />
++  return <><ReadDayRows rows={[...rows,...extra]} sources={sources} zone={zone} language={language} complete={!next && startsAtBeginning} />
+     {next ? <p className="rr-g-text-small text-muted-foreground">Totals appear after all of this day’s reads have loaded.</p> : null}
+-    {discovery.length ? <><ReadDayRows rows={discovery} sources={sources} offset={offset} /><p className="rr-g-text-small text-muted-foreground">Asking what it may read is not reading your data.</p></> : null}
++    {discovery.length ? <><ReadDayRows rows={discovery} sources={sources} zone={zone} language={language} /><p className="rr-g-text-small text-muted-foreground">Asking what it may read is not reading your data.</p></> : null}
+     {error ? <p>Couldn’t load more activity.</p> : null}
+     {next && loadMore ? <Button tone="filled" disabled={busy} onClick={append} type="button">{busy?"Loading…":error?"Try again":"Show more"}</Button> : null}
+   </>;
+diff --git a/apps/console/src/app/(console)/activity/day/read-day-rows.tsx b/apps/console/src/app/(console)/activity/day/read-day-rows.tsx
+--- a/apps/console/src/app/(console)/activity/day/read-day-rows.tsx
++++ b/apps/console/src/app/(console)/activity/day/read-day-rows.tsx
+@@ -1,7 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ import type {AppReadEntry} from "../../lib/ref-client.ts";
+-import {clockLabel} from "../../history/day-cut.ts";
++import {DEFAULT_LANGUAGE,personTime,type PersonZone} from "../../history/day-cut.ts";
+ import {historyKindName,sourceName,type HistorySource} from "../../history/source-names.ts";
+ import {readSentence,refusalReason} from "./read-sentence.ts";
+ /** Consecutive reads with the same meaning stay together; records are response totals. */
+@@ -17,9 +17,9 @@
+   }
+   return lines;
+ }
+-export function ReadDayRows({rows,sources,offset=0,complete=true}:{rows:AppReadEntry[];sources:HistorySource[];offset?:number;complete?:boolean}) {
++export function ReadDayRows({rows,sources,offset=0,zone=offset,language=DEFAULT_LANGUAGE,complete=true}:{rows:AppReadEntry[];sources:HistorySource[];offset?:number;zone?:PersonZone;language?:string;complete?:boolean}) {
+   return <ul className="divide-y divide-border">{groupReadLines(rows).map(row=><li className="flex items-start justify-between gap-4 py-4" key={row.id}>
+     <div className="min-w-0"><p>{readSentence(complete ? row : {...row,records:null},row.source_id ? sourceName(sources,row.connection_id ?? row.source_id,row.source_id) : null,historyKindName(sources,row.connection_id ?? row.source_id,row.record_kind))}{complete && (row.occurrences ?? 1)>1 ? ` · ${row.occurrences?.toLocaleString("en-US")} times` : ""}{row.refused ? " · refused" : ""}</p>{row.refused ? <p className="rr-g-text-small text-muted-foreground">{refusalReason(row.reason) ?? "The app must correct its request before trying again."}</p> : null}</div>
+-    <span className="rr-g-text-small shrink-0 text-muted-foreground">{clockLabel(row.at,offset)}</span>
++    <span className="rr-g-text-small shrink-0 text-muted-foreground">{personTime(row.at,zone,language)}</span>
+   </li>)}</ul>;
+ }
+diff --git a/apps/console/src/app/(console)/syncs/daily-syncs-view.tsx b/apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+--- a/apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
++++ b/apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+@@ -17,7 +17,7 @@
+ import type { SyncDay } from "../lib/ref-client.ts";
+ import { runCountPhrase } from "./[runId]/one-sync-model.ts";
+ import { ConnectorMark } from "../components/connector-mark.tsx";
+-import { dayLabel, startedAgo, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
++import { dayLabel, startedAgo, historyHref, personHistoryTime, visibleDays, type PersonZone } from "../history/day-cut.ts";
+ import { historyKindName, sourceName, type HistorySource } from "../history/source-names.ts";
+ export function syncCause(cause: string | null, name: string): string | null {
+   const result = resolveSyncCause({reason:cause},name);
+@@ -65,19 +65,19 @@
+ export function historyActionLabel(label: string): string {
+   return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+ }
+-export function SyncHistoryDays({rows,sources,offset,language,demo,onlyProblems=false,expand=false}: {rows:CurrentSyncDay[];sources:HistorySource[];offset:number;language:string;demo?:string;onlyProblems?:boolean;expand?:boolean}) {
++export function SyncHistoryDays({rows,sources,offset,zone=offset,language,demo,onlyProblems=false,expand=false}: {rows:CurrentSyncDay[];sources:HistorySource[];offset:number;zone?:PersonZone;language:string;demo?:string;onlyProblems?:boolean;expand?:boolean}) {
+   const name=(row:SyncDay)=>sourceName(sources,row.connection_id,row.connector_id);
+   const sourceIds=new Set(rows.map(row=>row.connection_id));
+   const onlySource=sourceIds.size===1 ? [...sourceIds][0] : undefined;
+   return <>{visibleDays(rows,10_000).map(day=>{
+     const all=rows.filter(row=>row.day===day);
+-    const older=!expand && day!==personDay(Date.now(),offset);
++    const older=!expand && day!==personDay(Date.now(),zone);
+     const fine=older ? all.filter(row=>!syncDayProblem(row)) : [];
+     const shown=older ? all.filter(syncDayProblem) : all;
+     const collapsed=fine.length>0 && !onlyProblems;
+     // A day with healthy sources folded away: its heading is the link that opens them, so the day is said once.
+     const dayHref=historyHref("/sync-history/day",{}, {day,connection_id:onlySource,...(demo?{demo:"all-sources",fixture:demo}:{})});
+-    return <RowGroup key={day} label={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,offset,language)} <span aria-hidden="true">›</span></Link> : dayLabel(day,offset,language)}>
++    return <RowGroup key={day} label={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,zone,language)} <span aria-hidden="true">›</span></Link> : dayLabel(day,zone,language)}>
+       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
+       {shown.map(row=>{
+         const source=sources.find(candidate=>candidate.id===row.connection_id);
+@@ -90,7 +90,7 @@
+           mark={<ConnectorMark connectorId={row.connector_id} name={name(row)} />}
+           name={name(row)}
+           second={source?.currentAnswer?.needsYou && row.last_outcome === "failed" ? <StateMark tone="attention">{sentence}</StateMark> : sentence}
+-          time={historyTime(row.last_at,offset)}
++          time={personHistoryTime(row.last_at,zone,language)}
+         >
+           {action ? <div>{action}</div> : null}
+         </Row>;
+@@ -98,12 +98,12 @@
+     </RowGroup>;
+   })}</>;
+ }
+-export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, current = [], nowUnread = false, offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
++export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, current = [], nowUnread = false, offset, zone=offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+   runs?: SyncEntry[]; moreRuns?: {day:string;connection_id:string}[]; rows: SyncDay[]; sources: HistorySource[]; current?: { id: string; name: string; needs: boolean; at: string }[];
+   /** True when the running syncs could not be read; the history still shows. */
+   nowUnread?: boolean;
+   firstDay?: string | null; beforeDay?: string | null; loadMore?: (cursor:string)=>Promise<HistoryPageChunk>;
+-  offset: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
++  offset: number; zone?: PersonZone; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
+ }) {
+   const shown = visibleDays(rows,days);
+   return <ListPage title="Sync history">
+@@ -114,7 +114,7 @@
+       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
+     </HistoryFilters> : null}
+     {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <Link href={historyHref("/sync-history", params, {})}>Reload</Link></p></RowGroup> : null}
+-    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
++    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} zone={zone} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
+     {(shown.length || current.length || nowUnread) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/sync-history", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
+   </ListPage>;
+ }
+diff --git a/apps/console/src/app/(console)/syncs/history-runs.tsx b/apps/console/src/app/(console)/syncs/history-runs.tsx
+--- a/apps/console/src/app/(console)/syncs/history-runs.tsx
++++ b/apps/console/src/app/(console)/syncs/history-runs.tsx
+@@ -6,7 +6,8 @@
+ import {
+   dayLabel,
+   historyHref,
+-  historyTime,
++  personHistoryTime,
++  type PersonZone,
+   personDay,
+ } from "../history/day-cut.ts"
+ import { sourceName, type HistorySource } from "../history/source-names.ts"
+@@ -34,6 +35,7 @@
+   rows,
+   sources,
+   offset,
++  zone=offset,
+   language,
+   demo,
+   more = [],
+@@ -41,6 +43,7 @@
+   rows: SyncEntry[]
+   sources: HistorySource[]
+   offset: number
++  zone?: PersonZone
+   language: string
+   demo?: string
+   more?: { day: string; connection_id: string }[]
+@@ -57,7 +60,7 @@
+     )
+       latest.set(row.connection_id, row)
+   const attention = [...latest.values()].filter(needs)
+-  const days = [...new Set(rows.map(row => personDay(row.at, offset)))]
++  const days = [...new Set(rows.map(row => personDay(row.at, zone)))]
+     .sort()
+     .reverse()
+   const dayHref = (day: string, connection_id: string) =>
+@@ -95,12 +98,12 @@
+                     ? {
+                         demo: "history-sync",
+                         fixture: demo,
+-                        day: personDay(row.at, offset),
++                        day: personDay(row.at, zone),
+                         connection_id: row.connection_id,
+                       }
+                     : {}
+                 )
+-              : dayHref(personDay(row.at, offset), row.connection_id)
++              : dayHref(personDay(row.at, zone), row.connection_id)
+         }
+         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
+         name={name}
+@@ -113,7 +116,7 @@
+             outcome
+           )
+         }
+-        time={historyTime(row.at, offset)}
++        time={personHistoryTime(row.at, zone, language)}
+         label="sync"
+       />
+     )
+@@ -128,7 +131,7 @@
+       {days.map(day => {
+         const folded = new Map<string, FoldedSyncs>()
+         const visible = rows
+-          .filter(row => personDay(row.at, offset) === day)
++          .filter(row => personDay(row.at, zone) === day)
+           .sort((a, b) => b.at.localeCompare(a.at))
+           .filter(row => {
+             const checked = row.outcome === "finished" && !row.missing?.length
+@@ -144,7 +147,7 @@
+           })
+         const partial = new Set(more.filter(row => row.day === day).map(row => row.connection_id))
+         return (
+-          <RowGroup key={day} label={dayLabel(day, offset, language)}>
++          <RowGroup key={day} label={dayLabel(day, zone, language)}>
+             {visible.map(row => {
+               const summary = folded.get(row.connection_id)
+               if (summary?.first !== row) return render(row)
+@@ -167,7 +170,7 @@
+                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
+                   name={name}
+                   second={second}
+-                  time={historyTime(row.at, offset)}
++                  time={personHistoryTime(row.at, zone, language)}
+                   label="sync-summary"
+                 />
+               )
+diff --git a/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx b/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
+--- a/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
++++ b/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
+@@ -11,7 +11,7 @@
+ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
+ import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
+ import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
+-import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
++import { DEFAULT_LANGUAGE, personTime, sentenceDayLabel, historyHref, type PersonZone } from "../../history/day-cut.ts";
+ import { resolveSyncCause, retryPendingForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
+ import { runStatusWithGaps } from "../../lib/run-gaps.ts";
+ import { runCountPhrase } from "../[runId]/one-sync-model.ts";
+@@ -21,7 +21,7 @@
+ function syncMissingSentence(row:SyncEntry,sources:HistorySource[]): string {
+   return row.missing?.some(gap=>gap.stream) ? `Didn’t come: ${row.missing.filter(gap=>gap.stream).map(gap=>historyKindName(sources,row.connection_id,gap.stream)).join(", ")}.` : "Some records didn’t come.";
+ }
+-export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
++export function SyncDayRows({name,day,offset,zone=offset,language=DEFAULT_LANGUAGE,rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;zone?:PersonZone;language?:string;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
+   const labels = { finished: "Finished", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted", could_not_start: "Could not start", syncing: "Syncing now" };
+   // The source's current line is about the source, not the row: say it once, on its newest row.
+   const nowShown=new Set<string>();
+@@ -49,7 +49,7 @@
+       label="sync"
+       name={`${label}${syncEntryResult(row)}`}
+       second={cause ? <StateMark tone={stop && !stop.failure ? "none" : "attention"}>{cause}</StateMark> : undefined}
+-      time={clockLabel(row.at,offset)}
++      time={personTime(row.at,zone,language)}
+     >
+       {more.length || source?.currentAnswer?.action ? <div className="rr-g-stack">
+         {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}
+@@ -59,10 +59,10 @@
+   })}</>;
+ }
+ 
+-export function SyncDayView({name,day,offset,language,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;language:string;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
++export function SyncDayView({name,day,offset,zone=offset,language,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;zone?:PersonZone;language:string;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
+   const sourceHref = historySourceDetailHref(sources.find((source) => source.id === rows[0]?.connection_id));
+-  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset,language)}`} trail={navTrail("/sync-history", {href:sourceHref ?? "/data-sources",label:name})}>
+-    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} language={language} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
++  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,zone,language)}`} trail={navTrail("/sync-history", {href:sourceHref ?? "/data-sources",label:name})}>
++    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} zone={zone} language={language} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} zone={zone} language={language} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
+     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${name}`} /></RowGroup> : null}
+   </ThingPage>;
+ }
+diff --git a/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx b/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+--- a/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
++++ b/apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+@@ -10,7 +10,7 @@
+ import { StateMark } from "../../components/state-mark.tsx";
+ import Link from "next/link";
+ import { ConnectorMark } from "../../components/connector-mark.tsx";
+-import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../history/day-cut.ts";
++import { personTime, sentenceDayLabel, startedAgo, personDay, type PersonZone } from "../../history/day-cut.ts";
+ import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
+ import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
+ import { resolveSyncCause, startedByHandWords, STOPPED_SYNC } from "../../lib/sync-cause.ts";
+@@ -19,7 +19,7 @@
+ import { RunInteractionForm } from "./interaction-form.tsx";
+ import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
+ import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+-export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
++export function OneSyncView({ model, offset, zone=offset, language, practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; practice?: boolean }) {
+   const m = model; const took = durationWords(m.started,m.completed);
+   // The one sentence and tone the source page uses for this state, from the shared status words.
+   const answer = m.currentSource?.currentAnswer;
+@@ -53,7 +53,7 @@
+       {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(m.currentSource?.viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
+     </div>}
+     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
+-    title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset,language)} at ${clockLabel(m.at,offset)}` : ""}`}
++    title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,zone),zone,language)} at ${personTime(m.at,zone,language)}` : ""}`}
+     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
+   >
+     {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
+diff --git a/apps/console/src/app/(console)/syncs/syncs-view.tsx b/apps/console/src/app/(console)/syncs/syncs-view.tsx
+--- a/apps/console/src/app/(console)/syncs/syncs-view.tsx
++++ b/apps/console/src/app/(console)/syncs/syncs-view.tsx
+@@ -23,6 +23,7 @@
+ import Link from "next/link";
+ import { ConnectorMark } from "../components/connector-mark.tsx";
+ import { SourceStatusText } from "../components/source-status-text.tsx";
++import { readPersonDateSettings } from "../history/server-day.ts";
+ import { sourceStatusWords } from "../lib/source-status-words.ts";
+ import type { RefConnectorSummary } from "../lib/ref-client.ts";
+ import { SOURCE_WORK_GROUP_COPY } from "../lib/source-actionability.ts";
+@@ -454,7 +455,7 @@
+   );
+ }
+ 
+-function RecentSyncsSection({
++async function RecentSyncsSection({
+   connectorIcons,
+   entries,
+   paging,
+@@ -468,10 +469,13 @@
+   const hasFilter = Boolean(paging?.params.status) || Boolean(paging?.params.connector_id);
+   const statuses = new Map<string, ReturnType<typeof sourceStatusWords>>();
+   const now = new Date();
+-  for (const summary of sourceSummaries) {
+-    const status = sourceStatusWords(summary, { now });
+-    if (summary.connection_id) statuses.set(summary.connection_id, status);
+-    if (summary.connector_instance_id) statuses.set(summary.connector_instance_id, status);
++  if (sourceSummaries.length > 0) {
++    const dates = await readPersonDateSettings();
++    for (const summary of sourceSummaries) {
++      const status = sourceStatusWords(summary, { ...dates, now });
++      if (summary.connection_id) statuses.set(summary.connection_id, status);
++      if (summary.connector_instance_id) statuses.set(summary.connector_instance_id, status);
++    }
+   }
+   return (
+     <section aria-label="Sync history" className="mt-6" data-testid="syncs-recent-list">
+diff --git a/apps/console/src/app/(console)/apps/app-access-words.ts b/apps/console/src/app/(console)/apps/app-access-words.ts
+--- a/apps/console/src/app/(console)/apps/app-access-words.ts
++++ b/apps/console/src/app/(console)/apps/app-access-words.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import { formatRelative } from "@pdpp/display";
+-import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
++import { personTime, personDate, personDay, zoneOfClock, type PersonClock } from "../history/day-cut.ts";
+ import type { PendingApprovalClient } from "../lib/ref-client.ts";
+ import { isOwnerRecordKind } from "../lib/source-record-label.ts";
+ import { sourceRecordLabel } from "../lib/source-record-label.ts";
+@@ -96,10 +96,9 @@
+ export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, language: string, now = Date.now()): string {
+   if (expiresAt === null) return "No scheduled end date";
+   if (!Number.isFinite(Date.parse(expiresAt))) return "";
+-  const endOffset = personOffsetAt(expiresAt, clock);
+-  const nowOffset = personOffsetAt(now, clock);
+-  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
+-  return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
++  const zone = zoneOfClock(clock);
++  const date = personDay(expiresAt, zone) === personDay(now, zone) ? "today" : personDate(expiresAt, zone, language, now);
++  return `Ends ${date} at ${personTime(expiresAt, zone, language)}`;
+ }
+ 
+ /** First live data-source permission that will stop within the coming week. */
+diff --git a/apps/console/src/app/(console)/apps/app-access-words.test.ts b/apps/console/src/app/(console)/apps/app-access-words.test.ts
+--- a/apps/console/src/app/(console)/apps/app-access-words.test.ts
++++ b/apps/console/src/app/(console)/apps/app-access-words.test.ts
+@@ -59,16 +59,17 @@
+   const { appAccessEndLine } = await import("./app-access-words.ts");
+   const now = Date.parse("2026-03-07T15:00:00Z");
+   const expiry = "2026-03-08T15:00:00Z";
+-  assert.equal(appAccessEndLine(expiry, { offset: -360, timeZone: "America/Chicago" }, "en-US", now), "Ends Mar 8 at 10:00");
+-  assert.equal(appAccessEndLine(expiry, { offset: -360 }, "en-US", now), "Ends Mar 8 at 09:00");
++  assert.equal(appAccessEndLine(expiry, { offset: -360, timeZone: "America/Chicago" }, "en-US", now), "Ends Mar 8 at 10:00 AM");
++  assert.equal(appAccessEndLine(expiry, { offset: -360 }, "en-US", now), "Ends Mar 8 at 9:00 AM");
++  assert.equal(appAccessEndLine(expiry, { offset: -360, timeZone: "America/Chicago" }, "de-DE", now), "Ends 8. März at 10:00");
+   assert.equal(appAccessEndLine(null, { offset: -360 }, "en-US", now), "No scheduled end date");
+ });
+ 
+ test("a live permission names its actual deadline in the reader's time", async () => {
+   const { appAccessEndLine } = await import("./app-access-words.ts");
+   const now = Date.parse("2026-12-02T18:00:00Z");
+-  assert.equal(appAccessEndLine("2026-12-02T22:40:00Z", { offset: -360 }, "en-US", now), "Ends today at 16:40");
+-  assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, "en-US", now), "Ends Dec 3 at 20:00");
++  assert.equal(appAccessEndLine("2026-12-02T22:40:00Z", { offset: -360 }, "en-US", now), "Ends today at 4:40 PM");
++  assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, "en-US", now), "Ends Dec 3 at 8:00 PM");
+   assert.equal(appAccessEndLine(null, { offset: -360 }, "en-US", now), "No scheduled end date");
+ });
+ 
+diff --git a/apps/console/src/app/(console)/explore/record-calendar-day.ts b/apps/console/src/app/(console)/explore/record-calendar-day.ts
+--- a/apps/console/src/app/(console)/explore/record-calendar-day.ts
++++ b/apps/console/src/app/(console)/explore/record-calendar-day.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import { parseTimestampValue } from "@pdpp/display";
+-import { clockLabel, personDay, personOffsetAt, type PersonClock, type PersonZone } from "../history/day-cut.ts";
++import { DEFAULT_LANGUAGE, personTime, personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+ 
+ export type ViewerTimeZone = PersonZone;
+ 
+@@ -33,7 +33,7 @@
+ }
+ 
+ /** A written clock stays as written. A date alone has no clock. */
+-export function recordClockLabel(value: string, clock: PersonClock): string | null {
++export function recordClockLabel(value: string, clock: PersonClock, language = DEFAULT_LANGUAGE): string | null {
+   if (writtenRecordDay(value)) return value.trim().slice(11, 16) || null;
+-  return Number.isFinite(Date.parse(value)) ? clockLabel(value, personOffsetAt(value, clock)) : null;
++  return Number.isFinite(Date.parse(value)) ? personTime(value, zoneOfClock(clock), language) : null;
+ }
+diff --git a/apps/console/src/app/(console)/components/views/new-records.tsx b/apps/console/src/app/(console)/components/views/new-records.tsx
+--- a/apps/console/src/app/(console)/components/views/new-records.tsx
++++ b/apps/console/src/app/(console)/components/views/new-records.tsx
+@@ -96,7 +96,7 @@
+ }
+ 
+ function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
+-  if (offset !== null) return recordClockLabel(value, { offset, timeZone });
++  if (offset !== null) return recordClockLabel(value, { offset, timeZone }, language);
+   if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0, language, now); // a written day has no instant to move
+   return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
+ }
+@@ -128,7 +128,7 @@
+     content = rows.map(({ day, entry, more, partial, run }, index) => (
+       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
+         {offset === null || day === null || day === rows[index - 1]?.day ? null : (
+-          <p className="rr-g-record-day">{dayLabel(day, offset, language, now)}</p>
++          <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
+         )}
+         {run ? (
+           <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
+diff --git a/apps/console/src/app/(console)/history/append-history.tsx b/apps/console/src/app/(console)/history/append-history.tsx
+--- a/apps/console/src/app/(console)/history/append-history.tsx
++++ b/apps/console/src/app/(console)/history/append-history.tsx
+@@ -3,11 +3,11 @@
+ "use client";
+ import { useState, type ReactNode } from "react";
+ import { Button } from "../components/button.tsx";
+-import { personDate } from "./day-cut.ts";
++import { personDate, type PersonZone } from "./day-cut.ts";
+ import { usePersonDate } from "./person-date-context.tsx";
+ export interface HistoryPageChunk { content: ReactNode; next: string | null; firstDay?: string | null }
+-export function historyStartLabel(day: string, language: string, now = Date.now()): string {
+-  return `History starts ${personDate(day,0,language,now)}.`;
++export function historyStartLabel(day: string, language: string, now = Date.now(), zone: PersonZone = 0): string {
++  return `History starts ${personDate(day,zone,language,now)}.`;
+ }
+ export function AppendHistory({ initial, load, label }: { initial: HistoryPageChunk; load?: (cursor: string)=>Promise<HistoryPageChunk>; label: "Earlier" | "Show more" }) {
+   const [pages,setPages]=useState<(HistoryPageChunk & {key:string})[]>([]);
+@@ -20,8 +20,8 @@
+     catch { setError(true); } finally { setBusy(false); }
+   }
+   const actionLabel = error ? "Try again" : label;
+-  const { language } = usePersonDate();
+-  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language) : null;
++  const { language, zone } = usePersonDate();
++  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language, undefined, zone) : null;
+   return (
+     <>
+       <div>{initial.content}</div>
+diff --git a/apps/console/src/app/(console)/history/calendar-date-input.tsx b/apps/console/src/app/(console)/history/calendar-date-input.tsx
+--- a/apps/console/src/app/(console)/history/calendar-date-input.tsx
++++ b/apps/console/src/app/(console)/history/calendar-date-input.tsx
+@@ -12,8 +12,8 @@
+   const [chosen,setChosen]=useState(defaultValue ?? "");
+   const iso=value ?? chosen;
+   const valid=CALENDAR_DATE.test(iso) && Number.isFinite(Date.parse(`${iso}T12:00:00Z`));
+-  const { language } = usePersonDate();
+-  const display=valid ? personDate(iso,0,language) : "Choose a date";
++  const { language, zone } = usePersonDate();
++  const display=valid ? personDate(iso,zone,language) : "Choose a date";
+   return <span className="group relative inline-flex min-w-0">
+     <IcInput {...props} value={value} defaultValue={defaultValue} type="date" onChange={event=>{setChosen(event.currentTarget.value);onChange?.(event);}} />
+     <Text as="span" aria-hidden="true" className={`rr-g-text-small pointer-events-none absolute inset-y-px right-9 left-3 flex items-center bg-background group-focus-within:invisible ${valid ? "text-foreground" : "text-muted-foreground"}`}>{display}</Text>

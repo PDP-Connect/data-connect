@@ -1,0 +1,189 @@
+diff --git a/scripts/release-workflow.test.ts b/scripts/release-workflow.test.ts
+index 0853738..661118a 100644
+--- a/scripts/release-workflow.test.ts
++++ b/scripts/release-workflow.test.ts
+@@ -16,6 +16,34 @@ import { basename, dirname, join, matchesGlob, resolve } from "node:path"
+ import { load } from "js-yaml"
+ import { describe, expect, it } from "vitest"
+ 
++describe("desktop sidecar lifeline", () => {
++  const preload = new URL("./parent-lifeline.mjs", import.meta.url).href
++
++  it("does not arm when a non-desktop launch has no flag", () => {
++    const env = { ...process.env }
++    delete env.PDPP_PARENT_LIFELINE
++    const result = spawnSync(process.execPath, ["--import", preload, "-e", "process.stdin.resume(); process.on('SIGTERM', () => process.exit(31))"], {
++      input: "", env, encoding: "utf8", timeout: 4000,
++    })
++    expect(result.status).toBe(0)
++    expect(result.stderr).not.toContain("[parent-lifeline]")
++  })
++
++  it.skipIf(process.platform === "win32")("strips the flag and signals once when the parent pipe closes", () => {
++    const script = [
++      "if (process.env.PDPP_PARENT_LIFELINE !== undefined) process.exit(30)",
++      "process.on('SIGTERM', () => { console.log('received TERM'); process.exit(31) })",
++      "setTimeout(() => process.exit(32), 1500)",
++    ].join(";")
++    const result = spawnSync(process.execPath, ["--import", preload, "-e", script], {
++      input: "", env: { ...process.env, PDPP_PARENT_LIFELINE: "stdin" }, encoding: "utf8", timeout: 4000,
++    })
++    expect(result.status).toBe(31)
++    expect(result.stdout.trim()).toBe("received TERM")
++    expect(result.stderr.match(/parent closed stdin/g)).toHaveLength(1)
++  })
++})
++
+ const releaseWorkflowPath = resolve(
+   process.cwd(),
+   ".github/workflows/release.yml"
+@@ -95,6 +123,67 @@ function readWorkflowStep(workflow: string, name: string) {
+   return workflow.slice(start, end)
+ }
+ 
++const BUILD_RECEIPT_STEP = "Record build commit"
++const BUILD_UNSIGNED_STEP = "Build unsigned Tauri app"
++const CLEAR_STAGING_STEP = "Clear cached AppImage staging output"
++const workflowStepMarker = (name: string) => `      - name: ${name}\n`
++
++function writesCheckoutBuildReceipt(workflow: string) {
++  const step = readWorkflowStep(workflow, BUILD_RECEIPT_STEP)
++  return ["git rev-parse HEAD", '>> "$GITHUB_ENV"', "DATACONNECT_BUILD_SHA="]
++    .every((fragment) => step.includes(fragment))
++}
++
++function buildReceiptPrecedesBuild(workflow: string) {
++  const clear = workflow.indexOf(workflowStepMarker(CLEAR_STAGING_STEP))
++  const receipt = workflow.indexOf(workflowStepMarker(BUILD_RECEIPT_STEP))
++  const build = workflow.indexOf(workflowStepMarker(BUILD_UNSIGNED_STEP))
++  return clear >= 0 && clear < receipt && receipt < build
++}
++
++function inheritsCheckoutBuildReceipt(workflow: string) {
++  return !readWorkflowStep(workflow, BUILD_UNSIGNED_STEP).includes("DATACONNECT_BUILD_SHA")
++}
++
++function hasSingleBuildReceiptAssignment(workflow: string) {
++  return (workflow.match(/DATACONNECT_BUILD_SHA=/g) ?? []).length === 1
++}
++
++describe("build receipt wiring", () => {
++  it("records the checked-out commit through GITHUB_ENV", () => {
++    const workflow = readReleaseWorkflow()
++    expect(writesCheckoutBuildReceipt(workflow)).toBe(true)
++    for (const fragment of ["git rev-parse HEAD", '>> "$GITHUB_ENV"', "DATACONNECT_BUILD_SHA="]) {
++      expect(writesCheckoutBuildReceipt(workflow.replace(fragment, "<removed>"))).toBe(false)
++    }
++  })
++
++  it("records the commit between clearing staging output and building", () => {
++    const workflow = readReleaseWorkflow()
++    expect(buildReceiptPrecedesBuild(workflow)).toBe(true)
++    const receipt = readWorkflowStep(workflow, BUILD_RECEIPT_STEP)
++    const build = readWorkflowStep(workflow, BUILD_UNSIGNED_STEP)
++    const swapped = workflow.replace(receipt, "<receipt-placeholder>")
++      .replace(build, receipt).replace("<receipt-placeholder>", build)
++    expect(buildReceiptPrecedesBuild(swapped)).toBe(false)
++  })
++
++  it("does not override the checkout commit in the build step", () => {
++    const workflow = readReleaseWorkflow()
++    expect(inheritsCheckoutBuildReceipt(workflow)).toBe(true)
++    const build = readWorkflowStep(workflow, BUILD_UNSIGNED_STEP)
++    const overridden = build.replace("        env:\n", "        env:\n          DATACONNECT_BUILD_SHA: event-sha-fixture\n")
++    expect(overridden).not.toBe(build)
++    expect(inheritsCheckoutBuildReceipt(workflow.replace(build, overridden))).toBe(false)
++  })
++
++  it("has exactly one build receipt assignment", () => {
++    const workflow = readReleaseWorkflow()
++    expect(hasSingleBuildReceiptAssignment(workflow)).toBe(true)
++    expect(hasSingleBuildReceiptAssignment(workflow + "\nDATACONNECT_BUILD_SHA=duplicate-fixture")).toBe(false)
++  })
++})
++
+ type ScannedPublish = {
+   job: string
+   build: string
+@@ -287,6 +376,34 @@ function substituteActionsExpressions(script: string) {
+   })
+ }
+ 
++describe("polyfill type shim packaging errors", () => {
++  for (const archivePresent of [false, true]) {
++    it(archivePresent ? "identifies an absent checked-in declaration shim" : "identifies an absent vendor archive", () => {
++      const root = mkdtempSync(join(tmpdir(), "type-shim-fixture-"))
++      try {
++        const script = "scripts/check-polyfill-connector-type-shims.sh"
++        mkdirSync(join(root, "scripts"))
++        writeFileSync(join(root, script), readFileSync(resolve(script), "utf8"))
++        const archive = join(root, "reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz")
++        if (archivePresent) {
++          mkdirSync(dirname(archive), { recursive: true })
++          const fixture = "package/src/manual-upload-validation.d.ts"
++          mkdirSync(dirname(join(root, fixture)), { recursive: true })
++          writeFileSync(join(root, fixture), "export type Fixture = string;\n")
++          execFileSync("tar", ["-czf", archive, "-C", root, fixture])
++        }
++        const run = spawnSync("bash", [join(root, script)], { encoding: "utf8", timeout: 5_000 })
++        expect(run.status).toBe(1)
++        expect(run.stderr).toMatch(archivePresent
++          ? /missing checked-in type shim: src\/manual-upload-validation\.d\.ts/
++          : /missing declaration source archive: .*pdpp-polyfill-connectors-0\.0\.1\.tgz/)
++      } finally {
++        rmSync(root, { recursive: true, force: true })
++      }
++    })
++  }
++})
++
+ describe("release workflow", () => {
+   it("keeps every clean-install Bash script portable across runner shells", () => {
+     const scripts = readCleanInstallBashScripts(readReleaseWorkflow())
+@@ -1249,3 +1366,46 @@ docker() {
+     }
+   })
+ })
++
++
++describe("offline Fly Core release preflight CLI", () => {
++  const cli = resolve(process.cwd(), "scripts/check-flyio-deploy-env.ts")
++
++  it("reports a valid dotenv file as structured JSON without deployment output", () => {
++    const root = mkdtempSync(join(tmpdir(), "fly-preflight-"))
++    try {
++      const envFile = join(root, "core.env")
++      writeFileSync(envFile, [
++        "# synthetic values; no connection is made",
++        'PDPP_REFERENCE_ORIGIN = "https://core.example.invalid"',
++        'DATABASE_URL = "postgres://db.example.invalid/core?application_name=preflight"',
++        "",
++      ].join("\n"))
++      const result = spawnSync(process.execPath, [cli, "--core", envFile, "--json"], {
++        encoding: "utf8",
++      })
++
++      expect(result.status).toBe(0)
++      expect(result.stderr).toBe("")
++      expect(JSON.parse(result.stdout)).toEqual({ ok: true, violations: [] })
++    } finally {
++      rmSync(root, { recursive: true, force: true })
++    }
++  })
++
++  it("fails without emitting a JSON verdict when the supplied dotenv file cannot be read", () => {
++    const root = mkdtempSync(join(tmpdir(), "fly-preflight-"))
++    try {
++      const envFile = join(root, "absent.env")
++      const result = spawnSync(process.execPath, [cli, "--core", envFile, "--json"], {
++        encoding: "utf8",
++      })
++
++      expect(result.status).toBe(1)
++      expect(result.stdout).toBe("")
++      expect(result.stderr).toContain(`Error reading env file "${envFile}"`)
++    } finally {
++      rmSync(root, { recursive: true, force: true })
++    }
++  })
++})

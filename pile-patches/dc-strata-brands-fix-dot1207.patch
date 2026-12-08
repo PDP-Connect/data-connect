@@ -1,0 +1,102 @@
+diff --git a/apps/console/src/app/(console)/lib/not-copied-words.ts b/apps/console/src/app/(console)/lib/not-copied-words.ts
+--- a/apps/console/src/app/(console)/lib/not-copied-words.ts
++++ b/apps/console/src/app/(console)/lib/not-copied-words.ts
+@@ -16,7 +16,7 @@
+ /** A try that still has not worked after this long is "not copied since", not "being tried". */
+ const STALE_DAYS = 30;
+ 
+-export type Words = { readonly brands?: readonly string[]; readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
++export type Words = { readonly brands?: readonly string[]; readonly connectorKey?: string; readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
+ const DAY_MS = 86_400_000;
+ const n = (count: number) => count.toLocaleString("en-US");
+ 
+@@ -77,7 +77,14 @@
+   const entry = words.streams?.find(stream => stream.name === name);
+   if (count === 1 && entry) {
+     const singular = midSentenceKind(declaredSingular(entry, namePhrases(words)) ?? null, service, words.brands);
+-    if (singular) return singular;
++    if (singular) {
++      // The shipped Whole Foods profile describes the Amazon account used for Whole Foods orders.
++      // Qualify only its default singleton label; a manifest-authored singular still wins.
++      return words.connectorKey === "wholefoods" && name === "profile" && !entry.singular_label?.trim()
++        && entry.display?.label?.trim() === "Your Amazon account"
++        ? `${singular} for Whole Foods`
++        : singular;
++    }
+   }
+   const plural = midSentenceKind(sourceRecordLabel(name, words.streams), service, words.brands) ?? name;
+   return count === 1 ? singularNoun(plural) ?? "item" : plural;
+diff --git a/apps/console/src/app/(console)/lib/not-copied-words.test.ts b/apps/console/src/app/(console)/lib/not-copied-words.test.ts
+--- a/apps/console/src/app/(console)/lib/not-copied-words.test.ts
++++ b/apps/console/src/app/(console)/lib/not-copied-words.test.ts
+@@ -6,10 +6,9 @@
+  * word is lowered — but never a whole brand name at the start of the label, never a brand word that is a
+  * proper noun on its own ("Amazon", "Google", "USAA"), and never an all-caps acronym. A common word that
+  * merely appears inside some connector's name ("Messages" in "Google Messages (via gmcli)") never
+- * capitalises another connector's kind. The shipped wholefoods manifest labels its account stream "Your
+- * Amazon account", so the count reads "1 Amazon account"; an owner-specific "... for Whole Foods" suffix
+- * is not a shipped declaration, and the manifests are the only source here — brand names are the display
+- * names of every shipped connector, read from the real vendored manifests, never a list spelled out here.
++ * capitalises another connector's kind. The Whole Foods count explains the relationship declared in its
++ * shipped profile: that Amazon account is used for Whole Foods orders. The Amazon connector, whose
++ * profile has the same display label, is not qualified. All stream declarations here are shipped fixtures.
+  */
+ 
+ import assert from "node:assert/strict";
+@@ -24,6 +23,7 @@
+ );
+ 
+ function shippedManifest(connector: string): {
++	connector_key?: string;
+ 	display_name?: string;
+ 	streams?: StreamManifestEntry[];
+ } {
+@@ -37,15 +37,13 @@
+ 	.map((entry) => shippedManifest(entry).display_name?.trim())
+ 	.filter((name): name is string => Boolean(name));
+ 
+-function shippedStreams(connector: string): readonly StreamManifestEntry[] {
+-	return shippedManifest(connector).streams ?? [];
+-}
+-
+ /** The words exactly as the source page builds them: the service, its shipped streams, every brand name. */
+ function wordsFor(connector: string): Words {
++	const manifest = shippedManifest(connector);
+ 	return {
+-		serviceName: shippedManifest(connector).display_name,
+-		streams: shippedStreams(connector),
++		connectorKey: manifest.connector_key,
++		serviceName: manifest.display_name,
++		streams: manifest.streams ?? [],
+ 		brands: BRAND_NAMES,
+ 	};
+ }
+@@ -54,9 +52,13 @@
+ const countLine = (name: string, count: number, words: Words) =>
+ 	`${count} ${countNoun(name, count, words)}`;
+ 
+-test("the Whole Foods account stream keeps the Amazon brand", () => {
+-	// The shipped wholefoods manifest says "Your Amazon account"; Amazon is a whole brand name in context.
+-	assert.equal(countLine("profile", 1, wordsFor("wholefoods")), "1 Amazon account");
++test("only the Whole Foods profile count qualifies the Amazon account as used for Whole Foods", () => {
++	const wholeFoods = wordsFor("wholefoods");
++	const amazon = wordsFor("amazon");
++	assert.equal(wholeFoods.streams?.find((entry) => entry.name === "profile")?.display?.label, "Your Amazon account");
++	assert.equal(amazon.streams?.find((entry) => entry.name === "profile")?.display?.label, "Your Amazon account");
++	assert.equal(countLine("profile", 1, wholeFoods), "1 Amazon account for Whole Foods");
++	assert.equal(countLine("profile", 1, amazon), "1 Amazon account");
+ });
+ 
+ test("a common word from another connector's name stays an ordinary word", () => {
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -901,7 +901,7 @@
+   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
+   // Each kind is worded once: Details leaves out a count the main line above already said.
+-  const gapWords = { serviceName, streams: statusOptions.streams, brands: model.brandNames };
++  const gapWords = { connectorKey: canonicalConnectorKey(connectorId), serviceName, streams: statusOptions.streams, brands: model.brandNames };
+   const gapDetails = gapDetailSentences(source, { ...gapWords, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
+   const pageStatusAction = sourceStatus.action;
+   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;

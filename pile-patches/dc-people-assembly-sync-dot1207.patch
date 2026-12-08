@@ -1,0 +1,1160 @@
+diff --git a/apps/console/src/app/(console)/connect/refresh-connect.tsx b/apps/console/src/app/(console)/connect/refresh-connect.tsx
+--- a/apps/console/src/app/(console)/connect/refresh-connect.tsx
++++ b/apps/console/src/app/(console)/connect/refresh-connect.tsx
+@@ -88,13 +88,9 @@
+   }
+   if (!outcome && !practice && model.approvedGrantIds?.length) {
+     return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} zone={zone} />;
+   }
+-<<<<<<< HEAD
+-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+-=======
+-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} zone={zone} remoteAccess={remoteAccess} passwordGate={desktop ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+->>>>>>> origin/integration
++  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} zone={zone} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+ }
+ 
+ /** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */
+ export function outcomeHeldKinds(model: Pick<ConnectModel, "apps" | "heldKinds" | "heldSources">, outcome: { state: string; clientId?: string | null } | null): string[] {
+diff --git a/apps/console/src/app/(console)/explore/explore-canvas.tsx b/apps/console/src/app/(console)/explore/explore-canvas.tsx
+--- a/apps/console/src/app/(console)/explore/explore-canvas.tsx
++++ b/apps/console/src/app/(console)/explore/explore-canvas.tsx
+@@ -2121,14 +2121,11 @@
+   selectedPeekParam: string | null;
+   zeroResultsProps?: {
+     loadedCount: number;
+     explorePath: string;
+-<<<<<<< HEAD
+     rememberedViewScope?: string;
+-=======
+     /** Set when the date window could not be read to its end: an empty list then says so, never "no records". */
+     windowCutMessage: string | null;
+->>>>>>> origin/integration
+     exploreState: {
+       query: string;
+       connectionIds: readonly string[];
+       excludeConnectionIds: readonly string[];
+diff --git a/apps/console/src/app/(console)/explore/explore-clock.test.ts b/apps/console/src/app/(console)/explore/explore-clock.test.ts
+--- a/apps/console/src/app/(console)/explore/explore-clock.test.ts
++++ b/apps/console/src/app/(console)/explore/explore-clock.test.ts
+@@ -14,10 +14,6 @@
+   assert.match(canvas, /RecordRow account=\{account\} entry=\{entry\} hideKind=\{kindChosen\} hideMark=\{singleSource\} now=\{useExploreNow\(\)\}/);
+   const page = read("./page.tsx");
+   assert.match(page, /<ExploreClock now=\{now\}>/);
+   assert.match(page, /now: requestTime\(\)/);
+-<<<<<<< HEAD
+-  assert.match(page, /function requestTime\(\): number \{\s*return Date\.now\(\);/);
+-=======
+   assert.match(page, /const requestTime = \(\): number => Date\.now\(\);/);
+->>>>>>> origin/integration
+ });
+diff --git a/apps/console/src/app/(console)/explore/page.tsx b/apps/console/src/app/(console)/explore/page.tsx
+--- a/apps/console/src/app/(console)/explore/page.tsx
++++ b/apps/console/src/app/(console)/explore/page.tsx
+@@ -35,13 +35,10 @@
+  * explore-data-assembler.ts so the inline loaders are not duplicated if a
+  * second surface ever needs them.
+  */
+ 
+-<<<<<<< HEAD
+ import { redirect } from "next/navigation";
+-=======
+ import type { ComponentProps, ReactElement } from "react";
+->>>>>>> origin/integration
+ import { readKindTotal } from "./explore-kind-total.ts";
+ import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
+ import { DayCut } from "../history/day-cut-client.tsx";
+ import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
+@@ -79,13 +76,8 @@
+     return false;
+   }
+ }
+ 
+-/** This page runs once per request on the server, so the request's own time is the clock the feed is cut by. */
+-function requestTime(): number {
+-  return Date.now();
+-}
+-
+ /** Parse the peek body JSON the assembler attached, for child → parent links. */
+ function parsePeekData(bodyJson: string | null): Record<string, unknown> {
+   if (!bodyJson) {
+     return {};
+@@ -110,9 +102,9 @@
+   now,
+   ...canvas
+ }: Pick<
+   ExploreCanvasProps,
+-  "connectorIcons" | "data" | "dayOffset" | "dayZone" | "kindTotal" | "order" | "peekRelationships"
++  "connectorIcons" | "data" | "dayOffset" | "dayZone" | "kindTotal" | "order" | "peekRelationships" | "rememberedViewScope"
+ > & { now: number }): ReactElement {
+   return (
+     <RecordroomShellWithPalette host="this server">
+       <ListPage title="Explore" wide>
+@@ -234,15 +226,10 @@
+             resolve: () => optionalServerData(resolveConnectionForRecordsRoute(onlyConnection.connectionId)),
+             summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
+           })
+         : null;
+-<<<<<<< HEAD
+-    const dayOffset = await readPersonOffset();
+-    const order: "newest" | "oldest" = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
+-=======
+     const [dayOffset, dayZone] = await Promise.all([readPersonOffset(), readPersonZone()]);
+     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
+->>>>>>> origin/integration
+     // Relationships for the inspected record come from declared metadata via the
+     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
+     // resolved server-side here (links are plain serializable data) and passed
+     // to the client inspector. Only resolved when a readable record is open.
+@@ -258,26 +245,13 @@
+         },
+         liveDashboardDataSource
+       );
+     }
+-<<<<<<< HEAD
+-    return { connectorIcons, data, dayOffset, kindTotal, now: requestTime(), order, peekRelationships };
++    return { connectorIcons, data, dayOffset, dayZone, kindTotal, now: requestTime(), order, peekRelationships };
+   };
+   let view: Awaited<ReturnType<typeof loadView>>;
+   try {
+     view = await loadView();
+-=======
+-    return renderExplore({
+-      connectorIcons,
+-      data,
+-      dayOffset,
+-      dayZone,
+-      kindTotal,
+-      now: requestTime(),
+-      order,
+-      peekRelationships,
+-    });
+->>>>>>> origin/integration
+   } catch (err) {
+     if (err instanceof ReferenceServerUnreachableError) {
+       return (
+         <RecordroomShellWithPalette host="this server">
+@@ -286,26 +260,9 @@
+       );
+     }
+     throw err;
+   }
+-  const { connectorIcons, data, dayOffset, kindTotal, now, order, peekRelationships } = view;
+-  return (
+-    <RecordroomShellWithPalette host="this server">
+-      <ListPage title="Explore" wide>
+-        <DayCut />
+-        <ExploreClock now={now}>
+-          <ExploreCanvas
+-            connectorIcons={connectorIcons}
+-            data={data}
+-            dayOffset={dayOffset}
+-            explorePath={dashboardRoutes.section.explore}
+-            kindTotal={kindTotal}
+-            order={order}
+-            peekRelationships={peekRelationships}
+-            recordsBasePath={dashboardRoutes.section.records}
+-            rememberedViewScope={typeof savedViewScope === "string" ? savedViewScope : undefined}
+-          />
+-        </ExploreClock>
+-      </ListPage>
+-    </RecordroomShellWithPalette>
+-  );
++  return renderExplore({
++    ...view,
++    ...(typeof savedViewScope === "string" ? { rememberedViewScope: savedViewScope } : {}),
++  });
+ }
+diff --git a/apps/console/src/app/(console)/layout.tsx b/apps/console/src/app/(console)/layout.tsx
+--- a/apps/console/src/app/(console)/layout.tsx
++++ b/apps/console/src/app/(console)/layout.tsx
+@@ -7,14 +7,11 @@
+ import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
+ import { AskNavProvider } from "./components/ask-nav.tsx";
+ import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
+ import { LiveProvider } from "./components/live-provider.tsx";
+-<<<<<<< HEAD
+ import { OwnerAccountScopeBoundary } from "./components/shell-account.tsx";
+ import { readDashboardOwnerAccount } from "./lib/owner-account-scope.ts";
+-=======
+ import { PasswordWindowScrim } from "./components/password-window-scrim.tsx";
+->>>>>>> origin/integration
+ import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
+ import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
+ 
+ // Live operator state for a single reference instance — never index.
+@@ -43,16 +40,12 @@
+   const { payload: ownerAccountAnswer, scope: accountScope } = await readDashboardOwnerAccount();
+   return (
+     <DashboardPaletteProvider>
+       <AskNavProvider enabled={isAskEnabled()}>
+-<<<<<<< HEAD
+         <OwnerAccountScopeBoundary answer={ownerAccountAnswer} scope={accountScope}>
+           <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
++          <PasswordWindowScrim />
+         </OwnerAccountScopeBoundary>
+-=======
+-        <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+-        <PasswordWindowScrim />
+->>>>>>> origin/integration
+       </AskNavProvider>
+     </DashboardPaletteProvider>
+   );
+ }
+diff --git a/apps/console/src/app/reference-proxy.test.ts b/apps/console/src/app/reference-proxy.test.ts
+--- a/apps/console/src/app/reference-proxy.test.ts
++++ b/apps/console/src/app/reference-proxy.test.ts
+@@ -80,9 +80,8 @@
+   assert.equal(typeof body.error?.detail, "string");
+   assert.equal(body.error?.message, "Cannot reach PDPP AS service.");
+ });
+ 
+-<<<<<<< HEAD
+ test("ordinary shell sign-out forwards the form and both clear cookies", async (t) => {
+   const previousAsUrl = process.env.PDPP_AS_URL;
+   process.env.PDPP_AS_URL = "http://127.0.0.1:18437";
+   t.after(() => {
+@@ -112,9 +111,10 @@
+   assert.equal(forward.mock.callCount(), 1);
+   assert.equal(response.status, 302);
+   assert.equal(response.headers.get("location"), "/owner/login");
+   assert.deepEqual(response.headers.getSetCookie(), clearedCookies);
+-=======
++});
++
+ test("the proxy's startup page says why a large store makes Starting long, escaped, only while the note exists", async (t) => {
+   const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
+   const startFile = path.join(directory, "start");
+   const preparingFile = path.join(directory, "preparing");
+@@ -144,9 +144,8 @@
+   assert.ok(withNote.includes(`<p>${sentence}</p>`), withNote);
+   writeFileSync(preparingFile, "<script>alert(1)</script>");
+   const escaped = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+   assert.doesNotMatch(escaped, /<script>alert/);
+->>>>>>> origin/integration
+ });
+ 
+ test("owner login proxy stamps Cloudflare CF-Connecting-IP for the private limiter marker", (t) => {
+   withActiveTunnelProvider(t, "cloudflare_tunnel");
+diff --git a/docs/260906-pg-profile-51-report.md b/docs/260906-pg-profile-51-report.md
+--- a/docs/260906-pg-profile-51-report.md
++++ b/docs/260906-pg-profile-51-report.md
+@@ -167,16 +167,12 @@
+ ## Scope counts and comparison baseline
+ 
+ The completed profile receipt recorded 1,034 files; that historical receipt
+ is unchanged. The template equivalence registry is a different measure:
+-<<<<<<< HEAD
+-201 eligible plus 57 cold-required files, for **258** total. The
+-=======
+-201 eligible plus 53 cold-required files, for **254** total. The
+->>>>>>> origin/integration
++The People assembly and integration parents record **258** and **254** total files,
++respectively; the merged registry is the source for a current count. The
+ handle-generation, issuance-cutover, opaque-cursor and search-index repair
+-tests remain registered. These counts are recomputed from the merged registry arrays;
+-the retired local coverage parser test is no longer listed.
++tests remain registered. The retired local coverage parser test is no longer listed.
+ 
+ The sibling report supplies only a memory-default cap-2 baseline (10,252
+ assertions, 9,690 passed, 209 failed, 353 skipped; about 10 minutes). It is not
+ a pre-template PostgreSQL baseline and must not be compared with a future
+diff --git a/reference-implementation/server/db.ts b/reference-implementation/server/db.ts
+--- a/reference-implementation/server/db.ts
++++ b/reference-implementation/server/db.ts
+@@ -1286,14 +1286,11 @@
+   last_used_at        TEXT,
+   user_agent          TEXT,
+   platform            TEXT,
+   device_label        TEXT,
+-<<<<<<< HEAD
+   owner_session_hash  TEXT,
+-  registration_revision TEXT NOT NULL DEFAULT ''
+-=======
++  registration_revision TEXT NOT NULL DEFAULT '',
+   web_origin          TEXT
+->>>>>>> origin/integration
+ );
+ 
+ CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
+   ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+@@ -6812,8 +6809,9 @@
+   // run more than once for one successful bootstrap.
+   raw.exec(SCHEMA);
+   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
+   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
++  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
+   // Replace the old endpoint-only uniqueness without losing delivery history.
+   // The enclosing immediate transaction makes the rebuild atomic on restart.
+   const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
+   const hasEndpointOnly = pushIndexes.some((index) => {
+@@ -6828,11 +6826,22 @@
+         p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+         revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
+         last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
+         owner_session_hash TEXT,
+-        registration_revision TEXT NOT NULL DEFAULT ''
++        registration_revision TEXT NOT NULL DEFAULT '',
++        web_origin TEXT
+       );
+-      INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
++      INSERT INTO web_push_subscriptions_new (
++        id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
++        revoked_at, last_success_at, last_failure_at, last_failure_reason,
++        last_used_at, user_agent, platform, device_label,
++        owner_session_hash, registration_revision, web_origin
++      )
++      SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
++        revoked_at, last_success_at, last_failure_at, last_failure_reason,
++        last_used_at, user_agent, platform, device_label,
++        owner_session_hash, registration_revision, web_origin
++      FROM web_push_subscriptions;
+       DROP TABLE web_push_subscriptions;
+       ALTER TABLE web_push_subscriptions_new RENAME TO web_push_subscriptions;
+       CREATE INDEX idx_web_push_subscriptions_owner_active ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+     `);
+@@ -7021,9 +7030,8 @@
+     raw
+       .prepare(`UPDATE browser_surface_leases SET schedule_generation = ? WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`)
+       .run(PRE_UPGRADE_SCHEDULE_GENERATION);
+   }
+-  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
+   addColumnIfMissing(raw, "browser_surfaces", "surface_mode", "TEXT");
+   addColumnIfMissing(raw, "browser_surfaces", "surface_subject_id", "TEXT");
+   addColumnIfMissing(raw, "browser_surfaces", "surface_source", "TEXT");
+   addColumnIfMissing(raw, "browser_surfaces", "stream_origin", "TEXT");
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -305,13 +305,10 @@
+   personScopeFromBearer,
+   requirePersonScope,
+   personScopeFromCheckedSubject,
+   personScopeFromOwnerToken,
+-<<<<<<< HEAD
+   personScopeFromReadAuthority,
+-=======
+   systemScope,
+->>>>>>> origin/integration
+ } from "./person-scope.ts";
+ import { personalDatasetReads } from "./personal-dataset.ts";
+ import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+ import { createInstallAdminGuard } from "./install-admin-guard.ts";
+@@ -363,10 +360,8 @@
+   getLastPostgresDerivedIndexMaintenanceReceipt,
+   parsePostgresDerivedIndexMaintenanceWindow,
+   runPostgresDerivedIndexMaintenance,
+ } from "./postgres-derived-index-maintenance.ts";
+-<<<<<<< HEAD
+-=======
+ import {
+   createPostgresRelationKeyIndexMaintainer,
+   readDeclaredRelationKeyIndexes,
+   readRecordsRowEstimate,
+@@ -379,9 +374,8 @@
+   type SqliteIndexDatabase,
+   settleSqliteRelationKeyIndexes,
+ } from "./sqlite-relation-key-indexes.ts";
+ import { buildRecordVersionStatsEnvelope } from "./record-version-stats.ts";
+->>>>>>> origin/integration
+ import {
+   aggregateRecordsAcrossBindings,
+   assertSqliteConnectorInstanceWritableWithinTransaction,
+   classifyIngestFailure,
+@@ -9858,27 +9852,10 @@
+       return rows.map((row) => ({ instances: async () => await store.listByOwner(row.owner_subject_id) }));
+     },
+     listOwnerInstances: async (token) =>
+       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
+-<<<<<<< HEAD
+-  }, {
+-    onAttachError: (info, err) => {
+-      logger.error?.(
+-        { err, grantId: info.grant_id },
+-        "pairwise bindings: could not build them for a token check; it was answered without them"
+-      );
+-    },
+-    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+-      logger.error?.(
+-        { connectorId, connectorInstanceId, err },
+-        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+-      );
+-    },
+-  });
++  }, pairwiseBindingLogHooks(logger));
+   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
+-=======
+-  }, pairwiseBindingLogHooks(logger));
+->>>>>>> origin/integration
+   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
+   const asApp = buildAsApp({
+     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
+     pairwiseBindingProducer,
+diff --git a/reference-implementation/server/postgres-storage.ts b/reference-implementation/server/postgres-storage.ts
+--- a/reference-implementation/server/postgres-storage.ts
++++ b/reference-implementation/server/postgres-storage.ts
+@@ -3074,26 +3074,22 @@
+         last_used_at TEXT,
+         user_agent TEXT,
+         platform TEXT,
+         device_label TEXT,
+-<<<<<<< HEAD
+         owner_session_hash TEXT,
+-        registration_revision TEXT NOT NULL DEFAULT ''
++        registration_revision TEXT NOT NULL DEFAULT '',
++        web_origin TEXT
+       );
+       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
+       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
+-      DO $$ BEGIN
++      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
++      DO $ BEGIN
+         IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
+           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
+         END IF;
+       END $$;
+       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_endpoint
+         ON web_push_subscriptions(owner_subject_id, endpoint);
+-=======
+-        web_origin TEXT
+-      );
+-      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+->>>>>>> origin/integration
+       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
+         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+ 
+       CREATE TABLE IF NOT EXISTS device_exporters (
+diff --git a/reference-implementation/server/queries/web-push/get-by-endpoint.sql b/reference-implementation/server/queries/web-push/get-by-endpoint.sql
+--- a/reference-implementation/server/queries/web-push/get-by-endpoint.sql
++++ b/reference-implementation/server/queries/web-push/get-by-endpoint.sql
+@@ -1,9 +1,5 @@
+ -- @terminator: one
+-<<<<<<< HEAD
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision
+-=======
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
+->>>>>>> origin/integration
++SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
+ FROM web_push_subscriptions
+ WHERE owner_subject_id = ? AND endpoint = ?
+ LIMIT 1
+diff --git a/reference-implementation/server/queries/web-push/list-active-subscriptions.sql b/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
+--- a/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
++++ b/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
+@@ -1,10 +1,9 @@
+ -- @terminator: many
+ -- @bounded_by: small_enumeration_table
+ -- @table: web_push_subscriptions
+ -- @max_rows: 512
+-<<<<<<< HEAD
+-SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision
++SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
+ FROM web_push_subscriptions AS push
+ WHERE push.owner_subject_id = ?
+   AND push.revoked_at IS NULL
+   AND (
+@@ -16,11 +15,4 @@
+         AND session.revoked_at IS NULL
+     )
+   )
+ ORDER BY push.updated_at DESC, push.id ASC
+-=======
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
+-FROM web_push_subscriptions
+-WHERE owner_subject_id = ?
+-  AND revoked_at IS NULL
+-ORDER BY updated_at DESC, id ASC
+->>>>>>> origin/integration
+diff --git a/reference-implementation/server/queries/web-push/upsert-subscription.sql b/reference-implementation/server/queries/web-push/upsert-subscription.sql
+--- a/reference-implementation/server/queries/web-push/upsert-subscription.sql
++++ b/reference-implementation/server/queries/web-push/upsert-subscription.sql
+@@ -1,28 +1,16 @@
+ -- @terminator: exec
+ INSERT INTO web_push_subscriptions(
+   id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
+-<<<<<<< HEAD
+-  user_agent, platform, device_label, owner_session_hash, registration_revision
+-) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
++  user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
++) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(owner_subject_id, endpoint) DO UPDATE SET
+-=======
+-  user_agent, platform, device_label, web_origin
+-) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+-ON CONFLICT(endpoint) DO UPDATE SET
+-  owner_subject_id = excluded.owner_subject_id,
+->>>>>>> origin/integration
+   p256dh = excluded.p256dh,
+   auth = excluded.auth,
+   updated_at = excluded.updated_at,
+   revoked_at = NULL,
+   user_agent = excluded.user_agent,
+   platform = excluded.platform,
+   device_label = excluded.device_label,
+-<<<<<<< HEAD
+   owner_session_hash = excluded.owner_session_hash,
+-  registration_revision = excluded.registration_revision
+-=======
+-  web_origin = COALESCE(excluded.web_origin,
+-    CASE WHEN web_push_subscriptions.owner_subject_id = excluded.owner_subject_id
+-      THEN web_push_subscriptions.web_origin END)
+->>>>>>> origin/integration
++  registration_revision = excluded.registration_revision,
++  web_origin = COALESCE(excluded.web_origin, web_push_subscriptions.web_origin)
+diff --git a/reference-implementation/server/routes/ref-admin.ts b/reference-implementation/server/routes/ref-admin.ts
+--- a/reference-implementation/server/routes/ref-admin.ts
++++ b/reference-implementation/server/routes/ref-admin.ts
+@@ -56,13 +56,10 @@
+ // transport's `.js` ambient types. Matches the pattern established in
+ // `server/routes/ref-connectors.ts`.
+ 
+ interface RouteRequest {
+-<<<<<<< HEAD
+   readonly readAuthority?: ReadAuthority;
+-=======
+   readonly headers?: Readonly<Record<string, unknown>>;
+->>>>>>> origin/integration
+   readonly body?: unknown;
+   readonly ownerSession?: { readonly sub?: string } | null;
+   readonly params: Readonly<Record<string, string>>;
+   readonly query: Readonly<Record<string, unknown>>;
+diff --git a/reference-implementation/server/routes/web-push.ts b/reference-implementation/server/routes/web-push.ts
+--- a/reference-implementation/server/routes/web-push.ts
++++ b/reference-implementation/server/routes/web-push.ts
+@@ -155,15 +155,11 @@
+       const record = await ctx.webPushStore.upsert(ownerSubjectId, subscription, {
+         device_label: deviceLabel,
+         platform,
+         user_agent: req.get("user-agent") || null,
+-<<<<<<< HEAD
++        // The page origin is metadata, not subscription or session authority.
++        web_origin: req.get("origin") || null,
+       }, ownerSessionIdHash);
+-=======
+-        // Use the browser-supplied page origin, never the push service endpoint or configured base.
+-        web_origin: req.get("origin") || null,
+-      });
+->>>>>>> origin/integration
+       res.status(201).json({ object: "web_push_subscription", subscription: record });
+     } catch (err) {
+       const e = err as { status?: number; code?: string; message?: string } | null;
+       if (e?.status === 400) {
+diff --git a/reference-implementation/server/web-push-notifications.ts b/reference-implementation/server/web-push-notifications.ts
+--- a/reference-implementation/server/web-push-notifications.ts
++++ b/reference-implementation/server/web-push-notifications.ts
+@@ -643,14 +643,11 @@
+         record.updated_at,
+         record.user_agent,
+         record.platform,
+         record.device_label,
+-<<<<<<< HEAD
+         record.owner_session_hash ?? null,
+         record.registration_revision ?? "",
+-=======
+         record.web_origin,
+->>>>>>> origin/integration
+       ]);
+       return publicRecord(getByEndpoint(ownerSubjectId, record.endpoint));
+     },
+   };
+@@ -658,13 +655,9 @@
+ 
+ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
+   async function getByEndpoint(ownerSubjectId: string, endpoint: string): Promise<WebPushSubscriptionRecord | null> {
+     const result = await postgresQuery(
+-<<<<<<< HEAD
+-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision
+-=======
+-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
+->>>>>>> origin/integration
++      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
+        FROM web_push_subscriptions
+        WHERE owner_subject_id = $1 AND endpoint = $2`,
+       [ownerSubjectId, endpoint]
+     );
+@@ -679,10 +672,9 @@
+       ownerSubjectId: string,
+       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
+     ): Promise<(PublicWebPushSubscription | null)[]> {
+       const result = await postgresQuery<WebPushSubscriptionRecord>(
+-<<<<<<< HEAD
+-        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision
++        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
+          FROM web_push_subscriptions AS push
+          WHERE push.owner_subject_id = $1
+            AND ($2::boolean = FALSE OR (
+              push.revoked_at IS NULL
+@@ -693,15 +685,8 @@
+                  AND session.revoked_at IS NULL
+              ))
+            ))
+          ORDER BY push.updated_at DESC, push.id ASC`,
+-=======
+-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
+-         FROM web_push_subscriptions
+-         WHERE owner_subject_id = $1
+-           AND ($2::boolean = FALSE OR revoked_at IS NULL)
+-         ORDER BY updated_at DESC, id ASC`,
+->>>>>>> origin/integration
+         [ownerSubjectId, Boolean(activeOnly)]
+       );
+       return result.rows.map((record: WebPushSubscriptionRecord) => publicRecord(record, { includeEndpoint }));
+     },
+@@ -710,10 +695,9 @@
+       if (!normalizedOwnerSubjectId) {
+         return [];
+       }
+       const result = await postgresQuery<WebPushSubscriptionRecord>(
+-<<<<<<< HEAD
+-        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision
++        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
+          FROM web_push_subscriptions AS push
+          WHERE push.owner_subject_id = $1
+            AND push.revoked_at IS NULL
+            AND (push.owner_session_hash IS NULL OR EXISTS (
+@@ -722,15 +706,8 @@
+                AND session.subject_id = push.owner_subject_id
+                AND session.revoked_at IS NULL
+            ))
+          ORDER BY push.updated_at DESC, push.id ASC`,
+-=======
+-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
+-         FROM web_push_subscriptions
+-         WHERE owner_subject_id = $1
+-           AND revoked_at IS NULL
+-         ORDER BY updated_at DESC, id ASC`,
+->>>>>>> origin/integration
+         [normalizedOwnerSubjectId]
+       );
+       return result.rows.map((record: WebPushSubscriptionRecord) => rawSubscriptionRecord(record));
+     },
+@@ -870,33 +847,21 @@
+       const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform, ownerSessionHash);
+       await postgresQuery(
+         `INSERT INTO web_push_subscriptions(
+            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
+-<<<<<<< HEAD
+-           user_agent, platform, device_label, owner_session_hash, registration_revision
+-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12)
++           user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
++         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12, $13)
+          ON CONFLICT(owner_subject_id, endpoint) DO UPDATE SET
+-=======
+-           user_agent, platform, device_label, web_origin
+-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11)
+-         ON CONFLICT(endpoint) DO UPDATE SET
+-           owner_subject_id = EXCLUDED.owner_subject_id,
+->>>>>>> origin/integration
+            p256dh = EXCLUDED.p256dh,
+            auth = EXCLUDED.auth,
+            updated_at = EXCLUDED.updated_at,
+            revoked_at = NULL,
+            user_agent = EXCLUDED.user_agent,
+            platform = EXCLUDED.platform,
+            device_label = EXCLUDED.device_label,
+-<<<<<<< HEAD
+            owner_session_hash = EXCLUDED.owner_session_hash,
+-           registration_revision = EXCLUDED.registration_revision`,
+-=======
+-           web_origin = COALESCE(EXCLUDED.web_origin,
+-             CASE WHEN web_push_subscriptions.owner_subject_id = EXCLUDED.owner_subject_id
+-               THEN web_push_subscriptions.web_origin END)`,
+->>>>>>> origin/integration
++           registration_revision = EXCLUDED.registration_revision,
++           web_origin = COALESCE(EXCLUDED.web_origin, web_push_subscriptions.web_origin)`,
+         [
+           record.id,
+           record.owner_subject_id,
+           record.endpoint,
+@@ -906,14 +871,11 @@
+           record.updated_at,
+           record.user_agent,
+           record.platform,
+           record.device_label,
+-<<<<<<< HEAD
+           record.owner_session_hash,
+           record.registration_revision,
+-=======
+           record.web_origin,
+->>>>>>> origin/integration
+         ]
+       );
+       return publicRecord(await getByEndpoint(ownerSubjectId, record.endpoint));
+     },
+diff --git a/reference-implementation/test/app-access.test.ts b/reference-implementation/test/app-access.test.ts
+--- a/reference-implementation/test/app-access.test.ts
++++ b/reference-implementation/test/app-access.test.ts
+@@ -875,9 +875,8 @@
+   assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
+   assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
+ });
+ 
+-<<<<<<< HEAD
+ test("app removal stops before any write when a package cannot be looked up or is not the owner's", async () => {
+   const app = {
+     client_id: "app",
+     sources: [{ active_grant_ids: ["g1"], package_ids: ["gpkg_1"], source: { connector_id: "mail" } }],
+@@ -903,9 +902,11 @@
+       ),
+       failure,
+     );
+     assert.deepEqual(writes, [], "no grant or package was touched");
+-=======
++  }
++});
++
+ test("an app's return host says whether it came from a registered redirect, a custom-scheme redirect or the client id", () => {
+   const grant = (clientId: string, metadata: unknown) => ({
+     grant_id: `g-${clientId}`,
+     client_id: clientId,
+@@ -967,7 +968,6 @@
+   ];
+   const projected = projectAppAccess(cases.map(([id, uris]) => grant(id, uris)), [], [], [], NOW);
+   for (const [id, , expected] of cases) {
+     assert.equal(projected.find((app) => app.client_id === id)?.return_host_from, expected, id);
+->>>>>>> origin/integration
+   }
+ });
+diff --git a/reference-implementation/test/fixtures/person-scope-ratchet.json b/reference-implementation/test/fixtures/person-scope-ratchet.json
+--- a/reference-implementation/test/fixtures/person-scope-ratchet.json
++++ b/reference-implementation/test/fixtures/person-scope-ratchet.json
+@@ -6,31 +6,11 @@
+     "lib/app-history.ts#readAppHistory": 1,
+     "lib/app-history.ts#readAppLastReads": 1,
+     "lib/app-history.ts#readAppReadingProjection": 1,
+     "lib/app-history.ts#readRecentAppRecords": 1,
+-    "lib/postgres-spine.ts#listRecentCorrelationAggregates": 1,
+-    "lib/postgres-spine.ts#postgresFoldRunSummariesByIds": 1,
+-    "lib/postgres-spine.ts#postgresGetRunRecordOutcomes": 1,
+-    "lib/postgres-spine.ts#postgresGetRunStartedEvent": 1,
+-    "lib/postgres-spine.ts#postgresGetRunTerminalEvent": 1,
+     "lib/postgres-spine.ts#postgresListAppAccess": 1,
+-    "lib/postgres-spine.ts#postgresListRunSummariesByConnectorIds": 1,
+-    "lib/postgres-spine.ts#postgresSearchSpine": 1,
+-    "lib/postgres-spine.ts#scanRecentCorrelationRows": 1,
+-    "lib/postgres-spine.ts#searchSpineSummaries": 1,
+-    "lib/spine.ts#fetchRunTerminalEventRow": 1,
+-    "lib/spine.ts#findExactMatch": 1,
+-    "lib/spine.ts#getRunRecordOutcomes": 1,
+-    "lib/spine.ts#getRunStartedEvent": 1,
+-    "lib/spine.ts#getRunTerminalEvent": 1,
+-    "lib/spine.ts#getRunTerminalStatus": 1,
+     "lib/spine.ts#listAppAccess": 1,
+     "lib/spine.ts#listAppAccessSqlite": 1,
+-    "lib/spine.ts#listRunSummariesByConnectorIds": 1,
+-    "lib/spine.ts#scopedRunEvent": 1,
+-    "lib/spine.ts#searchSpine": 1,
+-    "lib/spine.ts#searchSpineSqlite": 1,
+-    "lib/spine.ts#summariesForLike": 1,
+     "server/auth.ts#buildApprovalReviewArtifact": 1,
+     "server/auth.ts#buildBatchApprovalReviewArtifact": 1,
+     "server/auth.ts#buildConsentApprovedEventInput": 1,
+     "server/auth.ts#buildGrantIssuedEventInput": 1,
+@@ -38,15 +18,10 @@
+     "server/auth.ts#buildOwnerDeviceTokenIssuedEvent": 1,
+     "server/auth.ts#buildReviewedBatchApprovalState": 1,
+     "server/auth.ts#buildTokenIssuedEventInput": 1,
+     "server/auth.ts#createHostedMcpGrantPackage": 1,
+-    "server/auth.ts#createOwnerDeviceAuth": 1,
+     "server/auth.ts#emitPendingConsentRejected": 1,
+-    "server/auth.ts#getByClientIdForOwner": 2,
+-    "server/auth.ts#getById": 2,
+-    "server/auth.ts#getPackageById": 2,
+-    "server/auth.ts#initiateOwnerDeviceAuthorization": 1,
+-    "server/auth.ts#insert": 5,
++    "server/auth.ts#insert": 1,
+     "server/auth.ts#insertChildGrant": 2,
+     "server/auth.ts#insertForPackage": 1,
+     "server/auth.ts#insertOwner": 2,
+     "server/auth.ts#insertPackage": 2,
+@@ -55,14 +30,11 @@
+     "server/auth.ts#insertSqliteGrantTokenInCurrentTransaction": 1,
+     "server/auth.ts#issueOwnerToken": 1,
+     "server/auth.ts#issueOwnerTokenRecord": 1,
+     "server/auth.ts#issueToken": 1,
+-    "server/auth.ts#listActiveByClientId": 2,
+-    "server/auth.ts#listAll": 2,
+     "server/auth.ts#listByIssuerSubject": 2,
+     "server/auth.ts#markApproved": 4,
+     "server/auth.ts#normalizePersistedPackageMemberSource": 1,
+-    "server/auth.ts#persistApprovalReviewArtifact": 1,
+     "server/auth.ts#persistApprovedBatchGrantAtomically": 1,
+     "server/auth.ts#persistApprovedBatchRowsAtomically": 1,
+     "server/auth.ts#persistApprovedSingleGrantAtomically": 1,
+     "server/auth.ts#persistHostedPackageAtomically": 1,
+@@ -95,70 +67,35 @@
+     "server/connection-scoped-run-env.ts#buildControllerStaticSecretRunEnvResolver.(anonymous)": 1,
+     "server/connector-instance-canonicalization.ts#loadOwnerConnectorInstanceGroupsPostgres": 1,
+     "server/connector-instance-canonicalization.ts#loadOwnerConnectorInstanceGroupsSqlite": 1,
+     "server/connector-instance-utils.ts#makeConnectorInstanceId": 1,
+-    "server/connector-run-evidence.ts#getLatestConnectorRunSummary": 1,
+-    "server/connector-run-evidence.ts#getLatestRunSummaryAcrossConnections": 1,
+-    "server/connector-run-evidence.ts#getLatestRunSummaryAmongConnections": 1,
+-    "server/connector-run-evidence.ts#latestRunSummary": 1,
+-    "server/connector-schema-builder.ts#getConnectorFreshnessEvidence": 1,
+     "server/core-source-authorization.ts#materializeCoreResolvedGrant": 1,
+     "server/db.ts#makeDefaultAccountConnectorInstanceId": 1,
+     "server/index.ts#applyRecoveryOwnerSessionReset": 1,
+-    "server/index.ts#buildAsApp.canAccessRun": 1,
+     "server/index.ts#buildAsApp.clearDefaultAccountTombstone": 1,
+-    "server/index.ts#buildAsApp.getConnectorDetail": 1,
+-    "server/index.ts#buildAsApp.getFleetHealthVerdict": 1,
+-    "server/index.ts#buildAsApp.getRunTerminalStatus": 1,
+-    "server/index.ts#buildAsApp.isLiveLocalAdmin": 1,
+     "server/index.ts#buildAsApp.listActiveTokensForOwnerClient": 1,
+     "server/index.ts#buildAsApp.listBindingsForLabels": 1,
+     "server/index.ts#buildAsApp.listConnectorSummaryPage": 1,
+     "server/index.ts#buildAsApp.listOwnerIssuedClients": 1,
+-    "server/index.ts#buildAsApp.listSchedules": 1,
+-    "server/index.ts#buildAsApp.listSpineCorrelations": 1,
+-    "server/index.ts#buildAsApp.onPersonAdminAccessLost": 1,
+     "server/index.ts#buildAsApp.reserve": 1,
+     "server/index.ts#buildAsApp.resetConnectionState": 1,
+     "server/index.ts#buildAsApp.resumeHistoricalArchiveConnectionAndRunFirstSync": 1,
+     "server/index.ts#buildAsApp.resumeHistoricalArchiveConnectionIfPaused": 1,
+     "server/index.ts#buildAsApp.revokeOwnerClientTokenByPublicId": 1,
+-    "server/index.ts#buildAsApp.searchSpine": 1,
+     "server/index.ts#buildConnectionScopedRunEnvResolver.(anonymous)": 1,
+     "server/index.ts#buildControllerProviderAuthRunEnvResolver.(anonymous)": 1,
+     "server/index.ts#buildControllerStaticSecretRunEnvResolver.(anonymous)": 1,
+-    "server/index.ts#buildRsApp.getOwnerConnectionDiagnostics": 1,
+     "server/index.ts#buildRsApp.listPausedConnectionsForConnector": 1,
+     "server/index.ts#buildRsApp.listRevokedConnectionsForConnector": 1,
+     "server/index.ts#buildRsApp.markAcceptedRecordRejectionsStale": 1,
+-    "server/index.ts#buildRsApp.notifyAppRead": 1,
+     "server/index.ts#buildRsApp.resetConnectionState": 1,
+     "server/index.ts#buildRsApp.resolveSourceWebhookTarget": 1,
+     "server/index.ts#createReferenceSchedulerManager": 1,
+-    "server/index.ts#createReferenceSchedulerManager.cancelRunsForPerson": 1,
+-    "server/index.ts#createReferenceSchedulerManager.resolveScheduledConnectionScopedRunEnv": 1,
+     "server/index.ts#createReferenceSchedulerManager.restart.admitRunConnection": 1,
+-    "server/index.ts#createReferenceSchedulerManager.restart.onInteraction.recipients.map(callback)": 1,
+     "server/index.ts#createReferenceSchedulerManager.restart.refreshOwnerToken": 1,
+-    "server/index.ts#deleteOwnedConnection.deleteRecordRejectionsPostgres": 1,
+-    "server/index.ts#deleteOwnedConnection.deleteRecordRejectionsSqlite": 1,
+     "server/index.ts#resetOwnerConnectionAndStartFullSync": 1,
+     "server/index.ts#resolveOwnerConnectorNamespace": 1,
+-<<<<<<< HEAD
+-    "server/index.ts#startServer.admitRunConnection": 1,
+-    "server/index.ts#startServer.cancelScheduledRun": 1,
+-    "server/index.ts#startServer.onDeviceSilenceOpened.connectorDisplayName": 1,
+-    "server/index.ts#startServer.onPersonAccessChanged": 1,
+-    "server/index.ts#sweepExpiredPeople.deleteConnection": 1,
+-    "server/live-revisions.ts#createLiveRevisions.bumpAppReads": 1,
+-    "server/live-revisions.ts#createLiveRevisions.emit": 1,
+-    "server/live-revisions.ts#createLiveRevisions.snapshot": 1,
+-    "server/live-revisions.ts#createLiveRevisions.subscribe": 1,
+-    "server/owner-auth.ts#buildSessionHelpers.issueSession": 1,
+-    "server/owner-auth.ts#buildSessionHelpers.issueToken": 1,
+-=======
+     "server/index.ts#startServerOwned.admitRunConnection": 1,
+->>>>>>> origin/integration
+     "server/owner-auth.ts#buildSessionHelpers.listOwnerBearers": 1,
+     "server/owner-auth.ts#buildSessionHelpers.listSessions": 1,
+     "server/owner-auth.ts#buildSessionHelpers.revokeAllSessions": 1,
+     "server/owner-auth.ts#buildSessionHelpers.revokeOtherSessions": 1,
+@@ -181,50 +118,28 @@
+     "server/pairwise-as-context.ts#readPairwiseAsInstanceAuthority": 1,
+     "server/pairwise-as-context.ts#recordPairwiseAsInstanceAuthority": 1,
+     "server/postgres-storage.ts#makeDefaultAccountConnectorInstanceId": 1,
+     "server/provider-auth/generic-dispatch.ts#createGenericProviderAuthDispatch.storeTokens": 1,
+-    "server/read-authority.ts#activePerson": 1,
+     "server/record-rejection-replay-key.ts#recordRejectionReplayKey": 1,
+-    "server/record-version-stats.ts#buildGroundTruthWhere": 1,
+-    "server/record-version-stats.ts#listRecordVersionGroundTruthStreams": 1,
+-    "server/records.ts#getDatasetBlobBytes": 1,
+-    "server/ref-control.ts#buildTimelineSql": 1,
+-    "server/ref-control.ts#collectPairEntries": 1,
+-    "server/ref-control.ts#collectRecordsTimelineEntries": 1,
+-    "server/ref-control.ts#enumerateCandidatePairs": 1,
+-    "server/ref-control.ts#getConnectorDetail": 1,
+-    "server/ref-control.ts#getConnectorSummaryForRoute": 1,
+-    "server/ref-control.ts#getOwnerConnectionDiagnostics": 1,
+     "server/ref-control.ts#listConnectorSourcesSummaryPage": 1,
+     "server/ref-control.ts#listConnectorSummaryPage": 1,
+     "server/ref-control.ts#listOwnerVisibleConnectorInstancePage": 1,
+     "server/ref-control.ts#listOwnerVisibleConnectorInstances": 1,
+     "server/ref-control.ts#listSourcesVisibleConnectorInstancePage": 1,
+     "server/ref-control.ts#projectConnectorIdentityInventoryPage": 1,
+     "server/ref-control.ts#projectConnectorSummaryIdentityPage": 1,
+-    "server/ref-control.ts#resolveOwnerVisibleConnectionForRoute": 1,
+     "server/ref-control.ts#retireExpiredBrowserEnrollmentShellsForMaintenance": 1,
+     "server/ref-control.ts#retireExpiredBrowserEnrollmentShellsForMaintenance.listDraftBrowserEnrollmentShells": 1,
+-    "server/retained-size-read-model.ts#getPersonalRetainedSize": 1,
+-    "server/retained-size-read-model.ts#listPersonalRetainedSizeConnections": 1,
+-    "server/retained-size-read-model.ts#listPersonalRetainedSizeStreams": 1,
+-    "server/retained-size-read-model.ts#listPersonalRetainedSizeTop": 1,
+-    "server/retained-size-read-model.ts#personalProjectionRows": 1,
+-    "server/retained-size-read-model.ts#rebuildPersonalRetainedSize": 1,
+-    "server/retained-size-read-model.ts#rebuildPostgres": 1,
+-    "server/retained-size-read-model.ts#rebuildSqlite": 1,
+     "server/routes/_owner-connection-helpers.ts#rethrowAsAmbiguousConnection": 1,
+     "server/routes/as-authorize.ts#accumulateSourceEntry": 1,
+     "server/routes/as-authorize.ts#buildPackageAndRedirect": 1,
+     "server/routes/as-authorize.ts#buildSourceAccumulator": 1,
+     "server/routes/as-authorize.ts#rejectIfHostedMcpReviewDigestStale": 1,
+     "server/routes/as-consent-ui-helpers.ts#buildConnectorPickerRows": 1,
+     "server/routes/as-consent-ui-helpers.ts#buildHostedMcpConsentChallengeModel": 1,
+-    "server/routes/as-consent-ui-helpers.ts#createConsentSourceNameLookup.(anonymous)": 1,
+     "server/routes/as-consent-ui-helpers.ts#listHostedMcpPickerRows": 1,
+     "server/routes/as-consent-ui-helpers.ts#renderHostedMcpSourceSelection": 1,
+     "server/routes/as-consent-ui-helpers.ts#resolveHostedMcpPickerSnapshotDigest": 1,
+-    "server/routes/as-consent-ui-helpers.ts#resolvePendingSourceNames": 1,
+     "server/routes/as-consent.ts#mountAsConsent.getPendingGrantFromRequestUri": 1,
+     "server/routes/owner-connection-config.ts#actorForToken": 1,
+     "server/routes/owner-connection-delete.ts#emitDeleteAudit": 1,
+     "server/routes/owner-connection-diagnostics.ts#emitDiagnosticsAudit": 1,
+@@ -260,10 +175,8 @@
+     "server/routes/ref-connection-resume.ts#emitSessionResumeAudit": 1,
+     "server/routes/ref-connection-resume.ts#resolveSessionResumeNamespace": 1,
+     "server/routes/ref-connectors.ts#emitConnectionControlAudit": 1,
+     "server/routes/ref-connectors.ts#executeRunNow": 1,
+-    "server/routes/ref-connectors.ts#sendConnectionScopedConnectorSummary": 1,
+-    "server/routes/ref-dataset.ts#buildAutoReconciledRetainedSizeProjection": 1,
+     "server/routes/ref-device-exporters.ts#buildDeviceExporterDiagnostics": 1,
+     "server/routes/ref-device-exporters.ts#resolveActiveDeviceConnectorInstance": 1,
+     "server/routes/ref-manual-upload-draft-connection.ts#claimManualUploadStaging": 1,
+     "server/routes/ref-manual-upload-draft-connection.ts#createManualUploadDraftConnection": 1,
+@@ -281,9 +194,8 @@
+     "server/routes/ref-provider-auth.ts#emitInitiateAudit": 1,
+     "server/routes/ref-provider-auth.ts#rejectWithCodeMissing": 1,
+     "server/routes/ref-provider-auth.ts#rejectWithRedirectUriMismatch": 1,
+     "server/routes/ref-provider-auth.ts#rejectWithStateExpired": 1,
+-    "server/routes/ref-run-status.ts#findPersonalActiveRun": 1,
+     "server/routes/ref-static-secret-credentials.ts#autoResumeAfterCredentialCapture": 1,
+     "server/routes/ref-static-secret-credentials.ts#claimOrGuardReplacement": 1,
+     "server/routes/ref-static-secret-credentials.ts#claimProbedStaticSecretIdentity": 1,
+     "server/routes/ref-static-secret-credentials.ts#emitCaptureAudit": 1,
+@@ -302,10 +214,8 @@
+     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager": 1,
+     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.resolveScheduledConnectionScopedRunEnv": 1,
+     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.admitRunConnection": 1,
+     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.refreshOwnerToken": 1,
+-    "server/search-semantic.ts#buildSemanticSnapshot": 1,
+-    "server/search-semantic.ts#embedSemanticQueryWithCache": 1,
+     "server/search.ts#createLexicalSearchNativeDependencies": 1,
+     "server/static-secret-identity.ts#findExistingStaticSecretIdentity": 1,
+     "server/static-secret-identity.ts#findLegacyStaticSecretIdentity": 1,
+     "server/static-secret-identity.ts#identityBindingKey": 1,
+@@ -314,9 +224,8 @@
+     "server/static-secret-identity.ts#staticSecretVerifiedIdentityBindingKey": 1,
+     "server/stores/acquisition-batch-store.ts#createPostgresAcquisitionBatchStore.findByArtifactHash": 1,
+     "server/stores/acquisition-batch-store.ts#createSqliteAcquisitionBatchStore.findByArtifactHash": 1,
+     "server/stores/acquisition-batch-store.ts#makeAcquisitionBatchId": 1,
+-    "server/stores/client-event-subscription-store.ts#getSubscriptionSummary": 1,
+     "server/stores/connector-instance-config-store.ts#assertOwnerSubjectMatches": 1,
+     "server/stores/connector-instance-credential-store.ts#assertCaptureArgs": 1,
+     "server/stores/connector-instance-credential-store.ts#buildStore.capture": 1,
+     "server/stores/connector-instance-credential-store.ts#buildStore.recoverSecret": 1,
+@@ -328,9 +237,8 @@
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.countActiveByOwnerConnectorIds": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.deleteConnection": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.ensureDefaultAccountConnection": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.getByBinding": 1,
+-    "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.getForOwner": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.getTombstoneByBinding": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.listActiveByConnector": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.listByOwner": 1,
+     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.listByOwnerIncludingDrafts": 1,
+@@ -345,9 +253,8 @@
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.countActiveByOwnerConnectorIds": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.deleteConnection": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.ensureDefaultAccountConnection": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.getByBinding": 1,
+-    "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.getForOwner": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.getTombstoneByBinding": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.listActiveByConnector": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.listByOwner": 1,
+     "server/stores/connector-instance-store.ts#createSqliteConnectorInstanceStore.listByOwnerIncludingDrafts": 1,
+@@ -378,14 +285,10 @@
+     "server/stores/device-exporter-store.ts#createPostgresDeviceExporterStore.resolveOrCreateEnrollmentDevice": 1,
+     "server/stores/device-exporter-store.ts#createSqliteDeviceExporterStore.listDevices": 1,
+     "server/stores/device-exporter-store.ts#createSqliteDeviceExporterStore.resolveOrCreateEnrollmentDevice": 1,
+     "server/stores/manual-import-set-store.ts#prepareManualImportRun": 1,
+-    "server/stores/owner-device-auth-store.ts#createOwnerDeviceAuthStore.initiate": 1,
+     "server/stores/owner-device-auth-store.ts#createOwnerDeviceAuthStore.reserveCodeGuess": 1,
+-    "server/stores/owner-password-verifier-store.ts#createOwnerPasswordVerifierStore": 1,
+-    "server/stores/owner-password-verifier-store.ts#createOwnerPasswordVerifierStore.readVersioned": 1,
+     "server/stores/owner-password-verifier-store.ts#createOwnerPasswordVerifierStore.writeAndRevokeAccess": 1,
+-    "server/stores/owner-password-verifier-store.ts#readPersonVerifierRevision": 1,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.listOwnerBearers": 1,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.listSessions": 1,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.revokeAllSessions": 1,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.revokeByPublicId": 1,
+@@ -393,21 +296,8 @@
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.revokeOwnerBearer": 1,
+     "server/stores/owner-session-store.ts#isCurrentConsoleBearer": 1,
+     "server/stores/owner-show-on-today-store.ts#createOwnerShowOnTodayStore.listHidden": 2,
+     "server/stores/owner-show-on-today-store.ts#createOwnerShowOnTodayStore.set": 2,
+-    "server/stores/people-oidc-store.ts#enableOidc": 1,
+-    "server/stores/people-oidc-store.ts#hasActiveOidcLink": 1,
+-    "server/stores/people-oidc-store.ts#listActiveOidcSubjects.rows.map(callback)": 1,
+-    "server/stores/people-oidc-store.ts#recordOidcTest": 1,
+-    "server/stores/people-store.ts#createPeopleStore.adoptInstallOwner": 1,
+-    "server/stores/people-store.ts#createPeopleStore.findBySubject": 1,
+-    "server/stores/people-store.ts#createPeopleStore.setRecoveryCodeHash": 1,
+-    "server/stores/people-store.ts#createPeopleStore.setSignInName": 1,
+-    "server/stores/people-store.ts#createPeopleStore.touchSignedIn": 1,
+-    "server/stores/people-store.ts#hasOtherActiveAdmin": 1,
+-    "server/stores/people-store.ts#isPersonDisabled": 1,
+-    "server/stores/people-store.ts#personValues": 1,
+-    "server/stores/people-store.ts#setPersonAdmin": 1,
+     "server/stores/provider-auth-run-credentials.ts#resolveProviderAuthRunEnv": 1,
+     "server/stores/record-rejection-store.ts#assertPostgresWritable": 1,
+     "server/stores/record-rejection-store.ts#assertSqliteWritable": 1,
+     "server/stores/record-rejection-store.ts#deletePostgresRecordRejectionsForConnection": 1,
+@@ -418,22 +308,15 @@
+     "server/stores/record-rejection-store.ts#getSqliteRecordRejectionDetail": 1,
+     "server/stores/record-rejection-store.ts#listPostgresRecordRejections": 1,
+     "server/stores/record-rejection-store.ts#listSqliteRecordRejections": 1,
+     "server/stores/static-secret-run-credentials.ts#resolveStaticSecretRunEnv": 1,
+-    "server/streaming/playground.ts#createPlayground.canAccessLocalRun": 1,
+-    "server/streaming/playground.ts#createPlayground.createAndTrackPlaygroundSession": 1,
+-    "server/streaming/playground.ts#createPlayground.createCdpPlaygroundSession": 1,
+-    "server/streaming/playground.ts#createPlayground.localScope": 1,
+-    "server/streaming/playground.ts#createPlayground.releaseLocalAdmin": 1,
+     "server/web-push-notifications.ts#buildSubscriptionRecord": 1,
+     "server/web-push-notifications.ts#createMemoryWebPushSubscriptionStore.list": 1,
+     "server/web-push-notifications.ts#createMemoryWebPushSubscriptionStore.revoke": 1,
+     "server/web-push-notifications.ts#createMemoryWebPushSubscriptionStore.upsert": 1,
+-    "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.getByEndpoint": 1,
+     "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.list": 1,
+     "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.revoke": 1,
+     "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.upsert": 1,
+-    "server/web-push-notifications.ts#createSqliteWebPushSubscriptionStore.getByEndpoint": 1,
+     "server/web-push-notifications.ts#createSqliteWebPushSubscriptionStore.list": 1,
+     "server/web-push-notifications.ts#createSqliteWebPushSubscriptionStore.revoke": 1,
+     "server/web-push-notifications.ts#createSqliteWebPushSubscriptionStore.upsert": 1,
+     "server/web-push-notifications.ts#fanoutAssistanceWebPush": 1,
+@@ -444,19 +327,11 @@
+     "server/web-push-notifications.ts#fanoutTestWebPush": 1,
+     "server/web-push-notifications.ts#sendPayloadToOwnerSubscriptions": 1
+   },
+   "scopeMakers": {
+-    "server/auth.ts#requireValidParentPackageLinkage": 1,
+-    "server/auth.ts#resolveCimdClientForGrant": 1,
+-    "server/index.ts#buildAsApp.ownerPersonScope": 2,
+-    "server/index.ts#buildAsApp.readCurrentAuthority": 1,
+-    "server/index.ts#buildRsApp.callerSeesAdminTopics": 1,
++    "server/index.ts#buildAsApp.ownerPersonScope": 1,
+     "server/index.ts#getVisibleStreamFreshness": 2,
+-<<<<<<< HEAD
+-    "server/index.ts#startServer": 1,
+-=======
+     "server/index.ts#startServerOwned": 1,
+->>>>>>> origin/integration
+     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
+     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
+     "server/routes/rs-read.ts#buildRecordsListDeps.queryRecords": 1,
+     "server/routes/rs-read.ts#buildStreamAggregateDeps.aggregate": 1,
+@@ -491,38 +366,31 @@
+     "lib/postgres-spine.ts#postgresGetRunStartedEvent": 1,
+     "lib/postgres-spine.ts#postgresListRunSummariesByConnectorIds": 1,
+     "lib/postgres-spine.ts#postgresListSpineEventsPage": 1,
+     "lib/postgres-spine.ts#postgresSearchSpine": 1,
+-    "lib/postgres-spine.ts#readRunTerminalEvent": 1,
+     "lib/postgres-spine.ts#scanRecentCorrelationRows": 1,
+     "lib/postgres-spine.ts#searchSpineSummaries": 1,
+     "lib/spine.ts#buildCorrelationAggregateSql": 1,
+-    "lib/spine.ts#findExactMatch": 2,
+     "lib/spine.ts#hasActiveRunLease": 1,
+     "lib/spine.ts#listRunSummariesByConnectorIds": 1,
+-    "lib/spine.ts#listSpineEventsPage": 1,
+     "lib/spine.ts#loadEventsForSummaries": 1,
+-    "lib/spine.ts#summariesForLike": 1,
+     "lib/sync-history.ts#readSyncHistory": 1,
+     "server/auth.ts#approveAtomically.withPostgresTransaction(callback)": 1,
+     "server/auth.ts#consumeOAuthAuthorizationCodeAtomically.withPostgresTransaction(callback)": 1,
+     "server/auth.ts#countActiveTokensByClientId": 1,
+-    "server/auth.ts#deleteCimdDocument": 2,
+     "server/auth.ts#disableClientEventSubscriptionsForDeletedClient": 1,
+     "server/auth.ts#disableClientEventSubscriptionsForDeletedClient.forEachSequential(callback)": 1,
+     "server/auth.ts#exchangeGrantScopedDeviceCode": 2,
+     "server/auth.ts#getByApprovalId": 1,
+     "server/auth.ts#getByDeviceCode": 1,
+-    "server/auth.ts#getByIdInstanceWide": 2,
+     "server/auth.ts#getByUserCode": 1,
+     "server/auth.ts#insert": 1,
+     "server/auth.ts#insertPostgresGrantToken": 1,
+     "server/auth.ts#issuePostgresRefreshGrantAccessToken": 1,
+     "server/auth.ts#listAllMembers": 1,
+     "server/auth.ts#listMemberLifecycleByPackage": 1,
+     "server/auth.ts#markDeniedAtomically.withPostgresTransaction(callback)": 1,
+     "server/auth.ts#markExpired": 2,
+-    "server/auth.ts#markPackageRevokedCascade.withAccessLocks(callback)": 3,
+     "server/auth.ts#moveSourceIdentityPostgres": 5,
+     "server/auth.ts#moveSourceIdentitySqlite": 5,
+     "server/auth.ts#persistApprovalReviewArtifact": 2,
+     "server/auth.ts#persistManifestAndAdvanceGenerations.transaction(callback)": 5,
+@@ -531,9 +399,8 @@
+     "server/auth.ts#recordWrongCode.withPostgresTransaction(callback)": 1,
+     "server/auth.ts#revokeByClientId": 1,
+     "server/auth.ts#revokeByTokenId": 1,
+     "server/auth.ts#revokeClientAccessArtifacts": 2,
+-    "server/auth.ts#revokeGrantStorage.withAccessLocks(callback)": 3,
+     "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 6,
+     "server/auth.ts#updateLastPolled": 2,
+     "server/connector-id-rename-migration.ts#collisionWrites": 2,
+     "server/connector-id-rename-migration.ts#migrateRenamedConnectorIdsPostgres": 1,
+@@ -624,10 +491,8 @@
+     "server/pairwise-identity.ts#migratePairwiseIdentityIssuer.db.transaction(callback)": 4,
+     "server/pairwise-identity.ts#migratePairwiseIdentityIssuer.withPostgresTransaction(callback)": 4,
+     "server/pairwise-identity.ts#persistTrustedClientSectorMembership.withPostgresTransaction(callback)": 1,
+     "server/pairwise-identity.ts#resolvePairwiseHandle.withPostgresTransaction(callback)": 1,
+-    "server/people-purge.ts#purgeOperations": 1,
+-    "server/people-upgrade.ts#(module)": 1,
+     "server/postgres-records.ts#advancePostgresRecordResetGenerationForStreams": 3,
+     "server/postgres-records.ts#allocateNextVersion": 1,
+     "server/postgres-records.ts#assertPostgresConnectorInstanceWritable": 1,
+     "server/postgres-records.ts#assertPostgresRunStillAdmitted": 1,
+@@ -958,9 +823,8 @@
+     "server/queries/search-semantic/rowid/insert.sql#(file)": 1,
+     "server/queries/search-semantic/rowid/page-by-connector.sql#(file)": 1,
+     "server/queries/search-semantic/rowid/page-by-record-and-stream-prefix.sql#(file)": 1,
+     "server/queries/search-semantic/rowid/page-by-scope.sql#(file)": 1,
+-    "server/queries/search/backfill/active-instances.sql#(file)": 1,
+     "server/queries/search/index-dirty/backlog-by-connector.sql#(file)": 1,
+     "server/queries/search/index-dirty/clear.sql#(file)": 1,
+     "server/queries/search/index-dirty/count-dirty.sql#(file)": 1,
+     "server/queries/search/index-dirty/get-by-scope.sql#(file)": 1,
+@@ -1062,9 +926,8 @@
+     "server/retained-size-read-model.ts#createRetainedSizeSqliteStore.markStreamRowsDirty": 2,
+     "server/retained-size-read-model.ts#fetchRetainedSizeStreamRowsByInstanceIds": 2,
+     "server/retained-size-read-model.ts#insertTopRowsPostgres.runSequentially(callback)": 1,
+     "server/retained-size-read-model.ts#insertTopRowsSqlite": 1,
+-    "server/retained-size-read-model.ts#listPersonalRetainedSizeTop": 4,
+     "server/retained-size-read-model.ts#listRetainedSizeConnectionsByInstanceIds": 2,
+     "server/retained-size-read-model.ts#markTopRowsDirtyPostgres": 1,
+     "server/retained-size-read-model.ts#markTopRowsDirtySqlite": 1,
+     "server/retained-size-read-model.ts#rebuildPostgres.withPostgresTransaction(callback)": 4,
+@@ -1110,9 +973,8 @@
+     "server/search-semantic.ts#sqliteSemanticCandidatesPage": 1,
+     "server/search.ts#buildCandidateRecordKeys": 1,
+     "server/search.ts#buildPostgresCandidateRecordKeys": 1,
+     "server/search.ts#querySqliteFtsPlanEntry": 1,
+-    "server/search.ts#resolveLexicalBackfillConnectorInstanceIds": 1,
+     "server/storage-backend.ts#createPostgresStorageBackend.listRowsForAggregation": 1,
+     "server/stores/acquisition-batch-store.ts#createPostgresAcquisitionBatchStore.get": 1,
+     "server/stores/acquisition-batch-store.ts#createPostgresAcquisitionBatchStore.listByConnection": 1,
+     "server/stores/acquisition-batch-store.ts#createPostgresAcquisitionBatchStore.listByConnectionIds": 1,
+@@ -1173,9 +1035,8 @@
+     "server/stores/checkpoint-withhold-store.ts#upsertOutcome": 1,
+     "server/stores/client-event-subscription-store.ts#createPostgresClientEventSubscriptionStore.deleteSubscription": 1,
+     "server/stores/client-event-subscription-store.ts#createPostgresClientEventSubscriptionStore.updateSecret": 1,
+     "server/stores/client-event-subscription-store.ts#createPostgresClientEventSubscriptionStore.updateStatus": 1,
+-    "server/stores/client-event-subscription-store.ts#finishQueueDelivery.withPostgresTransaction(callback)": 1,
+     "server/stores/collection-revision-store.ts#(module)": 1,
+     "server/stores/collection-revision-store.ts#advancePostgresCollectionRevisionInTransaction": 3,
+     "server/stores/collection-revision-store.ts#advanceSqliteCollectionRevisionInTransaction": 2,
+     "server/stores/collection-revision-store.ts#advanceSqliteCollectionRevisionInTransaction.advancedRevision(callback)": 1,
+@@ -1337,9 +1198,9 @@
+     "server/stores/manual-upload-artifact-store.ts#createSqliteManualUploadArtifactStore.listInFlightNotOwnedByEpoch": 1,
+     "server/stores/manual-upload-artifact-store.ts#createSqliteManualUploadArtifactStore.update": 1,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.readSession": 2,
+     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.revokeSession": 2,
+-    "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.touchSession": 4,
++    "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.touchSession": 2,
+     "server/stores/provider-invalidation-proof-store.ts#createPostgresStore.load": 1,
+     "server/stores/provider-invalidation-proof-store.ts#createPostgresStore.markRepaired": 1,
+     "server/stores/provider-invalidation-proof-store.ts#createPostgresStore.record": 1,
+     "server/stores/provider-invalidation-proof-store.ts#createSqliteStore.load": 1,

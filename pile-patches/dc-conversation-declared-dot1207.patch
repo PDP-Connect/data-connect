@@ -1,0 +1,193 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+index 42cd37f50..8627ba29e 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
+ import { mock, test } from "node:test";
+ import * as React from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+-import { chatgptStreams } from "../../../../sources/lib/reading-view-fixture.ts";
++import { chatgptStreams, shippedReadingStreams } from "../../../../sources/lib/reading-view-fixture.ts";
+ 
+ // Risks: a conversation's page shows raw fields and no conversation; a message's page shows raw
+ // fields instead of the message in its conversation; a long conversation loads whole.
+@@ -20,6 +20,15 @@ mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href,
+ // The pinned ChatGPT manifest with the declarations the connector repo still has to add.
+ const manifest = { streams: chatgptStreams() };
+ let manifestStreams = manifest.streams;
++const chaseTransaction = {
++  data: {
++    id: "acct-1|qfx-33", account_id: "acct-1", account_name: "Household checking",
++    fitid: "qfx-33", date: "2026-03-02", amount: -2459, currency: "USD", name: "Local Grocer",
++  },
++  emitted_at: "2026-03-02T00:00:00.000Z", id: "acct-1|qfx-33", object: "record", stream: "transactions", warnings: [],
++};
++const chaseAccount = { ...chaseTransaction, data: { id: "acct-1", name: "Household checking" }, id: "acct-1", stream: "accounts" };
++let chaseParentReads = 0;
+ const TOTAL = 5000;
+ const at = (n: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, n)).toISOString();
+ const conversation = {
+@@ -83,6 +92,11 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
+ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+   namedExports: {
+     getRecord: async (_c: string, stream: string, id: string) => {
++      if (stream === "transactions" && id === chaseTransaction.id) return chaseTransaction;
++      if (stream === "accounts" && id === chaseAccount.id) {
++        chaseParentReads++;
++        return chaseAccount;
++      }
+       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
+       const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
+       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
+@@ -148,6 +162,20 @@ test("the rendered missing-handle retry keeps only scalar reading keys on the re
+   ]);
+ });
+ 
++test("a real shipped Chase transaction stays at its own record URL", async () => {
++  manifestStreams = shippedReadingStreams("chase");
++  chaseParentReads = 0;
++  queries.length = 0;
++  try {
++    const html = await render("transactions", chaseTransaction.id);
++    assert.match(html, /Local Grocer/);
++    assert.equal(chaseParentReads, 0);
++    assert.equal(queries.length, 0);
++  } finally {
++    manifestStreams = manifest.streams;
++  }
++});
++
+ test("a repeated around value does not prevent a message redirecting to its reader", async () => {
+   const id = "conv-big:node-4322";
+   await assert.rejects(render("messages", id, { around: ["stale", "other"] }), (error: { digest?: string }) => {
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view-fixture.ts b/apps/console/src/app/(console)/sources/lib/reading-view-fixture.ts
+index 861b9561c..f53cd4cb9 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view-fixture.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view-fixture.ts
+@@ -16,15 +16,20 @@ export interface FixtureStream {
+   [key: string]: unknown;
+ }
+ 
++/** Read the pinned manifest unchanged. Use this for product regressions, not the forward-looking fixture below. */
++export function shippedReadingStreams(connector: string): FixtureStream[] {
++  return (JSON.parse(
++    readFileSync(path.resolve(process.cwd(), "../../reference-implementation/test/fixtures/shipped-manifests/connectors", connector, "manifest.json"), "utf8"),
++  ) as { streams: FixtureStream[] }).streams;
++}
++
+ /**
+  * The pinned shipped ChatGPT manifest's streams, with the reading-view declarations applied or left out.
+  * The pin itself is not edited: it records what shipped. `declare: false` is the manifest as it is today.
+  */
+ export function chatgptStreams({ actorValues = true, readingPath = true }: { actorValues?: boolean; readingPath?: boolean } = {}): FixtureStream[] {
+-  const manifest = JSON.parse(
+-    readFileSync(path.resolve(process.cwd(), "../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json"), "utf8"),
+-  ) as { streams: FixtureStream[] };
+-  const properties = manifest.streams.find((stream) => stream.name === "messages")?.schema?.properties;
++  const streams = shippedReadingStreams("chatgpt");
++  const properties = streams.find((stream) => stream.name === "messages")?.schema?.properties;
+   if (!properties?.role || !properties.on_current_branch) {
+     throw new Error("the pinned ChatGPT manifest no longer has the messages fields this fixture declares on");
+   }
+@@ -32,5 +37,5 @@ export function chatgptStreams({ actorValues = true, readingPath = true }: { act
+   delete properties.role.x_pdpp_actor_values;
+   if (readingPath) Object.assign(properties.on_current_branch, CHATGPT_READING_DECLARATIONS.path);
+   if (actorValues) Object.assign(properties.role, CHATGPT_READING_DECLARATIONS.actor);
+-  return manifest.streams;
++  return streams;
+ }
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view.test.ts b/apps/console/src/app/(console)/sources/lib/reading-view.test.ts
+index 9f6bb4dd9..105d90a5b 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view.test.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view.test.ts
+@@ -3,9 +3,10 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ import { parseFieldRole } from "@pdpp/display";
+-import { chatgptStreams } from "./reading-view-fixture.ts";
++import { chatgptStreams, shippedReadingStreams } from "./reading-view-fixture.ts";
+ import {
+   type ReadingQuery,
++  type ReadingStream,
+   decodeDeclaredText,
+   loadReadingWindow,
+   readingEntries,
+@@ -22,6 +23,28 @@ const today = { streams: chatgptStreams({ actorValues: false, readingPath: false
+ const noPath = { streams: chatgptStreams({ readingPath: false }) };
+ const noKinds = { streams: chatgptStreams({ actorValues: false }) };
+ 
++test("shipped Chase transactions and pending activity stay on their own pages", () => {
++  const streams = shippedReadingStreams("chase") as ReadingStream[];
++  const transaction = {
++    id: "checking-1|qfx-33", account_id: "checking-1", account_name: "Household checking",
++    fitid: "qfx-33", date: "2026-03-02", amount: -2459, currency: "USD", name: "Grocer",
++  };
++  const activity = { ...transaction, activity_date: transaction.date, description: "Grocer" };
++  assert.equal(readingParentOf(streams, "transactions", transaction), null);
++  assert.equal(readingParentOf(streams, "current_activity", activity), null);
++  assert.equal(readingViewEdge(streams, "accounts"), null);
++});
++
++test("undeclared shipped ChatGPT conversations cannot use the reading view", () => {
++  const streams = shippedReadingStreams("chatgpt") as ReadingStream[];
++  const message = {
++    id: "chat:node-1", conversation_id: "chat", content: "Hi", create_time: "2026-03-02T09:00:00.000Z",
++    on_current_branch: true, role: "user",
++  };
++  assert.equal(readingParentOf(streams, "messages", message), null);
++  assert.equal(readingViewEdge(streams, "conversations"), null);
++});
++
+ test("a stream whose children declare an author and a body is read as a conversation", () => {
+   assert.deepEqual(readingViewEdge(manifest.streams as never, "conversations"), {
+     actorField: "role",
+@@ -36,13 +59,9 @@ test("a stream whose children declare an author and a body is read as a conversa
+   });
+ });
+ 
+-test("a manifest that declares no reading-path or actor kinds still reads, with neither", () => {
+-  const edgeToday = readingViewEdge(today.streams as never, "conversations");
+-  assert.ok(edgeToday);
+-  assert.equal(edgeToday.pathField, undefined);
+-  assert.equal(edgeToday.actorValues, undefined);
++test("an ordered actor/title child without either reading declaration is not a conversation", () => {
++  assert.equal(readingViewEdge(today.streams as never, "conversations"), null);
+ });
+-
+ test("only well formed actor value lists are read; a value in two classes names nobody", () => {
+   const streams = chatgptStreams();
+   const role = streams.find((stream) => stream.name === "messages")?.schema?.properties.role;
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view.ts b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+index 67e93d2b6..625b9b67f 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+@@ -15,8 +15,9 @@
+  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
+  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
+  *     declare the field would have them interleaved, so the manifest must declare it.
+- * A child stream that lacks an author, a body or an order is not read this way, so a ledger's
+- * transactions never turn their account into a conversation.
++ * Actor, primary title and a parent are not conversation metadata. A child needs either
++ * an explicit actor-value classification or a reading-path declaration as well as the
++ * relation, fields and order needed to render it.
+  */
+ 
+ export interface ReadingStream {
+@@ -84,9 +85,6 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+   const relation = (child.relationships ?? []).find(
+     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
+   );
+-  // A child with an explicit amount is a record row, not prose, even when it
+-  // also declares an actor and a primary title.
+-  if (fieldWithRole(child, "amount")) return null;
+   const actorField = fieldWithRole(child, "actor");
+   const bodyField = fieldWithRole(child, "primary-title");
+   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
+@@ -96,6 +94,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+   }
+   const pathField = fieldWithRole(child, "reading-path");
+   const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
++  if (!pathField && !actorValues) return null;
+   const body = child.schema?.properties?.[bodyField];
+   const encoding = body?.x_pdpp_text_encoding;
+   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;

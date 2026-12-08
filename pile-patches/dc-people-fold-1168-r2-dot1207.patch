@@ -1,0 +1,3357 @@
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -86,16 +86,13 @@
+ import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+-<<<<<<< HEAD
+-import {
+-  createPeopleStore,
+-  foundAtPasswordSignIn,
+-  type PeopleStore,
+-  type PersonRecord,
+-  serverOwnerName,
+-  signInNameRequiredFor,
+-} from "./stores/people-store.ts";
+-=======
+-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++import {
++  createPeopleStore,
++  isLiveAdmin,
++  foundAtPasswordSignIn,
++  type PeopleStore,
++  type PersonRecord,
++  serverOwnerName,
++  signInNameRequiredFor,
++} from "./stores/people-store.ts";
+ import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+ import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
+@@ -1832,11 +1829,7 @@
+         object: "owner_password",
+         source: person ? context.credentialSourceFor(person) : "disabled",
+-<<<<<<< HEAD
+-        is_admin: person?.isAdmin === true,
+-        // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
+-        sign_in_name: person?.signInName ?? null,
+-=======
+-        is_admin: isLiveAdmin(person),
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++        is_admin: isLiveAdmin(person),
++        // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
++        sign_in_name: person?.signInName ?? null,
+         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
+         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
+diff --git a/reference-implementation/server/owner-provider-routes.ts b/reference-implementation/server/owner-provider-routes.ts
+--- a/reference-implementation/server/owner-provider-routes.ts
++++ b/reference-implementation/server/owner-provider-routes.ts
+@@ -28,15 +28,12 @@
+ 	unlinkOidcIdentity,
+ } from "./stores/people-oidc-store.ts";
+-<<<<<<< HEAD
+-import {
+-	type PeopleStore,
+-	type PersonRecord,
+-	previewPeopleInvite,
+-	redeemPeopleInvite,
+-	SIGN_IN_NAME_PATTERN,
+-} from "./stores/people-store.ts";
+-=======
+-import { isLiveAdmin, type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleInvite } from "./stores/people-store.ts";
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++import {
++	isLiveAdmin,
++	type PeopleStore,
++	type PersonRecord,
++	previewPeopleInvite,
++	redeemPeopleInvite,
++	SIGN_IN_NAME_PATTERN,
++} from "./stores/people-store.ts";
+ 
+ const BASE = "/owner/provider";
+diff --git a/apps/console/src/app/(console)/connect/connect-page.tsx b/apps/console/src/app/(console)/connect/connect-page.tsx
+--- a/apps/console/src/app/(console)/connect/connect-page.tsx
++++ b/apps/console/src/app/(console)/connect/connect-page.tsx
+@@ -353,12 +353,7 @@
+     requestStatus = (
+       <>
+-<<<<<<< HEAD
+-        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
+-        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+-        <ProviderSignInHint />
+-=======
+-        <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
+-        <p className="rr-g-second">This page updates when {inlineName} asks.</p>
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++        <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
++        <p className="rr-g-second">This page updates when {inlineName} asks.</p>
++        <ProviderSignInHint />
+       </>
+     );
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -356,9 +356,5 @@
+   return <>
+     <DayCut />
+-<<<<<<< HEAD
+-    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+-=======
+-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+   </>;
+ }
+diff --git a/apps/console/src/app/(console)/components/household-privacy.tsx b/apps/console/src/app/(console)/components/household-privacy.tsx
+--- a/apps/console/src/app/(console)/components/household-privacy.tsx
++++ b/apps/console/src/app/(console)/components/household-privacy.tsx
+@@ -2,86 +2,69 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-<<<<<<< HEAD
+-/**
+- * Who can see what on a shared server. The promise and its exception sit together in the open text;
+- * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
+- * page knows them) it says it of that person by name; without, of "the person who runs this server".
+- *
+- * The backup-key sentence names its condition. A server's recovery kit holds nothing when no credential
+- * key is set up (no kit can be exported), nothing for now when one is set up but cannot be read, the key that unlocks saved source sign-ins when one can, and
+- * the database key as well only when the server stores data in SQLite with an encryption key set
+- * (server/routes/owner-recovery-kit.ts). An invitee's page knows which (`kit`, from the invite preview)
+- * and says only that; owner pages keep the technical wording about encrypted SQLite.
+- */
+-export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
+-
+-export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: string; kit?: KitScope }) {
+-  return (
+-    <section className="rr-g-prose">
+-      <h2>Who can see your data</h2>
+-      {admin ? (
+-        <>
+-          <p>
+-            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server, so they may
+-            be able to get at what it stores.
+-          </p>
+-          <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
+-        </>
+-      ) : (
+-        <>
+-          <p>
+-            No one can see your data through their DataConnect account. The person who runs this server may be able to get at
+-            what it stores.
+-          </p>
+-          <p>
+-            The people who manage this server can see your name, how you sign in and how much space you use. They can see your
+-            role and access status, and can pause or remove access.
+-          </p>
+-        </>
+-      )}
+-      <details className="rr-g-stack">
+-        <summary>What that means</summary>
+-        <div className="rr-g-stack">
+-          <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
+-          {admin ? (
+-            <>
+-              <p>DataConnect gives {admin} no page for reading your data.</p>
+-              {kit === "none" ? (
+-                <p>This server has no backup key that unlocks saved sign-ins.</p>
+-              ) : kit === "unreadable" ? (
+-                <p>No backup key is available from this server right now.</p>
+-              ) : (
+-                <p>
+-                  {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
+-                  {kit === "saved-sign-ins-and-data" ? " It can also open a copy of everything stored here." : null}
+-                </p>
+-              )}
+-            </>
+-          ) : (
+-            <p>
+-              The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
+-              recovery kit can also include the database key.
+-            </p>
+-          )}
+-        </div>
+-      </details>
+-=======
+-import type { ReactNode } from "react";
+-
+-/**
+- * What a shared server's people can see. The caller adds what comes after it: Privacy folds the
+- * technical part, and the invitation, which has no fold, says the one thing that matters in a line.
+- */
+-export function HouseholdPrivacy({ children }: { children?: ReactNode }) {
+-  return (
+-    <section className="rr-g-prose">
+-      <h2>Who can see your data</h2>
+-      <p>On a shared server, each person sees only their own data, apps and activity in DataConnect.</p>
+-      <p>
+-        The people who manage this server can see your name, how you sign in and how much space you use.
+-        They can see your role and access status, and can pause or remove access.
+-      </p>
+-      {children}
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++import type { ReactNode } from "react";
++
++/**
++ * Who can see what on a shared server. The promise and its exception sit together in the open text;
++ * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
++ * page knows them) it says it of that person by name; without, of "the person who runs this server".
++ *
++ * The backup-key sentence names its condition. A server's recovery kit holds nothing when no credential
++ * key is set up (no kit can be exported), nothing for now when one is set up but cannot be read, the key that unlocks saved source sign-ins when one can, and
++ * the database key as well only when the server stores data in SQLite with an encryption key set
++ * (server/routes/owner-recovery-kit.ts). An invitee's page knows which (`kit`, from the invite preview)
++ * and says only that; owner pages keep the technical wording about encrypted SQLite.
++ */
++export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
++
++export function HouseholdPrivacy({ admin, kit = "saved-sign-ins", children }: { admin?: string; kit?: KitScope; children?: ReactNode }) {
++  return (
++    <section className="rr-g-prose">
++      <h2>Who can see your data</h2>
++      {admin ? (
++        <>
++          <p>
++            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server.
++            {" "}Whoever controls the server could get at what it stores.
++          </p>
++          <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
++        </>
++      ) : (
++        <>
++          <p>
++            No one can see your data through their DataConnect account. The person who runs this server may be able to get at
++            what it stores.
++          </p>
++          <p>
++            The people who manage this server can see your name, how you sign in and how much space you use. They can see your
++            role and access status, and can pause or remove access.
++          </p>
++        </>
++      )}
++      {children ?? <details className="rr-g-stack">
++        <summary>What that means</summary>
++        <div className="rr-g-stack">
++          <p>{admin ? "The sign-in service you use to get in could also get at what is stored here." : "Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here."}</p>
++          {admin ? (
++            <>
++              <p>DataConnect gives {admin} no page for reading your data.</p>
++              {kit === "none" ? (
++                <p>This server has no backup key that unlocks saved sign-ins.</p>
++              ) : kit === "unreadable" ? (
++                <p>No backup key is available from this server right now.</p>
++              ) : (
++                <p>
++                  {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
++                  {kit === "saved-sign-ins-and-data" ? " It can also open a copy of everything stored here." : null}
++                </p>
++              )}
++            </>
++          ) : (
++            <p>
++              The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
++              recovery kit can also include the database key.
++            </p>
++          )}
++        </div>
++      </details>}
+     </section>
+   );
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.ts b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+@@ -25,10 +25,6 @@
+ import { joinHuman } from "../../lib/join-human.ts";
+ import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+-<<<<<<< HEAD
+-import { addSourceIntro, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
+-=======
+-import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
+-import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
++import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
+ 
+ 
+@@ -495,23 +491,5 @@
+   // A confirmed empty source list gets the add action on Today unless something needs attention.
+   const noSources =
+-<<<<<<< HEAD
+-    !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
+-  let title = "Nothing needs you";
+-  if (firstRun || noSources) {
+-    title = addSourceIntro(input.serverOwner);
+-  } else if (!sourceReadComplete || needsReadIncomplete) {
+-    title = "Data sources";
+-  } else if (needingSources.length || approvals.length) {
+-    title = homeNeedsTitle(needingSources.length, approvals.length);
+-  } else if (syncingSources.length > 0) {
+-    title = syncingSources.length === 1
+-      ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
+-      : `Syncing ${syncingSources.length} data sources`;
+-  } else if (activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))) {
+-    title = "Everything is up to date";
+-  }
+-=======
+-    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
+ 
+   // A refreshing summary still carries the last known total; rebuilding,
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.test.ts b/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
+@@ -524,23 +524,15 @@
+ });
+ 
+-<<<<<<< HEAD
+-test("a person who joined someone's server is told whose server it is, and the person who runs it is not", () => {
+-  assert.equal(
+-    buildHomeViewModel({ ...base(), serverOwner: "Sam" }).title,
+-    "DataConnect keeps a copy of your own data on Sam’s server."
+-  );
+-  assert.equal(buildHomeViewModel({ ...base(), serverOwner: null }).title, ADD_SOURCE_INTRO);
+-});
+-
+-test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
+-  // DIRECTION.md, Home § First run: no configured data sources gets its own title.
+-  assert.equal(buildHomeViewModel(base()).title, ADD_SOURCE_INTRO);
+-=======
+-test("Home answers first run, one or many needs, and no need", () => {
+-  // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
+-  const empty = buildHomeViewModel(base());
+-  assert.equal(empty.noSources || empty.firstRun, true);
+-  assert.equal(empty.needsVisible, false);
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++test("first-use copy names the household server only for a person who joined it", async () => {
++  const { addSourceIntro, ADD_SOURCE_INTRO } = await import("./home-copy.ts");
++  assert.equal(addSourceIntro("Sam"), "DataConnect keeps a copy of your own data on Sam’s server.");
++  assert.equal(addSourceIntro(null), ADD_SOURCE_INTRO);
++});
++
++test("Home answers first run, one or many needs, and no need", () => {
++  // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
++  const empty = buildHomeViewModel(base());
++  assert.equal(empty.noSources || empty.firstRun, true);
++  assert.equal(empty.needsVisible, false);
+ 
+   const oneNeed = buildHomeViewModel(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] }));
+diff --git a/apps/console/src/app/(console)/lib/owner-account-scope.ts b/apps/console/src/app/(console)/lib/owner-account-scope.ts
+--- a/apps/console/src/app/(console)/lib/owner-account-scope.ts
++++ b/apps/console/src/app/(console)/lib/owner-account-scope.ts
+@@ -1,76 +1,32 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import "server-only";
+-<<<<<<< HEAD
++import { cookies } from "next/headers";
+ import { cache } from "react";
+-=======
+-import { cookies } from "next/headers";
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+ import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
+ 
+ export interface DashboardOwnerAccountScope {
+   kind: "open" | "signed";
+   preferencesScope: string;
+   /** Who runs this server, when this person joined it by invitation; null for the person who runs it. */
+-  serverOwner: string | null;
++  serverOwner?: string | null;
+ }
+ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
+ 
+-<<<<<<< HEAD
+-/** Read the account scope for this request without making it an auth gate. */
+-export const readDashboardOwnerAccountScope = cache(async (): Promise<DashboardOwnerAccountScope | null> => {
++/**
++ * The owner-account answer for this request, exactly as the server sent it. The browser reads the same
++ * endpoint and parses it with its own reader, so "who is signed in" has one definition.
++ *
++ * The answer carries the page's CSRF token, which is a cookie the server mints when none is sent. This read
++ * forwards the browser's own CSRF cookie so the token it gets back is the one the browser holds; the
++ * browser's later check compares tokens, and a freshly minted one here would read as a different session.
++ * Without the cookie, a signed-in answer still names the scope but is not handed to the browser as its
++ * starting state (`browserHoldsToken: false`): it holds a token the browser does not have.
++ */
++const readOwnerAccountPayload = cache(async (): Promise<{ answer: unknown; browserHoldsToken: boolean }> => {
+   try {
+-    const response = await fetch(
+-      `${getAsInternalUrl()}/owner/sessions?view=account`,
+-      await withOwnerSessionCookie({
+-        cache: "no-store",
+-        headers: { Accept: "application/json" },
+-        method: "GET",
+-      })
+-    );
+-    if (!response.ok) {
+-      return null;
+-    }
+-    const account: unknown = await response.json();
+-    if (typeof account !== "object" || account === null) {
+-      return null;
+-    }
+-    const value = account as Record<string, unknown>;
+-    if (
+-      value.object !== "owner_account" ||
+-      typeof value.preferencesScope !== "string" ||
+-      !PREFERENCES_SCOPE_PATTERN.test(value.preferencesScope)
+-    ) {
+-      return null;
+-    }
+-    if (value.csrfToken === null && value.name === null) {
+-      return { preferencesScope: value.preferencesScope, kind: "open", serverOwner: null };
+-    }
+-    if (
+-      typeof value.csrfToken === "string" &&
+-      value.csrfToken.length > 0 &&
+-      typeof value.name === "string" &&
+-      value.name.trim().length > 0
+-    ) {
+-      const owner = typeof value.serverOwner === "string" && value.serverOwner.trim() ? value.serverOwner : null;
+-      return { preferencesScope: value.preferencesScope, kind: "signed", serverOwner: owner };
+-    }
+-    return null;
+-=======
+-/**
+- * The owner-account answer for this request, exactly as the server sent it. The browser reads the same
+- * endpoint and parses it with its own reader, so "who is signed in" has one definition.
+- *
+- * The answer carries the page's CSRF token, which is a cookie the server mints when none is sent. This read
+- * forwards the browser's own CSRF cookie so the token it gets back is the one the browser holds; the
+- * browser's later check compares tokens, and a freshly minted one here would read as a different session.
+- * Without the cookie, a signed-in answer still names the scope but is not handed to the browser as its
+- * starting state (`browserHoldsToken: false`): it holds a token the browser does not have.
+- */
+-async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHoldsToken: boolean }> {
+-  try {
+     const csrf = (await cookies()).get("pdpp_owner_csrf")?.value;
+     const init = await withOwnerSessionCookie({
+       cache: "no-store",
+       headers: { Accept: "application/json" },
+@@ -82,16 +38,12 @@
+     if (!response.ok) return { answer: null, browserHoldsToken: false };
+     const answer = (await response.json()) as unknown;
+     const token = (answer as { csrfToken?: unknown } | null)?.csrfToken;
+     return { answer, browserHoldsToken: typeof token !== "string" || token === csrf };
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+   } catch {
+     return { answer: null, browserHoldsToken: false };
+   }
+-<<<<<<< HEAD
+ });
+-=======
+-}
+ 
+ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
+   if (typeof account !== "object" || account === null) {
+     return null;
+@@ -104,17 +56,18 @@
+   ) {
+     return null;
+   }
+   if (value.csrfToken === null && value.name === null) {
+-    return { preferencesScope: value.preferencesScope, kind: "open" };
++    return { preferencesScope: value.preferencesScope, kind: "open", serverOwner: null };
+   }
+   if (
+     typeof value.csrfToken === "string" &&
+     value.csrfToken.length > 0 &&
+     typeof value.name === "string" &&
+     value.name.trim().length > 0
+   ) {
+-    return { preferencesScope: value.preferencesScope, kind: "signed" };
++    const serverOwner = typeof value.serverOwner === "string" && value.serverOwner.trim() ? value.serverOwner : null;
++    return { preferencesScope: value.preferencesScope, kind: "signed", serverOwner };
+   }
+   return null;
+ }
+ 
+@@ -135,5 +88,4 @@
+   const { answer, browserHoldsToken } = await readOwnerAccountPayload();
+   const scope = scopeFromPayload(answer);
+   return { payload: scope && browserHoldsToken ? answer : null, scope };
+ }
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+diff --git a/apps/console/src/app/invite/invite-flow.behavior.test.tsx b/apps/console/src/app/invite/invite-flow.behavior.test.tsx
+--- a/apps/console/src/app/invite/invite-flow.behavior.test.tsx
++++ b/apps/console/src/app/invite/invite-flow.behavior.test.tsx
+@@ -119,6 +119,6 @@
+       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
+       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
+-      assert.equal(container.querySelector("details"), null);
++      assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so they may be able to get at what it stores/);
+       assert.match(container.textContent ?? "", /Whoever controls the server could get at what it stores/);
+ 
+       await act(async () => button(container, "Continue").click());
+@@ -186,9 +186,8 @@
+     }
+   );
+ });
+ 
+-<<<<<<< HEAD
+ test("sending the invite to the sign-in service keeps it until the person is found signed in, so Back finds it", async () => {
+   let signedIn = false;
+   await withInvite(
+     () => (signedIn ? Response.json({ error: { code: "already_signed_in" } }, { status: 409 }) : Response.json(preview)),
+@@ -224,9 +223,11 @@
+     async (container, dom) => {
+       assert.match(container.textContent ?? "", expectedCopy3);
+       assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token);
+     }
+-=======
++  );
++});
++
+ test("the provider form still carries the invite token when the page runs its effects twice", async () => {
+   await withInvite(
+     (path, body) => {
+       assert.equal(path, previewPath);
+@@ -242,9 +243,8 @@
+     },
+     `#token=${token}`,
+     { provider: { label: "Vana" }, csrfToken: "synthetic-csrf" },
+     true
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+   );
+ });
+ 
+ test("provider lookup failure offers retry and leaves password sign-in available", async () => {
+diff --git a/apps/console/src/app/invite/invite-flow.tsx b/apps/console/src/app/invite/invite-flow.tsx
+--- a/apps/console/src/app/invite/invite-flow.tsx
++++ b/apps/console/src/app/invite/invite-flow.tsx
+@@ -197,48 +197,52 @@
+  * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable.
+  * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
+  * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
+  */
+-async function previewAndRemember(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
+-  const result = await previewInvite(token, signal);
++async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
++  const screen = await previewInvite(token, signal);
++  const keepToken = Boolean(token) && screen.kind !== "unavailable"
++    && !(screen.kind === "signed-in" && sentToProvider() === token);
+   if (token && !signal?.aborted) {
+-    if (result.kind === "unavailable" || (result.kind === "signed-in" && sentToProvider() === token)) forgetToken(token);
+-    else rememberToken(token);
++    if (keepToken) rememberToken(token);
++    else forgetToken(token);
+   }
+-  return result;
++  return { screen, keepToken };
+ }
+ 
+ export function InviteFlow() {
+   // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
+-  // what the effect read from the address, because a development re-run of the effect finds it already cleared.
++  // the first address or tab-storage value, because React may replay the effect after the address is cleared.
+   const [token, setToken] = useState("");
+-  const tokenFromAddress = useRef("");
++  const tokenFromAddress = useRef<string | null>(null);
+   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
+   const [busy, setBusy] = useState(false);
+   const [problem, setProblem] = useState("");
+   const [provider, setProvider] = useState<ProviderChoice>({ kind: "unavailable" });
+   const providerRequest = useRef<AbortController | null>(null);
+ 
+   useEffect(() => {
+     const { hash, pathname, search } = window.location;
+-    if (hash) {
+-      tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+-      window.history.replaceState(window.history.state, "", pathname + search);
+-      // An address that names a token but has none ends the saved invite.
+-      if (!token.current) forgetToken();
+-    } else {
+-      token.current = rememberedToken();
++    if (tokenFromAddress.current === null) {
++      if (hash) {
++        tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
++        window.history.replaceState(window.history.state, "", pathname + search);
++        if (!tokenFromAddress.current) forgetToken();
++      } else {
++        tokenFromAddress.current = rememberedToken();
++      }
+     }
+-    setToken(tokenFromAddress.current);
++    const inviteToken = tokenFromAddress.current;
++    setToken(inviteToken);
+     const request = new AbortController();
+-<<<<<<< HEAD
+-    previewAndRemember(token.current, request.signal).then(
+-=======
+-    previewInvite(tokenFromAddress.current, request.signal).then(
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++    previewAndRemember(inviteToken, request.signal).then(
+       (next) => {
+         if (!request.signal.aborted) {
+-          setScreen(next);
++          if (!next.keepToken) {
++            tokenFromAddress.current = "";
++            setToken("");
++          }
++          setScreen(next.screen);
+         }
+       },
+       () => {
+         if (!request.signal.aborted) {
+@@ -292,16 +296,20 @@
+     providerRequest.current?.abort();
+     setScreen({ kind: "password", invite });
+   }
+ 
++  function clearInviteToken() {
++    forgetToken(token);
++    tokenFromAddress.current = "";
++    setToken("");
++  }
++
+   async function retryPreview() {
+     setScreen({ kind: "loading" });
+     try {
+-<<<<<<< HEAD
+-      setScreen(await previewAndRemember(token.current));
+-=======
+-      setScreen(await previewInvite(token));
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++      const next = await previewAndRemember(token);
++      if (!next.keepToken) clearInviteToken();
++      setScreen(next.screen);
+     } catch {
+       setScreen({ kind: "preview-failed" });
+     }
+   }
+@@ -347,14 +355,9 @@
+             setScreen({ kind: "signed-in", name: await signedInName() });
+             return;
+           case "invite_unavailable":
+           case "owner_auth_disabled":
+-<<<<<<< HEAD
+-            forgetToken(token.current);
+-            token.current = "";
+-=======
+-            setToken("");
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++            clearInviteToken();
+             setScreen({ kind: "unavailable" });
+             return;
+           case "sign_in_name_taken":
+           case "invalid_invite_profile":
+@@ -373,14 +376,9 @@
+       const { recoveryCode, signedIn } = await response.json();
+       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
+         throw new Error("Invalid invite acceptance");
+       }
+-<<<<<<< HEAD
+-      forgetToken(token.current);
+-      token.current = "";
+-=======
+-      setToken("");
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++      clearInviteToken();
+       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
+     } catch {
+       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
+     } finally {
+@@ -434,16 +432,10 @@
+               {busy ? "Checking…" : "Continue"}
+             </Button>}
+           title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
+         >
+-<<<<<<< HEAD
+           <p>{expiryLine(screen.invite.expiresAt)}</p>
+           <HouseholdPrivacy admin={screen.invite.invitedBy} kit={screen.invite.kit} />
+-=======
+-          <HouseholdPrivacy>
+-            <p>Whoever controls the server could get at what it stores.</p>
+-          </HouseholdPrivacy>
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+         </TaskPage>
+       );
+     case "method":
+       return (
+@@ -452,33 +444,10 @@
+           title="Choose how you’ll sign in"
+         >
+           <div className="rr-g-stack">
+             {provider.kind === "available" ? (
+-<<<<<<< HEAD
+-              <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token.current)}>
+-                <input name="_csrf" type="hidden" value={provider.csrfToken} />
+-                <input name="token" type="hidden" value={token.current} />
+-                <button className={buttonClass({ tone: "filled" })} type="submit">
+-                  Continue with {provider.label}
+-                </button>
+-              </form>
+-            ) : provider.kind === "failed" ? (
+-              <div className="rr-g-stack">
+-                <p role="status">Couldn’t check whether a sign-in service is set up.</p>
+-                <Button onClick={() => void retryProvider(screen.invite)}>Try again</Button>
+-              </div>
+-            ) : provider.kind === "loading" ? (
+-              <p role="status">Checking for a sign-in service…</p>
+-            ) : null}
+-            <Button
+-              onClick={() => makePassword(screen.invite)}
+-              tone={provider.kind === "available" ? "outlined" : "filled"}
+-            >
+-              Set a password
+-            </Button>
+-=======
+               <>
+-                <form action="/owner/provider/invite" method="post">
++                <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
+                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
+                   <input name="token" type="hidden" value={token} />
+                   <button className={buttonClass({ tone: "filled" })} type="submit">
+                     Continue with {provider.label}
+@@ -492,9 +461,9 @@
+               <>
+                 {provider.kind === "failed" ? (
+                   <div className="rr-g-stack">
+                     <p role="status">Couldn’t check whether a sign-in service is set up.</p>
+-                    <Button onClick={() => void readProvider()} tone="outlined">
++                    <Button onClick={() => void retryProvider(screen.invite)} tone="outlined">
+                       Try again
+                     </Button>
+                   </div>
+                 ) : provider.kind === "loading" ? (
+@@ -502,9 +471,8 @@
+                 ) : null}
+                 <Button onClick={() => makePassword(screen.invite)}>Set a password</Button>
+               </>
+             )}
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+           </div>
+         </TaskPage>
+       );
+     case "password":
+diff --git a/apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx b/apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx
+--- a/apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx
++++ b/apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx
+@@ -47,44 +47,32 @@
+     settings.prepareTest(String(form.get("clientSecret") ?? ""));
+   }
+ 
+-<<<<<<< HEAD
+-  const providerLabel = fields.label.trim() || "your provider";
+-  const returnAddress = loopback(callback) ? null : callback;
+-  const setup = (
+-    <>
+-      {returnAddress ? (
+-        <Field label={`Return address · copy this into ${providerLabel}`}>
+-          <CopyField label="Return address" value={returnAddress} />
+-        </Field>
+-      ) : (
+-        <p role="status">
+-          This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
+-        </p>
+-      )}
+-=======
+-  const providerLabel = fields.label.trim() || "your sign-in service";
+-  // Confirming a test is a screen of its own: it replaces the settings while it is open.
+-  return settings.proof && draft ? (
+-    <TestSignIn
+-      cancel={settings.cancelProof}
+-      csrfToken={csrfToken}
+-      hasPassword={hasPassword}
+-      providerProofLabel={providerProofLabel}
+-      revision={draft.revision}
+-    />
+-  ) : (
+-    <div className="rr-g-stack">
+-      {active ? (
+-        <section aria-label="Who gets in" className="rr-g-prose">
+-          <p>{active.label} is on.</p>
+-          <p>Only people you invite can join. Passwords remain available.</p>
+-        </section>
+-      ) : null}
+-
+-      <Field label={`Return address · copy this into ${providerLabel}`}>
+-        <CopyField label="Return address" value={callback} />
+-      </Field>
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++  // A pending proof has its own screen; the setup form stays hidden while it is open.
++  if (settings.proof && draft) {
++    return (
++      <TestSignIn
++        cancel={settings.cancelProof}
++        csrfToken={csrfToken}
++        hasPassword={hasPassword}
++        providerProofLabel={providerProofLabel}
++        revision={draft.revision}
++      />
++    );
++  }
++
++  const providerLabel = fields.label.trim() || "your sign-in service";
++  const returnAddress = loopback(callback) ? null : callback;
++  const setup = (
++    <>
++      {returnAddress ? (
++        <Field label={`Return address · copy this into ${providerLabel}`}>
++          <CopyField label="Return address" value={returnAddress} />
++        </Field>
++      ) : (
++        <p role="status">
++          This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
++        </p>
++      )}
+ 
+       <form className="rr-g-form" method="post" onSubmit={onTest}>
+         <Field id="provider-issuer" label="Provider address">
+diff --git a/reference-implementation/test/fixtures/people/access-manifest.json b/reference-implementation/test/fixtures/people/access-manifest.json
+--- a/reference-implementation/test/fixtures/people/access-manifest.json
++++ b/reference-implementation/test/fixtures/people/access-manifest.json
+@@ -4375,2286 +4375,10 @@
+ 		},
+ 		"console page /settings/people": {
+ 			"class": "admin",
+-<<<<<<< HEAD
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/autostart": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/connections": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/owner/connections/:connectionId/collection-scope": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS GET /v1/owner/connections/:connectionId/config": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS GET /v1/owner/connections/:connectionId/config/revisions": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS GET /v1/owner/connections/:connectionId/diagnostics": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/owner/connector-install/catalog": {
+-			"evidence": "read",
+-			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+-			"result": "not_applicable",
+-			"status": 200
+-		},
+-		"RS GET /v1/owner/connector-install/local-sources": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Names server folders and artifact paths, so it needs an admin's own session (requireInstallAdmin in server/index.ts; the caller sends the CSRF pair, as for a write): a person's session answers 403 and an owner token alone is refused (test/people-connector-install-person.test.ts, 'the local sources listing is for an admin's session only').",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS GET /v1/owner/connector-install/readiness": {
+-			"evidence": "read",
+-			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+-			"result": "not_applicable",
+-			"status": 200
+-		},
+-		"RS GET /v1/owner/connector-install/status": {
+-			"evidence": "read",
+-			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+-			"result": "not_applicable",
+-			"status": 200
+-		},
+-		"RS GET /v1/owner/connector-templates": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/owner/control": {
+-			"evidence": "read",
+-			"reason": "Static catalog or capability description, no person's data.",
+-			"result": "not_applicable"
+-		},
+-		"RS GET /v1/owner/credential/reveal": {
+-			"class": "person",
+-			"evidence": "read",
+-			"reason": "Once a second person exists the route answers 404 to everyone, the admin included (isEligibleForReveal in index.ts counts people). On a one-person install with an environment password it keeps today's behaviour behind the desktop reveal proof. Pinned by owner-credential-reveal-server.test.ts: one person gets the password, two people both get 404 with no password in the body.",
+-			"result": "refused",
+-			"status": 404,
+-			"readAuthority": "function"
+-		},
+-		"RS GET /v1/owner/live/revisions": {
+-			"evidence": "read",
+-			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+-			"result": "not_applicable",
+-			"status": 200
+-		},
+-		"RS GET /v1/owner/reachability/catalog": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/drafts/:id": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/events": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/host-capabilities": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/host-settings": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/operations/:id": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/setup-operations/:id": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/state": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/reachability/state-paths": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/remote-access/config": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/remote-access/inspect": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/remote-access/inspect/:providerId": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS GET /v1/owner/show-on-today": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/schema": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/search": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/search/hybrid": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/search/semantic": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS GET /v1/state/:connectorId": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS GET /v1/streams": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/streams/:stream": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/streams/:stream/aggregate": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/streams/:stream/records": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/streams/:stream/records/:id": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS GET /v1/streams/:stream/records/:id/field-window": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS PATCH /v1/event-subscriptions/:subscription_id": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS PATCH /v1/owner/connections/:connectionId": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS POST /_ref/source-webhooks/:sourceId": {
+-			"evidence": "read",
+-			"note": "Needs a credential B's session does not carry; not replayed.",
+-			"result": "refused",
+-			"status": 401
+-		},
+-		"RS POST /mcp": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/blobs": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"question": "person; best guess: refused. The replay answers 400 before any connection check.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS POST /v1/event-subscriptions": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 201,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS POST /v1/ingest/:stream": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/app-config": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/autostart": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/pause": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/reactivate": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/resume": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/revoke": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/run": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/schedule/pause": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectionId/schedule/resume": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"RS POST /v1/owner/connections/:connectorInstanceId/reset-state": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS POST /v1/owner/connections/intents": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/connector-install/install": {
+-			"class": "person",
+-			"evidence": "read",
+-			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+-			"result": "not_applicable",
+-			"readAuthority": "function"
+-		},
+-		"RS POST /v1/owner/connector-install/install-for-add": {
+-			"class": "person",
+-			"evidence": "read",
+-			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+-			"result": "not_applicable",
+-			"readAuthority": "function"
+-		},
+-		"RS POST /v1/owner/connector-install/local-sources/add": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connector-install/local-sources/reload": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connector-install/local-sources/remove": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connector-install/local-sources/select": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connector-install/uninstall": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/connector-install/update": {
+-			"class": "person",
+-			"evidence": "read",
+-			"reason": "Any signed-in person may use it: it updates a connector from the signed catalog only (server/connector-install/index.ts), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+-			"result": "not_applicable",
+-			"readAuthority": "function"
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/pause": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 404
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/resume": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/revoke": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/run": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 409
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/schedule/pause": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The bearer-scoped connector selector changes only the signed-in person's schedule; the test checks A's schedule stays enabled while B's changes.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/connectors/:connectorId/schedule/resume": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The bearer-scoped connector selector changes only the signed-in person's schedule; the test checks A's schedule stays enabled while B's changes.",
+-			"result": "green_guard",
+-			"status": 200,
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS POST /v1/owner/reachability/drafts": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/commit": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/discard": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/drafts/:id/review": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/host-settings": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/operations": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/recovery/check": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/routes/:id/approve": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/routes/:id/check": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/routes/:id/review": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/routes/:id/stop": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setup-operations/:id": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setups": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setups/adopt": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/setups/adopt-draft": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/reachability/state-paths/fix": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "session"
+-		},
+-		"RS POST /v1/owner/recovery-key/export": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "The shared recovery guard requires an active admin, current password, and CSRF proof whenever cookies are present.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S3"
+-		},
+-		"RS POST /v1/owner/recovery-kit/export": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "The shared recovery guard requires an active admin, current password, and CSRF proof whenever cookies are present.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S3"
+-		},
+-		"RS POST /v1/owner/remote-access/config": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS POST /v1/owner/remote-access/console-port": {
+-			"class": "admin",
+-			"evidence": "read",
+-			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "function",
+-			"adminGate": "bearer"
+-		},
+-		"RS POST /v1/owner/show-on-today": {
+-			"class": "person",
+-			"evidence": "isolation",
+-			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+-			"result": "green_guard",
+-			"readAuthority": "pending:S2",
+-			"test": {
+-				"file": "test/people-server-isolation.test.ts",
+-				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+-			}
+-		},
+-		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+-			"class": "person",
+-			"evidence": "replayed",
+-			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
+-			"result": "refused",
+-			"status": 403,
+-			"readAuthority": "pending:S2"
+-		},
+-		"RS PUT /v1/state/:connectorId": {
+-			"evidence": "replayed",
+-			"result": "refused",
+-			"status": 403
+-		},
+-		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/page.tsx#denyPracticeAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/remove-app-action.ts#removeAppAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+-			"result": "green_guard",
+-			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
+-		},
+-		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+-			"result": "green_guard",
+-			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
+-		},
+-		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+-			"result": "green_guard",
+-			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
+-		},
+-		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+-			"result": "green_guard",
+-			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
+-		},
+-		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/explore/actions.ts#loadExploreBuckets": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/schedules/actions.ts#pauseScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/people/people-actions.ts#cancelInvite": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Posts to the people routes with the caller's own session cookie; the server admits only an admin and answers a member 404 (see the AS /owner/people entries).",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/people/people-actions.ts#changePerson": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Posts to the people routes with the caller's own session cookie; the server admits only an admin and answers a member 404 (see the AS /owner/people entries).",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Posts to the people routes with the caller's own session cookie; the server admits only an admin and answers a member 404 (see the AS /owner/people entries).",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/people/people-actions.ts#createInvite": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Posts to the people routes with the caller's own session cookie; the server admits only an admin and answers a member 404 (see the AS /owner/people entries).",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
+-			"result": "not_applicable",
+-			"reason": "Makes no call to the server: no person's data to reach.",
+-			"evidence": "read: import graph"
+-		},
+-		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/actions.ts#runConnectorNowAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action consent/actions.ts#acceptConsentChallenge": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"note": "Approves one challenge through AS POST .../accept and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+-			"result": "known_red",
+-			"slice": "S2"
+-		},
+-		"console action consent/actions.ts#rejectConsentChallenge": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"note": "Rejects one challenge through AS POST .../reject and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+-			"result": "known_red",
+-			"slice": "S2"
+-		},
+-		"console action consent/page.tsx#acceptAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"note": "Calls acceptConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+-			"result": "known_red",
+-			"slice": "S2"
+-		},
+-		"console action consent/page.tsx#acceptDemoAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action consent/page.tsx#demoForm": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console action consent/page.tsx#rejectAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"note": "Calls rejectConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+-			"result": "known_red",
+-			"slice": "S2"
+-		},
+-		"console action consent/page.tsx#rejectDemoAction": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /activity": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /activity/:traceId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /activity/day": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /activity/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/:grantId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/:grantId/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/approvals/:approvalId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/bootstrap": {
+-			"result": "not_applicable",
+-			"reason": "Makes no call to the server: no person's data to reach.",
+-			"evidence": "read: import graph"
+-		},
+-		"console page /apps/packages": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/packages/:packageId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/request": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /apps/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /chat": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/browser-session/:connectorId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/browser-session/:connectorId/launch": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/manual-upload/:connectorId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/provider-auth/:connectorId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/static-secret/:connectorId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/static-secret/:connectorId/status/:connectionId": {
+-			"result": "not_applicable",
+-			"reason": "Makes no call to the server: no person's data to reach.",
+-			"evidence": "read: import graph"
+-		},
+-		"console page /connect/status/:connectionId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /connect/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /consent": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"note": "Shows the consent model for one challenge id (the client's identity and the owner's connections), read from AS GET /oauth/authorize/consent-challenges/:challenge. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+-			"result": "known_red",
+-			"slice": "S2"
+-		},
+-		"console page /deployment": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /deployment/provider-apps": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /deployment/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /deployment/tokens": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+-			"result": "green_guard",
+-			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
+-		},
+-		"console page /deployment/tokens/technical": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /design-system": {
+-			"result": "not_applicable",
+-			"reason": "Makes no call to the server: no person's data to reach.",
+-			"evidence": "read: import graph"
+-		},
+-		"console page /device-exporters": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /event-subscriptions": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /event-subscriptions/:subscriptionId": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /explore": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /invite": {
+-			"class": "public",
+-			"evidence": "test",
+-			"reason": "Public shell: the page holds nothing of anyone's. The link's token stays in the address fragment and goes only to AS POST /owner/invite/preview, which answers a made-up, cancelled, used or expired token with the same refusal and a signed-in caller with 409 (test/people-invite-pages.test.ts, test/people-invites.test.ts).",
+-			"result": "not_applicable"
+-		},
+-		"console page /notifications": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /privacy": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /schedules": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /search": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /settings": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-		},
+-		"console page /settings/developers": {
+-			"class": "person",
+-			"evidence": "read: import graph",
+-			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+-			"result": "green_guard",
+-			"test": {
+-				"file": "test/people-risks.test.ts",
+-				"name": "the console hands each person's request their own bearer when two people alternate"
+-			}
+-=======
+-			"evidence": "graph",
+-			"result": "cannot_drive",
+-			"code": "console_session_forward",
+-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++			"evidence": "graph",
++			"result": "cannot_drive",
++			"code": "console_session_forward",
++			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+ 		},
+ 		"console page /settings/how-people-sign-in": {
+ 			"class": "admin",
+diff --git a/reference-implementation/test/people-known-red-ratchet.test.ts b/reference-implementation/test/people-known-red-ratchet.test.ts
+--- a/reference-implementation/test/people-known-red-ratchet.test.ts
++++ b/reference-implementation/test/people-known-red-ratchet.test.ts
+@@ -137,45 +137,42 @@
+ 	"console-credential-reveal-requires-admin",
+ 	"console-reachability-requires-admin",
+ 	"provider-setup-and-invite-issue-person-sessions",
+-<<<<<<< HEAD
+-	"provider-sign-in-refuses-every-bad-token-and-attempt",
+-	"provider-sign-in-matches-issuer-and-subject-never-email",
+-	"provider-link-needs-a-recent-password",
+-	"one-invite-redeemed-twice-at-once-has-one-winner",
+-	"provider-link-exchange-is-cancelled-at-the-attempts-end",
+-	"provider-link-whose-exchange-ends-after-the-cutoff-links-nothing",
+-	"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence",
+-	"provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write",
+-	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
+-	"the-password-page-never-waits-on-the-providers-settings",
+-	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",
+-	"provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says",
+-	"a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-them",
+-	"a-first-password-is-not-written-once-the-providers-proof-has-run-out",
+-	"a-first-password-is-not-written-when-the-provider-changed-after-the-check",
+-	"a-first-password-is-not-written-when-the-session-or-person-ended-after-the-check",
+-	"adding-a-password-writes-nothing-when-the-session-is-signed-out-before-the-provider-returns",
+-	"adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh",
+-	"adding-a-password-is-refused-when-the-provider-confirms-someone-else",
+-	"an-add-password-request-works-once-and-a-replay-changes-nothing",
+-	"an-add-password-request-is-short-lived",
+-	"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider",
+-	"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working",
+-	"turning-the-provider-off-counts-a-person-the-password-page-cannot-find",
+-	"a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is",
+-	"turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence",
+-	"turning-the-provider-off-needs-the-admins-password-not-just-their-session",
+-	"a-person-can-unlink-the-provider-only-while-they-keep-a-password",
+-	"not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else",
+-	"someone-the-provider-knows-but-nobody-invited-is-told-so-plainly",
+-	"an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down",
+-	"the-server-reset-command-can-be-run-from-the-pdpp-command-line",
+-	"password-sign-in-works-while-the-provider-lookup-fails",
+-	"provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused",
+-	"sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away",
+-=======
+-	"home-reads-answer-for-the-person-signed-in",
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++	"provider-sign-in-refuses-every-bad-token-and-attempt",
++	"provider-sign-in-matches-issuer-and-subject-never-email",
++	"provider-link-needs-a-recent-password",
++	"one-invite-redeemed-twice-at-once-has-one-winner",
++	"provider-link-exchange-is-cancelled-at-the-attempts-end",
++	"provider-link-whose-exchange-ends-after-the-cutoff-links-nothing",
++	"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence",
++	"provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write",
++	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
++	"the-password-page-never-waits-on-the-providers-settings",
++	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",
++	"provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says",
++	"a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-them",
++	"a-first-password-is-not-written-once-the-providers-proof-has-run-out",
++	"a-first-password-is-not-written-when-the-provider-changed-after-the-check",
++	"a-first-password-is-not-written-when-the-session-or-person-ended-after-the-check",
++	"adding-a-password-writes-nothing-when-the-session-is-signed-out-before-the-provider-returns",
++	"adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh",
++	"adding-a-password-is-refused-when-the-provider-confirms-someone-else",
++	"an-add-password-request-works-once-and-a-replay-changes-nothing",
++	"an-add-password-request-is-short-lived",
++	"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider",
++	"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working",
++	"turning-the-provider-off-counts-a-person-the-password-page-cannot-find",
++	"a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is",
++	"turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence",
++	"turning-the-provider-off-needs-the-admins-password-not-just-their-session",
++	"a-person-can-unlink-the-provider-only-while-they-keep-a-password",
++	"not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else",
++	"someone-the-provider-knows-but-nobody-invited-is-told-so-plainly",
++	"an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down",
++	"the-server-reset-command-can-be-run-from-the-pdpp-command-line",
++	"password-sign-in-works-while-the-provider-lookup-fails",
++	"provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused",
++	"sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away",
++	"home-reads-answer-for-the-person-signed-in",
+ 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+ 	"review-10-live-token-belongs-to-its-active-maker",
+ 	"P2-consent-approval-is-by-the-person-signed-in",
+diff --git a/apps/console/src/app/(console)/components/grammar.invariants.test.ts b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+--- a/apps/console/src/app/(console)/components/grammar.invariants.test.ts
++++ b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+@@ -272,107 +272,72 @@
+  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
+  */
+ const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+-<<<<<<< HEAD
+-  // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
+-  // The second disclosure is HouseholdPrivacy's "What that means" (design-lead decision: the exception sits in the open text, the technical detail one step away).
+-  "(console)/privacy/page.tsx": [0, 0, 0, 2, 0],
+-  // The invite page: one "What that means" disclosure (HouseholdPrivacy); its filled buttons are the flow's own steps (Continue, Set a password, the provider and sign-out actions).
+-  "invite/page.tsx": [0, 0, 0, 1, 10],
+-=======
+-  // Accepted Privacy proposal: the technical "what that means" part is one step away in a native disclosure; the rest is plain text.
+-  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+-  // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
+-  "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
+-  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
+-  "invite/page.tsx": [0, 0, 0, 0, 1],
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
+-  // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
+-  // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
+-  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
+-  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
+-  "(console)/connect-an-app/page.tsx": [118, 25, 0, 2, 24],
+-  // The page now reaches the shared outage component as well as its own timeline panels.
+-  "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
+-  "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
+-  "(console)/activity/page.tsx": [1, 0, 0, 0, 1],
+-  "(console)/activity/technical/page.tsx": [7, 3, 1, 0, 1],
+-  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
+-  "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+-  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
+-  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
+-  "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+-  "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
+-  "(console)/connect-an-app/technical/page.tsx": [38, 14, 3, 0, 1],
+-  "(console)/server-checks/page.tsx": [5, 0, 1, 2, 0],
+-  "(console)/server-checks/sign-in-apps-for-data-sources/page.tsx": [1, 0, 0, 0, 0],
+-  "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
+-  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
+-  "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
+-  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
+-  "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
+-  "(console)/webhooks/page.tsx": [1, 0, 0, 0, 1],
+-  "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
+-  "(console)/apps/[grantId]/page.tsx": [3, 0, 0, 0, 2],
+-  "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
+-  // The review is the consent screen in review mode, so this page now reaches that screen's counts
+-  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
+-  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 3],
+-  "(console)/apps/grant-packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+-  "(console)/apps/grant-packages/page.tsx": [5, 3, 1, 0, 0],
+-  "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
+-  "(console)/apps/request/page.tsx": [37, 23, 0, 3, 2],
+-  "(console)/apps/technical/page.tsx": [26, 4, 1, 0, 0],
+-  "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
+-  // Home's filled buttons are in source three times, never drawn together: the first-run setup button, the head's Add a data source, and the Apps section's Connect your assistant (sources and no apps).
+-  "(console)/page.tsx": [9, 0, 0, 0, 3],
+-  "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
+-  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
+-<<<<<<< HEAD
+-  // Two folds: "Where to find it" on the setup form and "Change <service> settings" once it is on. Filled buttons are the one action of each state: Turn on or Save, Continue (the password check) and the turn-off confirmation.
+-  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 2, 3],
+-  "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
+-  "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
+-  "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
+-  // Filled buttons here are each form's one submit (change password, add a password, link, unlink, sign out, and the diagnostics pair); the page draws one form at a time.
+-  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 8],
+-  "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
+-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+-  "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+-  "(console)/sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
+-  "(console)/sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+-  "(console)/sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
+-  "(console)/sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
+-  "(console)/sources/add/page.tsx": [7, 0, 0, 0, 0],
+-  "(console)/sources/page.tsx": [2, 0, 0, 0, 2],
+-  "(console)/sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+-  "(console)/stream-playground/page.tsx": [53, 26, 0, 1, 8],
+-  "(console)/syncs/[runId]/page.tsx": [128, 63, 2, 3, 5],
+-  "(console)/syncs/[runId]/stream/page.tsx": [55, 29, 0, 1, 9],
+-  "(console)/syncs/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
+-  "(console)/syncs/day/page.tsx": [2, 0, 0, 0, 2],
+-  "(console)/syncs/page.tsx": [2, 0, 0, 0, 1],
+-=======
+-  "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
+-  "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
+-  "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
+-  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
+-  "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
+-  "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+-  "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+-  "(console)/data-sources/[connector]/[stream]/page.tsx": [37, 15, 3, 0, 0],
+-  "(console)/data-sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+-  "(console)/data-sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
+-  "(console)/data-sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
+-  "(console)/data-sources/add/page.tsx": [7, 0, 0, 0, 0],
+-  "(console)/data-sources/page.tsx": [2, 0, 0, 0, 2],
+-  "(console)/data-sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+-  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 4],
+-  "(console)/sync-history/[runId]/page.tsx": [128, 63, 2, 3, 5],
+-  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 5],
+-  "(console)/sync-history/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
+-  "(console)/sync-history/day/page.tsx": [2, 0, 0, 0, 2],
+-  "(console)/sync-history/page.tsx": [2, 0, 0, 0, 1],
+->>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
++  // Reviewed counts for the folded Privacy, People sign-in and Invite pages.
++  "(console)/privacy/page.tsx": [0, 0, 0, 2, 0],
++  "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
++  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 1, 3],
++  "invite/page.tsx": [0, 0, 0, 1, 1],
++  // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
++  // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
++  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
++  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
++  "(console)/connect-an-app/page.tsx": [118, 25, 0, 2, 24],
++  // The page now reaches the shared outage component as well as its own timeline panels.
++  "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
++  "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
++  "(console)/activity/page.tsx": [1, 0, 0, 0, 1],
++  "(console)/activity/technical/page.tsx": [7, 3, 1, 0, 1],
++  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
++  "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
++  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
++  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
++  "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
++  "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
++  "(console)/connect-an-app/technical/page.tsx": [38, 14, 3, 0, 1],
++  "(console)/server-checks/page.tsx": [5, 0, 1, 2, 0],
++  "(console)/server-checks/sign-in-apps-for-data-sources/page.tsx": [1, 0, 0, 0, 0],
++  "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
++  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
++  "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
++  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
++  "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
++  "(console)/webhooks/page.tsx": [1, 0, 0, 0, 1],
++  "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
++  "(console)/apps/[grantId]/page.tsx": [3, 0, 0, 0, 2],
++  "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
++  // The review is the consent screen in review mode, so this page now reaches that screen's counts
++  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
++  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 3],
++  "(console)/apps/grant-packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
++  "(console)/apps/grant-packages/page.tsx": [5, 3, 1, 0, 0],
++  "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
++  "(console)/apps/request/page.tsx": [37, 23, 0, 3, 2],
++  "(console)/apps/technical/page.tsx": [26, 4, 1, 0, 0],
++  "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
++  // Home's filled buttons are in source three times, never drawn together: the first-run setup button, the head's Add a data source, and the Apps section's Connect your assistant (sources and no apps).
++  "(console)/page.tsx": [9, 0, 0, 0, 3],
++  "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
++  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
++  "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
++  "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
++  "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
++  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
++  "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
++  "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
++  "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
++  "(console)/data-sources/[connector]/[stream]/page.tsx": [37, 15, 3, 0, 0],
++  "(console)/data-sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
++  "(console)/data-sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
++  "(console)/data-sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
++  "(console)/data-sources/add/page.tsx": [7, 0, 0, 0, 0],
++  "(console)/data-sources/page.tsx": [2, 0, 0, 0, 2],
++  "(console)/data-sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
++  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 4],
++  "(console)/sync-history/[runId]/page.tsx": [128, 63, 2, 3, 5],
++  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 5],
++  "(console)/sync-history/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
++  "(console)/sync-history/day/page.tsx": [2, 0, 0, 0, 2],
++  "(console)/sync-history/page.tsx": [2, 0, 0, 0, 1],
+   // Long kind descriptions expand with a button, leaving only the existing native disclosures.
+   "consent/page.tsx": [2, 12, 0, 1, 2],
+   "design-system/page.tsx": [0, 1, 1, 0, 7],
