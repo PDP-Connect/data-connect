@@ -7216,6 +7216,8 @@ CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id,
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
 CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
   WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
+  WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
 CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);

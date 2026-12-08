@@ -84,7 +84,10 @@ export interface ExploreRecordBucketsOutput {
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
   readonly time_zone: string;
-  /** Eligible by source/kind/owner, but excluded from every date range because no placement is known. */
+  /**
+   * Eligible by source/kind/owner, but excluded from every date range because no placement is known. The count stops
+   * after 1,001 rows: 1,001 means "more than 1,000", so a large history never makes the read slow.
+   */
   readonly undated_count: number;
 }
 

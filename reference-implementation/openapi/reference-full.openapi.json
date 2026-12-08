@@ -47221,7 +47221,7 @@
                       "const": "UTC"
                     },
                     "undated_count": {
-                      "description": "Records in scope that have no declared event time and no first-copied time, so they are in no bucket and in no day list.",
+                      "description": "Records in scope that have no declared event time and no first-copied time, so they are in no bucket and in no day list. The count stops after 1,001: 1,001 means more than 1,000.",
                       "minimum": 0,
                       "type": "integer"
                     }

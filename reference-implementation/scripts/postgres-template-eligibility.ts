@@ -234,6 +234,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/explore-browse-badge-query-cost.test.ts",
   "test/explore-new-records-cap.test.ts",
+  "test/explore-undated-count-cap.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",
@@ -357,6 +358,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-device-run-provenance-migration.test.ts",
   // Exercises bounded boot retries and cursor recovery after run_history lock timeouts.
   "test/run-history-device-run-provenance-migration-deadlines.test.ts",
+  // Exercises the bounded boot lock wait for the records columns, so it needs a schema built from nothing.
+  "test/records-placement-columns-boot-lock.test.ts",
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
   "test/run-history-terminal-count-keeps-running-count.test.ts",

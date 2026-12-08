@@ -1429,14 +1429,12 @@ function parseBucketRow(row: {
   extentStart: string | null;
   extentEnd: string | null;
   extentCount: number | string | null;
-  undatedCount: number | string | null;
   granularity: string;
 }): ExploreRecordBucketSparseRow {
   return {
     bucketStart: row.bucketStart,
     count: Number(row.count ?? 0),
     extentCount: Number(row.extentCount ?? 0),
-    undatedCount: Number(row.undatedCount ?? 0),
     extentEnd: row.extentEnd,
     extentStart: row.extentStart,
     granularity: row.granularity as ExploreRecordBucketGranularity,
@@ -1487,11 +1485,23 @@ function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): stri
   END`;
 }
 
-function sqliteFetchExploreBucketRows(
-  input: ExploreRecordBucketQueryInput,
-  person: PersonScope
-): readonly ExploreRecordBucketSparseRow[] {
-  const semExpr = EXPLORE_PLACEMENT_SQL;
+/**
+ * The most undated records `rs.explore.record_buckets` counts. A count of this + 1 means "more than this". The count
+ * stops after one past the cap, and the partial index on records without a placement
+ * (`idx_records_placement_missing`, `idx_pg_records_placement_missing`) holds only those rows, so the read never
+ * walks the large table however many dated records there are.
+ */
+export const UNDATED_COUNT_CAP = 1000;
+
+interface SqliteBucketScope {
+  /** `WITH` body for the hidden local-device pairs, without a trailing comma; empty when the read is not pair-scoped. */
+  readonly hiddenPairs: string;
+  readonly hiddenBinds: (string | number)[];
+  readonly whereParts: string[];
+  readonly scopeBinds: (string | number)[];
+}
+
+function sqliteBucketScope(input: ExploreRecordBucketQueryInput, person: PersonScope): SqliteBucketScope {
   const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const hiddenPairs = scopedPairs ? `hidden_pairs AS MATERIALIZED (
     SELECT source.connector_instance_id, candidate.value AS stream
@@ -1502,19 +1512,55 @@ function sqliteFetchExploreBucketRows(
       AND source.source_kind = 'local_device'
       AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind
         WHERE json_extract(kind.value, '$.name') = candidate.value)
-  ),` : "";
+  )` : "";
   const visibility = scopedPairs
     ? "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)"
     : SQLITE_OWNER_TIMELINE_KIND;
-  const timeRange = [`${semExpr} <= ?`];
   const whereParts = ["deleted = 0", visibility];
-  const binds: (string | number)[] = scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds), input.until] : [input.until];
+  const scopeBinds: (string | number)[] = [];
+  appendSqliteScope(whereParts, scopeBinds, person, input);
+  return {
+    hiddenBinds: scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds)] : [],
+    hiddenPairs,
+    scopeBinds,
+    whereParts,
+  };
+}
+
+/** The bounded undated count: at most `UNDATED_COUNT_CAP + 1` rows are counted. Exported so a test can read its plan. */
+export function sqliteUndatedCountQuery(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): { readonly sql: string; readonly binds: (string | number)[] } {
+  const scope = sqliteBucketScope(input, person);
+  const where = [...scope.whereParts, `${EXPLORE_PLACEMENT_SQL} IS NULL`].join(" AND ");
+  return {
+    binds: [...scope.hiddenBinds, ...scope.scopeBinds],
+    sql: `${scope.hiddenPairs ? `WITH ${scope.hiddenPairs} ` : ""}SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM records WHERE ${where} LIMIT ${UNDATED_COUNT_CAP + 1})`,
+  };
+}
+
+function sqliteCountUndated(input: ExploreRecordBucketQueryInput, person: PersonScope): number {
+  const query = sqliteUndatedCountQuery(input, person);
+  // REVIEWED-DYNAMIC: fixed SQL fragments only; caller values are bound.
+  for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(query.sql, query.binds)) return Number(row.cnt ?? 0);
+  return 0;
+}
+
+function sqliteFetchExploreBucketRows(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): readonly ExploreRecordBucketSparseRow[] {
+  const semExpr = EXPLORE_PLACEMENT_SQL;
+  const scope = sqliteBucketScope(input, person);
+  const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
+  // A record with no placement is in no bucket; it is counted apart, and bounded, by `sqliteCountUndated`.
+  const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`, `${semExpr} <= ?`];
+  const binds: (string | number)[] = [...scope.hiddenBinds, ...scope.scopeBinds, input.until];
   if (input.since) {
-    timeRange.push(`${semExpr} >= ?`);
+    whereParts.push(`${semExpr} >= ?`);
     binds.push(input.since);
   }
-  whereParts.push(`(${semExpr} IS NULL OR (${timeRange.join(" AND ")}))`);
-  appendSqliteScope(whereParts, binds, person, input);
 
   ensureZoneBucketFunction();
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
@@ -1527,12 +1573,11 @@ function sqliteFetchExploreBucketRows(
       WHERE ${whereParts.join(" AND ")}
     ),
     extent AS (
-      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(semantic_time) AS total,
-             COUNT(*) - COUNT(semantic_time) AS undated_count
+      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(semantic_time) AS total
       FROM scoped
     ),
     resolved AS (
-      SELECT extent_start, extent_end, total, undated_count, ${sqliteGranularityExpression(input)} AS granularity
+      SELECT extent_start, extent_end, total, ${sqliteGranularityExpression(input)} AS granularity
       FROM extent
     ),
     bucketed AS (
@@ -1547,7 +1592,6 @@ function sqliteFetchExploreBucketRows(
       resolved.extent_start AS extentStart,
       resolved.extent_end AS extentEnd,
       resolved.total AS extentCount,
-      resolved.undated_count AS undatedCount,
       resolved.granularity AS granularity
     FROM resolved
     LEFT JOIN bucketed ON 1=1
@@ -1555,18 +1599,19 @@ function sqliteFetchExploreBucketRows(
   `;
 
   // REVIEWED-DYNAMIC: fixed SQL fragments only; caller values are bound above.
-  return Array.from(
+  const rows = Array.from(
     iterateDynamicSqlAcknowledged<{
       bucketStart: string | null;
       count: number | null;
       extentStart: string | null;
       extentEnd: string | null;
       extentCount: number | null;
-      undatedCount: number | null;
       granularity: string;
     }>(sql, binds),
     parseBucketRow
   );
+  const undatedCount = sqliteCountUndated(input, person);
+  return rows.map((row) => ({ ...row, undatedCount }));
 }
 
 function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
@@ -1606,12 +1651,14 @@ function postgresGranularityExpression(
   END`;
 }
 
-async function postgresFetchExploreBucketRows(
-  input: ExploreRecordBucketQueryInput,
-  person: PersonScope
-): Promise<readonly ExploreRecordBucketSparseRow[]> {
-  const semText = EXPLORE_PLACEMENT_SQL;
-  const semTs = `(${semText})::timestamptz`;
+interface PostgresBucketScope {
+  /** `WITH` body for the hidden local-device pairs, without a trailing comma; empty when the read is not pair-scoped. */
+  readonly hiddenPairs: string;
+  readonly whereParts: string[];
+  readonly params: (string | number | readonly string[])[];
+}
+
+function postgresBucketScope(input: ExploreRecordBucketQueryInput, person: PersonScope): PostgresBucketScope {
   const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const params: (string | number | readonly string[])[] = [];
   let hiddenPairs = "";
@@ -1627,18 +1674,56 @@ async function postgresFetchExploreBucketRows(
         AND source.source_kind = 'local_device'
         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind
           WHERE kind->>'name' = candidate.stream)
-    ),`;
+    )`;
     visibility = "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)";
   }
   const whereParts = ["deleted = FALSE", visibility];
+  appendPostgresScope(whereParts, params, person, input);
+  return { hiddenPairs, params, whereParts };
+}
+
+/**
+ * The bounded undated count: at most `UNDATED_COUNT_CAP + 1` rows are counted. Exported so a test can read its plan.
+ *
+ * Expected plan shape: a `Limit` over an Index Only Scan (or Index Scan) on the partial index
+ * `idx_pg_records_placement_missing`, whose predicate is `deleted = FALSE AND placement IS NULL`. The index holds only
+ * the live undated rows, so the scan ends at the first `UNDATED_COUNT_CAP + 1` of them. No Seq Scan on `records`.
+ */
+export function postgresUndatedCountQuery(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): { readonly sql: string; readonly params: (string | number | readonly string[])[] } {
+  const scope = postgresBucketScope(input, person);
+  const where = [...scope.whereParts, `${EXPLORE_PLACEMENT_SQL} IS NULL`].join(" AND ");
+  return {
+    params: scope.params,
+    sql: `${scope.hiddenPairs ? `WITH ${scope.hiddenPairs} ` : ""}SELECT COUNT(*)::bigint AS cnt FROM (SELECT 1 FROM records WHERE ${where} LIMIT ${UNDATED_COUNT_CAP + 1}) AS s`,
+  };
+}
+
+async function postgresCountUndated(input: ExploreRecordBucketQueryInput, person: PersonScope): Promise<number> {
+  const query = postgresUndatedCountQuery(input, person);
+  const result = await postgresQuery<{ cnt: string | number }>(query.sql, query.params);
+  return Number(result.rows[0]?.cnt ?? 0);
+}
+
+async function postgresFetchExploreBucketRows(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): Promise<readonly ExploreRecordBucketSparseRow[]> {
+  const semText = EXPLORE_PLACEMENT_SQL;
+  const semTs = `(${semText})::timestamptz`;
+  const scope = postgresBucketScope(input, person);
+  const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
+  const { params } = scope;
+  // A record with no placement is in no bucket; it is counted apart, and bounded, by `postgresCountUndated`.
+  const whereParts = [...scope.whereParts, `${semText} IS NOT NULL`];
   params.push(input.until);
-  const timeRange = [`${semText} <= $${params.length}`];
+  whereParts.push(`${semText} <= $${params.length}`);
   if (input.since) {
     params.push(input.since);
-    timeRange.push(`${semText} >= $${params.length}`);
+    whereParts.push(`${semText} >= $${params.length}`);
   }
-  whereParts.push(`(${semText} IS NULL OR (${timeRange.join(" AND ")}))`);
-  appendPostgresScope(whereParts, params, person, input);
   const granularityExpr = postgresGranularityExpression(input, params);
   params.push(input.timeZone);
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", `$${params.length}::text`);
@@ -1654,12 +1739,11 @@ async function postgresFetchExploreBucketRows(
         MAX(semantic_time) AS extent_end,
         MIN(semantic_ts) AS extent_start_ts,
         MAX(semantic_ts) AS extent_end_ts,
-        COUNT(semantic_time)::bigint AS total,
-        (COUNT(*) - COUNT(semantic_time))::bigint AS undated_count
+        COUNT(semantic_time)::bigint AS total
       FROM scoped
     ),
     resolved AS (
-      SELECT extent_start, extent_end, total, undated_count, ${granularityExpr} AS granularity
+      SELECT extent_start, extent_end, total, ${granularityExpr} AS granularity
       FROM extent
     ),
     bucketed AS (
@@ -1674,26 +1758,26 @@ async function postgresFetchExploreBucketRows(
       resolved.extent_start AS "extentStart",
       resolved.extent_end AS "extentEnd",
       resolved.total AS "extentCount",
-      resolved.undated_count AS "undatedCount",
       resolved.granularity AS "granularity"
     FROM resolved
     LEFT JOIN bucketed ON TRUE
     ORDER BY bucketed.bucket_start ASC
   `;
   const result = await postgresQuery(sql, params);
-  return result.rows.map((row: unknown) =>
-    parseBucketRow(
+  const undatedCount = await postgresCountUndated(input, person);
+  return result.rows.map((row: unknown) => ({
+    ...parseBucketRow(
       row as {
         bucketStart: string | null;
         count: string | number | null;
         extentStart: string | null;
         extentEnd: string | null;
         extentCount: string | number | null;
-        undatedCount: string | number | null;
         granularity: string;
       }
-    )
-  );
+    ),
+    undatedCount,
+  }));
 }
 
 export function buildSqliteExploreRecordBucketsDeps(scope: PersonScope): ExploreRecordBucketsDependencies {
