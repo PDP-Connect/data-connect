@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 // they save from push runs with actions/cache/save.
 const workflowsDir = resolve(import.meta.dirname, "../.github/workflows");
 
-type Step = { name?: string; uses?: string };
+type Step = { name?: string; uses?: string; with?: Record<string, unknown> };
 type Workflow = { on?: unknown; jobs?: Record<string, { steps?: Step[] }> };
 
 function runsOnPullRequest(on: unknown): boolean {
@@ -28,7 +28,13 @@ function combinedCacheSteps(file: string): string[] {
 	if (!runsOnPullRequest(workflow.on)) return [];
 	return Object.entries(workflow.jobs ?? {}).flatMap(([job, { steps = [] }]) =>
 		steps
-			.filter((step) => step.uses?.startsWith("actions/cache@"))
+			// setup-node's `cache` input saves in its post step on any event.
+			.filter(
+				(step) =>
+					step.uses?.startsWith("actions/cache@") ||
+					(step.uses?.startsWith("actions/setup-node@") &&
+						step.with?.cache !== undefined),
+			)
 			.map((step) => `${file} ${job}: ${step.name ?? step.uses}`),
 	);
 }
