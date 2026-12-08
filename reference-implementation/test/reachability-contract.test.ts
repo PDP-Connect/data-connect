@@ -423,3 +423,46 @@ test("the four fields reject malformed proxy and bind declarations", () => {
     /PDPP_BIND_HOST/
   )
 })
+
+// A route this server holds (a Gozar tunnel) counts as a configured public
+// origin for exactly its own host and port, and only while no reference origin
+// is configured. On a hosted listener the existing Host allowlist (R3) still
+// answers every other host with 400 invalid_host before any route runs: that is
+// the hosted posture's published refusal for all paths, not a discovery answer,
+// and its message never names the host. Discovery's 421 applies on loopback
+// (desktop) listeners, where no Host allowlist runs.
+test("a held route's exact origin passes the hosted Host check; any other host keeps R3's refusal", () => {
+  const held = ["https://fixture.app.lhr.life", "https://fixture.tail0000.ts.net:8443", "http://plain.example"]
+  const contract = parseReachabilityContract({ env: { PDPP_BIND_HOST: "0.0.0.0" } })
+  const evaluate = (headers: Record<string, string>, remoteAddress = "203.0.113.9") => {
+    const req = request(headers, remoteAddress)
+    return evaluateReachabilityRequest(req, contract, { hosted: true, publishedOrigins: () => held })
+  }
+  assert.equal(evaluate({ host: "fixture.app.lhr.life" }), null)
+  assert.equal(evaluate({ host: "fixture.tail0000.ts.net:8443" }), null)
+  for (const host of [
+    "attacker.example",
+    "fixture.app.lhr.life:8080",
+    "fixture.tail0000.ts.net",
+    // A held origin that is not https is never trusted.
+    "plain.example",
+  ]) {
+    const decision = evaluate({ host })
+    assert.equal(decision?.status, 400, host)
+    assert.equal(decision?.code, "invalid_host", host)
+    assert.ok(!(decision?.message ?? "").includes(host.split(":")[0] ?? host), `${host} is echoed`)
+  }
+  // An untrusted peer cannot borrow the held host through a forwarded header.
+  assert.equal(evaluate({ host: "attacker.example", "x-forwarded-host": "fixture.app.lhr.life" })?.status, 400)
+})
+
+test("a configured reference origin outranks every held route", () => {
+  const contract = hostedContract()
+  const req = request({ host: "fixture.app.lhr.life" })
+  const decision = evaluateReachabilityRequest(req, contract, {
+    hosted: true,
+    publishedOrigins: () => ["https://fixture.app.lhr.life"],
+  })
+  assert.equal(decision?.status, 400)
+  assert.equal(decision?.code, "invalid_host")
+})
