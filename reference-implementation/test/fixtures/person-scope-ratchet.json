@@ -540,7 +540,6 @@
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/search-index-reconcile.ts#runScopeBackfills": 2,
-    "server/search-semantic.ts#readSemanticConnectionOwner": 1,
     "server/search-semantic.ts#runSemanticSearch": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
@@ -549,7 +548,6 @@
     "server/connector-install/index.ts#createConnectorInstallService.scheduleDerivedRepair": 1,
     "server/index.ts#sweepExpiredPeople.deleteConnection": 1,
     "server/search-index-reconcile.ts#triggerSearchIndexDirtySelfHeal": 1,
-    "server/search-semantic.ts#backfillSemanticIndexForConnectorInstance": 1,
     "server/search-semantic.ts#resolveSemanticConnectionScope": 1,
     "server/search-semantic.ts#resolveSemanticConnectionScope.detachFromRequest(callback)": 1
   },

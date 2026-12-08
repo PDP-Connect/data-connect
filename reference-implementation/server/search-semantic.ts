@@ -85,7 +85,6 @@ import {
   type PersonScope,
   personScopeForConnectionOwner,
   personScopeFromBearer,
-  personScopeFromOwnerToken,
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
@@ -2201,17 +2200,6 @@ export function resetVectorIndexForTests(kind?: "blob-flat") {
 
 // ─── Index maintenance (called from records.js) ────────────────────────────
 
-/**
- * The owner a connection's own row names. A connection whose row names none
- * (or that has no row: provider-native records keyed by the default-account
- * id) belongs to the install's default owner, the person an owner token without
- * a subject already acts as. The person filters admit such a connection to
- * every scope.
- */
-async function readSemanticConnectionOwner(connectorInstanceId: string): Promise<string> {
-  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? personScopeFromOwnerToken({}).personId;
-}
-
 async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Promise<string | null> {
   if (isPostgresStorageBackend()) {
     const { rows } = await postgresQuery<{ owner_subject_id: string | null }>(
@@ -2229,12 +2217,21 @@ async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Prom
 }
 
 /**
+ * The subject that owns no connection. A scope for it reaches only the
+ * connections that have no `connector_instances` row (provider-native records
+ * keyed by the default-account id, D6): the person filters drop every row whose
+ * connection names a different owner, and no connection names this one.
+ */
+const OWNERLESS_CONNECTION_SUBJECT = "ownerless-connection-index";
+
+/**
  * The scope index work acts under when no request carries one (an ingest's
  * deferred repair, a delete of a whole stream, a reconcile): the person the
  * connection's own row names, read under the install-wide scope the caller
- * holds. A connection with no owner on record runs for the install's default
- * owner, to whom the person filters admit it. Work a request
- * starts is no longer the request (D5), so the maker is reached through
+ * holds. A connection with no row takes the explicit ownerless entry instead
+ * (D6): a scope that no owned connection's rows are visible to or writable
+ * through, never the install's default owner. Work a request starts is no
+ * longer the request (D5), so the maker is reached through
  * `detachFromRequest`. A request that acts for its own person passes that
  * person's scope instead and never calls this.
  */
@@ -2243,8 +2240,8 @@ export async function resolveSemanticConnectionScope(
   connectorInstanceId: string
 ): Promise<PersonScope> {
   requireSystemScope(system);
-  const owner = await readSemanticConnectionOwner(connectorInstanceId);
-  return detachFromRequest(() => personScopeForConnectionOwner(system, owner));
+  const owner = await readSemanticConnectionOwnerRow(connectorInstanceId);
+  return detachFromRequest(() => personScopeForConnectionOwner(system, owner ?? OWNERLESS_CONNECTION_SUBJECT));
 }
 
 export async function semanticIndexUpsert(
@@ -4582,11 +4579,8 @@ async function backfillSemanticIndexForConnectorInstance(
 ): Promise<void> {
   const connectorId = manifest.connector_id;
   // The sweep found this connection install-wide; the work on it acts for the
-  // person its own row names (a connection with no owner is the default owner's).
-  const person = personScopeForConnectionOwner(
-    system,
-    await readSemanticConnectionOwner(fencedConnectorInstanceId)
-  );
+  // person its own row names, or the ownerless entry when it has no row (D6).
+  const person = await resolveSemanticConnectionScope(system, fencedConnectorInstanceId);
   activeBackfillCount += 1;
   const participatingStreams = manifest.streams.filter((mStream: SemanticManifestStream) => {
     const declaredFields = [...new Set(mStream.query?.search?.semantic_fields ?? [])];

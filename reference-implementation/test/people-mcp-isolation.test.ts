@@ -140,17 +140,16 @@ async function call(
 	mcpCase: McpCase,
 	victim: "A" | "B" = "A",
 ): Promise<Verdict & { answer: McpAnswer }> {
-	// Take both hashes from a settled state: no earlier search's repair may still be writing.
-	await settleSearchIndexDirtySelfHealForTests();
 	const before = await hashOf(victim);
 	const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params);
-	// A search starts a repair of the search index in the background; wait for it, so the second hash does not depend on its timing.
-	await settleSearchIndexDirtySelfHealForTests();
 	const after = await hashOf(victim);
+	// A search starts a repair of the search index in the background. Hash again once it has finished: a write it makes to the victim's rows after the first comparison still counts.
+	await settleSearchIndexDirtySelfHealForTests();
+	const settled = await hashOf(victim);
 	return {
 		answer,
 		call: mcpCase.label,
-		changed: changedTables(before, after),
+		changed: [...new Set([...changedTables(before, after), ...changedTables(before, settled)])],
 		credential,
 		leaked: needlesHeldBeyondRequest(answer, mcpCase, needlesOf(victim)),
 		outcome: answer.outcome,

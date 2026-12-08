@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 
 import { registerConnector } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   deleteAllRecords,
@@ -28,6 +28,7 @@ import {
   hasSemanticIndexState,
   makeStubBackend,
   querySemanticIndexForTests,
+  resolveSemanticConnectionScope,
   runSemanticSearch,
   semanticIndexDelete,
   semanticIndexDeleteByConnectorStream,
@@ -425,5 +426,56 @@ eachBackend("stream delete: person B's bulk delete of B's stream leaves A's inde
       stream: STREAM,
     });
     assert.equal(await vectorCount(CIN_A), aBefore, "a stream delete under B's scope removes nothing of A's");
+  });
+});
+
+eachBackend("connection with no row: indexed for one person's install, and its scope never reaches an owned connection", async () => {
+  await withTwoPeople(async () => {
+    const CIN_NONE = "cin_two_people_semantic_ownerless";
+    // Provider-native records are keyed by an id that has no connector_instances row.
+    await ingestRecord(
+      { connector_id: CONNECTOR_ID, connector_instance_id: CIN_NONE },
+      { data: { id: "kn", subject: "alpha native" }, emitted_at: "2026-07-16T00:00:00.000Z", key: "kn", stream: STREAM }
+    );
+    await drainConnectorInstanceIndexWork();
+    assert.equal(await connectionRowCount(CIN_NONE), 0, "the connection has no row");
+    assert.ok((await vectorCount(CIN_NONE)) > 0, "its record is still indexed");
+
+    const system = systemScope("test: resolve the scope for a connection with and without a row");
+    const ownerless = await resolveSemanticConnectionScope(system, CIN_NONE);
+    assert.notEqual(ownerless.personId, PERSON_A);
+    assert.notEqual(ownerless.personId, PERSON_B);
+    assert.equal((await resolveSemanticConnectionScope(system, CIN_A)).personId, PERSON_A, "an owned connection keeps its owner");
+
+    // The ownerless scope reads and writes only the rowless connection.
+    const aBefore = await vectorCount(CIN_A);
+    const bBefore = await vectorCount(CIN_B);
+    await semanticIndexUpsert(ownerless, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_A,
+      data: { subject: "intruder" },
+      declaredFields: ["subject"],
+      recordKey: "intruder",
+      stream: STREAM,
+    });
+    await semanticIndexDeleteByConnectorStream(ownerless, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_A,
+      stream: STREAM,
+    });
+    await semanticIndexDeleteByConnectorStream(ownerless, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_B,
+      stream: STREAM,
+    });
+    assert.equal(await vectorCount(CIN_A), aBefore, "the ownerless scope changed nothing of A's");
+    assert.equal(await vectorCount(CIN_B), bBefore, "the ownerless scope changed nothing of B's");
+
+    await semanticIndexDeleteByConnectorStream(ownerless, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_NONE,
+      stream: STREAM,
+    });
+    assert.equal(await vectorCount(CIN_NONE), 0, "the ownerless scope can clear the rowless connection's own index");
   });
 });
