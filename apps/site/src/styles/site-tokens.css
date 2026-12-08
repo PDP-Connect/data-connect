@@ -1,0 +1,77 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The product site's marketing tier (MARKETING-TIER.md, "AGREED"). This is the only file in
+   apps/site/src that may hold a raw size, weight, radius, shadow or spacing value: each one is a
+   var() of an app token, or an agreed literal marked as such. site.invariants.test.ts fails on a
+   raw value anywhere else. Breakpoints (560, 860, 1280) cannot be custom properties; they are the
+   only numbers repeated in the site's own CSS media queries. */
+
+:root {
+  /* Spacing steps the app scale does not have yet. PENDING: add both to grammar-tokens.css, then
+     delete these two lines. */
+  --scale-96: 96px;
+  --scale-128: 128px;
+
+  /* Type: rem throughout, clamp bounds included (agreed literals). Weight, tracking and the
+     large-screen line-height come from the app's hero rung. */
+  --site-headline: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem);
+  --site-headline--line-height: 1.08;
+  --site-headline--weight: var(--text-hero--font-weight);
+  --site-headline--letter-spacing: var(--text-hero--letter-spacing);
+  --site-title: clamp(1.75rem, 1.2rem + 1.6vw, 2.5rem);
+  --site-title--line-height: var(--text-title--line-height);
+  --site-title--weight: var(--text-title--font-weight);
+  --site-title--letter-spacing: var(--text-title--letter-spacing);
+  --site-lede: clamp(1.125rem, 1rem + 0.5vw, 1.3125rem);
+  --site-lede--line-height: var(--text-lede--line-height);
+  --site-body: 1rem;
+  --site-body--line-height: 1.6;
+  --site-link: var(--text-body);
+  --site-measure: 62ch;
+  --site-measure-headline: 20ch;
+
+  /* Layout */
+  --site-width: 72rem;
+  --site-width-product: 80rem;
+  --site-gutter: var(--scale-20);
+  --section-gap: var(--scale-64);
+  --site-tap: var(--scale-44);
+
+  /* The frame around a live piece of the app: a picture, not a control. */
+  --site-frame-radius: 12px;
+  --site-frame-border: var(--scale-1) solid var(--border);
+  --site-frame-fill: var(--card);
+  --site-frame-shadow: var(--shadow-raised);
+
+  /* Focus: the app's double ring. */
+  --site-focus: var(--shadow-focus);
+}
+
+@media (min-width: 560px) {
+  :root {
+    --site-body: 1.0625rem;
+    --site-headline--line-height: 1.05;
+  }
+}
+
+@media (min-width: 860px) {
+  :root {
+    --site-gutter: var(--scale-32);
+    --section-gap: var(--scale-96);
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --section-gap: var(--scale-128);
+  }
+}
+
+/* Dark: the hairline and one fill step carry the frame; nothing else has a resting shadow. */
+[data-theme="dark"] {
+  --site-frame-fill: var(--muted);
+  --site-frame-shadow: none;
+}

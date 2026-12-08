@@ -192,6 +192,11 @@ jobs:
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console
 
+      - name: Typecheck and scan product site
+        run: |
+          npm run types:check --workspace=apps/site
+          npm test --workspace=apps/site
+
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
 

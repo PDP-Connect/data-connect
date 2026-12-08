@@ -1,0 +1,35 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  output: "export",
+  images: { unoptimized: true },
+  devIndicators: false,
+  reactStrictMode: true,
+  // The console's own components are imported by path (see tsconfig `@/*`), so the file tracer
+  // and the compiler must accept sources outside apps/site.
+  outputFileTracingRoot: path.join(__dirname, "../.."),
+  transpilePackages: [
+    "pdpp-reference-implementation",
+    "@pdpp/brand",
+    "@pdpp/brand-react",
+    "@pdpp/display",
+    "@pdpp/operator-ui",
+  ],
+  webpack(config) {
+    // The console's components import each other as `@/...`: map it to the console's src.
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      "@": path.join(__dirname, "../console/src"),
+    };
+    return config;
+  },
+};
+
+export default nextConfig;

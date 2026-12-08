@@ -1,0 +1,57 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The site's own layout. Reads only tokens from site-tokens.css and the app. */
+
+.site-page {
+  max-width: var(--site-width);
+  margin-inline: auto;
+  padding-inline: var(--site-gutter);
+  padding-block: var(--section-gap);
+  color: var(--foreground);
+  font-size: var(--site-body);
+  line-height: var(--site-body--line-height);
+}
+
+.site-headline {
+  max-width: var(--site-measure-headline);
+  font-size: var(--site-headline);
+  line-height: var(--site-headline--line-height);
+  font-weight: var(--site-headline--weight);
+  letter-spacing: var(--site-headline--letter-spacing);
+  text-wrap: balance;
+}
+
+.site-lede {
+  max-width: var(--site-measure);
+  margin-top: var(--scale-24);
+  font-size: var(--site-lede);
+  line-height: var(--site-lede--line-height);
+  color: var(--muted-foreground);
+}
+
+.site-frame {
+  max-width: var(--site-width-product);
+  margin-top: var(--section-gap);
+  padding: 0;
+  overflow: hidden;
+  background: var(--site-frame-fill);
+  border: var(--site-frame-border);
+  border-radius: var(--site-frame-radius);
+  box-shadow: var(--site-frame-shadow);
+}
+
+.site-caption {
+  max-width: var(--site-measure);
+  margin-top: var(--scale-12);
+  font-size: var(--site-link);
+  color: var(--muted-foreground);
+}
+
+.site-page a:focus-visible,
+.site-page button:focus-visible {
+  outline: none;
+  box-shadow: var(--site-focus);
+}
