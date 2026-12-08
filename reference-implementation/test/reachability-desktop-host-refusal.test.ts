@@ -86,7 +86,7 @@ test("the owner routes answer with the refusal, with the folder's sentence", asy
     post: (path: string, ...args: never[]) => { routes.set(`POST ${path}`, args.at(-1)!); },
   };
   const unavailable = homeRefusal(Object.assign(new Error("DataConnect saved this install's remote access files at /x/home, but that folder is gone. Put it back."), { code: "reachability_home_unusable" }));
-  mountOwnerReachability(app as never, { service: null, unavailable, operations: {} as never, setups: {} as never, requireToken: next, requireOwner: next, requireCsrf: next, usage: () => ({}) as never } as never);
+  mountOwnerReachability(app as never, { service: null, unavailable, operations: {} as never, setups: {} as never, requireToken: next, requireOwner: next, requireAdmin: next, requireAdminBearer: next, requireCsrf: next, usage: () => ({}) as never } as never);
   let status = 0;
   let payload: { error: { code: string; message: string } } | undefined;
   const response = { setHeader: () => undefined, status: (code: number) => ((status = code), response), json: (body: unknown) => ((payload = body as typeof payload), response) };
