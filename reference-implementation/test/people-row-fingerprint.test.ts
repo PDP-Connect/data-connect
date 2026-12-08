@@ -27,7 +27,7 @@ let db: PersonalDb;
 let schema: Map<string, TableInfo>;
 
 before(async () => {
-	world = await startPeopleWorld();
+	world = await startPeopleWorld({ isolateSummaryEvidenceForReplay: true });
 	await seedAndMark(world);
 	db = openPersonalDb(world.backend);
 	schema = await readSchema(db);
