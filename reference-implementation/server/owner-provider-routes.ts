@@ -88,6 +88,21 @@ function error(res: Response, status: number, code: string): void {
 	res.status(status).json({ error: { code } });
 }
 
+function safeConfiguredOrigin(value: unknown): string | null {
+	if (typeof value !== "string" || !/^https?:\/\//i.test(value)) {
+		return null;
+	}
+	try {
+		const url = new URL(value);
+		if (url.username || url.password || url.href !== `${url.origin}/`) {
+			return null;
+		}
+		return url.origin;
+	} catch {
+		return null;
+	}
+}
+
 function isAdminTest(purpose: Purpose): boolean {
 	return purpose.kind === "test" || purpose.kind === "reauth";
 }
@@ -193,7 +208,12 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return false;
 		}
 		if (deps.requestOrigin(req) === deps.origin) return true;
-		error(res, 400, "provider_origin_mismatch");
+		const configuredOrigin = safeConfiguredOrigin(deps.origin);
+		if (configuredOrigin) {
+			res.status(400).json({ error: { code: "provider_origin_mismatch", configured_origin: configuredOrigin } });
+		} else {
+			error(res, 400, "provider_origin_mismatch");
+		}
 		return false;
 	}
 
