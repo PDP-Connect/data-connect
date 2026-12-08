@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, personDateTime, personTime, type PersonZone } from "./date-words.ts";
+import { formatReadDate, formatReadDateTime, formatReadTime, personDate, personDateTime, personTime, type PersonZone } from "./date-words.ts";
 import { relativeTime } from "./relative-time.ts";
+import { readStoredTime, type ReadTime } from "./read-stored-time.ts";
 
 /** Framework-free parsing and formatting for human-readable timestamps. */
 export type TimestampValue = string | number | Date | null | undefined;
@@ -10,6 +11,7 @@ export type TimestampPrecision = "datetime" | "date" | "time";
 export type TimestampValueKind = "auto" | "calendar-date" | "instant";
 
 export type ParsedTimestamp =
+  | (Extract<ReadTime, { kind: "wall-time" }> & { dateTime: string })
   | {
       date: Date;
       dateTime: string;
@@ -28,71 +30,40 @@ export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const RELATIVE_CUTOFF = 7 * DAY;
 
-const CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const ISO_DATETIME_PREFIX_RE = /^\d{4}-\d{2}-\d{2}T/;
-const SQL_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
-const OFFSET_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-function parseCalendarDate(value: string, mode: "exact" | "date-prefix" = "exact"): ParsedTimestamp | null {
-  const dateText = mode === "date-prefix" ? value.slice(0, 10) : value;
-  const match = CALENDAR_DATE_RE.exec(dateText);
-  if (!match) {
-    return null;
-  }
-  const [, yearText, monthText, dayText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
-    return null;
-  }
-  return { date, dateTime: dateText, kind: "calendar-date", raw: value };
-}
-
-function normalizeInstantString(value: string): string {
-  const trimmed = value.trim();
-  if (SQL_DATETIME_RE.test(trimmed)) {
-    return `${trimmed.replace(" ", "T")}Z`;
-  }
-  if (ISO_DATETIME_PREFIX_RE.test(trimmed) && !OFFSET_RE.test(trimmed)) {
-    return `${trimmed}Z`;
-  }
-  return trimmed;
-}
-
-/**
- * Parses calendar dates independently of the viewer's time zone and treats
- * offset-less date-times as UTC, matching the historical timestamp adapters.
- */
+/** Adapt the stored-time reader for consumers of the timestamp components. */
 export function parseTimestampValue(
   value: TimestampValue,
   valueKind: TimestampValueKind = "auto"
 ): ParsedTimestamp | null {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (valueKind === "calendar-date") {
-      return parseCalendarDate(trimmed, "date-prefix");
+  const stored = value instanceof Date ? value.getTime() : value;
+  const read = readStoredTime(stored, valueKind === "calendar-date" && typeof stored === "string" ? "written-day" : "auto");
+  switch (read.kind) {
+    case "unreadable":
+      return null;
+    case "calendar-day":
+      if (valueKind === "instant") return null;
+      return { date: new Date(read.dayMs), dateTime: read.day, kind: "calendar-date", raw: typeof value === "string" ? value : read.day };
+    case "wall-time":
+      return { ...read, dateTime: new Date(read.wallMs).toISOString().replace(/\.000Z$|Z$/u, "") };
+    case "instant": {
+      const date = new Date(read.ms);
+      const dateTime = date.toISOString();
+      return { date, dateTime, kind: "instant", raw: typeof value === "string" ? value : dateTime };
     }
-    if (valueKind !== "instant") {
-      const looksLikeCalendarDate = CALENDAR_DATE_RE.test(trimmed);
-      const calendarDate = parseCalendarDate(trimmed);
-      if (calendarDate || looksLikeCalendarDate) {
-        return calendarDate;
-      }
-    }
-    const date = new Date(normalizeInstantString(trimmed));
-    return Number.isNaN(date.getTime()) ? null : { date, dateTime: date.toISOString(), kind: "instant", raw: trimmed };
   }
+}
 
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime())
-    ? null
-    : { date, dateTime: date.toISOString(), kind: "instant", raw: date.toISOString() };
+/** Both adapters use the same written day and clock, independent of the viewer's zone. */
+export function formatWallTimestamp(
+  read: Extract<ParsedTimestamp, { kind: "wall-time" }>,
+  precision: TimestampPrecision,
+  language: string,
+  now: number
+): { label: string; title: string } {
+  const title = formatReadDateTime(read, "UTC", language, now);
+  if (precision === "time") return { label: formatReadTime(read, "UTC", language), title };
+  if (precision === "date") return { label: formatReadDate(read, "UTC", language, now), title };
+  return { label: title, title };
 }
 
 const UTC_PERSON = { language: "en-US", zone: "UTC" } as const;
@@ -142,4 +113,9 @@ export function formatTimestampTitle(date: Date, mounted: boolean): string {
   if (!mounted) return date.toISOString();
   const { language, zone } = viewerPerson();
   return personDateTime(date.getTime(), zone, language, Date.now());
+}
+
+/** Relative words for a recorded instant, in the mounted viewer's language and zone. */
+export function formatRelativeTimestamp(date: Date, now: number): string {
+  return relativeTime(date.getTime(), { now, ...viewerPerson() });
 }

@@ -1,11 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { relativeTime } from "@pdpp/display/relative-time";
+import { readStoredTime } from "@pdpp/display/date-words";
+import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { declaredRecordDateTime, recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
+import { declaredRecordDateTime, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
@@ -29,7 +30,12 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
 }) {
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
-  const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime(displayAt, { language, now, zone });
+  const displayTime = readStoredTime(displayAt);
+  const time = underDayHeading
+    ? null
+    : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
+      ? row.time
+      : formatReadRelativeTime(displayTime, { language, now, zone });
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
   const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined ? recordLead(entry) : undefined;

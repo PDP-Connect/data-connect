@@ -800,6 +800,7 @@ import {
   type WebPushConfig,
   type WebPushSubscriptionStore,
 } from "./web-push-notifications.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 // ─── Shared types ─────────────────────────────────────────────────────────────
 
@@ -1909,10 +1910,10 @@ async function ensureReferenceConnectorCatalogEntry(
   };
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      `INSERT INTO connectors(connector_id, manifest)
-       VALUES($1, $2::jsonb)
+      `INSERT INTO connectors(connector_id, manifest, created_at)
+       VALUES($1, $2::jsonb, $3)
        ON CONFLICT(connector_id) DO NOTHING`,
-      [connectorKey, JSON.stringify(manifest)]
+      [connectorKey, JSON.stringify(manifest), nowIso()]
     );
     return;
   }
@@ -1923,7 +1924,7 @@ async function ensureReferenceConnectorCatalogEntry(
   // read a manifest stripped of its runtime bindings. This matches the
   // postgres branch's DO NOTHING semantics. (Without this guard the shared
   // authConnectorsUpsert query DO-UPDATEs the manifest.)
-  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest)]);
+  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest), nowIso()]);
 }
 
 function handleError(res: ResLike, error: Error) {

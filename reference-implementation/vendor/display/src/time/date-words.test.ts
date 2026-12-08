@@ -188,7 +188,7 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
         assert.deepEqual([...Object.keys(dateWords), ...Object.keys(relativeWords)].sort(), [
           ...Object.keys(writers), "relativeDayWord", "TIME_NOT_AVAILABLE", "readStoredTime", "dayOfReadTime",
           "fixedOffsetOrUtc", "isCalendarDay", "isCivilDateTime", "isValidPersonZone", "personInstant",
-          "personDayDistance", "personDayWindow", "readTimeDayDistance",
+          "personDayDistance", "personDayWindow", "readTimeDayDistance", "storedTimeSortKey",
         ].sort());
         for (const [writer, [actual, expected]] of Object.entries(writers)) assert.equal(actual, expected, writer);
       });

@@ -31,7 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
-import { personTime, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { formatReadTime, readStoredTime } from "../time/date-words.ts";
 import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
@@ -221,20 +221,19 @@ function genericValue(v: unknown): string | undefined {
   return str(v, GENERIC_VALUE_MAX);
 }
 
+// 24h or 12h clock fragment, optionally a range. Locale-pinned UTC formatting
+// so SSR and client agree and tests can pin it.
 /**
  * Format the time value of the DECLARED `event-time` field. Never guesses the time
  * from `start`/`end`/`when` field names (end-review P0: event time is the
  * declared event-time role, not a name guess). Returns undefined when the field is
- * not a parseable instant.
+ * not a readable date-time.
  */
 function extractEventTimeFromField(data: RecordData, field: string): string | undefined {
   const v = data[field];
-  if (typeof v !== "string") {
-    return;
-  }
-  // Locale-pinned UTC, so SSR and client agree and tests can pin it. A day with no clock has no time to show.
-  const written = personTime(v, "UTC", "en-US");
-  return written === "" || written === TIME_NOT_AVAILABLE ? undefined : written;
+  const time = readStoredTime(typeof v === "string" || typeof v === "number" ? v : null);
+  if (time.kind === "instant" || time.kind === "wall-time") return formatReadTime(time, "UTC", "en-US");
+  return undefined;
 }
 
 function buildMoneyPreview(
@@ -492,7 +491,7 @@ function buildDeclaredPreview(
   const eventField = fieldForRole(roles, "event-time");
   const rawEvent = eventField ? data[eventField] : undefined;
   const event = typeof rawEvent === "string" ? parseTimestampValue(rawEvent) : null;
-  const withTime = event?.kind === "instant" ? { ...preview, eventAt: event.dateTime } : preview;
+  const withTime = event && event.kind !== "calendar-date" ? { ...preview, eventAt: event.dateTime } : preview;
   const actorField = fieldForRole(roles, "actor");
   const bodyField = fieldForRole(roles, "secondary");
   const actor = actorDisplayName(actorField ? data[actorField] : undefined);

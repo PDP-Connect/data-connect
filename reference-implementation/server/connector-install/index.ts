@@ -54,6 +54,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
 const MAX_CONFIG_BYTES = 1024 * 1024;
@@ -293,14 +294,14 @@ export function createConnectorInstallStore(): ConnectorInstallStore {
       const pg = await postgres();
       if (pg.isPostgresStorageBackend()) {
         await pg.postgresQuery(
-          "INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES ($1, $2, clock_timestamp()::text) ON CONFLICT(connector_id) DO UPDATE SET record_json = EXCLUDED.record_json, updated_at = EXCLUDED.updated_at",
-          [record.connectorId, value]
+          "INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES ($1, $2, $3) ON CONFLICT(connector_id) DO UPDATE SET record_json = EXCLUDED.record_json, updated_at = EXCLUDED.updated_at",
+          [record.connectorId, value, nowIso()]
         );
         return;
       }
       (await sqlite()).execDynamicSqlAcknowledged(
-        `INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET record_json = excluded.record_json, updated_at = excluded.updated_at`,
-        [record.connectorId, value]
+        `INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(connector_id) DO UPDATE SET record_json = excluded.record_json, updated_at = excluded.updated_at`,
+        [record.connectorId, value, nowIso()]
       );
     },
     dataDir,
