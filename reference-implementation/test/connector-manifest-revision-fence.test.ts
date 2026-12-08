@@ -38,6 +38,7 @@ import { countDirtySearchIndexScopes, listDirtySearchIndexScopes } from "../serv
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const connectorId = "manifest-revision-fence";
 const connectorInstanceId = "cin_manifest_revision_fence";
@@ -589,6 +590,7 @@ async function assertLiveIndexWriterFencedByManifestRevision(): Promise<void> {
     const current = retrievalManifest("title");
     await registerConnector(current, { backfillRetrievalIndexes: false });
     await maintainRecordIndexes(
+      defaultOwnerScope,
       { connector_id: connectorId, connector_instance_id: connectorInstanceId },
       {
         data: { id: "one", subject: "old subject", title: "new title" },
@@ -932,7 +934,7 @@ async function assertLexicalOnlyLivePublicationFenced(): Promise<void> {
         await resume.promise;
       }
     });
-    stale = maintainRecordIndexes(target, record, ingest.version ?? 1);
+    stale = maintainRecordIndexes(defaultOwnerScope, target, record, ingest.version ?? 1);
     // Attach immediately so a failing transaction cannot become an unhandled rejection.
     const outcome = stale.then(
       () => null,
@@ -1032,7 +1034,7 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
     try {
       await registerConnector(retrievalManifest("subject"), { backfillRetrievalIndexes: false });
       const ingest = await ingestRecord(target, record, { deferIndexes: true });
-      await maintainRecordIndexes(target, record, ingest.version ?? 1);
+      await maintainRecordIndexes(defaultOwnerScope, target, record, ingest.version ?? 1);
       // Force exact-content repair to write the tuple the live writer will also replace.
       await postgresQuery("UPDATE lexical_search_index SET value='corrupt' WHERE connector_instance_id=$1", [
         connectorInstanceId,
@@ -1053,7 +1055,7 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
         (error: unknown) => error
       );
       await entered.promise;
-      live = maintainRecordIndexes(target, record, ingest.version ?? 1);
+      live = maintainRecordIndexes(defaultOwnerScope, target, record, ingest.version ?? 1);
       const liveOutcome = live.then(
         () => null,
         (error: unknown) => error

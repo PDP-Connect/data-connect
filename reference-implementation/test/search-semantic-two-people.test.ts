@@ -16,8 +16,10 @@ import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-stor
 import { drainConnectorInstanceIndexWork, ingestRecord } from "../server/records.ts";
 import {
   configureSemanticBackend,
+  encodeScopeKey,
   hasSemanticIndexState,
   makeStubBackend,
+  querySemanticIndexForTests,
   runSemanticSearch,
   semanticIndexDelete,
   semanticIndexDeleteByConnectorStream,
@@ -267,5 +269,45 @@ eachBackend("semantic search: a grant for person B that names person A's connect
   await withTwoPeople(async () => {
     assert.deepEqual(await hitKeys(clientSearch(PERSON_A, CIN_A)), ["ka"], "person A finds their own record");
     assert.deepEqual(await hitKeys(clientSearch(PERSON_B, CIN_A)), [], "person B does not find A's record by naming it");
+  });
+});
+
+eachBackend("semantic index query: person B's scope gets no hit from person A's connection, named or not", async () => {
+  await withTwoPeople(async () => {
+    const query = (scope: typeof scopeA, connectorInstanceId: string | null) =>
+      querySemanticIndexForTests(scope, {
+        connectorId: CONNECTOR_ID,
+        connectorInstanceId,
+        q: "alpha apple",
+        scopeKeys: [encodeScopeKey(STREAM, "subject")],
+      }).then((hits) => hits.map((hit) => hit.recordKey).sort());
+    assert.deepEqual(await query(scopeA, CIN_A), ["ka"], "person A's own query finds their record");
+    assert.deepEqual(await query(scopeB, CIN_A), [], "person B's query on A's named connection finds nothing");
+    if (!isPostgresStorageBackend()) {
+      assert.deepEqual(await query(scopeB, null), ["kb"], "an unnamed query by B reaches only B's connections");
+    }
+  });
+});
+
+eachBackend("semantic index query (SQLite): a named connection still answers when its sidecar row is missing", async () => {
+  if (isPostgresStorageBackend() || getDb().vectorIndexKind !== "sqlite-vec") {
+    return; // only the vec0 index keeps a sidecar row beside each vector
+  }
+  await withTwoPeople(async () => {
+    getDb().prepare("DELETE FROM semantic_search_rowid WHERE connector_instance_id = ?").run(CIN_A);
+    const hits = await querySemanticIndexForTests(scopeA, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_A,
+      q: "alpha apple",
+      scopeKeys: [encodeScopeKey(STREAM, "subject")],
+    });
+    assert.deepEqual(hits.map((hit) => hit.recordKey), ["ka"], "the vec0 entry answers without its sidecar row");
+    const other = await querySemanticIndexForTests(scopeB, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_A,
+      q: "alpha apple",
+      scopeKeys: [encodeScopeKey(STREAM, "subject")],
+    });
+    assert.deepEqual(other, [], "person B still gets nothing from A's connection");
   });
 });

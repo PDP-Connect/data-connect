@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -197,12 +197,18 @@ async function lexicalIndexDeleteByConnectorStream(args: RecordIndexStreamIdenti
   await (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStream(args);
 }
 
+/** The person a connection's own row names, for index work that no request's person drives. */
+async function connectionOwnerIndexScope(connectorInstanceId: string): Promise<PersonScope> {
+  const semanticModule = await import(SEMANTIC_INDEX_MODULE);
+  return semanticModule.resolveSemanticConnectionScope(
+    systemScope("act for the owner of a connection when its search index is maintained"),
+    connectorInstanceId
+  );
+}
+
 async function semanticIndexDeleteByConnectorStream(args: RecordIndexStreamIdentity): Promise<void> {
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
-  await semanticModule.semanticIndexDeleteByConnectorStream(
-    await semanticModule.resolveSemanticConnectionScope(args.connectorInstanceId),
-    args
-  );
+  await semanticModule.semanticIndexDeleteByConnectorStream(await connectionOwnerIndexScope(args.connectorInstanceId), args);
 }
 
 type HookContext = Record<string, unknown>;
@@ -1848,6 +1854,7 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  const ownerScope = await connectionOwnerIndexScope(connectorInstanceId);
   for (const { record, version } of batch.changedRecords) {
     const { stream } = record;
     // Storage-lifecycle fence (server/storage-generation.ts), re-checked per
@@ -1866,7 +1873,7 @@ async function runDeferredRecordIndexes(
     try {
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
       await withIndexWork(
-        () => maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration),
+        () => maintainRecordIndexesWithinPermit(ownerScope, storageTarget, record, version, {}, scheduledGeneration),
         scheduledGeneration
       );
     } catch (err) {
@@ -2545,6 +2552,7 @@ async function ingestSqliteRecord(
  * stale one.
  */
 export async function maintainRecordIndexes(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
@@ -2552,9 +2560,26 @@ export async function maintainRecordIndexes(
   generation: number = currentStorageGeneration()
 ): Promise<void> {
   return await withIndexWork(
-    () => maintainRecordIndexesWithinPermit(storageTarget, record, expectedVersion, options, generation),
+    () => maintainRecordIndexesWithinPermit(scope, storageTarget, record, expectedVersion, options, generation),
     generation
   );
+}
+
+/**
+ * `maintainRecordIndexes` for repair work no request's person drives (an
+ * ingest's deferred index work, a device attempt): it acts for the person
+ * the connection's own row names.
+ */
+export async function maintainRecordIndexesForConnectionOwner(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  expectedVersion: number,
+  options: RecordIngestOptions = {},
+  generation: number = currentStorageGeneration()
+): Promise<void> {
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
+  const scope = await connectionOwnerIndexScope(connectorInstanceId);
+  return await maintainRecordIndexes(scope, storageTarget, record, expectedVersion, options, generation);
 }
 
 /**
@@ -2600,7 +2625,7 @@ function scheduleRecordIndexMaintenance(
         return;
       }
       try {
-        await maintainRecordIndexes(
+        await maintainRecordIndexesForConnectionOwner(
           storageTarget,
           record,
           version,
@@ -2834,6 +2859,7 @@ function isRecordStillCurrent(
  * no-ops — a newer writer's own publish is authoritative.
  */
 async function maintainRecordIndexesWithinPermit(
+  semanticScope: PersonScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
@@ -2848,8 +2874,7 @@ async function maintainRecordIndexesWithinPermit(
 
   const lexicalModule = await import(LEXICAL_INDEX_MODULE);
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
-  // The index work acts for the person who owns this connection.
-  const semanticScope = await semanticModule.resolveSemanticConnectionScope(connectorInstanceId);
+  requirePersonScope(semanticScope);
 
   let computedLexical: ComputedLexicalFields | null = null;
   let computedSemantic: ComputedSemanticEntries | null = null;
@@ -6170,21 +6195,28 @@ export async function getRecordFieldWindow(
  *       reference-implementation-architecture/spec.md
  */
 export function deleteRecord(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   stream: string,
   recordId: string,
   coordinatorOwnership?: ConnectorInstanceWriteOwnership
 ) {
+  requirePersonScope(scope);
   const coordinationConnectorId = connectorIdForStorageTarget(storageTarget);
   const coordinationInstanceId = resolveStorageConnectorInstanceId(storageTarget, coordinationConnectorId);
   return withConnectorInstanceWrite(
     coordinationInstanceId,
-    () => deleteRecordWithinCoordinator(storageTarget, stream, recordId),
+    () => deleteRecordWithinCoordinator(scope, storageTarget, stream, recordId),
     coordinatorOwnership
   );
 }
 
-async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget, stream: string, recordId: string) {
+async function deleteRecordWithinCoordinator(
+  scope: PersonScope,
+  storageTarget: RecordStorageTarget,
+  stream: string,
+  recordId: string
+) {
   if (isPostgresStorageBackend()) {
     const outcome = await postgresDeleteRecord(storageTarget, stream, recordId);
     if (outcome.changed) {
@@ -6207,7 +6239,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
         reason: "record delete changed connection count/stream evidence",
       });
       if (typeof outcome.version === "number") {
-        await maintainRecordIndexes(storageTarget, { key: decodeKey(recordId), op: "delete", stream }, outcome.version);
+        await maintainRecordIndexes(scope, storageTarget, { key: decodeKey(recordId), op: "delete", stream }, outcome.version);
       }
     }
     return outcome;
@@ -6303,7 +6335,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   // writer that races and lands a newer version for this key first is never
   // clobbered by this delete's publish landing late — see
   // `maintainRecordIndexesWithinPermit`'s header.
-  await maintainRecordIndexes(storageTarget, { key: decodeKey(recordId), op: "delete", stream }, outcome.version);
+  await maintainRecordIndexes(scope, storageTarget, { key: decodeKey(recordId), op: "delete", stream }, outcome.version);
 
   return 1;
 }

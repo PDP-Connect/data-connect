@@ -43,6 +43,7 @@ import { TEST_PERSON_SCOPE, TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-
 import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 function target(connectorInstanceId: string) {
   return {
@@ -1378,6 +1379,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         });
         await assert.rejects(
           maintainRecordIndexes(
+            defaultOwnerScope,
             { connector_id: f.connector, connector_instance_id: f.instance },
             record("items", "k1", "B"),
             version

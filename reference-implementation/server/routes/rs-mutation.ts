@@ -86,6 +86,7 @@ import {
   type RejectionReceipt,
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -404,7 +405,12 @@ export interface MountRsMutationContext {
   // typed line-error shape without importing records.ts here.
   readonly classifyIngestFailure: (err: unknown) => { code: string; message: string; retryable: boolean };
   readonly deleteAllRecords: (target: StorageTargetLike, streamName: string) => Promise<unknown>;
-  readonly deleteRecord: (target: StorageTargetLike, streamName: string, recordId: string) => Promise<unknown>;
+  readonly deleteRecord: (
+    scope: PersonScope,
+    target: StorageTargetLike,
+    streamName: string,
+    recordId: string
+  ) => Promise<unknown>;
   readonly emitMutationEvent: (
     req: RouteRequest,
     ctx: MutationContext,
@@ -1075,6 +1081,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
               }));
             // ctx.deleteRecord is untyped (.js host); it returns the deleted count.
             return ctx.deleteRecord(
+              personScopeFromOwnerToken(req),
               ctx.storageTargetForConnectorNamespace(namespace),
               streamName,
               recordId

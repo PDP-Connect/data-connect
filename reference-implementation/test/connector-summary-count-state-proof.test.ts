@@ -36,6 +36,7 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-08-08T00:00:00.000Z";
@@ -180,7 +181,7 @@ test("a genuinely observed stream emptied by deletes still reads known_zero — 
       key: "msg_1",
       stream: "messages",
     });
-    await deleteRecord(storageTargetFor(connectorId, "cin_proven_zero"), "messages", "msg_1");
+    await deleteRecord(defaultOwnerScope, storageTargetFor(connectorId, "cin_proven_zero"), "messages", "msg_1");
     await reconcileConnectorSummaryEvidence(null);
 
     const { entry } = await streamEntryFor("cin_proven_zero", "messages");

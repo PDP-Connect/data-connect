@@ -21,6 +21,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 interface Body {
   approval_review_revision: string;
@@ -470,8 +471,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(beforeDeletes.status, 200, JSON.stringify(beforeDeletes.body));
       assert.ok(beforeDeletes.body.data.some((record) => record.id === "b"));
       assert.ok(!beforeDeletes.body.data.some((record) => record.id === "a"));
-      await deleteRecord(target, stream.name, "b");
-      await deleteRecord(target, stream.name, "a");
+      await deleteRecord(defaultOwnerScope, target, stream.name, "b");
+      await deleteRecord(defaultOwnerScope, target, stream.name, "a");
       const deletions = await request(
         `${base}/records?fields=id&${filters}&changes_since=${encodeURIComponent(beforeDeletes.body.next_changes_since)}`,
         modern.token

@@ -19,6 +19,7 @@ import {
   deleteRecord,
   ingestRecord,
 } from "../../server/records.ts";
+import { defaultOwnerScope } from "./people/default-owner-scope.ts";
 
 const DEFAULT_CONNECTOR_ID = "https://test.pdpp.dev/connectors/conformance";
 const DEFAULT_STREAM = "items";
@@ -32,7 +33,7 @@ export function createSqliteRecordMutationDriver({
 } = {}) {
   return {
     async directDelete(key: string) {
-      const result = await deleteRecord(connectorId, stream, key);
+      const result = await deleteRecord(defaultOwnerScope, connectorId, stream, key);
       // biome-ignore lint/style/noNestedTernary: the compact fixture mapping makes the tested precedence explicit.
       return typeof result === "number" ? result : result.changed ? 1 : 0;
     },

@@ -226,7 +226,13 @@ async function runScopeBackfills(
   // this connection needs the semantic pass to remove it. Deleting through
   // the fenced repair path needs the backend, so without one the scope stays
   // dirty and is retried when a backend is configured.
-  if (!(semanticFieldsDeclared || semanticBackend) && (await hasSemanticIndexState(await resolveSemanticConnectionScope(connectorInstanceId), { connectorInstanceId, stream }))) {
+  if (!(semanticFieldsDeclared || semanticBackend) && (await hasSemanticIndexState(
+      await resolveSemanticConnectionScope(
+        systemScope("check whether a connection keeps semantic index state its manifest no longer declares"),
+        connectorInstanceId
+      ),
+      { connectorInstanceId, stream }
+    ))) {
     await recordScopeRetainedEvidence(
       scope,
       generation,
@@ -586,4 +592,14 @@ export function triggerSearchIndexDirtySelfHeal(): void {
     }
   });
   searchIndexDirtySelfHealInFlight = attempt;
+}
+
+/**
+ * Test seam: resolves once no self-heal attempt a search started is still
+ * running, so a test can read state that the repair also touches.
+ */
+export async function settleSearchIndexDirtySelfHealForTests(): Promise<void> {
+  while (searchIndexDirtySelfHealInFlight) {
+    await searchIndexDirtySelfHealInFlight;
+  }
 }

@@ -15,6 +15,7 @@ import {
   listConnectorSourcesSummaryPage,
   listConnectorSummaryPage,
 } from "../server/ref-control.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const OWNER = "owner_local";
 const AT = "2026-08-08T00:00:00.000Z";
@@ -113,10 +114,10 @@ test("Sources reads seeded live counts immediately but preserves the unseeded re
     assert.deepEqual(counts(await full(UNSEEDED)), fallbackBefore);
     assert.equal((await lean(UNSEEDED)).total_records, fallbackBefore.total);
 
-    await deleteRecord(target(SEEDED), "messages", "second");
+    await deleteRecord(defaultOwnerScope, target(SEEDED), "messages", "second");
     assert.equal((await full(SEEDED)).total_records, 1);
     assert.equal((await lean(SEEDED)).total_records, 1);
-    await deleteRecord(target(SEEDED), "messages", "first");
+    await deleteRecord(defaultOwnerScope, target(SEEDED), "messages", "first");
     const empty = await full(SEEDED);
     assert.equal(empty.total_records, 0);
     assert.equal(empty.stream_count, 0);

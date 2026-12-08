@@ -53,6 +53,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { deleteAllRecords, deleteAllRecordsForConnector, deleteRecord, ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -224,7 +225,7 @@ test("deleteRecord dirties the matching connection summary evidence", async () =
     assert.equal(beforeDelete.dirty, false);
 
     // Deleting the record moves this connection's count evidence.
-    const deleted = await deleteRecord(storageTarget, SPOTIFY_STREAM, "rec_1");
+    const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_1");
     assert.equal(deleted, 1, "an existing record delete reports one row removed");
 
     const after = await getConnectorSummaryEvidence(instanceId);
@@ -248,7 +249,7 @@ test("deleteRecord of a missing record does not dirty summary evidence", async (
     assert.equal(beforeDelete.dirty, false);
 
     // No such record → the delete is a no-op and must not dirty evidence.
-    const deleted = await deleteRecord(storageTarget, SPOTIFY_STREAM, "rec_absent");
+    const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_absent");
     assert.equal(deleted, 0, "deleting a missing record is a no-op");
     const afterDelete = await getConnectorSummaryEvidence(instanceId);
     assert.ok(afterDelete, "evidence row must exist after no-op delete");

@@ -81,10 +81,10 @@ import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
+  detachFromRequest,
   type PersonScope,
   personScopeForConnectionOwner,
   personScopeFromBearer,
-  personScopeFromCheckedSubject,
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
@@ -2032,20 +2032,30 @@ function makeSqliteVecIndex({
         return [];
       }
       const placeholders = scopeKeys.map(() => "?").join(",");
-      // The connections searched come from the person's own sidecar rows, also
-      // when the caller names one: a named connection of another person has none.
-      const person = sqlitePersonClause(scope);
-      const connectorInstanceIds = Array.from(
-        iterateDynamicSqlAcknowledged(
-          `SELECT DISTINCT connector_instance_id
+      // A named connection is searched as named (its vec0 entries answer even
+      // when a sidecar row is missing) unless it is another person's. Without a
+      // name, the connections come from the sidecar rows the person may see.
+      const person = sqlitePersonClause(scope, connectorInstanceId ? "?" : "connector_instance_id");
+      const connectorInstanceIds: string[] = connectorInstanceId
+        ? Array.from(
+            iterateDynamicSqlAcknowledged(`SELECT 1 AS visible WHERE 1 = 1${person.sql}`, [
+              connectorInstanceId,
+              ...person.binds,
+            ])
+          ).length > 0
+          ? [connectorInstanceId]
+          : []
+        : Array.from(
+            iterateDynamicSqlAcknowledged(
+              `SELECT DISTINCT connector_instance_id
            FROM semantic_search_rowid
            WHERE connector_id = ?
-             AND scope_key IN (${placeholders})${connectorInstanceId ? " AND connector_instance_id = ?" : ""}${person.sql}`,
-          [connectorId, ...scopeKeys, ...(connectorInstanceId ? [connectorInstanceId] : []), ...person.binds]
-        )
-      )
-        .map((row) => row.connector_instance_id)
-        .filter(Boolean);
+             AND scope_key IN (${placeholders})${person.sql}`,
+              [connectorId, ...scopeKeys, ...person.binds]
+            )
+          )
+            .map((row) => row.connector_instance_id)
+            .filter(Boolean);
       if (connectorInstanceIds.length === 0) {
         return [];
       }
@@ -2220,17 +2230,22 @@ async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Prom
 }
 
 /**
- * The scope a record write acts under: the person the connection's own row
- * names. A write has no request and no install-wide sweep above it, so the
- * connection is the only thing that says whose index rows these are. A
- * connection with no owner on record runs under the unowned stand-in, which
- * the person filters treat as no one's, the same reading they always gave it.
+ * The scope index work acts under when no request carries one (an ingest's
+ * deferred repair, a delete of a whole stream, a reconcile): the person the
+ * connection's own row names, read under the install-wide scope the caller
+ * holds. A connection with no owner on record runs under the unowned
+ * stand-in, which the person filters treat as no one's. Work a request
+ * starts is no longer the request (D5), so the maker is reached through
+ * `detachFromRequest`. A request that acts for its own person passes that
+ * person's scope instead and never calls this.
  */
-export async function resolveSemanticConnectionScope(connectorInstanceId: string): Promise<PersonScope> {
-  return personScopeFromCheckedSubject(
-    await readSemanticConnectionOwner(connectorInstanceId),
-    "connection_owner"
-  );
+export async function resolveSemanticConnectionScope(
+  system: SystemScope,
+  connectorInstanceId: string
+): Promise<PersonScope> {
+  requireSystemScope(system);
+  const owner = await readSemanticConnectionOwner(connectorInstanceId);
+  return detachFromRequest(() => personScopeForConnectionOwner(system, owner));
 }
 
 export async function semanticIndexUpsert(
@@ -5548,6 +5563,36 @@ async function queryPostgresSemanticPlanEntries({
     })
   );
   return hits.flat();
+}
+
+/**
+ * Test seam: the per-connection index query one level below the search
+ * operation, so a test can name any connection and check the index's own
+ * person filter instead of the operation's earlier choice of connections.
+ */
+export async function querySemanticIndexForTests(
+  scope: PersonScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    limit = 10,
+    q,
+    scopeKeys,
+  }: { connectorId: string; connectorInstanceId: string | null; limit?: number; q: string; scopeKeys: string[] }
+): Promise<SemanticIndexHit[]> {
+  const queryVector = await embedSemanticQueryWithCache(scope, q);
+  const planEntries = [{ connectorInstanceId, scopeKeys }] as unknown as SemanticPlanEntry[];
+  if (isPostgresStorageBackend()) {
+    return queryPostgresSemanticPlanEntries({ connectorId, perConnectorLimit: limit, planEntries, queryVector, scope });
+  }
+  return queryVectorSemanticPlanEntries({
+    connectorId,
+    index: ensureVectorIndex() as SemanticIndex,
+    perConnectorLimit: limit,
+    planEntries,
+    queryVector,
+    scope,
+  });
 }
 
 async function queryVectorSemanticPlanEntries({

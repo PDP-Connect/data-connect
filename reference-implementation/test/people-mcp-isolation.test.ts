@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
+import { settleSearchIndexDirtySelfHealForTests } from "../server/search-index-reconcile.ts";
 import { seedAndMark, type Targets } from "./helpers/people/generic-replay.ts";
 import {
 	type McpAnswer,
@@ -141,6 +142,8 @@ async function call(
 ): Promise<Verdict & { answer: McpAnswer }> {
 	const before = await hashOf(victim);
 	const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params);
+	// A search starts a repair of the search index in the background; wait for it, so the second hash does not depend on its timing.
+	await settleSearchIndexDirtySelfHealForTests();
 	const after = await hashOf(victim);
 	return {
 		answer,
