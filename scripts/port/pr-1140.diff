@@ -1,0 +1,1131 @@
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.ts b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+index 189bd81dfd..cb9eb0c375 100644
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+@@ -208,6 +208,8 @@ export type HomeInputs = HomeReads & {
+   reloadHref: string;
+   offset?: number | null;
+   clock?: PersonClock | null;
++  /** Whether an update is ready for a connector; read only when a source's stop needs one. */
++  updateReadyFor?: (connectorId: string) => boolean | undefined;
+ };
+ 
+ interface PreparedSource extends HomeSourceRow {
+@@ -259,7 +261,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
+   return sources.some((source) => visibleInHome(source, observedAt));
+ }
+ 
+-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
++function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"]): PreparedSource[] {
+   const observedAt = now.getTime();
+   const visible = sources.filter((source) => visibleInHome(source, observedAt));
+   const labels = sourceAccountLabels(visible);
+@@ -270,7 +272,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
+     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
+     sortAt: sourceSortTime(source),
+     source,
+-    status: sourceStatusWords(source, { now,offset }),
++    status: sourceStatusWords(source, { now,offset,updateReady: updateReadyFor?.(source.connector_id) }),
+   }));
+ }
+ 
+@@ -376,7 +378,7 @@ export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: bo
+ 
+ export function buildHomeViewModel(input: HomeInputs): HomeData {
+   const sourceReadFailed = input.sourcePage.kind === "error";
+-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
++  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined, input.updateReadyFor);
+   const reads = input.apps.status === "read" ? input.apps.reads : null;
+   const appGroups = reads === null ? [] : reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], input.now.getTime());
+   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
+diff --git a/apps/console/src/app/(console)/connect/status/[connectionId]/first-sync-outcome.test.ts b/apps/console/src/app/(console)/connect/status/[connectionId]/first-sync-outcome.test.ts
+index bc49286e54..162db30dc6 100644
+--- a/apps/console/src/app/(console)/connect/status/[connectionId]/first-sync-outcome.test.ts
++++ b/apps/console/src/app/(console)/connect/status/[connectionId]/first-sync-outcome.test.ts
+@@ -284,7 +284,8 @@ test("the run's typed reason wins over a stale status reason and over text that
+   assert.notEqual(typed.note, staleOnly.note);
+   // Free text from the connector that names a typed-only code cannot stand in for it.
+   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
+-  assert.equal(spoof.note, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
++  // The connector did give a reason, and the table has no words for it: the page says that, not that nothing is known.
++  assert.equal(spoof.note, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.");
+ });
+ 
+ test("a structured service error survives a generic terminal reason without exposing it", async () => {
+@@ -554,3 +555,18 @@ test("a first sync cut off by DataConnect closing says so, and names a step only
+   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
+   if (unknown.kind === "failed") { assert.match(unknown.note ?? "", /doesn’t know why/); }
+ });
++
++test("a first sync that stops on a hinted reason keeps the shared sentence and still offers its own next step beside it", () => {
++  const hinted = (recovery_hint: string) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint } as never });
++  const blocked = hinted("upstream_unblock");
++  assert.equal(blocked.note, "Amazon blocked this sync.");
++  const changed = hinted("update_selector");
++  assert.equal(changed.note, "Amazon changed its site, and this data source can't read it yet.");
++  const needsUpdate = hinted("retry_on_connector_upgrade");
++  assert.equal(needsUpdate.note, "This data source needs an update before it can sync again.");
++  for (const outcome of [blocked, changed, needsUpdate]) {
++    // The page's own next step (here the retry button for a saved sign-in) is still there; the shared sentence never replaces it.
++    assert.deepEqual(outcome.primary, firstSyncOutcome(failed, "Amazon", noCounts).primary);
++    assert.notEqual(outcome.primary, undefined);
++  }
++});
+diff --git a/apps/console/src/app/(console)/data-sources/page.tsx b/apps/console/src/app/(console)/data-sources/page.tsx
+index 9676b1ec4d..504378a23a 100644
+--- a/apps/console/src/app/(console)/data-sources/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/page.tsx
+@@ -66,6 +66,7 @@ import {
+   type SourcesRuntimeAdvisory,
+   toSourcesView,
+ } from "../sources/sources-view-model.ts";
++import { readUpdateReadyFor } from "../sources/update-ready-for.ts";
+ import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "../sources/updates-ready-model.ts";
+ import { buttonClass } from "../components/button.tsx";
+ 
+@@ -179,7 +180,8 @@ export default async function RecordsIndexPage({
+ 
+   const summaries = [...page.items];
+   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
+-  const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset() });
++  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false }));
++  const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset(), updateReadyFor });
+   const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
+   // The poller is mounted unconditionally; `running` (derived from any active
+   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
+diff --git a/apps/console/src/app/(console)/lib/source-status-words.test.ts b/apps/console/src/app/(console)/lib/source-status-words.test.ts
+index 1a645a531a..734b13a1de 100644
+--- a/apps/console/src/app/(console)/lib/source-status-words.test.ts
++++ b/apps/console/src/app/(console)/lib/source-status-words.test.ts
+@@ -3,10 +3,11 @@
+ 
+ import assert from "node:assert/strict";
+ import test from "node:test";
+-import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
++import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
+ import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
+ import { formatLocalTime } from "../settings/plain-text.ts";
+-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
++import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, NO_UPDATE_READY, stopNeedsUpdate, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
++import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
+ 
+ const NOW = new Date("2026-11-24T12:00:00.000Z");
+ const SUCCESS = "2026-11-24T10:00:00.000Z";
+@@ -1182,6 +1183,242 @@ test("no resolver, verdict and newest-succeeded combination ever shows a stop li
+   }
+ });
+ 
++// Live failures, exact shapes with the source's own words (ids invented): both are sign-in problems.
++const JELLYFIN_FAILURE = { code: null, message: "jellyfin_auth_failed", retryable: false };
++const CHALLENGE_FAILURE = { message: "amazon_empty_list_page_source_auth_or_challenge", retryable: false };
++
++function failedAfterSource(connector_error: unknown, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
++  return source({ ...fixture(13), last_run: failedRun(connector_error), rendered_verdict: verdict("Can't collect", [maintainerAction]), owner_state: blockedByMaintainer, ...overrides });
++}
++
++test("a source that reports a refused sign-in, with its own prefix on the code, shows Sign in again", () => {
++  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: JELLYFIN_FAILURE }, "Jellyfin");
++  assert.equal(cause.sentence, "Jellyfin didn't accept the sign-in.");
++  assert.equal(cause.action, "Sign in again");
++  assert.equal(cause.credentialRejected, true);
++  const row = sourceStatusWords(failedAfterSource(JELLYFIN_FAILURE), { now: NOW });
++  assert.equal(row.action?.label, "Sign in again");
++  assert.equal(row.needsYou, true);
++});
++
++test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
++  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: CHALLENGE_FAILURE }, "Amazon");
++  assert.equal(cause.sentence, "Amazon asked for a new sign-in.");
++  assert.equal(cause.action, "Sign in again");
++  assert.equal(cause.credentialRejected, undefined);
++  assert.equal(sourceStatusWords(failedAfterSource(CHALLENGE_FAILURE), { now: NOW }).action?.label, "Sign in again");
++});
++
++test("the sign-in patterns are bounded: near-miss codes stay unrecognised", () => {
++  for (const message of ["oauth_failed", "auth_failed_twice", "xsource_auth_or_challenge", "source_auth_or_challenge_later", "author_failed"]) {
++    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message } }, "Example");
++    assert.equal(cause.action === "Sign in again", false, message);
++    assert.equal(cause.reasonGiven, undefined, `${message}: a message is never shown, even one that looks like an identifier`);
++    assert.equal(cause.unrecognised, true, message);
++    assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: message } }, "Example").reasonGiven, message);
++  }
++});
++
++test("a connector's declared recovery hint decides: refresh_credentials is a sign-in, manual_action_required is a step", () => {
++  const signIn = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: "refresh_credentials" } }, "Example");
++  assert.equal(signIn.action, "Sign in again");
++  // The source names the action, and the hint does not: it is a step for the person, never called a sign-in.
++  for (const hint of ["manual_action_required", { action: "manual_action_required" }]) {
++    const step = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: hint } }, "Example");
++    assert.equal(step.sentence, "Example is waiting for you to finish a step.", JSON.stringify(hint));
++    assert.equal(step.needsPerson, true);
++    assert.notEqual(step.action, "Sign in again");
++  }
++  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
++});
++
++test("an explicit recovery hint that is not a sign-in beats text that names one", () => {
++  const signInWords = ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge", "auth_failed", "session_expired", "auth_blocked"];
++  for (const message of signInWords) for (const recovery_hint of ["retry_by_runtime", "not_retriable", "upstream_unblock", "update_selector"]) {
++    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: message, message, recovery_hint, retryable: false } }, "Example");
++    assert.notEqual(cause.action, "Sign in again", `${message} / ${recovery_hint}`);
++    assert.equal(cause.needsPerson, false, `${message} / ${recovery_hint}`);
++  }
++});
++
++test("a retryable error, or prose that merely contains a sign-in code, is not a sign-in", () => {
++  for (const message of ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge"]) {
++    const retryable = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: true } }, "Example");
++    assert.notEqual(retryable.action, "Sign in again", `retryable ${message}`);
++  }
++  for (const message of ["previous error was jellyfin_auth_failed", "the source said: amazon_empty_list_page_source_auth_or_challenge (try later)"]) {
++    const prose = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: false } }, "Example");
++    assert.notEqual(prose.action, "Sign in again", message);
++    assert.equal(prose.needsPerson, false, message);
++  }
++});
++
++test("typed recovery is the only authority: legacy prose never makes a retryable or hinted error a sign-in", () => {
++  const legacy = ["session_expired", "Your session is no longer active", "auth_blocked", "static_secret_credential_unavailable", "interaction_timeout", "venmo_login_incomplete_after_submit"];
++  for (const message of legacy) {
++    // (a) historical prose on an error the connector marks retryable
++    const retryable = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: true } }, "Example");
++    assert.notEqual(retryable.action, "Sign in again", `retryable: ${message}`);
++    assert.equal(retryable.needsPerson, false, `retryable: ${message}`);
++    // (b) a typed retry contradicted by legacy text
++    for (const recovery_hint of ["retry_by_runtime", "not_retriable"]) {
++      const typed = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false, recovery_hint } }, "Example");
++      assert.notEqual(typed.action, "Sign in again", `${recovery_hint}: ${message}`);
++      assert.equal(typed.needsPerson, false, `${recovery_hint}: ${message}`);
++    }
++    // The same prose with nothing typed still selects its authored sentence.
++    assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false } }, "Example").needsPerson, true, `untyped: ${message}`);
++  }
++});
++
++// A hint that rules out a retry decides the action: no filled "Try again", nothing under Needs you, whatever the text says.
++test("not_retriable and retry_by_runtime offer no step, even when the message text names one", () => {
++  const conflicting = ["interaction_timeout", "venmo_login_incomplete_after_submit", "upstream_unavailable", "stream_collection_failed", "queued_before_upgrade", "rate_limited", "session_expired", "some_unlisted_code"];
++  for (const message of conflicting) for (const recovery_hint of ["not_retriable", "retry_by_runtime"]) {
++    const label = `${recovery_hint}: ${message}`;
++    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false, recovery_hint } }, "Example");
++    assert.equal(cause.action, null, label);
++    assert.equal(cause.needsPerson, false, label);
++    const answer = sourceAnswer(failedAfterSource({ message, retryable: false, recovery_hint }), { now: NOW });
++    assert.equal(answer.action, null, label);
++    assert.equal(answer.needsYou, false, label);
++  }
++});
++
++test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
++  const given = { code: "some_new_source_code", retryable: false };
++  const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
++  assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
++  assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
++  assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
++  // An identifier-shaped message is still free text: it is a reason given, but never shown.
++  assert.equal(unrecognisedStopReason(failedAfterSource({ message: "some_new_source_code", retryable: false })), null);
++  // Free text is a reason too, so the sentence is the same, but it is never shown: only a bounded identifier is.
++  const prose = { message: "the upstream said: boom-7731 for jane@example.test", retryable: false };
++  assert.match(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, /recognise the reason/);
++  assert.equal(unrecognisedStopReason(failedAfterSource(prose)), null);
++  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "Has Spaces And Caps", message: "x".repeat(200) })), null);
++  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "a".repeat(81) })), null);
++  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
++});
++
++test("'doesn't know why' is for a stop with no reason at all", () => {
++  for (const connector_error of [null, undefined, {}, { code: null, message: "  " }]) {
++    const answer = sourceAnswer(failedAfterSource(connector_error), { now: NOW });
++    assert.match(answer.sentence.text, /doesn’t know why/);
++    assert.equal(unrecognisedStopReason(failedAfterSource(connector_error)), null);
++  }
++});
++
++test("a sync cut off by a restart while it waited for the person says so and offers to start it again", () => {
++  const run = { ...(failedRun(null, "controller_terminated_while_awaiting_owner_interaction") as object), status: "abandoned" } as never;
++  const answer = sourceAnswer(source({ ...fixture(13), last_run: run, owner_state: { ...healthyState, resolver: "healthy" } }), { now: NOW });
++  assert.equal(answer.sentence.text, "DataConnect restarted while this sync was waiting for you. Start it again.");
++  assert.equal(answer.action?.kind, "sync_now");
++});
++
++// The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.
++const NAME = "Example source";
++function stoppedWithHint(recovery_hint: string, run: Record<string, unknown> = {}, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
++  const base = failedAfterSource({ message: "some_source_code", retryable: false, recovery_hint });
++  return { ...base, last_run: { ...(base.last_run as object), ...run } as never, ...overrides };
++}
++const ARMED = { ...(automaticSchedule as object), next_due_at: "2026-11-24T13:00:00Z" } as never;
++const HINT_OPTIONS = { now: NOW };
++const RETRY_BY_ITSELF = "DataConnect will try again on its own.";
++
++test("upstream_unblock says the source blocked the sync, then either the armed retry or one button, never both", () => {
++  const armed = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }, { schedule: ARMED }), HINT_OPTIONS);
++  assert.equal(armed.sentence.text, `${NAME} blocked this sync. ${RETRY_BY_ITSELF}`);
++  assert.equal(armed.action, null);
++  // The block lifts by waiting, so an armed retry is promised whoever started the run: no button for a manual stop either.
++  const manual = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }, { schedule: ARMED }), HINT_OPTIONS);
++  assert.equal(manual.sentence.text, `${NAME} blocked this sync. ${RETRY_BY_ITSELF}`);
++  assert.equal(manual.action, null);
++  const manualNoSchedule = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }), HINT_OPTIONS);
++  assert.equal(manualNoSchedule.action?.label, "Sync again");
++  const noSchedule = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }), HINT_OPTIONS);
++  assert.equal(noSchedule.sentence.text, `${NAME} blocked this sync.`);
++  assert.equal(noSchedule.action?.label, "Sync again");
++  for (const answer of [armed, manual, manualNoSchedule, noSchedule]) assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF) && answer.action !== null, false);
++});
++
++test("a history row promises the armed retry for a blocked manual run, and for no other stop", () => {
++  const resolve = resolveSyncCause;
++  const armed = { retryArmed: true, lastRunId: "run-1" };
++  const blocked = resolve({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "upstream_unblock" } }, NAME).stop;
++  const busy = resolve({ reason: "ingest_endpoint_saturated" }, NAME).stop;
++  assert.equal(retryPendingForRun(armed, "run-1", "manual", blocked), true);
++  assert.equal(retryPendingForRun(armed, "run-1", "manual", busy), false);
++  assert.equal(retryPendingForRun(armed, "run-0", "manual", blocked), false);
++  assert.equal(retryPendingForRun({ retryArmed: false, lastRunId: "run-1" }, "run-1", "manual", blocked), false);
++});
++
++test("other stops keep the trigger rule: a manual stop with a schedule armed still offers the button", () => {
++  const busy = { failure_reason: "ingest_endpoint_saturated", connector_error: null, trigger_kind: "manual" };
++  const answer = sourceAnswer(stoppedWithHint("retry_by_runtime", busy, { schedule: ARMED }), HINT_OPTIONS);
++  assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF), false);
++  assert.equal(answer.action?.label, "Sync again");
++});
++
++const UPDATE_STOPS = [
++  ["update_selector", `${NAME} changed its site, and this data source can't read it yet.`],
++  ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
++] as const;
++
++test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
++  for (const [hint, head] of UPDATE_STOPS) {
++    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
++    assert.equal(answer.sentence.text, head, hint);
++    assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
++    assert.equal(answer.needsYou, true, hint);
++    assert.doesNotMatch(answer.sentence.text, /try again|Nothing for you to do/i, hint);
++  }
++});
++
++test("a stop only an update fixes, with none ready: says so, offers nothing, is not under Needs you, promises no retry", () => {
++  for (const [hint, head] of UPDATE_STOPS) {
++    for (const schedule of [null, ARMED]) {
++      const answer = sourceAnswer(stoppedWithHint(hint, { trigger_kind: "scheduled" }, { schedule }), { ...HINT_OPTIONS, updateReady: false });
++      assert.equal(answer.sentence.text, `${head} ${NO_UPDATE_READY}`, hint);
++      assert.equal(answer.action, null, hint);
++      assert.equal(answer.needsYou, false, hint);
++      assert.doesNotMatch(answer.sentence.text, /try again/i, hint);
++    }
++  }
++});
++
++test("a stop only an update fixes, when the page did not read updates, says only the stop", () => {
++  for (const [hint, head] of UPDATE_STOPS) {
++    const answer = sourceAnswer(stoppedWithHint(hint), HINT_OPTIONS);
++    assert.equal(answer.sentence.text, head);
++    assert.equal(answer.action, null);
++    assert.equal(answer.needsYou, false);
++  }
++});
++
++test("someone who may not update sees the ask line and no Update button, and the row is not under Needs you", () => {
++  for (const [hint, head] of UPDATE_STOPS) {
++    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
++    assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
++    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
++    assert.equal(answer.action, null, hint);
++    assert.equal(answer.needsYou, false, hint);
++  }
++});
++
++test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
++  const stopped = stoppedWithHint("update_selector");
++  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
++  assert.equal(row(() => true).needsYou, true);
++  assert.equal(row(() => true).action?.label, "Update");
++  assert.equal(row(() => false).needsYou, false);
++  assert.equal(row().needsYou, false);
++  assert.equal(stopNeedsUpdate(stopped), true);
++  assert.equal(stopNeedsUpdate(stoppedWithHint("upstream_unblock")), false);
++  assert.equal(stopNeedsUpdate(source({ last_run: succeededRun() })), false);
++});
++
+ // A finished sync with a gap that names a whole-run cause (a timeout) says what was not copied, never that a sync stopped.
+ // The same gap on a sync that did fail still says it stopped. Invented ids.
+ const timeoutGap = { kind: "skip_result", stream: "friends", reason: "run_timed_out", message: "run_timed_out" };
+diff --git a/apps/console/src/app/(console)/lib/source-status-words.ts b/apps/console/src/app/(console)/lib/source-status-words.ts
+index 99a8760947..782d03df1c 100644
+--- a/apps/console/src/app/(console)/lib/source-status-words.ts
++++ b/apps/console/src/app/(console)/lib/source-status-words.ts
+@@ -33,6 +33,7 @@ export type SourceStatusActionKind =
+   | "repair_sign_in"
+   | "repair_credential"
+   | "sync_now"
++  | "update_connector"
+   | "view_device";
+ 
+ export interface SourceStatusAction {
+@@ -90,6 +91,13 @@ export interface SourceStatusOptions {
+   /** Whoever is reading is not the owner of the runs (an admin reading a member's source). Absent means they are. Decides "You stopped this sync." versus "This sync was stopped." */
+   viewerIsRunOwner?: boolean;
+   pendingDetails?: boolean;
++  /**
++   * An update is ready for this data source's connector (the Settings packages table's `canUpdate`, read by the page for
++   * a source whose newest stop needs one: see `stopNeedsUpdate`). Absent means the page did not read it, and the row says nothing about updates.
++   */
++  updateReady?: boolean;
++  /** The person reading may update connectors. integration has no role split yet, so absent means yes (the owner is the only signed-in person); feat/people passes admin here. */
++  viewerCanUpdateConnectors?: boolean;
+   signInRepairAvailable?: boolean;
+   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
+   credentialKind?: string | null;
+@@ -475,9 +483,42 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
+  * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
+  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
+  */
+-function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
++/** Said when an update is ready and the person reading may not apply it. */
++export const ASK_TO_UPDATE = "Ask the person who runs this server to update it.";
++/** Said when the stop needs an update and none is ready: the row neither promises a retry nor asks anything of the person. */
++export const NO_UPDATE_READY = "No update is ready yet. Nothing for you to do.";
++export const UPDATE_LABEL = "Update";
++
++/**
++ * A stop only an update fixes. With an update ready the row's one control is "Update" and it is under Needs you; for
++ * someone who may not update, or with none ready, the row has no control and is not under Needs you. Never a retry promise.
++ */
++function needsUpdateAnswer(source: RefConnectorSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
++  const head = stop.head(name, false);
++  const canUpdate = options.viewerCanUpdateConnectors !== false;
++  if (options.updateReady === true && canUpdate && canUpdateConnectorFromHere(source)) {
++    return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, sentence: { text: head, slot: null }, problem: true };
++  }
++  const text = options.updateReady === true ? `${head} ${ASK_TO_UPDATE}` : options.updateReady === false ? `${head} ${NO_UPDATE_READY}` : head;
++  return { row: 16, words: text, tone: "plain", action: null, needsOwner: false, sentence: { text, slot: null }, problem: true };
++}
++
++function canUpdateConnectorFromHere(source: RefConnectorSummary): boolean {
++  return !source.revoked_at && source.status !== "revoked" && source.source_visibility !== "setup_failed";
++}
++
++/** The newest run stopped on a reason only an update fixes: the page then reads whether one is ready, and passes it as `updateReady`. */
++export function stopNeedsUpdate(source: Pick<RefConnectorSummary, "last_run">): boolean {
++  const run = source.last_run;
++  if (!run || run.status !== "failed") return false;
++  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").stop?.needsUpdate === true;
++}
++
++function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
++  const { now } = options;
++  if (stop.needsUpdate) return needsUpdateAnswer(source, stop, name, options);
+   const copied = recordCount(run.records_accepted);
+-  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
++  const retryByItself = scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
+   const sentence = stopSentence(stop, name, { copied, retryByItself });
+   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
+@@ -490,7 +531,7 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
+     return null;
+   }
+   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
+-  return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
++  return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+ }
+ 
+ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
+@@ -508,13 +549,13 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
+     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
+     : resolveSyncCause({ connector_error: gaps }, name);
+   if (failed && cause.stop) {
+-    return wordedStopAnswer(source, run, cause.stop, name, options.now);
++    return wordedStopAnswer(source, run, cause.stop, name, options);
+   }
+   if (failed && !cause.known) {
+     const schedule = source.schedule;
+     const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+     const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
+-    const needsOwner = source.source_work === "needs_owner";
++    const needsOwner = source.source_work === "needs_owner" && !cause.noAction;
+     // The third failed scheduled check: the schedule is still armed, so the row says what happened
+     // instead of promising another check. With no successful sync there is no time to name.
+     const armed = scheduleArmed(source, options.now);
+@@ -526,19 +567,20 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
+       : thirdFailure
+         ? `${name} has not synced yet. The last 3 checks did not finish.`
+         : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
+-    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
++    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) && !cause.noAction ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
+   }
+-  if (!(failed && any || cause.needsPerson || cause.unavailable)) {
++  // A cause the connector's own hint rules out retrying is still the row for a failed run: the generic retry row below would offer one.
++  if (!(failed && any || cause.needsPerson || cause.unavailable || (failed && cause.noAction))) {
+     return null;
+   }
+   const savedKey = savedKeyRejected(source, options, cause);
+   const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
+-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
++  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown && !cause.noAction ? RETRY_AFTER_FAILURE_LABEL : null);
+   if (!cause.needsPerson && automaticRetry(source)) {
+     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
+   }
+-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
++  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown && !cause.noAction) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+ }
+ 
+ const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
+@@ -786,6 +828,12 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
+   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
+   return { ...answer, words: text, sentence: { text, slot: null } };
+ }
++/** The reason the data source gave for its newest failed sync when DataConnect has no words for it: shown only in the source page's folded details. */
++export function unrecognisedStopReason(source: Pick<RefConnectorSummary, "last_run">): string | null {
++  const run = source.last_run;
++  if (run?.status !== "failed") return null;
++  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").reasonGiven ?? null;
++}
+ export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
+   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
+   return status;
+diff --git a/apps/console/src/app/(console)/lib/stop-reason-coverage.test.ts b/apps/console/src/app/(console)/lib/stop-reason-coverage.test.ts
+new file mode 100644
+index 0000000000..a1771c4638
+--- /dev/null
++++ b/apps/console/src/app/(console)/lib/stop-reason-coverage.test.ts
+@@ -0,0 +1,89 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { readdirSync, readFileSync, statSync } from "node:fs";
++import { join } from "node:path";
++import test from "node:test";
++import { resolveSyncCause } from "./sync-cause.ts";
++
++/**
++ * A stop reason that appears in the tests and fixtures is either worded in `reference-implementation/lib/sync-cause.ts`
++ * or listed here as deliberately unknown, with the reason. A new reason in neither place fails this test, so a
++ * data source's new word cannot reach the sources list as "DataConnect doesn't recognise" without someone choosing that.
++ *
++ * Scanned: the typed `terminal_reason` and `failure_reason` of runs, the code or message of a `connector_error`, and the
++ * code of a scripted failed DONE in the hosted scenes. Each match is read the way the page reads it.
++ */
++const DELIBERATELY_UNKNOWN: Record<string, string> = {
++  // Test-only words standing for "a reason nothing recognises".
++  some_new_source_code: "the unrecognised-reason test in source-status-words.test.ts",
++  unclassified_failure: "stands for an unrecognised reason in tests",
++  some_source_code: "stands for an unrecognised code in the recovery-hint tests (the hint, not the code, decides there)",
++  unexpected_error: "scripted connector failure with no recognised cause",
++  failed: "a bare status word used as a reason in tests",
++  browser_timeout: "stands for an unrecognised reason in a connection-evidence test",
++  orphaned_started_run: "worded by cutOffByClose in source-status-words.ts, which reads the run's terminal reason itself",
++  permission_error: "typed it is DataConnect's own access refusal; a data source reporting it is quoting an upstream API (TYPED_ONLY_CODES in sync-cause.ts), so it stays unrecognised",
++};
++
++const ROOT = join(import.meta.dirname, "../../../../../..");
++const SELF = "stop-reason-coverage.test.ts";
++const SCANNED = ["apps/console/src", "e2e/scenes", "reference-implementation/test/fixtures"];
++
++function files(directory: string, found: string[] = []): string[] {
++  for (const name of readdirSync(directory)) {
++    if (name === "node_modules" || name === ".next") continue;
++    const path = join(directory, name);
++    if (statSync(path).isDirectory()) files(path, found);
++    else if (/\.(test\.tsx?|json)$/.test(name) || directory.includes("scenes") || directory.includes("fixtures")) found.push(path);
++  }
++  return found;
++}
++
++const TYPED = /["']?(?:terminal_reason|failure_reason)["']?\s*[:=]\s*["']([a-z][a-z0-9_]+)["']/g;
++const FAILED_DONE = /failedDone\(\s*["']([a-z][a-z0-9_]+)["']/g;
++// A connector's error object: after `connector_error`, or any object literal with the protocol's required `retryable`.
++const CONNECTOR_ERROR = /["']?connector_error["']?\s*[:=]\s*(\{[^{}]*\})|(\{[^{}]*["']?retryable["']?\s*:[^{}]*\})/g;
++const SNAKE_VALUE = /["']?(?:code|message)["']?\s*:\s*["']([a-z][a-z0-9]*(?:_[a-z0-9]+)+)["']/g;
++
++/** Every stop reason the tests and fixtures use, with how each is read: typed (the run's own reason) or reported (from the data source's error). */
++function reasonsInUse(): Map<string, "typed" | "reported"> {
++  const found = new Map<string, "typed" | "reported">();
++  for (const root of SCANNED) {
++    for (const path of files(join(ROOT, root))) {
++      if (path.endsWith(SELF)) continue;
++      const text = readFileSync(path, "utf8");
++      for (const match of text.matchAll(TYPED)) found.set(match[1]!, "typed");
++      for (const match of text.matchAll(FAILED_DONE)) found.set(match[1]!, found.get(match[1]!) ?? "reported");
++      for (const error of text.matchAll(CONNECTOR_ERROR)) {
++        for (const value of (error[1] ?? error[2]!).matchAll(SNAKE_VALUE)) found.set(value[1]!, found.get(value[1]!) ?? "reported");
++      }
++    }
++  }
++  return found;
++}
++
++function isWorded(code: string, how: "typed" | "reported"): boolean {
++  const evidence = how === "typed" ? { reason: code } : { reason: "connector_reported_failed", connector_error: { message: code } };
++  const cause = resolveSyncCause(evidence, "Example");
++  // A reported reason DataConnect has no words for still carries a worded stop ("doesn't recognise"), but names its reason.
++  return cause.known && cause.unrecognised !== true;
++}
++
++test("every stop reason in the tests and fixtures is worded or listed as deliberately unknown", () => {
++  const used = reasonsInUse();
++  assert.ok(used.has("connector_reported_failed") && used.has("jellyfin_auth_failed"), "the scan finds the known reasons, so it reads the right files");
++  const unlisted = [...used].filter(([code, how]) => !isWorded(code, how) && !(code in DELIBERATELY_UNKNOWN)).map(([code]) => code);
++  assert.deepEqual(unlisted, [], "word each new reason in reference-implementation/lib/sync-cause.ts, or list it in DELIBERATELY_UNKNOWN with why");
++  const stale = Object.keys(DELIBERATELY_UNKNOWN).filter((code) => !used.has(code));
++  assert.deepEqual(stale, [], "drop reasons from DELIBERATELY_UNKNOWN once no test uses them");
++  const worded = Object.keys(DELIBERATELY_UNKNOWN).filter((code) => { const how = used.get(code); return how !== undefined && isWorded(code, how); });
++  assert.deepEqual(worded, [], "a reason that now has words does not belong in DELIBERATELY_UNKNOWN");
++});
++
++test("the guard reads a new reason as unlisted", () => {
++  assert.equal(isWorded("a_reason_nobody_wrote_words_for", "reported"), false);
++  assert.equal(isWorded("a_reason_nobody_wrote_words_for", "typed"), false);
++  assert.equal(isWorded("jellyfin_auth_failed", "reported"), true);
++});
+diff --git a/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx b/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
+index 9b454244c4..bf6b6f1682 100644
+--- a/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
++++ b/apps/console/src/app/(console)/lib/sync-failure-words.test.tsx
+@@ -13,7 +13,7 @@ import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
+ import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
+ import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
+ import { updateMayFixLastSync } from "./source-update-offer.ts";
+-import { resolveSyncCause, startedByHandWords } from "./sync-cause.ts";
++import { resolveSyncCause, startedByHandWords, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
+ 
+ (globalThis as typeof globalThis & { React: typeof React }).React = React;
+ 
+@@ -117,11 +117,11 @@ test("an interruption and the person's Stop are not drawn as problems", () => {
+   assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
+ });
+ 
+-test("the connector's own error text stays out of the sentence for a failure it reports without a reason", () => {
++test("the connector's own error text stays out of the sentence; a reason it gave is called unrecognised, not unknown", () => {
+   const secret = "the upstream said: boom-7731";
+   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
+     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
+-    assert.equal(answer.words, `${DOESNT_KNOW_WHY} ${ON_ITS_OWN}`, code);
++    assert.equal(answer.words, `${UNRECOGNISED_REASON_STOP} ${ON_ITS_OWN}`, code);
+     assert.doesNotMatch(answer.words, /boom|upstream/, code);
+   }
+   // A cause the connector does name still gets its own authored words.
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+index 21835ed90a..3e63b50290 100644
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -35,6 +35,7 @@ import {
+ import { rethrowControlFlow } from "./lib/control-flow.ts";
+ import { liveDashboardDataSource } from "./lib/data-source.ts";
+ import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
++import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
+ import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
+ import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
+ import { readTodayKindChoices } from "./lib/show-on-today.ts";
+@@ -194,6 +195,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
+       hrefs: HREFS,
+       now,
+       reloadHref: reloadHref(params),
++      updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false })),
+     },
+   };
+ }
+diff --git a/apps/console/src/app/(console)/source-status-authority.test.ts b/apps/console/src/app/(console)/source-status-authority.test.ts
+index 03b8e917ea..fa46ed2a79 100644
+--- a/apps/console/src/app/(console)/source-status-authority.test.ts
++++ b/apps/console/src/app/(console)/source-status-authority.test.ts
+@@ -81,6 +81,8 @@ test("Home, data sources, and data source pages use the shared status wording",
+     "sourceNeverConnected",
+     "sourceStateSentence",
+     "sourceStatusWords",
++    "stopNeedsUpdate",
++    "unrecognisedStopReason",
+   ]);
+   assert.match(detail, /SourceStateSentenceText/);
+   assert.match(rowStatus, /SourceStatusText/);
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+index 4ece23e6df..66c5676edb 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+@@ -230,6 +230,23 @@ test("technical page keeps the two acknowledgement journeys and original evidenc
+   assert.ok(dom.window.document.querySelector('[data-testid="diagnostics-details"]'));
+ });
+ 
++test("the technical page labels a reason the data source gave and DataConnect does not recognise, inside the folded sync details", async () => {
++  const { SourceTechnicalDetails } = await import("./source-page.tsx");
++  const model = buildRecoveryDemoModel(16, true);
++  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "some_new_source_code", retryable: false } };
++  const withReason = { ...model, source: { ...model.source, last_run: failed } };
++  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: withReason, now: NOW.toISOString() })));
++  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]');
++  assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
++  const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() })));
++  assert.equal(none.window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
++  // Free text from the data source is never rendered, only a bounded identifier.
++  const prose = { ...model, source: { ...model.source, last_run: { ...failed, connector_error: { message: "the upstream said: boom-7731 for jane@example.test", retryable: false } } } };
++  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: prose, now: NOW.toISOString() }));
++  assert.doesNotMatch(html, /boom-7731|jane@example|upstream said/);
++  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
++});
++
+ test("a source without recent syncs has no history section", async () => {
+   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
+     const dom = await renderDemo(state);
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+index eb5bc8592b..fc044db7fd 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -102,7 +102,7 @@ import {
+ } from "../../lib/source-actionability.ts";
+ import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+ import { setAsideGaps } from "../../lib/run-gaps.ts";
+-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
++import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+ import { resolveSyncCause } from "../../lib/sync-cause.ts";
+ import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
+ import { findManifestForConnectorId } from "../lib/relationships.ts";
+@@ -520,6 +520,9 @@ export default async function ConnectorPage({
+         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
+         readConnectorUpdates
+       );
++  // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
++  const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
++  const updateReady = updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null;
+   return (
+     <ConnectorPageView
+       addAnotherAccountAction={addAnotherAccountAction}
+@@ -533,6 +536,7 @@ export default async function ConnectorPage({
+       offset={practiceModel ? 0 : await readPersonOffset()}
+       updateDemo={updateDemo}
+       updates={updates}
++      updateReady={updateReady}
+       practiceState={practiceModel ? sp.demo : undefined}
+     />
+   );
+@@ -771,6 +775,7 @@ export function ConnectorPageView({
+   now,
+   updateDemo,
+   updates,
++  updateReady,
+   practiceState,
+   offset=0,
+ }: {
+@@ -786,6 +791,8 @@ export function ConnectorPageView({
+   now: string;
+   updateDemo: SourceUpdateModel | null;
+   updates?: Promise<SourceUpdateModel | null | "unavailable">;
++  /** An update is ready for this source's connector, when its newest stop needs one. Absent when not read. */
++  updateReady?: boolean;
+   practiceState?: string;
+   offset?:number;
+ }) {
+@@ -874,7 +881,7 @@ export function ConnectorPageView({
+   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
+   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
+   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
+-  const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
++  const statusOptions = { now: renderedAt, offset, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
+   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+   // The open set-aside rows per stream, read with the source's collection report (one read for
+@@ -892,7 +899,7 @@ export function ConnectorPageView({
+   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
+   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
+ 
+-  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
++  const recoveryAction = (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || scheduleSyncAvailable || hasDeviceLocalRemediation;
+   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
+   const headerActions = (
+           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
+@@ -1119,6 +1126,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage
+   ));
+   const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
+   const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
++  const unrecognisedReason = unrecognisedStopReason(model.source);
+   return <>
+     <OlderSourceRecords kinds={model.source.older_record_kinds} />
+     {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
+@@ -1155,10 +1163,11 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage
+                 <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
+                 {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
+               </RowGroup>
+-              {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
++              {unrecognisedReason || recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
+                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
+                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
+                   <ul className="mt-2 flex flex-col gap-2">
++                    {unrecognisedReason ? <li className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></li> : null}
+                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
+                       <li className="text-sm" key={sync.run_id}>
+                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
+diff --git a/apps/console/src/app/(console)/sources/sources-view-model.ts b/apps/console/src/app/(console)/sources/sources-view-model.ts
+index bac44dd83d..768e655f0f 100644
+--- a/apps/console/src/app/(console)/sources/sources-view-model.ts
++++ b/apps/console/src/app/(console)/sources/sources-view-model.ts
+@@ -655,6 +655,8 @@ export function toSourceInstanceView(
+     manifests?: readonly SourceManifestLike[];
+     now?: Date;
+     offset?: number;
++    /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
++    updateReadyFor?: (connectorId: string) => boolean | undefined;
+   } = {}
+ ): SourceInstanceView {
+   const connectorId = summary.connector_id;
+@@ -717,7 +719,7 @@ export function toSourceInstanceView(
+   const manifest = options.manifests
+     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
+     : undefined;
+-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
++  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
+   const { ownerActionCue } = actionability;
+   const status = actionability.renderedStatus;
+@@ -915,6 +917,7 @@ export function toSourcesView(
+     manifests?: readonly SourceManifestLike[];
+     now?: Date;
+     offset?: number;
++    updateReadyFor?: (connectorId: string) => boolean | undefined;
+   } = {}
+ ): SourceInstanceView[] {
+   const now = options.now ?? new Date();
+diff --git a/apps/console/src/app/(console)/sources/update-ready-for.test.ts b/apps/console/src/app/(console)/sources/update-ready-for.test.ts
+new file mode 100644
+index 0000000000..d236cf9197
+--- /dev/null
++++ b/apps/console/src/app/(console)/sources/update-ready-for.test.ts
+@@ -0,0 +1,26 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import { readUpdateReadyFor, updateReadyFromPackages } from "./update-ready-for.ts";
++
++const notFailed = { last_run: { status: "succeeded" } } as never;
++const needsUpdate = { last_run: { status: "failed", terminal_reason: "connector_reported_failed", connector_error: { message: "x", retryable: false, recovery_hint: "update_selector" } } } as never;
++const input = { catalog: [], existingConnectionCounts: {}, lifecycleFor: () => null };
++
++test("no package read happens unless a source's newest stop needs an update", async () => {
++  let reads = 0;
++  const read = async () => { reads += 1; return input; };
++  assert.equal(await readUpdateReadyFor([notFailed], read), undefined);
++  assert.equal(reads, 0);
++  const answer = await readUpdateReadyFor([notFailed, needsUpdate], read);
++  assert.equal(reads, 1);
++  assert.equal(answer?.("any_connector"), false);
++});
++
++test("a package list that is stale or incomplete answers unknown, not none", async () => {
++  assert.equal(updateReadyFromPackages({ ...input, catalogNotFresh: { fetchedAt: null } }), undefined);
++  assert.equal(updateReadyFromPackages({ ...input, packageInventoryIncomplete: true }), undefined);
++  assert.equal(await readUpdateReadyFor([needsUpdate], async () => { throw new Error("catalog down"); }), undefined);
++});
+diff --git a/apps/console/src/app/(console)/sources/update-ready-for.ts b/apps/console/src/app/(console)/sources/update-ready-for.ts
+new file mode 100644
+index 0000000000..87c8ee651c
+--- /dev/null
++++ b/apps/console/src/app/(console)/sources/update-ready-for.ts
+@@ -0,0 +1,41 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
++import { readServerData } from "../lib/server-read.ts";
++import { stopNeedsUpdate } from "../lib/source-status-words.ts";
++import type { RefConnectorSummary } from "../lib/ref-client.ts";
++import { buildPackageRows, type PackageRowsInput } from "../settings/packages/package-rows-model.ts";
++
++/** Whether an update is ready for a data source's connector: true, false, or undefined when the read did not answer. */
++export type UpdateReadyFor = (connectorId: string) => boolean | undefined;
++
++interface PackageRead extends PackageRowsInput {
++  readonly catalogTransientlyUnavailable?: boolean;
++  readonly packageInventoryIncomplete?: boolean;
++}
++
++/**
++ * The connectors with an update ready, by the Settings packages table's own rule (`PackageRow.canUpdate`). A catalog
++ * that is not fresh or an inventory that is incomplete answers "unknown", not "none".
++ */
++export function updateReadyFromPackages(read: PackageRead): UpdateReadyFor | undefined {
++  if (read.catalogNotFresh || read.catalogTransientlyUnavailable || read.packageInventoryIncomplete) return undefined;
++  const ready = new Set(buildPackageRows(read).filter((row) => row.canUpdate).flatMap((row) => [connectorLookupKey(row.connectorId), connectorLookupKey(row.connectorKey)]));
++  return (connectorId) => ready.has(connectorLookupKey(connectorId));
++}
++
++/** The same bound as the Data sources updates banner (`UPDATES_READ_DEADLINE_MS`); not imported, to keep this module free of the install client. */
++const READ_DEADLINE_MS = 3000;
++
++/**
++ * Reads the package state only when a source's newest stop needs an update (`stopNeedsUpdate`), so no other page load
++ * pays for the read. Home and the Data sources list pass the answer to each source's status words. The caller supplies the
++ * read, which keeps this module free of the catalog's server-only imports.
++ */
++export async function readUpdateReadyFor(sources: readonly Pick<RefConnectorSummary, "last_run">[], read: () => Promise<PackageRead>): Promise<UpdateReadyFor | undefined> {
++  if (!sources.some(stopNeedsUpdate)) return undefined;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The package catalog did not answer in time.")), READ_DEADLINE_MS); });
++  const result = await readServerData(Promise.race([Promise.resolve().then(read), deadline]).then(updateReadyFromPackages).finally(() => clearTimeout(timer)), () => true);  // a status hint degrades to unknown on any read failure; it must not break the page
++  return result.available ? result.data : undefined;
++}
+diff --git a/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx b/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
+index 80b5b6d79b..0c84f8305c 100644
+--- a/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
++++ b/apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
+@@ -32,7 +32,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
+     const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}) : null;
+     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
+     const stop=resolved?.stop;
+-    const retryByItself=retryPendingForRun(source,row.id,row.trigger);
++    const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
+     const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,retryByItself}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
+     const more=[
+       row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
+diff --git a/apps/console/src/app/(console)/syncs/history-runs.tsx b/apps/console/src/app/(console)/syncs/history-runs.tsx
+index 41c767b890..9a68ca1ff2 100644
+--- a/apps/console/src/app/(console)/syncs/history-runs.tsx
++++ b/apps/console/src/app/(console)/syncs/history-runs.tsx
+@@ -26,7 +26,7 @@ type FoldedSyncs = {
+  */
+ function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
+   const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false })
+-  if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger))
++  if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop))
+   return row.outcome === "failed" ? cause.sentence : (label ?? "")
+ }
+ 
+diff --git a/reference-implementation/lib/sync-cause.ts b/reference-implementation/lib/sync-cause.ts
+index 62a2de0f78..e7d0789dec 100644
+--- a/reference-implementation/lib/sync-cause.ts
++++ b/reference-implementation/lib/sync-cause.ts
+@@ -6,8 +6,22 @@ export const RETRY_AFTER_FAILURE_LABEL = "Try again";
+ 
+ const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
+ 
++/**
++ * A reported code with its source's own prefix words ("jellyfin_auth_failed"): the whole identifier is the code, and the
++ * code ends where the identifier ends. `\b` cannot do this because "_" is a word character. It is tested only against
++ * an identifier (see `reportedIdentifier`), so "oauth_failed" and "auth_failed_x" stay unmatched.
++ */
++const prefixedCode = (codes: string) => new RegExp(`^(?:[a-z0-9]+_)*(?:${codes})$`);
++const REJECTED_SIGN_IN_CODE = prefixedCode("auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected");
++/** The source could not tell a refused sign-in from a check it wants the person to finish: either way the person signs in again. */
++const SIGN_IN_OR_CHALLENGE_CODE = prefixedCode("source_auth_or_challenge");
++/** A bounded identifier safe to show and to match: lowercase letters, digits and underscores. */
++const SAFE_IDENTIFIER = /^[a-z0-9_]{1,80}$/;
++/** The closed `DONE.error.recovery_hint` vocabulary of the collection profile. `unknown` says nothing, so it counts as no hint. */
++const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
++
+ export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
+-export interface SyncCause { /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
++export interface SyncCause { /** A declared recovery hint ruled out any step or retry: no button is offered for this cause. */ noAction?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+ /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
+ export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
+ /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
+@@ -35,6 +49,8 @@ export interface WordedStop {
+   list: (retryByItself: boolean) => string;
+   /** The short outcome label of a row that spells out the sentence below it. The row's own outcome word when absent. */
+   label?: (retryByItself: boolean) => string;
++  /** The retry is promised whenever a schedule is armed, whoever started the run (the site's block is lifted by waiting, not by who pressed Sync). Other stops promise it only for a run the schedule started. */
++  retryWhenArmed?: boolean;
+   /** Says how many records were kept. */
+   kept: boolean;
+   /** Says it will try again on its own while a schedule is armed. */
+@@ -45,6 +61,8 @@ export interface WordedStop {
+   failure: boolean;
+   /** A newer version of the source's connector may fix it, so the page offers the update when one is really available. */
+   updateMayFix?: true;
++  /** Only an update of the data source fixes it: the words and the one control depend on whether an update is ready and on who may apply it. */
++  needsUpdate?: true;
+ }
+ 
+ /** KEPT: what was copied before the sync stopped. */
+@@ -79,6 +97,16 @@ const STOPS = {
+   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
+   /** The connector's own status carries the cause, which only the technical details show. */
+   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
++  /** The data source gave a reason and DataConnect has no words for it. Not the same as no reason at all. */
++  unrecognised: { head: () => UNRECOGNISED_REASON_STOP, list: () => UNRECOGNISED_REASON_STOP, kept: false, retry: true, button: true, failure: true },
++  /** DataConnect restarted while the sync waited for the person: the person starts it again. */
++  restartedWhileWaiting: { head: () => "DataConnect restarted while this sync was waiting for you. Start it again.", list: () => "Interrupted: DataConnect restarted.", label: () => "Interrupted", kept: false, retry: false, button: true, failure: false },
++  /** The data source says the site blocked the sync (recovery_hint upstream_unblock). A retry may work, so it says so only while one is armed. */
++  blocked: { head: (name) => `${name} blocked this sync.`, list: () => "Blocked by the site.", kept: false, retry: true, retryWhenArmed: true, button: true, failure: true },
++  /** The data source says the site changed and its selectors no longer read it (recovery_hint update_selector). */
++  siteChanged: { head: (name) => `${name} changed its site, and this data source can't read it yet.`, list: () => "Can't read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
++  /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
++  needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
+   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
+   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
+   /** Anyone else reading the history, or a stop no person asked for. */
+@@ -100,6 +128,7 @@ const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_can
+ const STOP_CODES: Record<string, WordedStop> = {
+   ingest_endpoint_saturated: STOPS.busy,
+   controller_terminated_before_run_finished: STOPS.closed,
++  controller_terminated_while_awaiting_owner_interaction: STOPS.restartedWhileWaiting,
+   ingest_envelope_contract_violation: STOPS.saveFault,
+   ingest_response_invalid: STOPS.saveFault,
+   // DataConnect's own access was refused: the scheduler renews it and tries again by itself (#1053), so the sentence promises
+@@ -149,9 +178,11 @@ export function startedBySchedule(trigger: string | null | undefined): boolean {
+ export function retryPendingForRun(
+   source: { retryArmed?: boolean; lastRunId?: string | null } | undefined,
+   runId: string | null | undefined,
+-  trigger: string | null | undefined
++  trigger: string | null | undefined,
++  /** A stop that is retried whenever a schedule is armed (`retryWhenArmed`) promises it whoever started the run. */
++  stop?: WordedStop
+ ): boolean {
+-  return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && startedBySchedule(trigger);
++  return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && (startedBySchedule(trigger) || stop?.retryWhenArmed === true);
+ }
+ 
+ /** A stored record count: a non-negative safe integer, or nothing. Anything else is not evidence of a count. */
+@@ -159,10 +190,46 @@ export function recordCount(value: unknown): number | null {
+   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+ }
+ 
++/** For a stop that gave no reason at all. */
+ export function unknownSyncStop(_name: string): string {
+   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+ }
+ 
++/** For a stop where the data source gave a reason DataConnect has no words for. The reason itself is shown in the folded details. */
++export const UNRECOGNISED_REASON_STOP = "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.";
++
++/** The `recovery_hint` actions a connector's error (or the gaps passed as its error) declares, from the closed vocabulary: a bare string or `{ action }`. */
++function recoveryActionsOf(value: unknown, depth = 0): string[] {
++  if (depth > 4 || !value || typeof value !== "object") return [];
++  if (Array.isArray(value)) return value.flatMap((item) => recoveryActionsOf(item, depth + 1));
++  const hint = (value as Record<string, unknown>).recovery_hint;
++  const action = typeof hint === "string" ? hint : hint && typeof hint === "object" ? (hint as { action?: unknown }).action : undefined;
++  return typeof action === "string" && RECOVERY_ACTIONS.includes(action) ? [action] : [];
++}
++
++/**
++ * The one identifier a connector's own error names, or null: its `code`, else its `message` when the whole message is
++ * itself an identifier. Prose that merely contains one ("previous error was x_auth_failed") is not an identifier. An error
++ * the connector marks retryable names nothing here, because a retry is the remedy, not the person.
++ */
++function reportedIdentifier(connectorError: unknown, codeOnly = false): string | null {
++  let error = connectorError;
++  if (typeof error === "string") { try { error = JSON.parse(error); } catch { return null; } }
++  if (!error || typeof error !== "object" || Array.isArray(error)) return null;
++  const { code, message } = error as { code?: unknown; message?: unknown };
++  for (const candidate of codeOnly ? [code] : [code, message]) {
++    if (typeof candidate === "string" && SAFE_IDENTIFIER.test(candidate.trim())) return candidate.trim();
++  }
++  return null;
++}
++
++/** Whether the connector's own error says a retry is the remedy. */
++function reportsRetryable(connectorError: unknown): boolean {
++  let error = connectorError;
++  if (typeof error === "string") { try { error = JSON.parse(error); } catch { return false; } }
++  return Boolean(error) && typeof error === "object" && !Array.isArray(error) && (error as { retryable?: unknown }).retryable === true;
++}
++
+ /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
+ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
+   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
+@@ -173,39 +240,79 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
+     else if (typeof value === "object") for (const key of ["code","reason","message","cause","cause_chain"]) visit((value as Record<string,unknown>)[key],depth+1);
+   }
+   visit(evidence.connector_error,0);
++  // Whether the data source itself said anything: its own error, never DataConnect's typed reason, which says only that the source reported a failure.
++  let gaveReason = false;
++  function noteGiven(value: unknown, depth: number) {
++    if (depth > 4 || !value) return;
++    if (typeof value === "string") { if (value.trim()) gaveReason = true; }
++    else if (Array.isArray(value)) for (const item of value) noteGiven(item, depth+1);
++    else if (typeof value === "object") for (const key of ["code","message"]) noteGiven((value as Record<string,unknown>)[key], depth+1);
++  }
++  noteGiven(evidence.connector_error,0);
++  const reportedId = reportedIdentifier(evidence.connector_error);
++  // Shown only when it is the connector's `code`. A message is free text even when it looks like an identifier, so it
++  // may select an authored sentence below but is never displayed.
++  const reasonGiven = reportedIdentifier(evidence.connector_error, true) ?? undefined;
+   const text = values.join("\n").toLowerCase();
+   // A recognized typed reason decides alone, before any free text: the runtime's own record outranks what a connector said.
+   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
+   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
+   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+-  if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
+-  if (REJECTED_SIGN_IN.test(text)) {
+-    return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
+-  }
+-  if (/\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn't let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
+-  if (/\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
+-  if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
+-  if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
+-  if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
+-  if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
+-  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && !TYPED_ONLY_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
+-  if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
+-  if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
+-  if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
+-  if (/\bconnector_exit_without_done\b/.test(text)) return { sentence: "The sync stopped before it reported a result.", action: null, known: true, needsPerson: false };
+-  if (/\bstream_collection_failed\b/.test(text)) return { sentence: `DataConnect could not copy some records from ${name}.`, action: "Try again", known: true, needsPerson: false };
+-  if (/\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
+-  if (/\blaunch_failed\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
+-  if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
+-  if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
+-  if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
+-  for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return stopCause(STOP_CODES[code]!, name);
+-  return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
++  // Structured facts first: a declared recovery hint is authoritative, whatever the text says.
++  const hints = recoveryActionsOf(evidence.connector_error);
++  if (hints.includes("refresh_credentials")) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
++  // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
++  if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };
++  // The three hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.
++  const hintStop = hints.includes("upstream_unblock") ? STOPS.blocked : hints.includes("update_selector") ? STOPS.siteChanged : hints.includes("retry_on_connector_upgrade") ? STOPS.needsConnectorUpdate : undefined;
++  if (hintStop) return stopCause(hintStop, name);
++  // A declared "do not retry" or "the runtime retries" decides the action: none is offered, whatever the text says.
++  const declaresNoAction = hints.includes("not_retriable") || hints.includes("retry_by_runtime");
++  const fromText = (): SyncCause => {
++    // Typed recovery is the only authority when present: a declared hint, or the connector's own retryable flag. Text that
++    // names a sign-in or a step for the person is a fallback for an error with neither, never a contradiction of them.
++    const typedRecovery = hints.length > 0 || reportsRetryable(evidence.connector_error);
++    const fallbackCode = typedRecovery ? null : reportedId;
++    if (fallbackCode && SIGN_IN_OR_CHALLENGE_CODE.test(fallbackCode)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
++    if (!typedRecovery && /(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
++    if ((!typedRecovery && REJECTED_SIGN_IN.test(text)) || (fallbackCode && REJECTED_SIGN_IN_CODE.test(fallbackCode))) {
++      return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
++    }
++    if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn't let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
++    if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
++    if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
++    if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
++    if (!typedRecovery && /\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
++    if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
++    for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && !TYPED_ONLY_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
++    if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
++    if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
++    if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
++    if (/\bconnector_exit_without_done\b/.test(text)) return { sentence: "The sync stopped before it reported a result.", action: null, known: true, needsPerson: false };
++    if (/\bstream_collection_failed\b/.test(text)) return { sentence: `DataConnect could not copy some records from ${name}.`, action: "Try again", known: true, needsPerson: false };
++    if (!typedRecovery && /\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
++    if (/\blaunch_failed\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
++    if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
++    if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
++    if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
++    for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return { ...stopCause(gaveReason ? STOPS.unrecognised : STOP_CODES[code]!, name), ...(gaveReason ? { unrecognised: true as const } : {}), ...(gaveReason && reasonGiven ? { reasonGiven } : {}) };
++    return gaveReason
++      ? { sentence: UNRECOGNISED_REASON_STOP, action: "Try again", known: false, needsPerson: false, unrecognised: true, ...(reasonGiven ? { reasonGiven } : {}) }
++      : { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
++  };
++  const cause = fromText();
++  return declaresNoAction ? withoutAction(cause) : cause;
++}
++
++/** The same cause with no step for the person and no retry offered: its sentence still says what happened. */
++function withoutAction(cause: SyncCause): SyncCause {
++  const { stop } = cause;
++  return { ...cause, action: null, needsPerson: false, noAction: true, ...(stop ? { stop: { ...stop, retry: false, button: false } } : {}) };
+ }
+ 
+ /** True for the entry a stop with no recognised cause is worded with. A fact about the stop, not about its words. */
+ export function isUnknownStop(stop: WordedStop): boolean {
+-  return stop === STOPS.unknown;
++  return stop === STOPS.unknown || stop === STOPS.unrecognised;
+ }
+ 
+ export function copiedRecords(count: number): string {
