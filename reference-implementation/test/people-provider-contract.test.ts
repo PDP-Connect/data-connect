@@ -253,7 +253,7 @@ peopleTest("provider-sign-in-refuses-every-bad-token-and-attempt", () => onConfi
 			assert.equal(cookieOf(response, SESSION_COOKIE), undefined, `${label} starts no session`);
 			assert.equal(await people.count(), before, `${label} admits nobody`);
 			if (purpose === "invite") {
-				assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, `${label} links no identity`);
+				assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false, `${label} links no identity`);
 			}
 		}
 	}
@@ -313,7 +313,7 @@ peopleTest("provider-sign-in-matches-issuer-and-subject-never-email", () => onCo
 	assert.ok(backIn);
 	assert.equal((await sessions.readSession(sessionHash(backIn), now))?.sub, mayaRecord.sub,
 		"the subject, not the email, finds Maya");
-	assert.equal(await isOidcIdentityLinked({ issuer, subject: "household-maya-other", email: null }), true);
+	assert.equal(await isOidcIdentityLinked({ issuer, subject: "household-maya-other" }), true);
 })));
 
 peopleTest("provider-link-needs-a-recent-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -329,12 +329,12 @@ peopleTest("provider-link-needs-a-recent-password", () => onConfiguredStorage(()
 	assert.equal((await world.post("/owner/provider/link", { currentPassword: password })).status, 401, "linking needs a signed-in person");
 	assert.equal((await world.post("/owner/provider/link", {}, maya)).status, 401, "a signed-in browser alone cannot link");
 	assert.equal((await world.post("/owner/provider/link", { currentPassword: "not her password" }, maya)).status, 401);
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false);
 
 	// A browser with no session cannot finish a link another browser started.
 	const orphaned = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, maya), "maya");
 	assert.equal((await world.get(orphaned.callback, orphaned.browser)).status, 400, "another browser, with no session, cannot finish a link");
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false);
 
 	// A recent password starts the link; the account the provider returns is bound to this person.
 	const attempt = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, maya), "maya");
@@ -343,7 +343,7 @@ peopleTest("provider-link-needs-a-recent-password", () => onConfiguredStorage(()
 	const linked = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
 	assert.equal(linked.status, 200, await linked.clone().text());
 	assert.deepEqual(await linked.json(), { linked: true });
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), true);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), true);
 	const signedIn = await world.providerSignIn("maya");
 	assert.equal(signedIn.status, 303, "the linked provider account now signs her in");
 	const again = await world.post("/owner/provider/link", { currentPassword: password }, maya);
@@ -377,7 +377,7 @@ peopleTest("provider-link-needs-a-recent-password", () => onConfiguredStorage(()
 		world.get(joRace.callback, `${jo}; ${joRace.browser}`), world.get(anaRace.callback, `${anaSession}; ${anaRace.browser}`),
 	]);
 	assert.deepEqual(raced.map((response) => response.status).sort(), [200, 409], "one provider account links to one person");
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya-other", email: null }), true);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya-other" }), true);
 	const loser = raced.find((response) => response.status === 409)!;
 	assert.deepEqual(await loser.json(), { error: { code: "provider_identity_already_linked" } });
 
@@ -415,7 +415,7 @@ peopleTest("one-invite-redeemed-twice-at-once-has-one-winner", () => onConfigure
 	assert.equal(winners.length, 1, `exactly one redemption wins: ${outcomes.map((outcome) => outcome.status).join(", ")}`);
 	assert.equal(await people.count(), before + 1, "one invite makes one person");
 	const linked = await Promise.all(["household-maya", "household-maya-other"].map((subject) =>
-		isOidcIdentityLinked({ issuer: fixture.issuer, subject, email: null })));
+		isOidcIdentityLinked({ issuer: fixture.issuer, subject })));
 	assert.ok(linked.filter(Boolean).length <= 1, "at most the winner's provider account is linked");
 	assert.equal((await world.post("/owner/invite/preview", { token })).status, 404, "the invite is spent");
 })));
@@ -788,7 +788,7 @@ peopleTest("provider-link-exchange-is-cancelled-at-the-attempts-end", () => onCo
 		release();
 		mock.timers.reset();
 	}
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false);
 
 	// The same holds for a provider that never answers at all.
 	const stuck = fixture.holdTokens();
@@ -817,7 +817,7 @@ peopleTest("provider-link-whose-exchange-ends-after-the-cutoff-links-nothing", (
 	mock.timers.reset();
 	assert.equal(late.status, 400);
 	assert.deepEqual(await late.json(), { error: { code: "invalid_provider_attempt" } });
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false);
 })));
 
 peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -828,11 +828,11 @@ peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside
 		verifier: await createOwnerPasswordVerifier(password),
 	});
 	const maya = await signInAs(world.origin, "maya", password);
-	const linkedMaya = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
+	const linkedMaya = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" });
 	const active = await readOidcConfig("active");
 	assert.ok(active);
 	const input = {
-		revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
+		revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null, name: null, contact: null },
 		subjectId: "person_maya_deadline", sessionHash: sessionHash(maya),
 	};
 
@@ -866,12 +866,12 @@ peopleTest("provider-link-deadline-uses-the-server-clock-alone-whatever-the-data
 		return {
 			subject: `household-${name.toLowerCase()}-split`,
 			input: (subject: string, deadline: number) => ({
-				revision: active.revision, identity: { issuer: fixture.issuer, subject, email: null },
+				revision: active.revision, identity: { issuer: fixture.issuer, subject, email: null, name: null, contact: null },
 				subjectId: `person_${name.toLowerCase()}_split`, sessionHash: sessionHash(session), deadline,
 			}),
 		};
 	};
-	const linked = (subject: string) => isOidcIdentityLinked({ issuer: fixture.issuer, subject, email: null });
+	const linked = (subject: string) => isOidcIdentityLinked({ issuer: fixture.issuer, subject });
 
 	// The server clock runs past the deadline while the write waits; the database's clock (the real one) is
 	// still before it. The server's clock alone decides: refused, and nothing is written.
@@ -919,13 +919,13 @@ peopleTest("provider-link-write-refuses-when-the-session-ends-first-during-a-slo
 	]);
 	try {
 		assert.equal(await linkOidcIdentity(slowPeople, {
-			revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
+			revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null, name: null, contact: null },
 			subjectId: "person_maya_session_end", sessionHash: hash, deadline: Date.now() + 60_000,
 		}), "expired");
 	} finally {
 		mock.timers.reset();
 	}
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "a session that ended mid-write left nothing behind");
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false, "a session that ended mid-write left nothing behind");
 })));
 
 peopleTest("a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -957,7 +957,7 @@ peopleTest("a-link-attempt-ends-600-seconds-after-the-password-however-slow-disc
 		held.release();
 		mock.timers.reset();
 	}
-	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "nothing was linked");
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), false, "nothing was linked");
 })));
 
 peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -1160,7 +1160,7 @@ peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfi
 	assert.ok(active);
 	const unlink = (via: PeopleStore = people, as = hash) =>
 		unlinkOidcIdentity(via, { revision: active.revision, person: kit, sessionHash: as, passwordBackedInstallOwner: null });
-	const stillLinked = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
+	const stillLinked = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" });
 	const now = () => Math.floor(Date.now() / 1000);
 
 	// Signed out, or over, after the route's own checks and before the write: nothing is taken out.
@@ -1385,7 +1385,7 @@ async function firstPasswordWrite(world: World) {
 	const tokenId = `token_${person.personId}`;
 	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", [tokenId, person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
 	const proof = {
-		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null },
+		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null, name: null, contact: null },
 		sessionHash: sessionHash(maya),
 	};
 	return {

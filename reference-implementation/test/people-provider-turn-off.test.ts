@@ -92,7 +92,7 @@ async function twoPeopleOneProvider() {
 				personId: owner.personId,
 				sessionHash: sessionHash(ada),
 				revision: draft,
-				identity: { issuer: ISSUER, subject: "pocket-ada", email: null },
+				identity: { issuer: ISSUER, subject: "pocket-ada", email: null, name: null, contact: null },
 				testedUntil: Date.now() + 60_000,
 			}),
 			true,
