@@ -55,8 +55,11 @@ interface FunctionInfo {
 	range: { start: number; end: number } | null;
 	/** Parameters that appear in the address a `fetch` in this function sends to: the caller chooses the path. */
 	readonly fetchParams: Set<string>;
-	/** The function calls `fetch`: a place a request leaves the console. */
-	sends: boolean;
+	/**
+	 * The `fetch` calls in this function, in source order: each is a place a request leaves the console. `line` is the
+	 * line of the call; `carries` is whether its options may hold a session (see `initCarriesSession`).
+	 */
+	readonly fetches: { line: number; carries: boolean }[];
 	/** `fetch` calls in this function whose address or options the walk cannot read (a `Request` object, a value it cannot follow). */
 	readonly fetchHoles: string[];
 	/** Some `fetch` in this function sends headers that may hold a session (see `initCarriesSession`). */
@@ -307,7 +310,7 @@ export class ForwardAnalyzer {
 		const unit = (name: string): FunctionInfo => {
 			let found = info.functions.get(name);
 			if (!found) {
-				found = { calls: [], sends: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchCarries: false, fetchHoles: [], holes: [], range: null, sessionCapable: false };
+				found = { calls: [], fetches: [], fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchCarries: false, fetchHoles: [], holes: [], range: null, sessionCapable: false };
 				info.functions.set(name, found);
 			}
 			return found;
@@ -429,9 +432,11 @@ export class ForwardAnalyzer {
 				if (ts.isElementAccessExpression(callee)) into.holes.push("a call through a computed property");
 				const isFetch = (ts.isIdentifier(callee) && callee.text === "fetch") || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
 				if (isFetch) {
-					into.sends = true;
+					const carries = initCarriesSession(node.arguments[1]);
+					const at = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+					into.fetches.push({ carries, line: source.getLineAndCharacterOfPosition(at.getStart(source)).line + 1 });
 					const address = node.arguments[0] ? addressOf(node.arguments[0], owner) : { readable: false };
-					if (initCarriesSession(node.arguments[1])) into.fetchCarries = true;
+					if (carries) into.fetchCarries = true;
 					// An address that is not readable may be a prebuilt `Request`, which carries its own headers: not proof of anonymous transport.
 					if (!address.readable) into.fetchHoles.push("a fetch to an address the walk cannot read (it may be a Request with its own headers)");
 					if (!initIsReadable(node.arguments[1])) into.fetchHoles.push("a fetch whose headers come from a source the walk cannot resolve");
@@ -802,31 +807,35 @@ export class ForwardAnalyzer {
 			if (!callsWithin(node, 2) && reachesCall(node) && fn.paths.some((path) => this.isPathLike(path)))
 				other.add(`a path that reaches a server call only beyond the walk's two-call limit (${where(node)})`);
 		}
-		// The sends that may carry a session: functions that call `fetch` with headers that may hold one, or that name the
-		// session helper. A client component sends from the person's own browser.
+		// The sends that may carry a session: each `fetch` call, named by its function and its place in the function's source
+		// order (`file#fn@2`), whose headers may hold one or whose function names the session helper. A client component
+		// sends from the person's own browser.
 		const sites = [...nodes.values()]
-			.filter((node) => {
+			.flatMap((node) => {
 				const module = this.load(node.file);
 				const fn = module.functions.get(node.name);
-				return !!fn && !module.client && fn.sends && (fn.fetchCarries || fn.sessionCapable);
+				if (!fn || module.client) return [];
+				return fn.fetches.flatMap((found, index) => (found.carries || fn.sessionCapable ? [`${where(node)}@${index + 1}`] : []));
 			})
-			.map(where)
 			.sort();
 		return { other: [...other].sort(), routes: [...routes].sort(), sites };
 	}
 
 	/**
-	 * The function, named as the reports name it (`relative/file.ts#name`), that holds this line of this file: the
-	 * smallest top-level function whose lines cover it. Null when the line is in module-level code or nowhere.
+	 * The send, named as the reports name it (`relative/file.ts#name@n`: the n-th `fetch` call in that top-level function),
+	 * whose call is on this line of this file. Null when the line is in no function, holds no `fetch` call, or holds more
+	 * than one: an uncertain place is never named.
 	 */
-	unitAt(file: string, line: number): string | null {
+	sendAt(file: string, line: number): string | null {
 		let found: { name: string; size: number } | null = null;
 		for (const [name, fn] of this.load(file).functions) {
 			if (!fn.range || line < fn.range.start || line > fn.range.end) continue;
 			const size = fn.range.end - fn.range.start;
 			if (!found || size < found.size) found = { name, size };
 		}
-		return found ? `${this.relative(file)}#${found.name}` : null;
+		const fn = found ? this.load(file).functions.get(found.name) : undefined;
+		const here = (fn?.fetches ?? []).flatMap((call, index) => (call.line === line ? [index] : []));
+		return found && here.length === 1 ? `${this.relative(file)}#${found.name}@${(here[0] as number) + 1}` : null;
 	}
 
 	/** A file as the reports name it: relative to the console source when it is inside it. */

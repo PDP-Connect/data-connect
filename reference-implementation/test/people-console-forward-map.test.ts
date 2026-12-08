@@ -264,15 +264,29 @@ export async function bearerOnly(url: string) { return fetch(url, { headers: { A
 	);
 });
 
-test("a source line maps to the function that holds it, so a builder that moves is a different site", () => {
+test("a source line maps to the one send it holds, so a send that moves is a different site and an uncertain line names none", () => {
 	const analyzer = analyzerOver(
-		{ "/app/src/c.ts": ["export async function first() {", "  return 1;", "}", "export async function second() {", "  return fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } });", "}"].join("\n") },
+		{
+			"/app/src/c.ts": [
+				"export async function first() {", // 1
+				"  return 1;", // 2
+				"}", // 3
+				"export async function second() {", // 4
+				"  await fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } });", // 5
+				"  await fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } }); await fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } });", // 6
+				"  return fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } });", // 7
+				"}", // 8
+			].join("\n"),
+		},
 		ROUTES,
 	);
-	assert.equal(analyzer.unitAt("/app/src/c.ts", 2), "c.ts#first");
-	assert.equal(analyzer.unitAt("/app/src/c.ts", 5), "c.ts#second");
-	assert.equal(analyzer.unitAt("/app/src/c.ts", 99), null);
-	assert.deepEqual(analyzer.targetsFrom("/app/src/c.ts", ["second"]).sites, ["c.ts#second"]);
+	assert.equal(analyzer.sendAt("/app/src/c.ts", 2), null, "a line with no fetch");
+	assert.equal(analyzer.sendAt("/app/src/c.ts", 5), "c.ts#second@1");
+	assert.equal(analyzer.sendAt("/app/src/c.ts", 7), "c.ts#second@4");
+	assert.equal(analyzer.sendAt("/app/src/c.ts", 6), null, "two sends on one line are uncertain");
+	assert.equal(analyzer.sendAt("/app/src/c.ts", 99), null);
+	// Each fetch expression is its own site, so a function with several sends needs each one observed.
+	assert.deepEqual(analyzer.targetsFrom("/app/src/c.ts", ["second"]).sites, ["c.ts#second@1", "c.ts#second@2", "c.ts#second@3", "c.ts#second@4"]);
 });
 
 test("a function that calls fetch with headers that may hold a session is a sending site, and an entry that reaches it names it", () => {
@@ -288,8 +302,8 @@ export async function two() { return viaOwn(); }`,
 		ROUTES,
 	);
 	// The function that calls fetch is the site, whether the session comes from the shared helper or a literal Cookie key.
-	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["one"]).sites, ["../helper.ts#viaHelper"]);
-	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["two"]).sites, ["../own.ts#viaOwn"]);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["one"]).sites, ["../helper.ts#viaHelper@1"]);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["two"]).sites, ["../own.ts#viaOwn@1"]);
 	// A function that only builds a header, or that sends with no session, is not a site.
 	const quiet = analyzerOver(
 		{ "/app/a.ts": `export async function build() { return withOwnerSessionCookie({}); }

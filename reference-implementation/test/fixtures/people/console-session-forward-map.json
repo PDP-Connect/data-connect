@@ -2093,842 +2093,886 @@
 	},
 	"sendSites": {
 		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": [
-			"app/(console)/lib/operator-grant-request.ts#fetchAs",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-grant-request.ts#fetchAs@1",
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": [
-			"app/(console)/lib/operator-grant-request.ts#fetchAs",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-grant-request.ts#fetchAs@1",
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": [
-			"app/(console)/lib/operator-bootstrap.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-bootstrap.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": [
-			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/explore/actions.ts#loadExploreBuckets": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
-			"app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": [
-			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": [
-			"app/(console)/lib/autostart-client.ts#autostartFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": [
-			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": [
-			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
-			"app/(console)/lib/autostart-client.ts#autostartFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@1",
+			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/people/people-data.ts#requestPeople"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#changePerson": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/people/people-data.ts#requestPeople"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/people/people-data.ts#requestPeople"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/settings/people/people-data.ts#requestPeople",
-			"app/(console)/settings/reachability-client.ts#requestReachability",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2"
 		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/show-on-today.ts#request"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/show-on-today.ts#request@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
-			"app/(console)/lib/connection-config-client.ts#configFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
-			"app/(console)/lib/connection-config-client.ts#configFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/actions.ts#runConnectorNowAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action consent/actions.ts#acceptConsentChallenge": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1"
 		],
 		"console action consent/actions.ts#rejectConsentChallenge": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1"
 		],
 		"console action consent/page.tsx#acceptAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#acceptDemoAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#demoForm": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#rejectAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#rejectDemoAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console page /": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/lib/show-on-today.ts#request"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/lib/show-on-today.ts#request@1"
 		],
 		"console page /activity": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /activity/:traceId": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /activity/day": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /activity/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /apps": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/:grantId": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/:grantId/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/approvals/:approvalId": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/grant-packages": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /apps/grant-packages/:packageId": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /apps/request": [
-			"app/(console)/lib/operator-approvals.ts#fetchAs",
-			"app/(console)/lib/operator-grant-request.ts#fetchAs",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
+			"app/(console)/lib/operator-grant-request.ts#fetchAs@1",
+			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /chat": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"lib/ask/harness/mcp-client.ts#createMcpClient"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"lib/ask/harness/mcp-client.ts#createMcpClient@1"
 		],
 		"console page /connect-an-app": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /connect-an-app/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /connect/browser-session/:connectorId": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /connect/browser-session/:connectorId/launch": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /connect/manual-upload/:connectorId": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /connect/provider-auth/:connectorId": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /connect/static-secret/:connectorId": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /connect/status/:connectionId": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /consent": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/consent/actions.ts#postChallenge",
-			"app/consent/page.tsx#loadChallenge"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/consent/actions.ts#postChallenge@1",
+			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console page /data-sources": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector": [
-			"app/(console)/lib/connection-config-client.ts#configFetch",
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector/:stream": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/lib/show-on-today.ts#request",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/lib/show-on-today.ts#request@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector/:stream/:recordKey": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector/:stream/health": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector/technical": [
-			"app/(console)/lib/connection-config-client.ts#configFetch",
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /data-sources/add": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1"
 		],
 		"console page /data-sources/add/:connector": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console page /data-sources/technical/history": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /device-exporters": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /explore": [
-			"app/(console)/explore/page.tsx#canOpenRememberedView",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/explore/page.tsx#canOpenRememberedView@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /invite": [],
 		"console page /notifications": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /privacy": [
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /schedules": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /search": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /server-checks": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /server-checks/access-for-scripts-and-tools": [
-			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction",
-			"app/(console)/lib/operator-bootstrap.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
+			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1",
+			"app/(console)/lib/operator-bootstrap.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /server-checks/access-for-scripts-and-tools/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console page /server-checks/sign-in-apps-for-data-sources": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /server-checks/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings": [
-			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/autostart-client.ts#autostartFetch",
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings/data-source-updates": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/for-developers": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/how-people-sign-in": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1"
 		],
 		"console page /settings/password-and-sign-in": [
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState",
-			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@1",
+			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings/people": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/settings/people/people-data.ts#requestPeople",
-			"app/(console)/settings/reachability-client.ts#requestReachability",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console page /settings/remote-access": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
-			"app/(console)/settings/reachability-client.ts#requestReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /stream-playground": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/settings/reachability-client.ts#requestReachability",
-			"app/(console)/stream-playground/page.tsx#getPlaygroundSession"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/stream-playground/page.tsx#getPlaygroundSession@1"
 		],
 		"console page /sync-history": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /sync-history/:runId": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /sync-history/:runId/stream": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /sync-history/:runId/technical": [
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /sync-history/day": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /webhooks": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /webhooks/:subscriptionId": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route DELETE /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console route GET /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console route GET /api/connect-outcome": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route GET /api/connect-read": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route GET /api/connect-status": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route GET /api/reachability/*path": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console route GET /connect/browser-session/:connectorId/launch/recover": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route POST /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console route POST /api/reachability/*path": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/operator-runs.ts#fetchAs",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route POST /connect/browser-session/:connectorId/start": [
-			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
-			"app/(console)/lib/ref-client.ts#refFetch"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		]
 	}
 }

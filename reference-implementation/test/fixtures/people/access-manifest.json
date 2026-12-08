@@ -2874,7 +2874,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1, app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
@@ -2909,7 +2909,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#mintOwnerToken, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
 			"class": "person",
@@ -3000,7 +3000,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction@1, app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
 			"class": "person",
@@ -3035,7 +3035,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",
@@ -3084,7 +3084,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": {
 			"class": "person",
@@ -3130,27 +3130,29 @@
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": {
 			"class": "person",
 			"evidence": "seam",
 			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"reason": "Forwards only the caller's own session cookie: its own driven call saw every send it reaches that may carry a session, for A and for B, send exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": {
 			"class": "person",
 			"evidence": "seam",
 			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"reason": "Forwards only the caller's own session cookie: its own driven call saw every send it reaches that may carry a session, for A and for B, send exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
 		},
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"class": "person",
@@ -3163,7 +3165,7 @@
 			"class": "person",
 			"evidence": "seam",
 			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 4 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"reason": "Forwards only the caller's own session cookie: its own driven call saw every send it reaches that may carry a session, for A and for B, send exactly that person's own session value, to 4 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
 		},
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
 			"class": "person",
@@ -3725,9 +3727,10 @@
 		},
 		"console page /server-checks/access-for-scripts-and-tools/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 3 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console page /server-checks/sign-in-apps-for-data-sources": {
 			"class": "person",
@@ -3755,7 +3758,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console page /settings/data-source-updates": {
 			"class": "person",
@@ -3957,7 +3960,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#mintOwnerToken, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, app/(console)/settings/reachability-forward.ts#forwardReachability@1, app/(console)/settings/reachability-forward.ts#forwardReachability@2, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console route GET /api/reachability/console-proof": {
 			"class": "public",
@@ -4085,7 +4088,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#mintOwnerToken, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, app/(console)/settings/reachability-forward.ts#forwardReachability@1, app/(console)/settings/reachability-forward.ts#forwardReachability@2, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console route POST /api/stream-debug": {
 			"class": "public",
@@ -4511,13 +4514,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState, which sends a request that may carry a session and which the cookie check did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console page /invite": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Forwards only the caller's own session cookie: every function it reaches that sends a request which may carry it was seen, for A and for B in the same driven call, sending exactly that person's own session value, to 7 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the call walk names no send of the session for this entry, so no observed request can carry the proof."
 		},
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": {
 			"class": "person",
