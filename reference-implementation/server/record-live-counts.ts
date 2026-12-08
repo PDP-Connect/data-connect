@@ -14,13 +14,14 @@
  *
  * A count is trusted only for a connection whose `record_live_count_seeds`
  * row has a `seeded_at`. Seeding corrects the connection's counts to a grouped
- * count of its live records. Install compares the triggers and functions it finds with the ones
+ * count of its live records. On PostgreSQL the correction is kept apart, in
+ * `record_live_count_offsets`, and a read adds it to the maintained count. Install compares the triggers and functions it finds with the ones
  * it creates. Anything missing, disabled or different (a fresh install, a
  * restore, a rebuilt table, a hand edit) drops every seed, so counts are never
  * trusted across a gap.
  *
  * Seeding is safe beside concurrent writers. On SQLite, writes are serialized.
- * On PostgreSQL the seed never blocks a writer: see
+ * On PostgreSQL a seed never writes or locks a row a writer uses: see
  * `seedPostgresRecordLiveCounts`. The PostgreSQL race tests in
  * `test/record-live-counts.test.ts` exercise writers and seeds in every order.
  *
@@ -64,10 +65,22 @@ export interface StreamLiveCount {
  * counts: no row means not seeded, one row with a null stream means seeded
  * with no live records.
  */
-const readSeededCountsSql = (placeholder: "?" | "$1"): string => `SELECT c.stream, c.live_count FROM record_live_count_seeds s
+const SQLITE_READ_SEEDED_COUNTS = `SELECT c.stream, c.live_count FROM record_live_count_seeds s
   LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.live_count <> 0
-  WHERE s.connector_instance_id = ${placeholder} AND s.seeded_at IS NOT NULL
+  WHERE s.connector_instance_id = ? AND s.seeded_at IS NOT NULL
   ORDER BY c.stream`;
+
+/** As above, with each stream's count being the maintained count plus the seed's offset. */
+const POSTGRES_READ_SEEDED_COUNTS = `SELECT t.stream, t.live_count FROM record_live_count_seeds s
+  LEFT JOIN (
+    SELECT u.stream, SUM(u.n) AS live_count FROM (
+      SELECT stream, live_count AS n FROM record_live_counts WHERE connector_instance_id = $1
+      UNION ALL
+      SELECT stream, delta FROM record_live_count_offsets WHERE connector_instance_id = $1
+    ) u GROUP BY u.stream HAVING SUM(u.n) <> 0
+  ) t ON TRUE
+  WHERE s.connector_instance_id = $1 AND s.seeded_at IS NOT NULL
+  ORDER BY t.stream`;
 
 function seededCounts(rows: ReadonlyArray<{ stream: string | null; live_count: number | string | null }>) {
   if (rows.length === 0) {
@@ -181,7 +194,7 @@ export function readSqliteRecordLiveCounts(
   raw: RecordLiveCountsSqlite,
   connectorInstanceId: string
 ): StreamLiveCount[] | null {
-  const rows = raw.prepare(readSeededCountsSql("?")).all(connectorInstanceId) as Array<{
+  const rows = raw.prepare(SQLITE_READ_SEEDED_COUNTS).all(connectorInstanceId) as Array<{
     stream: string | null;
     live_count: number | null;
   }>;
@@ -254,6 +267,12 @@ async function installPostgresRecordLiveCountsInTransaction(
     );
     ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL;
     ALTER TABLE record_live_count_seeds ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    CREATE TABLE IF NOT EXISTS record_live_count_offsets (
+      connector_instance_id TEXT NOT NULL,
+      stream TEXT NOT NULL,
+      delta BIGINT NOT NULL,
+      PRIMARY KEY (connector_instance_id, stream)
+    );
     -- Seed generations are never reused, even after a TRUNCATE or reset
     -- deletes the seed rows.
     CREATE SEQUENCE IF NOT EXISTS record_live_count_seed_generation;
@@ -296,6 +315,7 @@ async function installPostgresRecordLiveCountsInTransaction(
     AS $function$
     BEGIN
       DELETE FROM record_live_count_seeds;
+      DELETE FROM record_live_count_offsets;
       DELETE FROM record_live_counts;
       RETURN NULL;
     END;
@@ -313,7 +333,9 @@ async function installPostgresRecordLiveCountsInTransaction(
   if ((await postgresTriggerFingerprint(client)) !== before) {
     // The triggers or functions were missing, disabled or different, so writes
     // may have been missed.
-    await client.query("DELETE FROM record_live_count_seeds; DELETE FROM record_live_counts;");
+    await client.query(
+      "DELETE FROM record_live_count_seeds; DELETE FROM record_live_count_offsets; DELETE FROM record_live_counts;"
+    );
   }
 }
 
@@ -336,28 +358,25 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
 
 export type PostgresSeedOutcome = "seeded" | "raced";
 
-const SEED_LOCK_TIMEOUT_MS = 100;
-/** PostgreSQL SQLSTATE for a lock wait that hit lock_timeout. */
-const LOCK_NOT_AVAILABLE = "55P03";
-
 /**
  * Makes one connection's counts exact and trusted without blocking any writer.
  *
- * 1. Claim: add one to the connection's seed generation, and commit.
+ * 1. Claim: give the connection's seed row a new generation, and commit.
  * 2. Snapshot: in one REPEATABLE READ snapshot, count the live records per
  *    stream and read the maintained counts.
  * 3. Finish: lock the seed row, check the generation is still the claimed one,
- *    add (grouped count - maintained count) from the snapshot to each stream,
- *    and mark the connection seeded.
+ *    replace the connection's offsets with (grouped count - maintained count)
+ *    from the snapshot, and mark the connection seeded.
  *
  * A record write and its count change commit together, so a write is in both
- * snapshot numbers or in neither. A write that commits after the snapshot has
- * already added its change to the maintained count, and adding the difference
- * keeps it. Another seed, a TRUNCATE or an install reset after the claim
- * changes or removes the seed row, and this seed returns "raced" and writes
- * nothing; the caller tries again later. Generations come from a sequence,
- * so a seed row recreated after a reset never matches an old claim. The
- * finish also returns "raced" rather than wait on a writer's count rows.
+ * snapshot numbers or in neither, and the difference is the same in every
+ * snapshot until a reset. A read adds the offset to the maintained count, which
+ * already includes writes after the snapshot. The seed writes only its own
+ * seed and offset rows, never a count row, so it cannot wait on a writer or
+ * deadlock with one. Another seed, a TRUNCATE or an install reset after the
+ * claim changes or removes the seed row, and this seed returns "raced" and
+ * writes nothing; the caller tries again later. Generations come from a
+ * sequence, so a seed row recreated after a reset never matches an old claim.
  */
 export async function seedPostgresRecordLiveCounts(
   _scope: SystemScope,
@@ -376,7 +395,7 @@ export async function seedPostgresRecordLiveCounts(
       [connectorInstanceId]
     );
     const generation = claimed.rows[0]?.generation;
-    const corrections = await inTransaction(client, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", async () => {
+    const offsets = await inTransaction(client, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", async () => {
       const grouped = await client.query<{ stream: string; n: string }>(
         `SELECT stream, COUNT(*) FILTER (WHERE NOT deleted) AS n FROM records
           WHERE connector_instance_id = $1 GROUP BY stream`,
@@ -397,11 +416,6 @@ export async function seedPostgresRecordLiveCounts(
     });
     await hooks.afterSnapshot?.();
     return await inTransaction(client, "BEGIN", async () => {
-      // A writer holds count rows until it commits and takes them in its own
-      // order, so waiting could deadlock with it. Give up long before the
-      // deadlock detector (deadlock_timeout, 1 s by default) could cancel the
-      // writer instead.
-      await client.query(`SET LOCAL lock_timeout = '${SEED_LOCK_TIMEOUT_MS}ms'`);
       const current = await client.query<{ generation: string }>(
         "SELECT generation FROM record_live_count_seeds WHERE connector_instance_id = $1 FOR UPDATE",
         [connectorInstanceId]
@@ -409,11 +423,14 @@ export async function seedPostgresRecordLiveCounts(
       if (current.rows[0]?.generation !== generation) {
         return "raced";
       }
-      if (corrections.length > 0) {
+      await client.query("DELETE FROM record_live_count_offsets WHERE connector_instance_id = $1", [
+        connectorInstanceId,
+      ]);
+      if (offsets.length > 0) {
         await client.query(
-          `SELECT pdpp_record_live_count_apply($1, c.stream, c.delta)
-             FROM unnest($2::text[], $3::bigint[]) AS c(stream, delta)`,
-          [connectorInstanceId, corrections.map(([stream]) => stream), corrections.map(([, delta]) => delta.toString())]
+          `INSERT INTO record_live_count_offsets (connector_instance_id, stream, delta)
+             SELECT $1, o.stream, o.delta FROM unnest($2::text[], $3::bigint[]) AS o(stream, delta)`,
+          [connectorInstanceId, offsets.map(([stream]) => stream), offsets.map(([, delta]) => delta.toString())]
         );
       }
       await client.query("UPDATE record_live_count_seeds SET seeded_at = $2 WHERE connector_instance_id = $1", [
@@ -421,11 +438,6 @@ export async function seedPostgresRecordLiveCounts(
         now,
       ]);
       return "seeded";
-    }).catch((error: unknown) => {
-      if ((error as { code?: unknown }).code === LOCK_NOT_AVAILABLE) {
-        return "raced" as const;
-      }
-      throw error;
     });
   } finally {
     client.release();
@@ -438,7 +450,7 @@ export async function readPostgresRecordLiveCounts(
   client: RecordLiveCountsPostgres,
   connectorInstanceId: string
 ): Promise<StreamLiveCount[] | null> {
-  const result = await client.query<{ stream: string | null; live_count: string | null }>(readSeededCountsSql("$1"), [
+  const result = await client.query<{ stream: string | null; live_count: string | null }>(POSTGRES_READ_SEEDED_COUNTS, [
     connectorInstanceId,
   ]);
   return seededCounts(result.rows);

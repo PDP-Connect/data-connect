@@ -443,7 +443,7 @@ test("PostgreSQL: a seed whose claim was reset and claimed again writes nothing"
   });
 });
 
-test("PostgreSQL: a seed gives way to a writer holding its counts, and the writer commits", {
+test("PostgreSQL: a seed never locks the counts a writer holds, so they cannot deadlock", {
   skip: PG_SKIP,
   timeout: 30_000,
 }, async () => {
@@ -454,14 +454,14 @@ test("PostgreSQL: a seed gives way to a writer holding its counts, and the write
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b1"]);
       await loseCounts(writer, SOURCE);
       // The writer holds stream b's count, then needs stream a's while the
-      // seed corrects both: a lock cycle if the seed waits.
+      // seed corrects both: a lock cycle if the seed locked count rows.
       await writer.query("BEGIN");
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b2"]);
       const seeding = seedPg(seeder, SOURCE);
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "a", "a2"]);
-      assert.equal(await seeding, "raced");
+      assert.equal(await seeding, "seeded", "the seed finishes while the writer is open");
       await writer.query("COMMIT");
-      assert.equal(await seedPg(seeder, SOURCE), "seeded");
+      await assertPostgresExact(seeder, "writer committed after the seed", [SOURCE]);
       assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, seeder, SOURCE), [
         { liveCount: 2, stream: "a" },
         { liveCount: 2, stream: "b" },
