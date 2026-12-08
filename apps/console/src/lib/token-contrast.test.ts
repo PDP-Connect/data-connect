@@ -121,17 +121,23 @@ function measure(theme: Theme, pairs: readonly Pair[] = PAIRS): PairResult[] {
 }
 
 /**
- * The pairs below AA 4.5:1 today, none recoloured by the step that added this
- * test. A new failure fails the test, and so does a fix: when a colour is
- * moved, delete its line here in the same change.
+ * Pairs below AA 4.5:1 that people read today, none recoloured by the step that
+ * added this test, each with the ratio it has now (rounded down to 0.01). A
+ * pair listed here may not get worse: a ratio under its floor fails the test.
+ * A new failure fails the test, and so does a fix: when a colour is moved,
+ * delete its line here in the same change.
  */
-const FAILING_TODAY: readonly string[] = [
-  "dark: on-primary-emphasis on primary-emphasis",
-  "dark: on-primary-emphasis-label on primary-emphasis",
-  "dark: on-primary-emphasis-soft on primary-emphasis",
+const BELOW_AA_FLOOR: Readonly<Record<string, number>> = {
+  "dark: on-primary-emphasis on primary-emphasis": 3.25,
+  "dark: on-primary-emphasis-label on primary-emphasis": 1.0,
+  "dark: on-primary-emphasis-soft on primary-emphasis": 1.82,
+  "light: on-primary-emphasis-label on primary-emphasis": 2.64,
+};
+
+/** The disabled chip is exempt from the WCAG text rule (1.4.3 excludes inactive components); its pairs are only measured, never compared. */
+const DISABLED_EXEMPT: readonly string[] = [
   "dark: status-disabled-fg on status-disabled-bg over background",
   "dark: status-disabled-fg on status-disabled-bg over card",
-  "light: on-primary-emphasis-label on primary-emphasis",
   "light: status-disabled-fg on status-disabled-bg over background",
   "light: status-disabled-fg on status-disabled-bg over card",
 ];
@@ -153,11 +159,26 @@ test("tokens: every pair resolves to a real colour in both themes (a renamed tok
   for (const theme of ["light", "dark"] as const) assert.ok(measure(theme).length >= PAIRS.length);
 });
 
+const belowAa = () => (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT && !DISABLED_EXEMPT.includes(result.id));
+
 test("tokens: the text-on-background pairs below AA 4.5:1 are exactly the listed ones", () => {
-  const failing = (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT);
+  const failing = belowAa();
   assert.deepEqual(
     failing.map((result) => result.id).sort(),
-    [...FAILING_TODAY].sort(),
-    `Failing now:\n${failing.map((result) => `  ${result.id}  ${result.ratio.toFixed(2)}`).join("\n")}`,
+    Object.keys(BELOW_AA_FLOOR).sort(),
+    `Failing now:\n${failing.map((result) => `  ${result.id}  ${result.ratio.toFixed(3)}`).join("\n")}`,
   );
+});
+
+test("tokens: a listed below-AA pair does not get worse than its floor", () => {
+  const worse = belowAa().filter((result) => result.ratio < (BELOW_AA_FLOOR[result.id] ?? 0));
+  assert.deepEqual(
+    worse.map((result) => `${result.id} ${result.ratio.toFixed(3)} < ${BELOW_AA_FLOOR[result.id]}`),
+    [],
+  );
+});
+
+test("tokens: every exempt disabled pair still exists", () => {
+  const ids = new Set((["light", "dark"] as const).flatMap((theme) => measure(theme)).map((result) => result.id));
+  assert.deepEqual(DISABLED_EXEMPT.filter((id) => !ids.has(id)), []);
 });
