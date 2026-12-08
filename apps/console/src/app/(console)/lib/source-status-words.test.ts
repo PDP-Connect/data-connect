@@ -658,7 +658,7 @@ test("an idle source that only syncs when asked is not broken", () => {
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Sync now", filled: false });
   assert.equal(sourceStateSentence({ ...idle, schedule: null }, { now: NOW, name: "Steam" }).text, manual.words);
   const scheduled = sourceStatusWords({ ...idle, schedule: automaticSchedule }, { now: NOW });
-  assert.equal(scheduled.words, "Hasn’t synced in 10 days");
+  assert.equal(scheduled.words, "Last synced Nov 14");
   assert.deepEqual(scheduled.action, { kind: "sync_now", label: "Sync now", filled: false });
 });
 
