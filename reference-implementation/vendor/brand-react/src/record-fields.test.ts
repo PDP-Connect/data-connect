@@ -139,3 +139,9 @@ test("resolveFieldValue renders null / undefined / empty as explicit empty token
 test("resolveFieldValue stringifies objects as JSON", () => {
   assert.equal(resolveFieldValue({ a: 1 }, undefined).text, '{"a":1}');
 });
+
+test("resolveFieldValue uses a declared currency field in the same synthetic record", () => {
+  const type = { type: "currency_minor_units", currencyField: "currency" };
+  assert.equal(resolveFieldValue(123456, type, { currency: "USD" }).text, "$1,234.56");
+  assert.equal(resolveFieldValue(123456, type, {}).text, "1,234.56");
+});
