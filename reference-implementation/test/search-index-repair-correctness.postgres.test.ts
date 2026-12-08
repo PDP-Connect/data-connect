@@ -300,7 +300,8 @@ if (POSTGRES_URL) {
     );
     await postgresQuery("ANALYZE records");
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
-    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
+    const built = await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
+    assert.equal(built.outcome, "converged");
     const indexFingerprint = async () =>
       (
         await postgresQuery<{ row_count: string; digest: string }>(
@@ -316,6 +317,15 @@ if (POSTGRES_URL) {
       ).rows[0];
     const before = await indexFingerprint();
     assert.equal(Number(before?.row_count), TOTAL);
+    const last = await postgresQuery<{ value: string }>(
+      "SELECT value FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = 'alpha' AND record_key = 'k019999' AND field = 'subject'",
+      [instance]
+    );
+    assert.deepEqual(
+      last.rows.map((row) => row.value),
+      [`${medium}19999`],
+      "the copied rows are indexed under their own keys and subjects"
+    );
     const temp = async () => {
       await postgresQuery("SELECT pg_stat_clear_snapshot()");
       return Number(
