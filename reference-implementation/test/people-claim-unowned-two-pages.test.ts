@@ -57,8 +57,9 @@ async function call(path: string, body?: unknown) {
 const check = (name: string, signInName: string) => call("/owner/people/first-invite", { name, signInName });
 const claim = (name: string, signInName: string) => call("/owner/people/claim-unowned", { name, signInName });
 
+// PostgreSQL returns a count as text.
 const unowned = async () =>
-	(await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id IS NULL"))[0]?.n;
+	Number((await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id IS NULL"))[0]?.n);
 const stored = async () => (await rows<{ name: string; sign_in_name: string }>("SELECT name, sign_in_name FROM people"))[0];
 const rosterName = async () => (await call("/owner/people?view=management")).body.people[0].name;
 
