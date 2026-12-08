@@ -19,6 +19,7 @@ export interface OneSyncModel {
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
+  updateSignInHref?: string | null;
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
   viewerIsRunOwner?: boolean;
 }
