@@ -19,7 +19,7 @@ export const rule: ScanRule = {
     const code = withoutComments(source);
     return [
       ...matchLines(code, /(?<!\b(?:index|idx|i|j)\s*)(?:===\s*1|!==\s*1|>\s*1|<\s*2)\s*\?(?!\s*(?:(?:null|undefined|true|false|-?\d)\b|["'\x60]\/))\s*(?:(?:"[^"\n]*[A-Za-z][^"\n]*"|'[^'\n]*[A-Za-z][^'\n]*'|\x60[^\x60]*[A-Za-z][^\x60]*\x60)|[^:;\n]+:\s*(?:"[^"\n]*[A-Za-z][^"\n]*"|'[^'\n]*[A-Za-z][^'\n]*'|\x60[^\x60]*[A-Za-z][^\x60]*\x60))/g),
-      ...matchLines(code, /(?<!(?:[Dd]ate|[Tt]ime|[Tt]imestamp|[Aa]t|_at|Date\([^()]*\))\s*)\.\s*toLocaleString\s*\(\s*(?:["'][a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*["']|(?:[\w$]+\.)*(?:[\w$]*(?:Lang|Language|Locale|Locales)|lang|language|locale|locales))?\s*\)/g),
+      ...matchLines(code, /(?<!(?:[Dd]ate|[Tt]ime|[Tt]imestamp|At|_at|Date\([^()]*\))\s*)\.\s*toLocaleString\s*\(\s*(?:["'][a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*["']|(?:[\w$]+\.)*(?:[\w$]*(?:Lang|Language|Locale|Locales)|lang|language|locale|locales))?\s*\)/g),
       ...matchLines(code, /\bnew\s+Intl\.(?:NumberFormat(?![^)]{0,200}\bstyle\s*:)|ListFormat|PluralRules)\s*\(/g),
       ...matchLines(code, /\.\s*join\s*\(\s*["'],\s*["']\s*\)[^\n;]*(?:\band\s+|\bor\s+)/g),
       ...matchLines(code, /\.\s*pop\s*\(\s*\)[\s\S]{0,180}?(?:\x60[^\x60]*\s(?:and|or)\s[^\x60]*\x60|["']\s+(?:and|or)\s+["'])/g),

@@ -15,6 +15,9 @@ test("source: counts reports inline copies outside the wording or evidence home"
     "const label = n != null ? n : count !== 1 ? other : 'record';",
     "const label = count > 1 ? `Remove all ${count}` : 'Remove';",
     "const label = value.toLocaleString();",
+    "const label = stat.toLocaleString();",
+    "const label = view.chat.toLocaleString(language);",
+    "const label = repeat.toLocaleString('en-US');",
     "const label = value.toLocaleString('en-US');",
     "const label = value.toLocaleString(language);",
     "const label = count.toLocaleString(viewer.locale);",
@@ -44,6 +47,7 @@ test("source: counts permits delegates, unrelated expressions, and comments", ()
     "const ratio = value.toLocaleString(language, { maximumFractionDigits: 1 });",
     "const label = value.toLocaleString(options);",
     "const when = createdAt.toLocaleString();",
+    "const when = created_at.toLocaleString();",
     "const when = new Date(value).toLocaleString('en-US');",
     "const money = new Intl.NumberFormat('en-US', { style: 'currency', currency });",
     "// const label = value.toLocaleString();"

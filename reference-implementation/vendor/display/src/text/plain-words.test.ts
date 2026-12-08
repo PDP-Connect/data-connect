@@ -10,10 +10,19 @@ test("counts group digits in the requested language", () => {
   assert.equal(formatCount(1204, "de-DE"), "1.204");
 });
 
-test("record wording uses the requested plural rule even for zero", () => {
+test("English record words do not borrow the reader's grammatical number", () => {
   assert.equal(countWords(1, { one: "record", other: "records" }, "en-US"), "1 record");
   assert.equal(countWords(1204, { one: "record", other: "records" }, "en-US"), "1,204 records");
-  assert.equal(countWords(0, { one: "enregistrement", other: "enregistrements" }, "fr-FR"), "0 enregistrement");
+  const forms = { one: "record", other: "records" };
+  assert.equal(countWords(1, forms, "ja-JP"), "1 record");
+  assert.equal(countWords(0, forms, "fr-FR"), "0 records");
+  assert.equal(countWords(1.5, forms, "fr-FR"), "1,5 records");
+  assert.equal(countWords(21, forms, "ru-RU"), "21 records");
+  assert.equal(countWords(1, forms, "ar-EG"), "١ record");
+});
+
+test("translated forms opt into their own grammar independently of digit locale", () => {
+  assert.equal(countWords(0, { one: "enregistrement", other: "enregistrements" }, "ja-JP", "fr"), "0 enregistrement");
 });
 
 test("lists retain every item and use the requested conjunction and punctuation", () => {

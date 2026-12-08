@@ -9,10 +9,13 @@ export function needsYouOf(name: string): string {
   return `${name} needs you`;
 }
 
-/** `kept` names what stays: plural nouns ("records") or a single thing ("schedule", "sign-in"). One name not ending in "s" takes "is". */
-export function recordsKept(language: string, kept?: readonly string[]): string {
-  const named = kept?.filter(item => item.trim() !== "") ?? [];
-  const items = named.length ? named : ["records"];
-  const verb = items.length === 1 && !/s$/iu.test(items[0] ?? "") ? "is" : "are";
+type KeptThing = "records" | "schedule" | "sign-in";
+const KEPT_NUMBER = { records: "are", schedule: "is", "sign-in": "is" } as const satisfies Record<KeptThing, "is" | "are">;
+
+/** The kept items are the three things named by the standing promise. */
+export function recordsKept(language: string, kept?: readonly KeptThing[]): string {
+  const items: readonly KeptThing[] = kept?.length ? kept : ["records"];
+  const [first] = items;
+  const verb = items.length === 1 && first !== undefined ? KEPT_NUMBER[first] : "are";
   return `Your ${joinList(items, language)} ${verb} kept.`;
 }

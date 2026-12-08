@@ -5,10 +5,18 @@ export function formatCount(count: number, language: string): string {
   return new Intl.NumberFormat(language).format(count);
 }
 
-export function countWords(count: number, forms: { readonly one: string; readonly other: string }, language: string): string {
-  // A negative count is plural, as in "-1 records": the copies this replaces tested `count === 1`.
-  const form = count >= 0 && new Intl.PluralRules(language).select(count) === "one" ? forms.one : forms.other;
-  return `${formatCount(count, language)} ${form}`;
+/** The displayed number uses the reader's language; the noun forms default to English. */
+export function countWords(
+  count: number,
+  forms: { readonly one: string; readonly other: string },
+  language: string,
+  formsLanguage = "en",
+): string {
+  // Exact one preserves established English wording, even when a fraction rounds to 1.
+  const singular = formsLanguage === "en"
+    ? count === 1
+    : count >= 0 && new Intl.PluralRules(formsLanguage).select(count) === "one";
+  return `${formatCount(count, language)} ${singular ? forms.one : forms.other}`;
 }
 
 export function joinList(items: readonly string[], language: string): string {
