@@ -10,12 +10,10 @@ import test from "node:test";
 
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
-type Handler = (...args: unknown[]) => unknown;
-
 /** An app that only records which routes are mounted. */
 function recordingApp() {
 	const routes = new Set<string>();
-	const on = (method: string) => (path: string, ..._handlers: Handler[]) => {
+	const on = (method: string) => (path: string) => {
 		routes.add(`${method} ${path}`);
 	};
 	return {

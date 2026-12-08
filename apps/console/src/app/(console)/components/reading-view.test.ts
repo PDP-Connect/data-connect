@@ -162,8 +162,8 @@ test("ordinary WhatsApp rows use sent time rather than import time", () => {
   const zone = "America/Chicago";
   const displayAt = "2026-12-07T01:00:00Z";
   const rows = [
-    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", now, preview, stream, zone })),
-    renderToStaticMarkup(React.createElement(RecordRow, { entry: { connectionId: "cin_whatsapp", connectorId: "whatsapp", connectionDisplayName: "WhatsApp", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "msg-1", stream }, now, zone })),
+    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", language: "en-GB", now, preview, stream, zone })),
+    renderToStaticMarkup(React.createElement(RecordRow, { language: "en-GB", entry: { connectionId: "cin_whatsapp", connectorId: "whatsapp", connectionDisplayName: "WhatsApp", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "msg-1", stream }, now, zone })),
   ];
   for (const row of rows) {
     assert.match(row, /Awesome!/);
@@ -200,7 +200,7 @@ test("rows from the shipped ChatGPT manifest show no role as a second line", () 
   const displayAt = "2026-12-07T01:00:00Z";
   const rows = [
     renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "ChatGPT", displayAt, href: "/m1", now, preview, stream, zone: "America/Chicago" })),
-    renderToStaticMarkup(React.createElement(RecordRow, { entry: { connectionId: "cin_chatgpt", connectorId: "chatgpt", connectionDisplayName: "ChatGPT", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "m1", stream }, now, zone: "America/Chicago" })),
+    renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: { connectionId: "cin_chatgpt", connectorId: "chatgpt", connectionDisplayName: "ChatGPT", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "m1", stream }, now, zone: "America/Chicago" })),
   ];
   for (const row of rows) {
     assert.match(row, /Here is the plan for the trip/);

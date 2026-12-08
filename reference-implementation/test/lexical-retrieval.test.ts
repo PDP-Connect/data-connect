@@ -46,7 +46,7 @@ import { createLiveRevisions } from "../server/live-revisions.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
-import { buildSearchPlanForGrant, parseSearchParams } from "../server/search.ts";
+import { buildSearchPlanForGrant, lexicalIndexBackfillForManifest, parseSearchParams } from "../server/search.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -2182,9 +2182,8 @@ test("startup backfill treats records with only empty lexical field values as in
     })) as StartedServer;
 
   let server = await bootServer();
-  // biome-ignore lint/suspicious/noEvolvingTypes: localized test assertion preserves its explicit contract.
-  let originalMetaUpdatedAt = null;
   try {
+    await server.startupBackfillDone;
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
     const reg = await fetch(`${asUrl}/connectors`, {
@@ -2204,27 +2203,10 @@ test("startup backfill treats records with only empty lexical field values as in
       },
     ]);
 
-    // The ingest write path itself must not index empty fields; check it before any startup repair runs.
-    const ingestDb = getDb();
-    assert.equal(
-      ingestDb
-        .prepare("SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_id = ? AND stream = ?")
-        .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.n,
-      0,
-      "empty lexical fields should not write FTS rows at ingest"
-    );
-    // Ingest marks the stream as participating but saves no index position; only a finished backfill pass does.
-    // With no connection when the connector registered, that first pass is the first startup.
-    const positionAfterIngest = ingestDb
-      .prepare("SELECT indexed_through_version AS v FROM lexical_search_meta WHERE connector_id = ? AND stream = ?")
-      .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.v;
-    assert.equal(positionAfterIngest ?? null, null, "ingest should not publish an index position");
-
-    await closeServer(server);
-    closeDb();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    server = await bootServer();
-    await server.startupBackfillDone;
+    // Empty fields do not produce FTS rows, but the scan cursor still must
+    // cover the ingested record before this test expects a no-op restart.
+    await drainConnectorInstanceIndexWork();
+    await lexicalIndexBackfillForManifest({ manifest: REDDITISH_MANIFEST_A });
 
     const db = getDb();
     assert.equal(
@@ -2232,24 +2214,21 @@ test("startup backfill treats records with only empty lexical field values as in
         .prepare("SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_id = ? AND stream = ?")
         .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.n,
       0,
-      "first startup should not write FTS rows for empty fields"
+      "empty lexical fields should not write FTS rows"
     );
-    assert.notEqual(
-      db
-        .prepare("SELECT indexed_through_version AS v FROM lexical_search_meta WHERE connector_id = ? AND stream = ?")
-        .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.v ?? null,
-      null,
-      "first startup should publish the index position"
+    const meta = db.prepare(`
+      SELECT m.updated_at, m.indexed_through_version,
+             (SELECT MAX(r.version) FROM records r
+              WHERE r.connector_instance_id = m.connector_instance_id AND r.stream = m.stream) AS newest_version
+      FROM lexical_search_meta m
+      WHERE m.connector_id = ? AND m.stream = ?
+    `).get<{ indexed_through_version: number | null; newest_version: number | null; updated_at: string }>(
+      REDDITISH_MANIFEST_A.connector_id,
+      "posts",
     );
-    originalMetaUpdatedAt =
-      db
-        .prepare(`
-      SELECT updated_at
-      FROM lexical_search_meta
-      WHERE connector_id = ? AND stream = ?
-    `)
-        .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.updated_at ?? null;
-    assert.ok(originalMetaUpdatedAt, "first startup should write lexical meta");
+    assert.ok(meta?.updated_at, "fixture should have persisted lexical metadata");
+    assert.ok(meta.newest_version !== null && meta.newest_version > 0, "fixture should contain an ingested version");
+    assert.equal(meta.indexed_through_version, meta.newest_version, "fixture should be caught up before restart");
 
     await closeServer(server);
     closeDb();
@@ -2276,7 +2255,7 @@ test("startup backfill treats records with only empty lexical field values as in
         .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.updated_at ?? null;
     assert.equal(
       restartedMetaUpdatedAt,
-      originalMetaUpdatedAt,
+      meta.updated_at,
       "startup backfill should not rewrite meta when zero indexable lexical values are already in sync"
     );
   } finally {

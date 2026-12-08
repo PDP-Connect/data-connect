@@ -553,6 +553,7 @@ async function seedPerson(
 			Accept: "application/json",
 			"Content-Type": "application/json",
 			Cookie: sessionCookie,
+			Origin: "http://console.people.invalid",
 		},
 		method: "POST",
 	});
@@ -662,13 +663,13 @@ async function seedPerson(
 export interface PeopleWorldOptions {
 	/** A private database for this world; defaults to the admitted PostgreSQL test database, if any. */
 	readonly databaseUrl?: string;
-	/** Keep independent timed writes out of a request-attribution replay. */
-	readonly stopPeriodicConnectorMaintenance?: boolean;
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
 	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
+	/** Quiesce unrelated evidence writers before this world seeds data for byte-for-byte route replay. */
+	readonly isolateSummaryEvidenceForReplay?: boolean;
 	/** Observe A's data before the fixture adds B's data to the same server. */
 	readonly beforeSecondPersonData?: (asUrl: string, a: Person) => Promise<void>;
 	/**
@@ -832,9 +833,6 @@ export async function startPeopleWorld(
 			unavailableReason: null,
 		},
 	});
-	// Do this before seeding A or B: the timer could otherwise start an
-	// evidence write at any point in the full replay, independently of its calls.
-	if (options.stopPeriodicConnectorMaintenance) server.stopConnectorMaintenanceSweep();
 	const asUrl = `http://localhost:${server.asPort}`;
 	const rsUrl = `http://localhost:${server.rsPort}`;
 	const credentialSourceA = options.appManagedPassword ? "app" : "env";
@@ -866,6 +864,13 @@ export async function startPeopleWorld(
 			Boolean(postgresUrl),
 			"the world must run on the selected backend",
 		);
+		if (options.isolateSummaryEvidenceForReplay) {
+			// First periodic tick is 60 seconds after boot. Stop it before the fixture
+			// seeds a person, then drain the immediately scheduled startup writer.
+			// Both can otherwise upsert A's evidence while a refused B call is in flight.
+			server.stopConnectorMaintenanceSweep();
+			await server.startupSummaryEvidenceSweepDone;
+		}
 		const manifest = gmailManifest();
 		await registerConnector(manifest);
 		await registerConnector(uploadManifest());

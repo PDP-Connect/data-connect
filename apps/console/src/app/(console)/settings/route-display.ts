@@ -3,9 +3,7 @@
 // Pure display mapping for one live route card. It reads only fields the server
 // already reports; it never creates publication, proof or cleanup claims.
 
-import { formatLocalTime } from "./plain-text.ts";
-
-type TimeOptions = { locale?: string; timeZone?: string; now?: number };
+import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -68,7 +66,7 @@ export function routeHeadline(
 }
 
 // One sentence under the status, only where the status alone would not say it.
-export function routeSentence(route: RouteDisplayInput, headline: string, options: TimeOptions = {}): string | null {
+export function routeSentence(route: RouteDisplayInput, headline: string, options: TimeOptions): string | null {
   if (headline !== "Turning off" && endedWithUnconfirmedCleanup(route)) {
     return "We couldn't confirm your address closed. It may still work.";
   }
@@ -117,7 +115,7 @@ export function expiryTime(route: RouteDisplayInput): number | null {
 // One lifetime number for the owner: the end time the server reports for this
 // route. It is never computed from a label or a requested duration. A temporary
 // route whose end the server does not report says so and invents nothing.
-export function expiryLine(route: RouteDisplayInput, options: TimeOptions = {}): string | null {
+export function expiryLine(route: RouteDisplayInput, options: TimeOptions): string | null {
   const end = expiryTime(route);
   if (end !== null) return `Turns off at ${formatLocalTime(end, options)}`;
   return route.handle?.kind === "session" ? "Temporary address; it may turn off or change" : null;
@@ -238,7 +236,7 @@ export function routeAttention(
 }
 
 /** What happened and what to do, for a route that needs the owner. */
-export function attentionSentence(attention: Attention, route: RouteDisplayInput, service: string, options: TimeOptions = {}): string {
+export function attentionSentence(attention: Attention, route: RouteDisplayInput, service: string, options: TimeOptions): string {
   const name = service;
   if (attention === "lost") {
     return `Your address stopped working. ${name} closed the connection. Turn it on again to get a new address, then update it wherever you pasted the old one.`;

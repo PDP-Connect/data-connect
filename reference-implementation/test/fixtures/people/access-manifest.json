@@ -51,7 +51,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -678,7 +678,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /connectors/:connectorId": {
 			"class": "public",
@@ -1344,7 +1344,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /_ref/web-push/test": {
@@ -1352,7 +1352,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -1566,10 +1566,8 @@
 		"AS POST /oauth/par": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
-			"slice": "S2",
-			"reads": "pending grant requests (pending consents)",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 201 with none of A's things. A request naming a connection is in nobody's waiting list until its owner reviews it from the link.",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/register": {
@@ -2174,7 +2172,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS GET /v1/schema": {
 			"class": "person",
@@ -2702,6 +2700,14 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
+		"RS POST /v1/owner/reachability/setups/abandon": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -2761,7 +2767,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
 			"class": "person",
@@ -4104,6 +4110,13 @@
 			"reason": "Reconciles connector manifests for the install; no person's data.",
 			"kind": "install_maintenance"
 		},
+		"job handle postgresRelationKeyIndexMaintenanceDone": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Reconciles relationship-key indexes declared by installed manifests; no actor or person scope is selected.",
+			"kind": "install_maintenance"
+		},
 		"job handle postgresRunHistoryIndexMaintenanceDone": {
 			"class": "public",
 			"evidence": "read",
@@ -4294,6 +4307,13 @@
 			"reason": "Delivery is keyed by subscription and goes to the callback its maker chose; listing and disabling are the server entries (P8 test).",
 			"kind": "webhook"
 		},
+		"job timer server/index.ts#relationKeyIndexManifestTimer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Checks whether the declared relationship-key index set changed; no person is selected.",
+			"kind": "install_maintenance"
+		},
 		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
 			"class": "person",
 			"evidence": "test",
@@ -4306,6 +4326,13 @@
 			"evidence": "read",
 			"result": "not_applicable",
 			"reason": "Database maintenance window; no person's data.",
+			"kind": "install_maintenance"
+		},
+		"job interval server/postgres-relation-key-indexes.ts#retry": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Retries a cancellation signal for an outstanding maintenance statement, not a person's request.",
 			"kind": "install_maintenance"
 		},
 		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {

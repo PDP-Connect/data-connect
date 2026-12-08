@@ -272,7 +272,7 @@ test("an app's page lists its approvals inside it and folds the older ones", () 
     sourceAccess: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z"), row("d", "2026-10-02T09:00:00Z")],
   };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /Allowed 4 Dec( 2026)?, 2 data sources/);
-  assert.doesNotMatch(html, /Allowed 20 Nov|Allowed 2 Oct/);
+  assert.match(html, /Allowed Dec 4(, 2026)?, 2 data sources/);
+  assert.doesNotMatch(html, /Allowed Nov 20|Allowed Oct 2/);
   assert.match(html, /2 earlier approvals/);
 });

@@ -34,6 +34,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
+import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { createLiveRevisions } from "../server/live-revisions.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
@@ -71,10 +72,7 @@ let seeded: Targets | undefined;
 let rowScope: HashScope | undefined;
 
 before(async () => {
-	world = await startPeopleWorld({ stopPeriodicConnectorMaintenance: true });
-	// The boot sweep can insert evidence rows asynchronously for either person.
-	// Let that server-owned work finish before attributing any writes to a route.
-	await world.server.startupSummaryEvidenceSweepDone;
+	world = await startPeopleWorld({ isolateSummaryEvidenceForReplay: true });
 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
 	seam = await driveConsoleSeam(world);
 	const driven = Object.entries(manifest.entries)
@@ -729,44 +727,41 @@ test("a no-twin change is green only with a stated reason, a read with its own c
 	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
 });
 
-test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 2000 }, async () => {
-	function gate() {
-		let resolve!: () => void;
-		const promise = new Promise<void>((release) => { resolve = release; });
-		return { promise, resolve };
-	}
-	const reachedHandler = gate();
-	const allowWrite = gate();
-	const committed = gate();
+test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 5_000 }, async () => {
 	let landed = 0;
+	let notifyAccepted: (finishWrite: () => void) => void = () => assert.fail("acceptance promise was not initialized");
+	const accepted = new Promise<() => void>((resolve) => {
+		notifyAccepted = resolve;
+	});
 	const server = createServer((_request, response) => {
-		reachedHandler.resolve();
-		void allowWrite.promise.then(() => {
+		notifyAccepted(() => {
 			landed += 1;
 			response.end("ok");
-			committed.resolve();
 		});
 	});
+	const client = new AbortController();
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	const requestAbort = new AbortController();
 	try {
-		const response = sendActorRequest(base, "/write", {}, { method: "POST", signal: requestAbort.signal });
-		// Start the deadline only after the server has accepted the write. Hold
-		// the write until the client settles, rather than racing two wall-clock sleeps.
-		await Promise.race([
-			reachedHandler.promise,
-			response.then(() => assert.fail("the write returned before the handler gate")),
+		const pending = sendActorRequest(base, "/write", {}, { method: "POST", signal: client.signal });
+		// Arm the guard after the server accepts the request, so startup time does not race it.
+		const finishWrite = await Promise.race([
+			accepted,
+			pending.then(() => assert.fail("the request finished before the server accepted it")),
 		]);
-		const slow = await guarded((signal) => {
-			signal.addEventListener("abort", () => requestAbort.abort(), { once: true });
-			return response;
+		const slow = await guarded(async (signal) => {
+			const abort = () => client.abort(signal.reason);
+			signal.addEventListener("abort", abort, { once: true });
+			try {
+				return await pending;
+			} finally {
+				signal.removeEventListener("abort", abort);
+			}
 		}, 40);
 		assert.equal(slow.kind, "timeout");
 		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
 		assert.equal(landed, 0, "at the abort the write has not landed yet");
-		allowWrite.resolve();
-		await committed.promise;
+		finishWrite();
 		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
 		// A request that ignores the abort is reported as not settled, never awaited for ever.
 		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
@@ -774,8 +769,7 @@ test("a request over its limit is aborted and awaited; a write that lands after 
 		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
 		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
 	} finally {
-		requestAbort.abort();
-		allowWrite.resolve();
+		client.abort();
 		await closeHttpServer(server);
 	}
 });
@@ -826,6 +820,74 @@ test("an id of A's is found, to be swapped for an unknown one, in the path, the 
 	const swapped = swapIds(carried, found);
 	assert.ok(!swapped.includes(encodeURIComponent(targets.ids.requestUri)) && !swapped.includes("ABCD-EFGH"));
 	assert.ok(swapped.includes(encodeURIComponent("urn:ietf:params:oauth:request_uri:abcdef123450")), "the unknown request URI keeps its shape, the last character changed");
+});
+
+// Use the same replay observer, with a refused-looking endpoint that really
+// writes A's evidence. Quiescing maintenance must never hide a request write.
+test("a refused B request that writes A's connector summary evidence is still a leak", async () => {
+	assert.ok(seeded, "the replay seeded the world");
+	const targets = seeded;
+	const documentId = targets.ids.documentId;
+	assert.ok(documentId, "the probe names A's document");
+	const connectionId = world.people.A.connectionId;
+	const db = openPersonalDb(world.backend);
+	await reconcileDirtyConnectorSummaryEvidence([connectionId]);
+	const [original] = await db.all(
+		"SELECT display_name FROM connector_summary_evidence WHERE connector_instance_id = ?",
+		[connectionId],
+	);
+	assert.ok(original, "the explicit reconciliation planted A's evidence row");
+	const key = "AS DELETE /_ref/cimd-client-documents/:documentId";
+	const target = `/_ref/cimd-client-documents/${documentId}`;
+	let inject = false;
+	let writes = 0;
+	const stub = createServer(async (request, response) => {
+		try {
+			if (
+				inject &&
+				request.method === "DELETE" &&
+				request.url === target &&
+				request.headers.cookie === world.people.B.sessionCookie
+			) {
+				writes += await db.run(
+					"UPDATE connector_summary_evidence SET display_name = ? WHERE connector_instance_id = ?",
+					["changed by a refused B request", connectionId],
+				);
+			}
+			response.statusCode = 404;
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ error: "not_found" }));
+		} catch {
+			response.statusCode = 500;
+			response.end();
+		}
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	try {
+		const probe = () => driveRoutes({ ...world, asUrl: url }, [key], {
+			admin: new Set(),
+			public: new Set(),
+			targets,
+		});
+		const clean = (await probe()).get(key);
+		assert.ok(clean);
+		assert.equal(judge("person", key, clean).kind, "refused");
+		assert.deepEqual(clean.changedRows, []);
+		inject = true;
+		const observation = (await probe()).get(key);
+		assert.ok(observation);
+		assert.equal(observation.status, 404);
+		assert.equal(writes, 1, "only the B request for A's real id planted a write");
+		assert.ok(observation.changedRows?.some((row) => row.startsWith("connector_summary_evidence")));
+		assert.equal(judge("person", key, observation).kind, "leak");
+	} finally {
+		await closeHttpServer(stub);
+		await db.run("UPDATE connector_summary_evidence SET display_name = ? WHERE connector_instance_id = ?", [
+			original.display_name,
+			connectionId,
+		]);
+	}
 });
 
 test("a leak in B's completed answer is kept when its unknown-id control then times out", async () => {
