@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest"
-import { mergeGateVerdict } from "./merge-gate.mjs"
+import { findOwnRun, mergeGateVerdict } from "./merge-gate.mjs"
 
 const SELF = 1
 
@@ -74,5 +74,29 @@ describe("mergeGateVerdict", () => {
       SELF,
     )
     expect(verdict).toEqual({ state: "pass", pending: [], failed: [] })
+  })
+})
+
+describe("findOwnRun", () => {
+  const quiet = { wait: async () => {}, log: () => {} }
+
+  it("lists again until the gate's own run appears", async () => {
+    const lists = [[{ id: 5 }], [{ id: 5 }], [{ id: 5 }, { id: 9 }]]
+    let calls = 0
+    const listOnce = async () => lists[calls++]
+    const { self, runs } = await findOwnRun(listOnce, 9, quiet)
+    expect(calls).toBe(3)
+    expect(self).toEqual({ id: 9 })
+    expect(runs).toEqual([{ id: 5 }, { id: 9 }])
+  })
+
+  it("fails after the given number of lists without it", async () => {
+    let calls = 0
+    const listOnce = async () => {
+      calls += 1
+      return [{ id: 1 }]
+    }
+    await expect(findOwnRun(listOnce, 9, { ...quiet, attempts: 3 })).rejects.toThrow("after 3 lists")
+    expect(calls).toBe(3)
   })
 })

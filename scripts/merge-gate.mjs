@@ -92,6 +92,19 @@ async function listRuns({ repo, headSha, event, token }) {
   }
 }
 
+// The runs list can lag behind a run that just started, so the gate's own run
+// may be missing from the first lists. Wait for it instead of failing.
+export async function findOwnRun(listOnce, runId, { attempts = 10, intervalMs = 30_000, wait = sleep, log = console.log } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    const runs = await listOnce()
+    const self = runs.find((run) => run.id === runId)
+    if (self) return { runs, self }
+    if (attempt >= attempts) throw new Error(`Run ${runId} is not among the runs for this commit after ${attempts} lists.`)
+    log(`Run ${runId} is not listed yet; listing again in ${Math.round(intervalMs / 1000)} s`)
+    await wait(intervalMs)
+  }
+}
+
 async function main() {
   const { GITHUB_REPOSITORY: repo, HEAD_SHA: headSha, GITHUB_EVENT_NAME: event, GITHUB_RUN_ID, GH_TOKEN: token } =
     process.env
@@ -107,9 +120,7 @@ async function main() {
   let lastReport = ""
   let passedOnce = false
   for (;;) {
-    const runs = await listRuns({ repo, headSha, event, token })
-    const self = runs.find((run) => run.id === runId)
-    if (!self) throw new Error(`Run ${runId} is not among the runs for ${headSha}.`)
+    const { runs, self } = await findOwnRun(() => listRuns({ repo, headSha, event, token }), runId, { intervalMs })
     const verdict = mergeGateVerdict(runs, self.workflow_id, expected)
     const report = JSON.stringify(verdict)
     if (report !== lastReport) {
