@@ -39,6 +39,7 @@ import {
   fieldForRole,
   hasDeclaredRoles,
 } from "./declared-field-roles.ts";
+import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts";
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
@@ -73,6 +74,8 @@ export interface RecordPreview {
   amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
+  /** Names or count of files, only from manifest-declared attachment fields. */
+  attachments?: string | undefined;
   /** Secondary body text: message content, memo, location, description. */
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
@@ -445,7 +448,18 @@ export function buildRecordPreview(
   kind: PreviewKind,
   data: RecordData | null,
   fieldTypes?: DeclaredFieldTypes | null,
-  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES
+  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
+  attachments: readonly DeclaredAttachment[] = [],
+): RecordPreview | null {
+  const preview = buildDeclaredPreview(kind, data, fieldTypes, roles);
+  const files = data ? attachmentsText(data, attachments) : undefined;
+  return files ? { ...(preview ?? { kind }), attachments: files } : preview;
+}
+function buildDeclaredPreview(
+  kind: PreviewKind,
+  data: RecordData | null,
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  roles: DeclaredFieldRoles,
 ): RecordPreview | null {
   if (!data) {
     return null;
