@@ -272,8 +272,12 @@ function rawCssFontSizes(source: string): string[] {
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
-  // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
+  // Accepted Privacy proposal: the technical "what that means" part is one step away in a native disclosure; the rest is plain text.
   "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+  // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
+  "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
+  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
+  "invite/page.tsx": [0, 0, 0, 0, 1],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],

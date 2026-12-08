@@ -8,7 +8,7 @@
  * that:
  *   - the response envelope carries `object: 'dataset_summary'` and every
  *     dataset-summary field;
- *   - `total_retained_bytes` is the sum of the three byte fields;
+ *   - `total_retained_bytes` is the sum of the four byte fields;
  *   - top-connector candidates are sorted by `record_count` desc with a
  *     `connector_id` asc tiebreak and capped at three;
  *   - each top-connector entry is wrapped as
@@ -41,6 +41,7 @@ function baselineDeps(overrides = {}) {
       blob_bytes: 50,
       record_changes_json_bytes: 25,
       record_json_bytes: 100,
+      record_rejection_payload_bytes: 0,
     }),
     listTopConnectorCandidates: () => [
       { connector_id: "a", record_count: 3 },
@@ -109,6 +110,7 @@ test("ref.dataset.summary uses projection hot path without raw aggregate depende
         blob_bytes: 40,
         record_changes_json_bytes: 30,
         record_json_bytes: 200,
+        record_rejection_payload_bytes: 0,
       },
       top_connector_candidates: [
         { connector_id: "b", record_count: 4 },
@@ -159,6 +161,7 @@ test("ref.dataset.summary exposes rebuilding metadata for missing projection row
         blob_bytes: 0,
         record_changes_json_bytes: 0,
         record_json_bytes: 0,
+        record_rejection_payload_bytes: 0,
       },
       top_connector_candidates: [],
     }),
@@ -179,17 +182,33 @@ test("ref.dataset.summary exposes rebuilding metadata for missing projection row
   assert.equal(summary.projection.computed_at, null);
 });
 
-test("ref.dataset.summary derives total_retained_bytes from the three byte fields", async () => {
+test("ref.dataset.summary derives total_retained_bytes from the four byte fields", async () => {
   const summary = await executeRefDatasetSummary(
     baselineDeps({
       getRetainedBytes: () => ({
         blob_bytes: 0,
         record_changes_json_bytes: 512,
         record_json_bytes: 1024,
+        record_rejection_payload_bytes: 0,
       }),
     })
   );
   assert.equal(summary.total_retained_bytes, 1536);
+});
+
+test("ref.dataset.summary counts rejected-row payload bytes in total_retained_bytes and reports them", async () => {
+  const summary = await executeRefDatasetSummary(
+    baselineDeps({
+      getRetainedBytes: () => ({
+        blob_bytes: 0,
+        record_changes_json_bytes: 512,
+        record_json_bytes: 1024,
+        record_rejection_payload_bytes: 26,
+      }),
+    })
+  );
+  assert.equal(summary.record_rejection_payload_bytes, 26);
+  assert.equal(summary.total_retained_bytes, 1562);
 });
 
 test("ref.dataset.summary sorts top connectors by record_count desc with connector_id asc tiebreak", async () => {
@@ -255,6 +274,7 @@ test("ref.dataset.summary collapses every time-bound to null when record_count =
       blob_bytes: 0,
       record_changes_json_bytes: 0,
       record_json_bytes: 0,
+      record_rejection_payload_bytes: 0,
     }),
     listTopConnectorCandidates: () => [],
   });
@@ -287,7 +307,7 @@ test("ref.dataset.summary awaits dependency promises", async () => {
       new Promise((r) =>
         setImmediate(() => {
           bytesResolved = true;
-          r({ blob_bytes: 0, record_changes_json_bytes: 0, record_json_bytes: 1 });
+          r({ blob_bytes: 0, record_changes_json_bytes: 0, record_json_bytes: 1, record_rejection_payload_bytes: 0 });
         })
       ),
     listTopConnectorCandidates: () =>

@@ -63,6 +63,37 @@ mock.module("./remove-app-action.ts", {
 const { AppsGroups } = await import("./apps-groups.tsx");
 const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
 const { buildAppPractice } = await import("./app-practice.ts");
+const { groupGrantAccessByApp } = await import("./app-access.ts");
+type Registration = import("../lib/ref-client.ts").AppAccess;
+
+/** A raw registration shaped like the one the Apps page loads, as in the reference implementation's app-access read. */
+function registration(id: string, patch: Partial<Registration> = {}): Registration {
+  return {
+    client_id: id,
+    client_name: "ChatGPT",
+    return_host: "chatgpt.com",
+    return_host_from: "web_redirect",
+    returns_to_this_computer: false,
+    domain_control_verified: true,
+    reads_last_7_days: 0,
+    sources: [
+      {
+        source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "mail" },
+        kinds: ["messages"],
+        in_force: true,
+        first_issued_at: "2026-01-01T00:00:00Z",
+        expires_at: null,
+        stopped_at: null,
+        stopped_reason: null,
+        last_read_at: "2026-12-05T00:00:00Z",
+        grant_ids: [id],
+        active_grant_ids: [id],
+        package_ids: [],
+      },
+    ],
+    ...patch,
+  };
+}
 afterEach(() => {
   cleanup();
   calls = [];
@@ -87,6 +118,36 @@ test("one search filters unused, stopped and waiting apps", () => {
   assert.equal(view.queryByText("Waiting practice"), null);
   assert.equal(view.queryByText("ChatGPT"), null);
 });
+test("a group's row is found by searchable text that belongs only to another registration", () => {
+  // The rows are built the way the Apps page builds them: raw registrations through the real mapper,
+  // so the group's identity is the one `verifiedPresentationIdentity` computes, never a written one.
+  const now = Date.now();
+  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  // One verified app signed in twice: the same verified https address and name, a different sign-in address each time.
+  const firstSignIn = registration("https://chatgpt.com/metadata/first", { sources: [{ ...registration("https://chatgpt.com/metadata/first").sources[0]!, last_read_at: at(30) }] });
+  const secondSignIn = registration("https://chatgpt.com/metadata/second", { sources: [{ ...registration("https://chatgpt.com/metadata/second").sources[0]!, last_read_at: at(2) }] });
+  const unrelated = registration("cli_harbor", {
+    client_name: "Harbor Weather",
+    return_host: "harbor.example",
+    domain_control_verified: false,
+    sources: [{ ...registration("cli_harbor").sources[0]!, last_read_at: at(1) }],
+  });
+  const grouped = groupGrantAccessByApp([firstSignIn, secondSignIn, unrelated], now);
+  assert.equal(grouped.length, 3);
+  const { apps: practice } = buildAppPractice("forty-eight");
+  const view = render(React.createElement(AppsGroups, { now, apps: [...grouped, ...practice.slice(1)] }));
+  const secondSignInHref = `/apps/${encodeURIComponent("https://chatgpt.com/metadata/second")}`;
+  // The two sign-ins are one row: the newer one, with the earlier one folded under it.
+  assert.equal(view.container.querySelectorAll(`a[href="${secondSignInHref}"]`).length, 1);
+  assert.ok(view.getByText("Harbor Weather"));
+  // "chatgpt.com ChatGPT" is only in the group's combined text: the older sign-in's address followed by its name.
+  // A search that looked only at the group's first member would not find the row.
+  fireEvent.change(view.getByRole("searchbox", { name: "Find an app" }), { target: { value: "chatgpt.com ChatGPT" } });
+  assert.equal(view.container.querySelectorAll(`a[href="${secondSignInHref}"]`).length, 1);
+  assert.ok(view.getByText("ChatGPT"));
+  assert.equal(view.queryByText("Harbor Weather"), null);
+});
+
 test("bulk removal starts empty and names exactly the chosen apps", async () => {
   const { apps } = buildAppPractice("forty-eight");
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));

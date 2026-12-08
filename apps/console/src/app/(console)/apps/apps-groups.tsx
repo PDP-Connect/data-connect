@@ -19,6 +19,7 @@ import { Button } from "../components/button.tsx";
 export function AppsGroups({
   apps,
   clock,
+  language,
   demo,
   fullAccess,
   now,
@@ -26,6 +27,7 @@ export function AppsGroups({
 }: {
   apps: AppAccess[];
   clock?: PersonClock | null;
+  language: string;
   /** The Full access keys, drawn under the filter so one box searches every group. */
   fullAccess?: ListGroupData;
   demo?: string;
@@ -70,7 +72,10 @@ export function AppsGroups({
     (app.state === "stopped" || removed.includes(app.hrefId)) &&
     (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
   );
-  const stoppedIds = new Set(presentAppRegistrations(stoppedCandidates).map(({ hrefId }) => hrefId));
+  const stoppedView = presentAppRegistrations(stoppedCandidates);
+  const stoppedIds = new Set(stoppedView.map(({ hrefId }) => hrefId));
+  // The stopped rows are grouped too, so their search must cover every registration of the group.
+  const stoppedById = new Map(stoppedView.map((entry) => [entry.hrefId, entry] as const));
   const stopped = stoppedCandidates
     .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
@@ -114,7 +119,7 @@ export function AppsGroups({
             <RowGroup
               label={`Can read your data${activeView.length > 5 ? ` · ${activeView.length}` : ""}`}
             >
-              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />
+              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
             </RowGroup>
           ) : null}
           {unused.length ? (
@@ -160,7 +165,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
@@ -180,7 +185,7 @@ export function AppsGroups({
             name={`${stopped.length} app${stopped.length === 1 ? "" : "s"} no longer ${stopped.length === 1 ? "has" : "have"} access${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${MAX_STOPPED_SHOWN} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
-          {stoppedOpen || filtering ? <AppAccessList apps={stopped} demo={demo} now={now} query={query} stopped /> : null}
+          {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} language={language} now={now} query={query} stopped /> : null}
         </RowGroup>
       ) : null}
     </>

@@ -395,6 +395,7 @@ export async function notifyNtfy(args: Record<string, unknown>): Promise<void> {
 export async function loadBrowserHelpers(): Promise<{
   readonly acquireBrowserForConnector?: (...args: readonly unknown[]) => Promise<unknown>;
   readonly acquireIsolatedBrowser?: (...args: readonly unknown[]) => Promise<unknown>;
+  readonly resolvePageTargetWsUrl?: (options: { userDataDir: string; fetchImpl?: typeof fetch }) => Promise<string | null>;
   readonly resolveWsUrlForExactPage?: (...args: readonly unknown[]) => string;
 }> {
   const acquireBrowserForConnector = optionalModules.browserLaunch?.acquireBrowserForConnector as
@@ -403,12 +404,16 @@ export async function loadBrowserHelpers(): Promise<{
   const acquireIsolatedBrowser = optionalModules.browserLaunch?.acquireIsolatedBrowser as
     | ((...args: readonly unknown[]) => Promise<unknown>)
     | undefined;
+  const resolvePageTargetWsUrl = optionalModules.browserLaunch?.resolvePageTargetWsUrl as
+    | ((options: { userDataDir: string; fetchImpl?: typeof fetch }) => Promise<string | null>)
+    | undefined;
   const resolveWsUrlForExactPage = optionalModules.browserHandoff?.resolveWsUrlForExactPage as
     | ((...args: readonly unknown[]) => string)
     | undefined;
   return {
     ...(acquireBrowserForConnector ? { acquireBrowserForConnector } : {}),
     ...(acquireIsolatedBrowser ? { acquireIsolatedBrowser } : {}),
+    ...(resolvePageTargetWsUrl ? { resolvePageTargetWsUrl } : {}),
     ...(resolveWsUrlForExactPage ? { resolveWsUrlForExactPage } : {}),
   };
 }

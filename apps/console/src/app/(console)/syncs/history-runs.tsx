@@ -34,12 +34,14 @@ export function HistoryRuns({
   rows,
   sources,
   offset,
+  language,
   demo,
   more = [],
 }: {
   rows: SyncEntry[]
   sources: HistorySource[]
   offset: number
+  language: string
   demo?: string
   more?: { day: string; connection_id: string }[]
 }) {
@@ -142,7 +144,7 @@ export function HistoryRuns({
           })
         const partial = new Set(more.filter(row => row.day === day).map(row => row.connection_id))
         return (
-          <RowGroup key={day} label={dayLabel(day, offset)}>
+          <RowGroup key={day} label={dayLabel(day, offset, language)}>
             {visible.map(row => {
               const summary = folded.get(row.connection_id)
               if (summary?.first !== row) return render(row)

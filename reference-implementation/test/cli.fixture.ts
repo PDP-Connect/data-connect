@@ -262,8 +262,13 @@ export async function fetchJson<T = GenericJsonBody>(url: string, opts: RequestI
   return { body, status: resp.status };
 }
 
-export async function withHarness(fn: (ctx: HarnessContext) => Promise<void>, dbPath = ":memory:") {
+export async function withHarness(
+  fn: (ctx: HarnessContext) => Promise<void>,
+  dbPath = ":memory:",
+  ownerSubjectId = "cli_owner"
+) {
   const server = await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -292,11 +297,12 @@ export async function withHarness(fn: (ctx: HarnessContext) => Promise<void>, db
   }
 }
 
-export async function withNativeHarness(fn: (ctx: NativeHarnessContext) => Promise<void>) {
+export async function withNativeHarness(fn: (ctx: NativeHarnessContext) => Promise<void>, ownerSubjectId = "cli_owner") {
   const nativeManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
   ) as TestManifest;
   const server = await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     nativeManifest,

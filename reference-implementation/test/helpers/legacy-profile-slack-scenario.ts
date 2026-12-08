@@ -241,6 +241,7 @@ export async function assertCompiledSlackUpgrade(
 			{
 				backend,
 				databaseUrl,
+				installAdminSession: true,
 				serverOptions: harness.serverOptions,
 				service: harness.service,
 			},
@@ -713,6 +714,7 @@ export async function assertCompiledSlackOffline(
 			{
 				backend,
 				databaseUrl,
+				installAdminSession: true,
 				serverOptions: harness.serverOptions,
 				service: harness.service,
 			},

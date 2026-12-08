@@ -140,7 +140,7 @@ test("the shared record row truncates names while the detail page folds fields u
 		source.indexOf("<RecordPage", source.indexOf("<RecordInspector")),
 	);
 	assert.match(content, /textPartCount > 1/);
-	assert.match(content, /foldFields=\{textPartCount > 0 \|\| Boolean\(reading\)\}/);
+	assert.match(content, /foldFields=\{Boolean\(ownBody\) \|\| textPartCount > 0 \|\| Boolean\(reading\)\}/);
 });
 
 test("a long record name fits beside its time and actually paints an ellipsis", async () => {
@@ -154,7 +154,7 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 	const browser = await launchBrowser();
 	try {
 		const html = renderToStaticMarkup(
-			React.createElement(RecordRow, {
+			React.createElement(RecordRow, { language: "en-US",
 				now: 0,
 				zone: 0,
 				entry: {

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ownRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -801,6 +802,33 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  */
 type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
 
+function timelineParentFacts(record: ExploreTimelinePage["data"][number]): ExplorerFeedEntry["parentFacts"] {
+  if (!("parent_facts" in record)) return undefined;
+  const facts = record.parent_facts;
+  if (!facts || typeof facts !== "object") return undefined;
+  const value = facts as Record<string, unknown>;
+  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream) return undefined;
+  return { recordKey: value.record_key, stream: value.stream, ...(typeof value.title === "string" ? { title: value.title } : {}) };
+}
+
+/** Consume the bounded server projection without displaying it twice or replacing the parent's own text. */
+function timelinePreviewWithChildLine(
+  preview: ExplorerFeedEntry["preview"],
+  childLine: unknown,
+): { preview: ExplorerFeedEntry["preview"]; hasChildLine: boolean } {
+  const line = titleText(childLine);
+  if (!line || titleText(preview?.title) === line || titleText(preview?.body) === line) {
+    return { preview, hasChildLine: false };
+  }
+  const title = titleText(preview?.title);
+  const body = preview?.body?.trim();
+  if (body) return { preview, hasChildLine: false };
+  return {
+    preview: { ...(preview ?? { kind: "titled" }), ...(title ? { body: line } : { title: line }) },
+    hasChildLine: true,
+  };
+}
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
   filteredSummaries: readonly TimelineSource[],
@@ -863,6 +891,10 @@ function timelineRecordToEntry(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
+  const { preview, hasChildLine } = timelinePreviewWithChildLine(
+    buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    rec.child_line,
+  );
   return {
     accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
@@ -879,10 +911,13 @@ function timelineRecordToEntry(
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
-    preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    preview,
+    ...(hasChildLine ? { hasOwnContent: true } : {}),
     hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
       ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
+    parentFacts: timelineParentFacts(rec),
+    timelineInstanceId: rec.connector_instance_id,
     stream: rec.stream,
   };
 }
@@ -2556,12 +2591,12 @@ interface ManifestMetadata {
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
   parentKeys: Map<string, readonly string[]>;
   /**
-   * The fields whose value is the record's own content: a declared title, secondary text or amount, a blob
-   * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
+   * The stream's own declared content fields and their declared blob projections, whether or not it has
+   * readable children. No declarations means unknown.
    */
   contentFields: Map<string, readonly string[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
-  childTitles: Map<string, ChildTitleSource>;
+  childTitles: Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
   /**
@@ -2837,7 +2872,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   const maps = {
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
-    childTitles: new Map<string, ChildTitleSource>(),
+    childTitles: new Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
@@ -2859,10 +2894,15 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       const key = searchTimestampMetadataKey(connectorKey, stream.name);
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
-      maps.contentFields.set(key, streamContentFields(stream));
+      maps.contentFields.set(key, ownRecordContentFields(stream));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
-        maps.childTitles.set(key, childTitle);
+        // The bounded server projection reads only parent-declared has_many edges.
+        // A reverse-only child declaration still needs the exact-connection lookup.
+        const indexed = stream.relationships?.some((relation) =>
+          relation.cardinality === "has_many" && relation.stream === childTitle.stream &&
+          relation.foreign_key === childTitle.foreignKey);
+        maps.childTitles.set(key, { ...childTitle, allowTimelineLookup: !indexed });
       }
     }
   }
@@ -2878,32 +2918,6 @@ function hasValue(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.keys(value).length > 0;
 }
 
-/**
- * The fields of a stream that make up what the record itself says: declared title, secondary text and
- * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
- * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
- * record's raw values, not against how a title would be worded.
- */
-function streamContentFields(stream: ManifestStream): string[] {
-  const fields: string[] = [];
-  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
-  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
-    const declared = (schema ?? {}) as Record<string, unknown>;
-    const role = declared.x_pdpp_role;
-    const lower = name.toLowerCase();
-    const singular = (relation: string) => relation.replace(/s$/u, "");
-    if (
-      role === "primary-title" || role === "secondary" || role === "amount" ||
-      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
-      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
-      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
-    ) {
-      fields.push(name);
-    }
-  }
-  return fields;
-}
-
 /** The manifest's facts about a stream and this record's own values, attached to each feed entry. */
 function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
   const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
@@ -2914,8 +2928,10 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     ...rest,
     // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
     belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
-    // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
-    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
+    // A rendered child line already supplies visible text. Otherwise use only declared parent content.
+    hasOwnContent: rest.hasOwnContent === true || (content.length === 0 || presentFields === undefined)
+      ? rest.hasOwnContent
+      : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
   };
@@ -2931,7 +2947,9 @@ function titleText(value: unknown): string | undefined {
 
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
- * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
+ * (`streamTitleFromChild`). Timeline rows with a parent-declared indexed edge use only the bounded
+ * server projection. A reverse-only edge is not eligible for that projection and uses the legacy
+ * lookup. The lookup asks the source once per record, only for records whose
  * own title is empty and whose connection is known exactly (a record whose connection is missing or only
  * matched by source type could read another account's parent), and a failed or empty answer leaves
  * the record as it was.
@@ -2947,8 +2965,11 @@ async function nameEntriesFromFirstChild(
   }
   const wanted = entries
     .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
-    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
-      item.source !== undefined && item.entry.connectionKnown === true && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource & { allowTimelineLookup: boolean } } =>
+      item.source !== undefined &&
+      (!Object.hasOwn(item.entry, "timelineInstanceId") || item.source.allowTimelineLookup) &&
+      item.entry.connectionKnown === true &&
+      !titleText(item.entry.preview?.title) && !item.entry.snippet)
     .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
   if (wanted.length === 0) {
     return entries;

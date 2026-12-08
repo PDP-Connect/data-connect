@@ -1,0 +1,992 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The people who sign in to this install, on SQLite and PostgreSQL.
+ *
+ * A person owns one `subject_id`; sources, grants, tokens and sessions hang
+ * off it. The install owner from before several people existed becomes person
+ * #1 and keeps their existing subject (`adoptInstallOwner`), so nothing they
+ * already own changes hands. Password verifiers live in `people.verifier_json`
+ * and are read and written through `owner-password-verifier-store.ts`.
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import type { QueryResultRow } from "pg";
+import { getDb } from "../db.ts";
+import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
+import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
+import {
+	isPostgresStorageBackend,
+	postgresQuery,
+	withPostgresTransaction,
+} from "../postgres-storage.ts";
+
+/** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
+export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
+
+export interface PersonRecord {
+	readonly createdAt: number;
+	readonly hasRecoveryCode: boolean;
+	/** True when the person has their own password verifier. False means the install's environment password is theirs. */
+	readonly hasVerifier: boolean;
+	readonly isAdmin: boolean;
+	readonly lastSignedInAt: number | null;
+	readonly name: string;
+	readonly personId: string;
+	readonly pausedAt: number | null;
+	readonly purgedAt: number | null;
+	/** Set when the person was removed. A removed person cannot sign in and their sessions are refused. */
+	readonly removedAt: number | null;
+	readonly signInName: string | null;
+	readonly subjectId: string;
+}
+
+interface PersonRow {
+	created_at: number | string;
+	has_recovery_code: number | boolean;
+	has_verifier: number | boolean;
+	is_admin: number | string;
+	last_signed_in_at: number | string | null;
+	name: string;
+	person_id: string;
+	paused_at: number | string | null;
+	purged_at: number | string | null;
+	removed_at: number | string | null;
+	sign_in_name: string | null;
+	subject_id: string;
+}
+
+const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
+  (verifier_json IS NOT NULL) AS has_verifier, (recovery_code_hash IS NOT NULL) AS has_recovery_code`;
+
+function toPerson(row: PersonRow): PersonRecord {
+	return {
+		createdAt: Number(row.created_at),
+		hasRecoveryCode: Boolean(row.has_recovery_code),
+		hasVerifier: Boolean(row.has_verifier),
+		isAdmin: Number(row.is_admin) === 1,
+		lastSignedInAt:
+			row.last_signed_in_at === null ? null : Number(row.last_signed_in_at),
+		name: row.name,
+		personId: row.person_id,
+		pausedAt: row.paused_at === null ? null : Number(row.paused_at),
+		purgedAt: row.purged_at === null ? null : Number(row.purged_at),
+		removedAt: row.removed_at === null ? null : Number(row.removed_at),
+		signInName: row.sign_in_name,
+		subjectId: row.subject_id,
+	};
+}
+
+/** SQL is written with `?` placeholders; PostgreSQL wants `$n`. */
+function forPostgres(sql: string): string {
+	let index = 0;
+	return sql.replace(/\?/gu, () => `$${++index}`);
+}
+
+/** Run a read on whichever backend is active; `?` placeholders. */
+export async function sqlAll<T extends QueryResultRow>(
+	sql: string,
+	params: readonly unknown[] = [],
+): Promise<T[]> {
+	if (isPostgresStorageBackend()) {
+		return (await postgresQuery<T>(forPostgres(sql), [...params])).rows;
+	}
+	return getDb()
+		.prepare(sql)
+		.all<T>(...params);
+}
+
+/** Disabled subjects keep their data and identity, but cannot act on it. */
+export async function isPersonDisabled(subjectId: string): Promise<boolean> {
+	return Boolean(await first(
+		"SELECT 1 FROM people WHERE subject_id = ? AND (removed_at IS NOT NULL OR paused_at IS NOT NULL)",
+		[subjectId],
+	));
+}
+
+/**
+ * Whether the install has more than one person row (removed and paused people count: their data stays).
+ * Work that has to name a person falls back to the install owner only while this is false.
+ */
+export async function installHasSeveralPeople(): Promise<boolean> {
+	return Boolean(await first("SELECT 1 FROM people LIMIT 1 OFFSET 1"));
+}
+
+/** An admin who can act now: neither paused nor removed. A paused or removed admin keeps the role but not the standing. */
+export function isLiveAdmin(person: PersonRecord | null | undefined): boolean {
+	return person?.isAdmin === true && person.removedAt === null && person.pausedAt === null;
+}
+
+async function first<T extends QueryResultRow>(
+	sql: string,
+	params: readonly unknown[] = [],
+): Promise<T | undefined> {
+	return (await sqlAll<T>(sql, params))[0];
+}
+
+/** Runs one write and returns how many rows it changed. */
+async function run(
+	sql: string,
+	params: readonly unknown[] = [],
+): Promise<number> {
+	if (isPostgresStorageBackend()) {
+		return (await postgresQuery(forPostgres(sql), [...params])).rowCount ?? 0;
+	}
+	return getDb()
+		.prepare(sql)
+		.run(...params).changes;
+}
+
+/** Raised at startup when the configured owner is not the owner this install was adopted with. */
+export class InstallOwnerMismatchError extends Error {
+	constructor(adopted: string | null, configured: string, detail: string) {
+		super(
+			`${detail} This install's owner has subject "${adopted ?? "(unknown)"}" but the server is configured with "${configured}". ` +
+				`Set PDPP_OWNER_SUBJECT_ID back to "${adopted ?? "(unknown)"}" and start again. ` +
+				"If an admin cannot sign in, run the server command: reset-owner-password <sign-in-name>.",
+		);
+		this.name = "InstallOwnerMismatchError";
+	}
+}
+
+/**
+ * What startup does with the configured owner subject:
+ * - "ready": already adopted under this subject, owner present.
+ * - "record": people already exist and this subject is the admin among them,
+ *   but the adoption was never written down; write it down.
+ * - "insert": nobody yet: create the owner as person #1 and admin.
+ * Anything else is a conflicting identity and throws.
+ */
+function decideAdoption(input: {
+	readonly adopted: string | null;
+	readonly configured: string;
+	readonly ownerPresent: boolean;
+	readonly peopleCount: number;
+}): "insert" | "ready" | "record" {
+	if (input.adopted !== null) {
+		if (input.adopted !== input.configured)
+			throw new InstallOwnerMismatchError(
+				input.adopted,
+				input.configured,
+				"Refusing to start: the configured owner is not this install's owner.",
+			);
+		if (!input.ownerPresent)
+			throw new InstallOwnerMismatchError(
+				input.adopted,
+				input.configured,
+				"Refusing to start: this install's owner is no longer a person here.",
+			);
+		return "ready";
+	}
+	if (input.peopleCount === 0) return "insert";
+	if (input.ownerPresent) return "record";
+	throw new InstallOwnerMismatchError(
+		null,
+		input.configured,
+		"Refusing to start: people exist but the configured owner is not one of them.",
+	);
+}
+
+export function newPersonId(): string {
+	return `per_${randomBytes(9).toString("base64url")}`;
+}
+
+/** Steps of the owner adoption, named so a test can interrupt between them. */
+export type AdoptionStep = "person_inserted" | "legacy_verifier_removed";
+
+export interface AdoptInstallOwnerOptions {
+	/** Called after each step inside the adoption transaction. Throwing aborts and rolls the whole adoption back. */
+	readonly checkpoint?: (step: AdoptionStep) => void;
+}
+
+/** Reads and writes inside a fence. `?` placeholders on both backends. */
+export interface FenceTransaction {
+	readonly exec: (sql: string, params?: readonly unknown[]) => Promise<number>;
+	readonly query: <T extends QueryResultRow>(
+		sql: string,
+		params?: readonly unknown[],
+	) => Promise<T[]>;
+}
+
+export interface NewPerson {
+	readonly isAdmin: boolean;
+	readonly name: string;
+	readonly signInName: string | null;
+	readonly subjectId: string;
+	readonly verifier: OwnerPasswordVerifier | null;
+}
+
+const INSERT_PERSON = `INSERT INTO people(
+	person_id, subject_id, name, sign_in_name, verifier_json, is_admin, created_at, recovery_code_hash
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`;
+
+function personValues(
+	personId: string,
+	input: NewPerson,
+	createdAt: number,
+	recoveryCodeHash: string | null = null,
+) {
+	return [
+		personId,
+		input.subjectId,
+		input.name,
+		input.signInName?.toLowerCase() ?? null,
+		input.verifier ? JSON.stringify(parseOwnerPasswordVerifier(input.verifier)) : null,
+		input.isAdmin ? 1 : 0,
+		createdAt,
+		recoveryCodeHash,
+	];
+}
+
+export interface RecoverPasswordInput {
+	readonly newRecoveryCodeHash: string;
+	readonly newVerifier: OwnerPasswordVerifier;
+	readonly personId: string;
+	readonly recoveryCodeHash: string;
+}
+
+export interface PeopleStore {
+	/**
+	 * Make the install owner person #1, keeping `subjectId`. Idempotent and
+	 * atomic: either the person exists afterwards, with the legacy verifier
+	 * moved onto them, or nothing changed.
+	 */
+	adoptInstallOwner: (
+		subjectId: string,
+		options?: AdoptInstallOwnerOptions,
+	) => Promise<PersonRecord>;
+	count: () => Promise<number>;
+	/** The subject this install was adopted with, or null before the first startup. */
+	readAdoptedSubject: () => Promise<string | null>;
+	createPerson: (input: NewPerson) => Promise<PersonRecord>;
+	findBySignInName: (signInName: string) => Promise<PersonRecord | null>;
+	findBySubject: (subjectId: string) => Promise<PersonRecord | null>;
+	list: () => Promise<readonly PersonRecord[]>;
+	readInvitingAllowedAt: () => Promise<number | null>;
+	/**
+	 * Spend the recovery code and set a new password in one step. Returns false
+	 * when the code does not match (including a code already spent). Ends the
+	 * person's sessions and owner tokens in the same transaction.
+	 */
+	recoverPassword: (input: RecoverPasswordInput) => Promise<boolean>;
+	/**
+	 * Runs `body` in one transaction that excludes every other writer of the
+	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
+	 * write lock). Its reads and writes cannot be changed in between.
+	 */
+	withPeopleWriteFence: <T>(
+		lockTables: readonly string[],
+		body: (tx: FenceTransaction) => Promise<T>,
+	) => Promise<T>;
+	setRecoveryCodeHash: (
+		subjectId: string,
+		recoveryCodeHash: string,
+	) => Promise<void>;
+	/** Returns false when another person already uses the name. */
+	setSignInName: (subjectId: string, signInName: string) => Promise<boolean>;
+	touchSignedIn: (personId: string) => Promise<void>;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+	const code = (error as { code?: string } | null)?.code;
+	return (
+		code === "23505" ||
+		code === "SQLITE_CONSTRAINT_UNIQUE" ||
+		/UNIQUE constraint failed/u.test(String(error))
+	);
+}
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+export const PERSON_REMOVAL_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+const ACTIVE_PERSON = "removed_at IS NULL AND paused_at IS NULL";
+const ACTIVE_ADMIN = `is_admin = 1 AND ${ACTIVE_PERSON}`;
+const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
+
+async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Promise<boolean> {
+	const [other] = await tx.query(
+		`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`,
+		[personId],
+	);
+	return Boolean(other);
+}
+
+export type PersonAccessAction = "pause" | "remove" | "restore";
+type AccessChange =
+	| { readonly kind: "changed"; readonly subjectId: string }
+	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+
+function accessEndOperations(person: PersonRecord, now: number): Array<[string, readonly unknown[]]> {
+	const operations: Array<[string, readonly unknown[]]> = [];
+	const record = (sql: string, params: readonly unknown[] = []) => { operations.push([sql, params]); };
+
+	const subject = person.subjectId;
+	const at = new Date(now * 1000).toISOString();
+	record("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [now, subject]);
+	// Use the same refresh → token → grant write order as individual grant revocation.
+	record("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
+	record("UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND revoked = FALSE", [subject]);
+	record("UPDATE grants SET status = 'revoked' WHERE subject_id = ? AND status = 'active'", [subject]);
+	record("UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
+	record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
+	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
+	record("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
+	record("DELETE FROM people_invites WHERE inviter_id = ?", [person.personId]);
+
+	record("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
+	record(
+		`UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = ?
+		 WHERE status = 'active' AND device_id IN (SELECT device_id FROM device_exporters WHERE owner_subject_id = ?)`,
+		[at, subject],
+	);
+	// The credentials and devices end. The sources and their checkpoints stay.
+	record("UPDATE device_exporters SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
+	record("UPDATE web_push_subscriptions SET revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
+
+	record(
+		`UPDATE client_event_queue SET status = 'dropped', last_error = 'person_inactive',
+		   delivery_claim_id = NULL, delivery_claim_until = NULL
+		 WHERE status = 'pending' AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?)`,
+		[subject],
+	);
+	record(
+		`UPDATE client_event_subscriptions SET status = 'deleted', updated_at = ?, disabled_at = ?, disabled_reason = 'person_inactive'
+		 WHERE subject_id = ? AND status <> 'deleted'`,
+		[at, at, subject],
+	);
+
+	return operations;
+}
+
+async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: number): Promise<void> {
+	for (const [sql, params] of accessEndOperations(person, now)) await tx.exec(sql, params);
+}
+
+export interface SqliteFenceTransaction {
+	exec: (sql: string, params?: readonly unknown[]) => number;
+	query: <T extends QueryResultRow>(sql: string, params?: readonly unknown[]) => T[];
+}
+
+export function withSqlitePeopleFence<T>(body: (tx: SqliteFenceTransaction) => T): Promise<T> {
+	const turn = sqliteFenceQueue.then(() => {
+	  const database = getDb();
+	  return database.transaction(() => body({
+	    exec: (sql, params = []) => database.prepare(sql).run(...params).changes,
+	    query: <T extends QueryResultRow>(sql: string, params: readonly unknown[] = []) => database.prepare(sql).all<T>(...params),
+	  })).immediate();
+	});
+	sqliteFenceQueue = turn.then(() => undefined, () => undefined);
+	return turn;
+}
+
+function endPersonAccessSqlite(tx: SqliteFenceTransaction, person: PersonRecord, now: number): void {
+	for (const [sql, params] of accessEndOperations(person, now)) tx.exec(sql, params);
+}
+
+export async function changePersonAccess(input: {
+	readonly action: PersonAccessAction;
+	readonly actorSubject: string;
+	/** Omitted only from the signed-in person's own delete route. */
+	readonly targetPersonId?: string;
+}): Promise<AccessChange> {
+	if (!isPostgresStorageBackend()) {
+		return await withSqlitePeopleFence((tx): AccessChange => {
+			const [actorRow] = tx.query<PersonRow>(
+				`SELECT ${PERSON_COLUMNS} FROM people WHERE subject_id = ? AND ${ACTIVE_PERSON}`,
+				[input.actorSubject],
+			);
+			const adminAction = input.targetPersonId !== undefined;
+			if (!actorRow || (adminAction && Number(actorRow.is_admin) !== 1)) return { kind: "forbidden" };
+			const [targetRow] = adminAction
+				? tx.query<PersonRow>(`SELECT ${PERSON_COLUMNS} FROM people WHERE person_id = ?`, [input.targetPersonId])
+				: [actorRow];
+			if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
+
+			const person = toPerson(targetRow);
+			const now = nowSeconds();
+			const active = person.removedAt === null && person.pausedAt === null;
+			if (input.action === "restore") {
+				if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
+					return { kind: "invalid_state" };
+				}
+				endPersonAccessSqlite(tx, person, now);
+				tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
+			} else {
+				if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
+				if (active && person.isAdmin && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [person.personId]).length) return { kind: "last_admin" };
+				tx.exec(
+					"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
+					[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
+				);
+				endPersonAccessSqlite(tx, person, now);
+			}
+			return { kind: "changed", subjectId: person.subjectId };
+	});
+	}
+	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+		const [actorRow] = await tx.query<PersonRow>(
+			`SELECT ${PERSON_COLUMNS} FROM people WHERE subject_id = ? AND ${ACTIVE_PERSON}`,
+			[input.actorSubject],
+		);
+		const adminAction = input.targetPersonId !== undefined;
+		if (!actorRow || (adminAction && Number(actorRow.is_admin) !== 1)) return { kind: "forbidden" };
+		const [targetRow] = adminAction
+			? await tx.query<PersonRow>(`SELECT ${PERSON_COLUMNS} FROM people WHERE person_id = ?`, [input.targetPersonId])
+			: [actorRow];
+		if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
+
+		const person = toPerson(targetRow);
+		const now = nowSeconds();
+		const active = person.removedAt === null && person.pausedAt === null;
+		if (input.action === "restore") {
+			if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
+				return { kind: "invalid_state" };
+			}
+			await endPersonAccess(tx, person, now);
+			await tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
+		} else {
+			if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
+			if (active && person.isAdmin && !(await hasOtherActiveAdmin(tx, person.personId))) return { kind: "last_admin" };
+			await tx.exec(
+				"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
+				[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
+			);
+			await endPersonAccess(tx, person, now);
+		}
+		return { kind: "changed", subjectId: person.subjectId };
+	});
+}
+
+type RoleChangeResult =
+	| { kind: "changed"; subjectId: string }
+	| { kind: "forbidden" | "last_admin" | "not_found" };
+
+export async function setPersonAdmin(
+	adminSubject: string,
+	personId: string,
+	isAdmin: boolean,
+): Promise<RoleChangeResult> {
+	// Serialize every write that can reduce the number of active admins. A
+	// conditional UPDATE alone on PostgreSQL can see a different admin's
+	// uncommitted demotion and allow both demotions to succeed.
+	if (!isPostgresStorageBackend()) {
+		return await withSqlitePeopleFence((tx): RoleChangeResult => {
+			const [actor] = tx.query(
+				`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
+				[adminSubject],
+			);
+			if (!actor) return { kind: "forbidden" };
+			const [target] = tx.query<{ is_admin: number; subject_id: string }>(
+				`SELECT is_admin, subject_id FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
+				[personId],
+			);
+			if (!target) return { kind: "not_found" };
+			if (!isAdmin && Number(target.is_admin) === 1 && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [personId]).length) {
+				return { kind: "last_admin" };
+			}
+			tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
+				isAdmin ? 1 : 0,
+				personId,
+			]);
+			return { kind: "changed", subjectId: target.subject_id };
+	});
+	}
+	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+		const [actor] = await tx.query(
+			`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
+			[adminSubject],
+		);
+		if (!actor) return { kind: "forbidden" };
+		const [target] = await tx.query<{ is_admin: number; subject_id: string }>(
+			`SELECT is_admin, subject_id FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
+			[personId],
+		);
+		if (!target) return { kind: "not_found" };
+		if (!isAdmin && Number(target.is_admin) === 1 && !(await hasOtherActiveAdmin(tx, personId))) {
+			return { kind: "last_admin" };
+		}
+		await tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
+			isAdmin ? 1 : 0,
+			personId,
+		]);
+		return { kind: "changed", subjectId: target.subject_id };
+	});
+}
+
+interface InviteRow {
+	invite_id: string;
+	name: string;
+	expires_at: number | string;
+}
+
+function inviteDetails(row: InviteRow) {
+	return { id: row.invite_id, name: row.name, expiresAt: Number(row.expires_at) };
+}
+
+function hashInviteToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+export async function createPeopleInvite(adminSubject: string, name: string) {
+	const token = randomBytes(32).toString("base64url");
+	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
+	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
+	// Check the ownership mark and the actor's role in the write itself.
+	const changed = await run(
+		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at)
+		 SELECT ?, ?, person_id, ?, ? FROM people
+		 WHERE subject_id = ? AND ${ACTIVE_ADMIN}
+		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`,
+		[inviteId, hashInviteToken(token), name, expiresAt, adminSubject],
+	);
+	return changed === 1 ? { id: inviteId, name, expiresAt, token } : null;
+}
+
+export async function listPeopleInvites() {
+	const rows = await sqlAll<InviteRow>(
+		"SELECT invite_id, name, expires_at FROM people_invites WHERE expires_at > ? ORDER BY expires_at, invite_id",
+		[nowSeconds()],
+	);
+	return rows.map(inviteDetails);
+}
+
+export async function cancelPeopleInvite(adminSubject: string, inviteId: string): Promise<boolean> {
+	return (await run(
+		`DELETE FROM people_invites WHERE invite_id = ? AND expires_at > ?
+		 AND EXISTS (SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
+		[inviteId, nowSeconds(), adminSubject],
+	)) === 1;
+}
+
+export async function previewPeopleInvite(token: string) {
+	if (!INVITE_TOKEN_PATTERN.test(token)) return null;
+	const row = await first<{ expires_at: number | string; invited_by: string; name: string }>(
+		`SELECT i.name, i.expires_at, p.name AS invited_by FROM people_invites i
+		 JOIN people p ON p.person_id = i.inviter_id WHERE ${LIVE_INVITE}`,
+		[hashInviteToken(token), nowSeconds()],
+	);
+	return row ? { name: row.name, expiresAt: Number(row.expires_at), invitedBy: row.invited_by } : null;
+}
+
+type RedeemInviteResult =
+	| { readonly kind: "invalid" | "name_taken" | "identity_taken" | "stale_provider" }
+	| { readonly kind: "joined"; readonly person: PersonRecord };
+
+interface ProviderInviteIdentity {
+	issuer: string;
+	subject: string;
+	revision: string;
+}
+
+// Throw inside the transaction so a conflict never spends the invitation.
+class InviteProviderConflict extends Error {
+	readonly kind: "identity_taken" | "stale_provider";
+	constructor(kind: "identity_taken" | "stale_provider") {
+		super(kind);
+		this.kind = kind;
+	}
+}
+
+export async function redeemPeopleInvite(input: { readonly token: string } & (
+	| {
+		readonly name: string;
+		readonly signInName: string;
+		readonly verifier: OwnerPasswordVerifier;
+		readonly recoveryCodeHash: string;
+	}
+	| { readonly provider: ProviderInviteIdentity }
+)): Promise<RedeemInviteResult> {
+	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
+	const personId = newPersonId();
+	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
+	const tokenHash = hashInviteToken(input.token);
+	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
+	const provider = "provider" in input ? input.provider : null;
+	const values = (invitedName: string) =>
+		personValues(personId, {
+			isAdmin: false,
+			name: "name" in input ? input.name || invitedName : invitedName,
+			signInName: "signInName" in input ? input.signInName : null,
+			subjectId,
+			verifier: "verifier" in input ? input.verifier : null,
+		}, nowSeconds(), "recoveryCodeHash" in input ? input.recoveryCodeHash : null);
+	const providerCurrent = `SELECT 1 FROM people_oidc_config
+		WHERE slot = 'active' AND revision = ? AND issuer = ?
+		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
+	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
+		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
+
+	try {
+		// Claim, insert and (for provider sign-in) link commit together.
+		const row = isPostgresStorageBackend()
+			? await withPostgresTransaction(async (client) => {
+				if (provider) {
+					// Exclude activation before taking any invite or People locks.
+					await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
+					const config = await client.query(forPostgres(`${providerCurrent} FOR SHARE`), [provider.revision, provider.issuer]);
+					if (!config.rowCount) throw new InviteProviderConflict("stale_provider");
+				}
+				// Evaluate the clock on the locked row. A DELETE predicate on
+				// the target row can run before a wait for its row lock.
+				const claimed = (await client.query<{ name: string }>(
+					`WITH locked AS MATERIALIZED (
+						SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
+					)
+					DELETE FROM people_invites AS invite USING locked
+					WHERE invite.invite_id = locked.invite_id
+						AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+					RETURNING invite.name`,
+					[tokenHash],
+				)).rows[0];
+				if (!claimed) return undefined;
+				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				if (provider && !(await client.query(forPostgres(linkIdentity),
+					[provider.issuer, provider.subject, personId])).rowCount) throw new InviteProviderConflict("identity_taken");
+				return person;
+			})
+			: getDb().transaction(() => {
+				const db = getDb();
+				if (provider && !db.prepare(providerCurrent).get(provider.revision, provider.issuer)) {
+					throw new InviteProviderConflict("stale_provider");
+				}
+				// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
+				const claimed = db.prepare(
+					"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
+				).get<{ name: string }>(tokenHash);
+				if (!claimed) return undefined;
+				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
+				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId).changes) {
+					throw new InviteProviderConflict("identity_taken");
+				}
+				return person;
+			}).immediate();
+		return row ? { kind: "joined", person: toPerson(row) } : { kind: "invalid" };
+	} catch (error) {
+		if (error instanceof InviteProviderConflict) return { kind: error.kind };
+		if (isUniqueViolation(error)) return { kind: "name_taken" };
+		throw error;
+	}
+}
+
+/** Fences on SQLite run one at a time in this process. */
+let sqliteFenceQueue: Promise<void> = Promise.resolve();
+
+export function createPeopleStore(): PeopleStore {
+	async function findOne(
+		where: string,
+		value: string,
+	): Promise<PersonRecord | null> {
+		const row = await first<PersonRow>(
+			`SELECT ${PERSON_COLUMNS} FROM people WHERE ${where} = ?`,
+			[value],
+		);
+		return row ? toPerson(row) : null;
+	}
+
+	return {
+		async adoptInstallOwner(subjectId, options = {}) {
+			const checkpoint = options.checkpoint ?? (() => undefined);
+			const now = nowSeconds();
+			const personId = newPersonId();
+			// One transaction. The install's owner is decided once: the first run
+			// records it. A later run under a different subject is refused.
+			// A removed original owner keeps an inactive identity so adoption
+			// itself cannot recreate their access.
+			if (isPostgresStorageBackend()) {
+				await withPostgresTransaction(async (client) => {
+					await client.query(
+						"INSERT INTO people_install_state(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING",
+					);
+					const state = (
+						await client.query<{ adopted_subject_id: string | null }>(
+							"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1 FOR UPDATE",
+						)
+					).rows[0];
+					const adopted = state?.adopted_subject_id ?? null;
+					const present = (
+						await client.query<{ n: number | string }>(
+							"SELECT COUNT(*) AS n FROM people WHERE subject_id = $1",
+							[adopted ?? subjectId],
+						)
+					).rows[0];
+					const everyone = (
+						await client.query<{ n: number | string }>(
+							"SELECT COUNT(*) AS n FROM people",
+						)
+					).rows[0];
+					const decision = decideAdoption({
+						adopted,
+						configured: subjectId,
+						ownerPresent: Number(present?.n ?? 0) > 0,
+						peopleCount: Number(everyone?.n ?? 0),
+					});
+					if (decision === "ready") return;
+					if (decision === "record") {
+						await client.query(
+							"UPDATE people_install_state SET adopted_subject_id = $1 WHERE singleton = 1",
+							[subjectId],
+						);
+						return;
+					}
+					const legacy = (
+						await client.query<{ verifier_json: string }>(
+							"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE",
+						)
+					).rows[0];
+					await client.query(
+						`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+             VALUES($1, $2, 'Admin', $3, 1, $4)`,
+						[personId, subjectId, legacy?.verifier_json ?? null, now],
+					);
+					checkpoint("person_inserted");
+					await client.query(
+						"DELETE FROM owner_password_verifier WHERE singleton = 1",
+					);
+					await client.query(
+						"UPDATE people_install_state SET adopted_subject_id = $1 WHERE singleton = 1",
+						[subjectId],
+					);
+					checkpoint("legacy_verifier_removed");
+				});
+			} else {
+				const database = getDb();
+				database
+					.transaction(() => {
+						database
+							.prepare(
+								"INSERT OR IGNORE INTO people_install_state(singleton) VALUES(1)",
+							)
+							.run();
+						const adopted =
+							database
+								.prepare(
+									"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1",
+								)
+								.get<{ adopted_subject_id: string | null }>()
+								?.adopted_subject_id ?? null;
+						const present = database
+							.prepare(
+								"SELECT COUNT(*) AS n FROM people WHERE subject_id = ?",
+							)
+							.get<{ n: number }>(adopted ?? subjectId);
+						const everyone = database
+							.prepare("SELECT COUNT(*) AS n FROM people")
+							.get<{ n: number }>();
+						const decision = decideAdoption({
+							adopted,
+							configured: subjectId,
+							ownerPresent: Number(present?.n ?? 0) > 0,
+							peopleCount: Number(everyone?.n ?? 0),
+						});
+						if (decision === "ready") return;
+						if (decision === "record") {
+							database
+								.prepare(
+									"UPDATE people_install_state SET adopted_subject_id = ? WHERE singleton = 1",
+								)
+								.run(subjectId);
+							return;
+						}
+						const legacy = database
+							.prepare(
+								"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1",
+							)
+							.get<{ verifier_json: string }>();
+						database
+							.prepare(
+								`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+                 VALUES(?, ?, 'Admin', ?, 1, ?)`,
+							)
+							.run(personId, subjectId, legacy?.verifier_json ?? null, now);
+						checkpoint("person_inserted");
+						database
+							.prepare("DELETE FROM owner_password_verifier WHERE singleton = 1")
+							.run();
+						database
+							.prepare(
+								"UPDATE people_install_state SET adopted_subject_id = ? WHERE singleton = 1",
+							)
+							.run(subjectId);
+						checkpoint("legacy_verifier_removed");
+					})
+					.immediate();
+			}
+			const adopted = await findOne("subject_id", subjectId);
+			if (!adopted)
+				throw new Error("The install owner could not be adopted as a person.");
+			return adopted;
+		},
+		async readAdoptedSubject() {
+			const row = await first<{ adopted_subject_id: string | null }>(
+				"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1",
+			);
+			return row?.adopted_subject_id ?? null;
+		},
+		async count() {
+			const row = await first<{ n: number | string }>(
+				"SELECT COUNT(*) AS n FROM people",
+			);
+			return Number(row?.n ?? 0);
+		},
+		async createPerson(input) {
+			const personId = newPersonId();
+			await run(INSERT_PERSON, personValues(personId, input, nowSeconds()));
+			const created = await findOne("person_id", personId);
+			if (!created) throw new Error("The person was not saved.");
+			return created;
+		},
+		findBySignInName: (signInName) =>
+			findOne("sign_in_name", signInName.toLowerCase()),
+		findBySubject: (subjectId) => findOne("subject_id", subjectId),
+		async list() {
+			return (
+				await sqlAll<PersonRow>(
+					`SELECT ${PERSON_COLUMNS} FROM people ORDER BY created_at, person_id`,
+				)
+			).map(toPerson);
+		},
+		async readInvitingAllowedAt() {
+			const row = await first<{ inviting_allowed_at: number | string | null }>(
+				"SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1",
+			);
+			return row?.inviting_allowed_at == null
+				? null
+				: Number(row.inviting_allowed_at);
+		},
+		async recoverPassword(input) {
+			const verifierJson = JSON.stringify(
+				parseOwnerPasswordVerifier(input.newVerifier),
+			);
+			const now = nowSeconds();
+			if (isPostgresStorageBackend()) {
+				return await withPostgresTransaction(async (client) => {
+					const claimed = await client.query<{ subject_id: string }>(
+						`UPDATE people SET verifier_json = $1, recovery_code_hash = $2
+              WHERE person_id = $3 AND recovery_code_hash = $4 AND ${ACTIVE_PERSON} RETURNING subject_id`,
+						[
+							verifierJson,
+							input.newRecoveryCodeHash,
+							input.personId,
+							input.recoveryCodeHash,
+						],
+					);
+					const subject = claimed.rows[0]?.subject_id;
+					if (!subject) return false;
+					await client.query(
+						"UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND revoked_at IS NULL",
+						[now, subject],
+					);
+					await client.query(
+						"UPDATE tokens SET revoked = TRUE WHERE subject_id = $1 AND token_kind = 'owner' AND revoked = FALSE",
+						[subject],
+					);
+					return true;
+				});
+			}
+			const database = getDb();
+			return database
+				.transaction(() => {
+					const claimed = database
+						.prepare(
+							`UPDATE people SET verifier_json = ?, recovery_code_hash = ?
+                WHERE person_id = ? AND recovery_code_hash = ? AND ${ACTIVE_PERSON}`,
+						)
+						.run(
+							verifierJson,
+							input.newRecoveryCodeHash,
+							input.personId,
+							input.recoveryCodeHash,
+						);
+					if (claimed.changes !== 1) return false;
+					const subject = database
+						.prepare("SELECT subject_id FROM people WHERE person_id = ?")
+						.get<{ subject_id: string }>(input.personId)?.subject_id;
+					database
+						.prepare(
+							"UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL",
+						)
+						.run(now, subject);
+					database
+						.prepare(
+							"UPDATE tokens SET revoked = 1 WHERE subject_id = ? AND token_kind = 'owner' AND revoked = 0",
+						)
+						.run(subject);
+					return true;
+				})
+				.immediate();
+		},
+		async withPeopleWriteFence(lockTables, body) {
+			if (isPostgresStorageBackend()) {
+				return await withPostgresTransaction(async (client) => {
+					await client.query(
+						`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
+					);
+					return await body({
+						exec: async (sql, params = []) =>
+							(await client.query(forPostgres(sql), [...params])).rowCount ?? 0,
+						query: async <T extends QueryResultRow>(
+							sql: string,
+							params: readonly unknown[] = [],
+						) => (await client.query<T>(forPostgres(sql), [...params])).rows,
+					});
+				});
+			}
+			// SQLite: one connection, so BEGIN IMMEDIATE holds the write lock and
+			// nothing else runs on it until COMMIT or ROLLBACK. Two fences in this
+			// process queue up behind each other instead of nesting.
+			const turn = sqliteFenceQueue.then(async () => {
+				const database = getDb();
+				database.exec("BEGIN IMMEDIATE");
+				try {
+					const result = await body({
+						exec: async (sql, params = []) =>
+							database.prepare(sql).run(...params).changes,
+						query: async <T extends QueryResultRow>(
+							sql: string,
+							params: readonly unknown[] = [],
+						) => database.prepare(sql).all<T>(...params),
+					});
+					database.exec("COMMIT");
+					return result;
+				} catch (error) {
+					database.exec("ROLLBACK");
+					throw error;
+				}
+			});
+			sqliteFenceQueue = turn.then(
+				() => undefined,
+				() => undefined,
+			);
+			return await turn;
+		},
+		async setRecoveryCodeHash(subjectId, recoveryCodeHash) {
+			const changed = await run(
+				"UPDATE people SET recovery_code_hash = ? WHERE subject_id = ?",
+				[recoveryCodeHash, subjectId],
+			);
+			if (changed !== 1) throw new Error("No person has that subject.");
+		},
+		async setSignInName(subjectId, signInName) {
+			try {
+				const changed = await run(
+					"UPDATE people SET sign_in_name = ? WHERE subject_id = ?",
+					[signInName.toLowerCase(), subjectId],
+				);
+				if (changed !== 1) throw new Error("No person has that subject.");
+				return true;
+			} catch (error) {
+				if (isUniqueViolation(error)) return false;
+				throw error;
+			}
+		},
+		async touchSignedIn(personId) {
+			await run("UPDATE people SET last_signed_in_at = ? WHERE person_id = ?", [
+				nowSeconds(),
+				personId,
+			]);
+		},
+	};
+}

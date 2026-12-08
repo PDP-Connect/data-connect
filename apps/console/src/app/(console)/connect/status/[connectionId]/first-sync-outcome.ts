@@ -16,6 +16,7 @@ import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { isRetryableAttempt } from "./connect-status-poll.ts";
 
 interface CollectedKind {
   readonly count: number;
@@ -45,6 +46,7 @@ export interface FirstSyncFacts {
   /** The run's structured connector error, the same evidence the list row gives the cause resolver. */
   readonly connectorError?: unknown;
   readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
+  readonly timelineTerminalStatus?: string | null;
   readonly signedIn?: boolean;
   readonly pendingSignIn?: "browser" | "credentials" | null;
   readonly copyingStarted?: boolean;
@@ -407,6 +409,23 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   };
 }
 
+function waitingForRun(status: ConnectionSetupStatus, name: string | null, browserBusy = false): FirstSyncOutcome {
+  const importing = status.setup_kind === "manual_upload";
+  return {
+    kind: "running",
+    title: importing ? words.importQueued(name) : words.queued(name),
+    note: browserBusy ? words.browserBusy : importing ? words.leaveImport : words.leave,
+    primary: null,
+    secondary: DATA_SOURCES,
+    progress: {
+      runId: null,
+      label: words.queuedProgress,
+      signedIn: false,
+      startedAt: null,
+    },
+  };
+}
+
 export function unavailableResult(checkHref: string, secondary?: OutcomeLink, name: string | null = null): FirstSyncOutcome {
   return { kind: "unavailable", title: words.unavailable(name), note: words.unavailableNote, primary: { href: checkHref, label: words.checkAgain }, secondary };
 }
@@ -455,6 +474,14 @@ export function firstSyncOutcome(
   }
   if (facts.resultUnavailable) {
     return unavailableResult(checkHref, retained, name);
+  }
+
+  if (requestedRunId && requestedRunId !== runId) {
+    return waitingForRun(status, name);
+  }
+  const attemptStatuses = [facts.runStatus, status.run?.status, facts.timelineTerminalStatus];
+  if ((status.pending || status.running) && attemptStatuses.some(isRetryableAttempt)) {
+    return waitingForRun(status, name, attemptStatuses.includes("deferred"));
   }
 
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));

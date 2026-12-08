@@ -588,40 +588,54 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
 
   // Risk: with owner sign-in off, the form's own `subject_id` named the owner whose budget a guess spent, so
   // a caller who changed it on every request got a fresh budget each time and could walk the code space.
+  // A name other than the install's person is refused before any code is checked, so it spends nothing and
+  // finds nothing; the person's own budget is the only one, and five guesses still end on the sixth.
   await t.test("with owner sign-in off, a changed subject_id does not give a fresh budget", async () => {
     await withHarness(async ({ asUrl }) => {
       const device = await startOwnerDeviceFlow(asUrl);
       const statuses: number[] = [];
       for (let i = 1; i <= 5; i += 1) {
-        statuses.push((await approveVia(asUrl, { subject_id: `rotating_${i}`, user_code: `CCCCC${i}` })).status);
+        statuses.push((await approveVia(asUrl, { user_code: `CCCCC${i}` })).status);
+        assert.equal((await approveVia(asUrl, { subject_id: `rotating_${i}`, user_code: `DDDDD${i}` })).status, 403);
       }
       assert.deepEqual(statuses, [400, 400, 400, 400, 400]);
       assert.equal(
-        (await approveVia(asUrl, { subject_id: "rotating_6", user_code: "CCCCC6" })).status,
+        (await approveVia(asUrl, { user_code: "CCCCC6" })).status,
         429,
-        "the sixth wrong guess is refused whatever subject_id it names"
+        "the sixth wrong guess is refused, and the other names did not add any"
       );
       assert.equal(
         (await approveVia(asUrl, { subject_id: "rotating_7", user_code: device.user_code })).status,
-        429,
-        "and so is the right code under yet another subject_id"
+        403,
+        "the right code under another name is refused, not checked"
       );
+      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 429, "and the person's budget is spent");
       assert.notEqual((await pollToken(asUrl, device)).status, 200);
     });
   });
 
-  // Risk: keying the grant itself to the default owner, to stop the budget being reset, sent an approval for a
-  // named account to the wrong person. The budget has one key for the install; the grant still goes to the name.
-  await t.test("with owner sign-in off, approving for a named account issues the grant to that account", async () => {
+  // Risk: a form that named another account used to take the grant there, outside every person. Every grant
+  // belongs to the person the request is decided for. Naming that person is the same thing; naming anyone else is
+  // refused, with no grant, rather than quietly giving the grant to someone the caller did not name.
+  await t.test("with owner sign-in off, a form naming another account is refused and no grant is issued", async () => {
     await withHarness(async ({ asUrl }) => {
       const device = await startOwnerDeviceFlow(asUrl);
-      assert.equal((await approveVia(asUrl, { subject_id: "named_account", user_code: device.user_code })).status, 200);
+      const refused = await approveVia(asUrl, { subject_id: "named_account", user_code: device.user_code });
+      assert.equal(refused.status, 403);
+      assert.notEqual((await pollToken(asUrl, device)).status, 200, "no token was issued to the named account");
+      const denied = await fetch(`${asUrl}/device/deny`, {
+        body: new URLSearchParams({ subject_id: "named_account", user_code: device.user_code }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      assert.equal(denied.status, 403, "a deny naming another account is refused too");
+      assert.equal((await approveVia(asUrl, { subject_id: "owner_local", user_code: device.user_code })).status, 200);
       const polled = await pollToken(asUrl, device);
       assert.equal(polled.status, 200);
       const tokenId = (polled.body as { access_token?: string }).access_token;
       assert.ok(tokenId);
       const row = getDb().prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(tokenId) as { subject_id: string } | undefined;
-      assert.equal(row?.subject_id, "named_account");
+      assert.equal(row?.subject_id, "owner_local", "naming the install's own person is the same as not naming one");
     });
   });
 

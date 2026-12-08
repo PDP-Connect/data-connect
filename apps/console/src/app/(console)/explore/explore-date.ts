@@ -41,6 +41,7 @@
  */
 
 import { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/operator-ui/explore/zone-day";
+import { personDateWithYear } from "../history/day-cut.ts";
 import { sinceForRange } from "./explore-control-state.ts";
 
 /** The canonical day zone — MUST match the feed grouping zone (see module doc). */
@@ -186,26 +187,9 @@ export function dateNavFromLift(
   return nav;
 }
 
-const MONTH_DAY_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
-
-function monthDayFormatter(timeZone: string, withYear: boolean): Intl.DateTimeFormat {
-  const key = `${withYear ? "y" : "n"}|${timeZone}`;
-  let fmt = MONTH_DAY_FMT_CACHE.get(key);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-US", {
-      day: "numeric",
-      month: "short",
-      timeZone,
-      ...(withYear ? { year: "numeric" } : {}),
-    });
-    MONTH_DAY_FMT_CACHE.set(key, fmt);
-  }
-  return fmt;
-}
-
-/** "Jun 12" (or "Jun 12, 2025" when `withYear`) for an instant, in the day zone. */
-function monthDayLabel(ms: number, timeZone: string, withYear: boolean): string {
-  return monthDayFormatter(timeZone, withYear).format(new Date(ms));
+/** "Jun 12" (or with the year when `withYear`) for an instant, in the day zone, in the person's language. */
+function monthDayLabel(ms: number, timeZone: string, withYear: boolean, language: string): string {
+  return personDateWithYear(zoneDayOfMs(ms, timeZone), language, withYear);
 }
 
 /** The calendar year an instant falls in, in the day zone. */
@@ -257,14 +241,15 @@ function matchSlidingPreset(since: string, nowMs: number, timeZone: string): str
  *     not a preset)                          (anchored start, still growing to now)
  *   - fixed window (both set)             → `May 1 – May 14` (inclusive end day)
  *
- * `now` (default `Date.now()`) lets the sliding-preset match + tests pin the clock.
- * `timeZone` (default `DAY_TZ`) keeps the rendered dates in the canonical day zone.
+ * `now` lets the sliding-preset match + tests pin the clock.
+ * `timeZone` keeps the rendered dates in the zone the window is cut in; `language` is the person's own.
  */
 export function dateChipLabel(
   since: string,
   until: string,
-  now: number = Date.now(),
-  timeZone: string = DAY_TZ
+  now: number,
+  timeZone: string,
+  language: string
 ): string {
   if (!(since || until)) {
     return ANY_TIME_LABEL;
@@ -274,16 +259,16 @@ export function dateChipLabel(
     const sinceMs = labelInstantMs(since, timeZone);
     const lastMs = inclusiveEndInstantMs(until, timeZone);
     const withYear = labelsCarryYear([sinceMs, lastMs], now, timeZone);
-    const first = monthDayLabel(sinceMs, timeZone, withYear);
+    const first = monthDayLabel(sinceMs, timeZone, withYear, language);
     // One whole day reads as that day, not as "Dec 4 – Dec 4". (Compared by day: "Jan 1" a year apart is two days.)
     return zoneDayOfMs(sinceMs, timeZone) === zoneDayOfMs(lastMs, timeZone)
       ? first
-      : `${first} – ${monthDayLabel(lastMs, timeZone, withYear)}`;
+      : `${first} – ${monthDayLabel(lastMs, timeZone, withYear, language)}`;
   }
   // Until-only (no since): everything up to the inclusive end day.
   if (!since && until) {
     const lastMs = inclusiveEndInstantMs(until, timeZone);
-    return `Until ${monthDayLabel(lastMs, timeZone, labelsCarryYear([lastMs], now, timeZone))}`;
+    return `Until ${monthDayLabel(lastMs, timeZone, labelsCarryYear([lastMs], now, timeZone), language)}`;
   }
   // Since-only: a sliding preset reads by its rolling name; otherwise it is growing.
   const preset = matchSlidingPreset(since, now, timeZone);
@@ -291,5 +276,5 @@ export function dateChipLabel(
     return preset;
   }
   const sinceMs = labelInstantMs(since, timeZone);
-  return `Since ${monthDayLabel(sinceMs, timeZone, labelsCarryYear([sinceMs], now, timeZone))}`;
+  return `Since ${monthDayLabel(sinceMs, timeZone, labelsCarryYear([sinceMs], now, timeZone), language)}`;
 }

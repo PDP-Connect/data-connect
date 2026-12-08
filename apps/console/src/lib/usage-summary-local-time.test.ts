@@ -13,6 +13,7 @@ import { groupFeedDaysNoBursts } from "../app/(console)/explore/explore-feed-gro
 import { useViewerTimeZone } from "../app/(console)/explore/use-viewer-time-zone.ts";
 
 const ownerZone = "America/Chicago";
+const language = "en-US";
 const saved = "2026-12-05T05:30:00Z"; // 23:30 on Dec 4 in Chicago.
 const now = Date.parse("2026-12-05T05:45:00Z");
 const record: ExplorerFeedEntry = {
@@ -27,11 +28,17 @@ const record: ExplorerFeedEntry = {
   stream: "owned_games",
 };
 
-test("Home's recent-record heading uses the saved day even when the offset disagrees", () => {
+test("Home's recent-record heading uses the saved day even when the offset disagrees", (context) => {
+  const previousReact = Object.getOwnPropertyDescriptor(globalThis, "React");
   Object.assign(globalThis, { React });
+  context.after(() => {
+    if (previousReact) Object.defineProperty(globalThis, "React", previousReact);
+    else Reflect.deleteProperty(globalThis, "React");
+  });
   const html = renderToStaticMarkup(React.createElement(NewRecords, {
     entries: [record],
     failed: false,
+    language,
     now,
     timezoneOffset: 0,
     timeZone: ownerZone,
@@ -60,7 +67,7 @@ test("Explore's browser rendering keeps the owner's saved calendar day", async (
   const root = createRoot(container);
   function ExploreHeading() {
     const zone = useViewerTimeZone(ownerZone);
-    const [heading] = groupFeedDaysNoBursts([record], now, zone);
+    const [heading] = groupFeedDaysNoBursts([record], now, zone, language);
     return React.createElement("h2", { "data-day": heading?.day }, heading?.label);
   }
 

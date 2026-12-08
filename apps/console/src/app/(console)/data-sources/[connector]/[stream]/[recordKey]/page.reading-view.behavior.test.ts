@@ -15,7 +15,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
-mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add.
 const manifest = { streams: chatgptStreams() };
@@ -71,6 +71,8 @@ for (let n = 0; n < 3; n++) {
   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
 }
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+class OwnerRecordHandleUnavailableError extends Error {}
+class OwnerRecordConnectionEndedError extends Error {}
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -81,10 +83,13 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
+      if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
       const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
+    OwnerRecordConnectionEndedError,
+    OwnerRecordHandleUnavailableError,
     getStreamMetadata: async (_c: string, stream: string) => ({
       expand_capabilities: [],
       field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
@@ -117,11 +122,40 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   },
 });
 
-async function render(stream: string, recordKey: string, searchParams: Record<string, string> = {}) {
+async function render(stream: string, recordKey: string, searchParams: Record<string, string | string[]> = {}) {
   const { default: Page } = await import("./page.tsx");
   const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(element as React.ReactElement);
 }
+
+test("the rendered missing-handle retry keeps only scalar reading keys on the record route", async () => {
+  const html = await render("conversations", "retry%20record", {
+    around: "m/1?x=2",
+    cursor: ["cursor-one", "cursor-two"],
+    from: "range+1",
+    own: "1",
+    technical: "1",
+    redirect: "https://elsewhere.invalid/",
+  });
+  const href = html.match(/<a href="([^"]+)">Try again<\/a>/)?.[1];
+  assert.ok(href);
+  assert.ok(href.startsWith("/data-sources/"));
+  const retry = new URL(href.replaceAll("&amp;", "&"), "https://console.invalid");
+  assert.equal(retry.origin, "https://console.invalid");
+  assert.equal(retry.pathname, "/data-sources/cin_1/conversations/retry%20record");
+  assert.deepEqual([...retry.searchParams], [
+    ["technical", "1"], ["around", "m/1?x=2"], ["from", "range+1"], ["own", "1"],
+  ]);
+});
+
+test("a repeated around value does not prevent a message redirecting to its reader", async () => {
+  const id = "conv-big:node-4322";
+  await assert.rejects(render("messages", id, { around: ["stale", "other"] }), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
+    return true;
+  });
+});
 
 test("a message opens inside its conversation, at that message", async () => {
   queries.length = 0;
@@ -148,8 +182,9 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.includes("Whey isolate deals"));
   assert.ok(html.includes("message-number-0<") && html.includes("message-number-37<"));
   assert.ok(!html.includes("message-number-60<"));
-  // The person is You and the service is the source's name; the words User and Assistant are never printed.
-  assert.ok(html.includes(">You<") && html.includes(">ChatGPT<"));
+  // The person is You and the service is the source's name, each with the time the shipped manifest declares
+  // (create_time is its event time); the words User and Assistant are never printed.
+  assert.ok(html.includes(">You · <time") && html.includes(">ChatGPT · <time"));
   assert.ok(!html.includes("User") && !html.includes("Assistant") && !html.includes("System"));
   // Two tool rows between messages are one quiet line that holds them; a run with one empty row is "1 step".
   assert.ok(html.includes("2 steps not shown") && html.includes("1 step not shown"));
@@ -172,7 +207,9 @@ test("a manifest that declares no actor values names no author and hides no step
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    assert.ok(!html.includes(">You<") && !html.includes("rr-g-reading__who") && !html.includes("steps not shown"));
+    // The declared event time still shows above each message, with no author beside it.
+    assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
+    assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
     assert.ok(!html.includes("User") && !html.includes("Assistant"));
   } finally {
     manifestStreams = manifest.streams;
@@ -265,9 +302,13 @@ test("a message inside the scan is marked, with no notice, and its next link car
   assert.equal(laterParams(html).around, undefined);
 });
 
-test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
+test("opening a behind-the-scenes step shows the conversation title and plain explanation, not a redirect", async () => {
   const html = await render("messages", "conv-big:attach-1");
+  assert.ok(html.includes("Whey isolate deals"));
+  assert.ok(html.includes("This is a behind-the-scenes step in this conversation. It has no text."));
+  assert.ok(!html.includes("Children ids"));
   assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+  assert.match(html, /href="\/data-sources\/cin_1\/messages\/conv-big%3Aattach-1\?technical=1">Technical details<\/a>/);
 });
 
 test("a message with no time stays on its own page", async () => {

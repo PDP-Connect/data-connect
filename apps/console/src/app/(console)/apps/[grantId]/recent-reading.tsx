@@ -24,6 +24,7 @@ export function RecentReading({
   now = Date.now(),
   sources,
   offset,
+  language,
   timeZone,
   demo,
   app,
@@ -34,6 +35,8 @@ export function RecentReading({
   now?: number;
   sources: HistorySource[];
   offset: number;
+  /** The person's language, for every date on the page. */
+  language: string;
   /** The browser's named zone, when it reported one; `offset` otherwise. */
   timeZone?: string | undefined;
   demo?: string;
@@ -52,12 +55,12 @@ export function RecentReading({
       label="What it has read lately"
       note={records.length ? "Latest records it read" : undefined}
     >
-      <AppReadRecordRows records={records} now={now} zone={timeZone ?? offset} />
+      <AppReadRecordRows language={language} records={records} now={now} zone={timeZone ?? offset} />
       {rows.slice(0, 5).map((row) => (
         <Row
           href={appDayHref(row, demo)}
           key={row.day}
-          name={`${dayLabel(row.day, offset)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
+          name={`${dayLabel(row.day, offset, language)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
           second={(
             <ReadDayLines
               row={row}

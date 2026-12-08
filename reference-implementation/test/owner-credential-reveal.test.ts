@@ -51,8 +51,7 @@ function mountedRoute(
     },
     isEligibleForReveal,
     readOwnerPassword: () => "desktop-generated-password",
-    requireOwner: (...args: unknown[]) => (args[2] as (() => void) | undefined)?.(),
-    requireToken: (...args: unknown[]) => (args[2] as (() => void) | undefined)?.(),
+    requireAdmin: (...args: unknown[]) => (args[2] as (() => void) | undefined)?.(),
   });
   return handlers as Handler[];
 }

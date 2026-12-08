@@ -54,6 +54,7 @@ Use skills only when the task matches; explore the code first.
 - Text usage edits: when changing usage of `@pdpp/brand-react/text`, read ui-component-audit first (soft default; use judgment).
 - Console changes: use [verify-console-change](.agents/skills/verify-console-change/SKILL.md) for changes under `apps/console/src`.
 - Testing: invoke react-testing when writing/running tests or before commit.
+- Before adding or changing a test, follow the [test-authoring gate](TESTING.md#before-adding-or-changing-a-test).
 - Linear: invoke linear skill when asked to create/update tickets or statuses.
 - Commit messages: invoke conventional-commits when creating, reviewing, or fixing commit messages.
 - Patch-first debugging: invoke patch-first-debugging for normal bug fixes, regressions, or surgical code changes where the main need is narrow scope, minimal diffs, and targeted verification.

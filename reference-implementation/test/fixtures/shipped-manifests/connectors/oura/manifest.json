@@ -9,7 +9,7 @@
 	},
 	"connector_key": "oura",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/oura",
-	"version": "0.1.29",
+	"version": "0.1.35",
 	"display_name": "Oura",
 	"brand": {
 		"icon": "icon.svg",
@@ -126,8 +126,7 @@
 						"type": ["number", "null"]
 					},
 					"sleep_score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"daily_sleep_id": {
 						"type": ["string", "null"]
@@ -199,8 +198,7 @@
 						"x_pdpp_role": "event-time"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"timestamp": {
 						"type": ["string", "null"],
@@ -260,8 +258,7 @@
 						"x_pdpp_role": "event-time"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"timestamp": {
 						"type": ["string", "null"],
