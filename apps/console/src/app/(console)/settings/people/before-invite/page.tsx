@@ -14,14 +14,12 @@ import { BEFORE_INVITE_PATH, PEOPLE_PATH } from "../people-model.ts";
 const title = "Before you invite someone";
 export const metadata: Metadata = { title };
 
-const trail = navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title });
-
 export default async function BeforeInvitePage() {
   const state = await loadFirstInvite(BEFORE_INVITE_PATH);
   if (!state) {
     return (
       <RecordroomShellWithPalette>
-        <TaskPage title={title} trail={trail}>
+        <TaskPage title={title} trail={navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title })}>
           <p>
             Couldn’t load this check. <Link href={BEFORE_INVITE_PATH}>Try again</Link>.
           </p>
@@ -32,7 +30,7 @@ export default async function BeforeInvitePage() {
   const passwordSet = state.invitingAllowed || (await loadOwnerPasswordSet());
   return (
     <RecordroomShellWithPalette>
-      <TaskPage title={title} trail={trail}>
+      <TaskPage title={title} trail={navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title })}>
         <BeforeInviteCheck passwordSet={passwordSet} state={state} />
       </TaskPage>
     </RecordroomShellWithPalette>
