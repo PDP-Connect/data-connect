@@ -231,12 +231,14 @@ async function insertFromSeparateSqliteProcess(
 ) {
   const dbModule = new URL("../server/db.ts", import.meta.url).href;
   const storeModule = new URL("../server/stores/record-rejection-store.ts", import.meta.url).href;
+  const scopeModule = new URL("../server/person-scope.ts", import.meta.url).href;
   const script = `
     import { closeDb, initDb } from ${JSON.stringify(dbModule)};
+    import { personScopeFromCheckedSubject } from ${JSON.stringify(scopeModule)};
     import { insertOrReplaySqliteRecordRejection } from ${JSON.stringify(storeModule)};
     initDb(${JSON.stringify(dbPath)});
     try {
-      const receipt = insertOrReplaySqliteRecordRejection(${JSON.stringify(input)});
+      const receipt = insertOrReplaySqliteRecordRejection({ ...${JSON.stringify({ ...input, scope: input.scope.personId })}, scope: personScopeFromCheckedSubject(${JSON.stringify(input.scope.personId)}, "owner_session") });
       console.log(JSON.stringify({ ok: true, receiptId: receipt.receiptId }));
     } catch (error) {
       console.log(JSON.stringify({ ok: false, code: error?.code ?? "unknown" }));

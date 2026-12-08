@@ -96,7 +96,7 @@ eachBackend("a person's owner tokens are invisible and untouchable to another pe
 
 function subscription(id: string, subject: string) {
 	return {
-		authority_kind: "client_grant" as const,
+		authority_kind: "trusted_owner_agent" as const,
 		callback_url: "https://client.example/hook",
 		client_id: `client_${subject}`,
 		created_at: "2026-12-01T00:00:00.000Z",
@@ -213,7 +213,7 @@ eachBackend("a person's record rejections are invisible and untouchable to anoth
 
 	await assert.rejects(
 		store.insertOrReplay({ ...rejection, inputIndex: 1, scope: B }),
-		{ code: "connector_instance_not_writable" },
+		{ code: "connection_not_writable" },
 	);
 	assert.equal(
 		await store.markAcceptedStale({
