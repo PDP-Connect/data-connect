@@ -300,3 +300,59 @@ test("a removal does not hide the button of a later grant on the same earlier re
   view.rerender(React.createElement(AppPage, { app: group, earlier: earlierProps(renewed) }));
   assert.ok(screen.getByRole("button", { name: "Remove connection" }));
 });
+
+// The grants under one registration can change between the click and the refresh. Failure, retry and Remove follow the registration.
+const withGrants = (grantIds: string[]) => earlierProps(earlierRows.map((row) => row.rowId === "earlier-reading"
+  ? { ...row, connections: [{ clientId: "earlier-reading", inForce: true, grantIds }] } : row));
+async function failFirstRemoval(grantIds: string[]) {
+  failRemoval = true;
+  const view = render(React.createElement(AppPage, { app: group, earlier: withGrants(grantIds) }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  const question = await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
+  fireEvent.click(within(question).getByRole("button", { name: "Remove connection" }));
+  await screen.findByText("Access could not be removed.");
+  return view;
+}
+const assertFailureKept = () => {
+  assert.ok(screen.getByText("Access could not be removed."));
+  assert.ok(screen.getByRole("button", { name: "Try again" }));
+  assert.equal(screen.getByRole("link", { name: "What went wrong" }).getAttribute("href"), "/apps/earlier-reading/technical");
+  assert.ok(screen.getByRole("button", { name: "Remove connection" }));
+};
+
+test("a failed earlier removal stays when one of its grants expires before the refresh", async () => {
+  const view = await failFirstRemoval(["g1", "g2"]);
+  view.rerender(React.createElement(AppPage, { app: group, earlier: withGrants(["g1"]) }));
+  assertFailureKept();
+});
+
+test("a failed earlier removal stays when a new grant appears on the registration", async () => {
+  const view = await failFirstRemoval(["g1"]);
+  view.rerender(React.createElement(AppPage, { app: group, earlier: withGrants(["g1", "g2"]) }));
+  assertFailureKept();
+});
+
+test("a failed earlier removal stays when another tab ends one grant and a new one replaces it", async () => {
+  const view = await failFirstRemoval(["g1", "g2"]);
+  view.rerender(React.createElement(AppPage, { app: group, earlier: withGrants(["g2", "g3"]) }));
+  assertFailureKept();
+});
+
+test("Try again after the grants changed removes the registration and then hides its button", async () => {
+  const view = await failFirstRemoval(["g1", "g2"]);
+  view.rerender(React.createElement(AppPage, { app: group, earlier: withGrants(["g1"]) }));
+  failRemoval = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => assert.equal(calls.length, 2));
+  assert.deepEqual(calls[1], { client_ids: ["earlier-reading"] });
+  await waitFor(() => assert.equal(screen.queryByRole("button", { name: "Remove connection" }), null));
+  assert.equal(screen.queryByText("Access could not be removed."), null);
+});
+
+test("an open earlier question stays open when the grants under the registration change", async () => {
+  const view = render(React.createElement(AppPage, { app: group, earlier: withGrants(["g1", "g2"]) }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
+  view.rerender(React.createElement(AppPage, { app: group, earlier: withGrants(["g1"]) }));
+  assert.ok(screen.getByRole("alertdialog", { name: "Remove this earlier connection?" }));
+});
