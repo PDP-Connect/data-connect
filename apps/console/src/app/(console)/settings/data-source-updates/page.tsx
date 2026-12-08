@@ -14,7 +14,7 @@ import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts";
 import { settingsTrail } from "../settings-trail.ts"
-import { personDate } from "../../history/day-cut.ts";
+import { personDate, personLanguage } from "../../history/day-cut.ts";
 import { readPersonLanguage, readPersonZone } from "../../history/server-day.ts";
 import { AutoUpdateSwitch } from "./auto-update-switch.tsx";
 
@@ -31,7 +31,8 @@ export default async function DataSourcePackagesPage() {
   try {
     const read = await readAddSourceCatalog({ withAutoUpdate: true });
     const zone = await readPersonZone().catch((cause: unknown) => { unstable_rethrow(cause); return 0; });
-    const language = await readPersonLanguage();
+    // A date setting that cannot be read falls back to the defaults; it never hides the packages.
+    const language = await readPersonLanguage().catch((cause: unknown) => { unstable_rethrow(cause); return personLanguage(undefined); });
     autoUpdateEnabled = read.autoUpdate?.enabled ?? null;
     rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(Date.parse(iso), zone, language) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
