@@ -8,6 +8,7 @@ import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
+import { TryAgain } from "../../components/try-again.tsx";
 
 export interface SourceUpdateModel {
   /** False when the offer comes from a kept list that DataConnect has not re-checked: the newest version is not confirmed. */
@@ -69,14 +70,8 @@ function ResolvedSourceUpdate({ updates, ...shared }: Shared & { updates: Promis
 
 function SourceUpdateOffer({ model, ...unchecked }: Shared & { model: Offer }) {
   const shared = { ...unchecked, refused: activeRefusal(unchecked.refused, model === "unavailable" ? null : model) };
-  if (model === "unavailable") {
-    return (
-      <>
-        {shared.refused ? <p role="status">{RELEASE_CHANGED_NOTICE}</p> : null}
-        <p role="alert">Could not check for data source updates. Reload this page to try again.</p>
-      </>
-    );
-  }
+  // A failed update check says nothing here: the check runs again with the page, and its failure is shown in Settings > Data source updates.
+  if (model === "unavailable") return shared.refused ? <p role="status">{RELEASE_CHANGED_NOTICE}</p> : null;
   return model || shared.refused ? <SourceUpdateSection {...shared} model={model} /> : null;
 }
 
@@ -98,7 +93,7 @@ function SourceUpdateSection({
     <div className="mb-6 pdpp-body text-muted-foreground">
       <p>
         {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
-        {model === null ? null : awaitingCurrentOffer ? waitingSentence(model, refused) : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
+        {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
       </p>
       {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
         <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
@@ -149,7 +144,7 @@ function SourceUpdateSection({
 function waitingSentence(model: SourceUpdateModel, refused: Refused): string {
   return refused?.offer === model
     ? "Checking for the current update…"
-    : "DataConnect could not confirm the current update yet. Reload this page to check again.";
+    : "DataConnect could not confirm the current update yet.";
 }
 
 /**

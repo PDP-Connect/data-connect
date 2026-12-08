@@ -6,6 +6,7 @@ import { Row } from "../../components/row.tsx";
 import { findCatalogEntry, readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
 import { addSourceHref, isConnectableEntry } from "../add/add-source-list-model.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "../connector-updates-read.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 /** Use the same availability decision as an Added row, without delaying the source's own actions. */
 export async function AddAnotherAccount({
@@ -16,7 +17,7 @@ export async function AddAnotherAccount({
   deadlineMs?: number;
 }) {
   const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false, preferKept: true }), deadlineMs));
-  if (!read.available) return <p role="alert">Could not check whether another account can be added. Reload this page to try again.</p>;
+  if (!read.available) return <p role="alert">Could not check whether another account can be added. <TryAgain /></p>;
   const catalog = read.data;
   if (!catalog) {
     return null;
@@ -26,7 +27,7 @@ export async function AddAnotherAccount({
   // A kept list may be out of date, so it cannot say that a source that is not installed can be added. An installed
   // source adds an account with the package it already has: nothing is downloaded, so the kept list is enough.
   if (catalog.catalogNotFresh && !lifecycle?.installed) {
-    return <p role="status">Could not confirm whether another account can be added. Reload this page to try again.</p>;
+    return <p role="status">Could not confirm whether another account can be added. <TryAgain /></p>;
   }
   if (!(entry && isConnectableEntry(entry, lifecycle, catalog.catalogTransientlyUnavailable))) {
     return null;
