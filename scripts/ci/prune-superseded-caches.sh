@@ -2,29 +2,52 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Print the Actions cache keys on refs/heads/integration that a newer entry of the same family
-# has replaced. A family is a key with its trailing content hashes removed: each integration
-# merge saves the Console build cache under a new source hash, and a lockfile change saves npm
-# caches under a new lockfile hash. Builds restore only the newest entry of a family (exact key
-# or restore-keys prefix, newest first), so the older entries are never read. They only push
-# out caches that are read, such as the Rust compile caches, once the repository passes its
-# 10 GB limit.
+# Print the Actions cache entries on refs/heads/integration that newer entries replaced, as
+# "ID<TAB>KEY" lines. Delete by ID: one key can hold several versions (a version is the key
+# plus the cached paths, and the Windows release job caches npm downloads from a Dev Drive
+# path under the same key as other jobs), and deleting by key would remove all of them.
 #
-# Only the families below are pruned. Rust caches manage their own keys.
+# Entries are grouped by family and version. A family is a key without the hash that changes
+# from one save to the next:
+#   - Console build cache (next-build-cache-vN-...-LOCKHASH-SOURCEHASH): each integration merge
+#     saves a new source hash. Builds restore the exact key or the newest entry under the
+#     lockfile's prefix, and Next's compiler cache stays valid when it is older, so only the
+#     2 most recently used entries per lockfile are kept. Entries for other lockfiles are their own family,
+#     so a pull request based on an older lockfile keeps its cache.
+#   - npm download and installed-package caches (node-cache-..., node-modules-vN-...,
+#     scene-node-modules-vN-...): the lockfile hash changes. The most recently used entry is
+#     kept, and no entry read or saved in the last 3 hours is deleted, so an older run that
+#     saves late, or a pull request still on the previous lockfile, keeps its cache.
+# "Used" is the later of the save and the last read. Ranking by save time alone would let an
+# older run that saves late outrank the entry current builds read.
+# Other caches (the Rust caches manage their own keys) and other refs are never printed.
 #
-# Usage: prune-superseded-caches.sh CACHES_JSON
-#   CACHES_JSON is the body of GET /repos/{repo}/actions/caches (one page or a merged array).
+# Usage: prune-superseded-caches.sh CACHES_JSON [NOW]
+#   CACHES_JSON: the body of GET /repos/{repo}/actions/caches, or an array of its entries.
+#   NOW: an ISO 8601 time, for tests. Defaults to the current time.
 set -euo pipefail
-caches_json=${1:?usage: prune-superseded-caches.sh CACHES_JSON}
+caches_json=${1:?usage: prune-superseded-caches.sh CACHES_JSON [NOW]}
+now=${2:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
 
-jq -r '
-  def family: [splits("-")] | until(length == 0 or (.[-1] | test("^[0-9a-f]{16,}$") | not); .[:-1]) | join("-");
-  (if type == "array" then . else .actions_caches end)
+jq -r --arg now "$now" '
+  def ishash: test("^[0-9a-f]{16,}$");
+  def strip_hashes: until(length == 0 or (.[-1] | ishash | not); .[:-1]);
+  def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
+  def family:
+    [splits("-")] as $parts
+    | if (.|startswith("next-build-cache-v")) and ($parts[-1] | ishash)
+      then $parts[:-1] | join("-")
+      else $parts | strip_hashes | join("-") end;
+  ($now | epoch) as $now_s
+  | (if type == "array" then . else .actions_caches end)
   | map(select(.ref == "refs/heads/integration"))
   | map(select(.key | test("^(next-build-cache-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
-  | map(. + {family: (.key | family)})
-  | group_by(.family)[]
-  | sort_by(.created_at)
-  | .[:-1][]
-  | .key
+  | map(. + {group: ((.key | family) + " " + (.version // "")),
+             used: ([.created_at, (.last_accessed_at // .created_at)] | map(epoch) | max)})
+  | group_by(.group)[]
+  | sort_by(.used)
+  | if (.[0].key | startswith("next-build-cache-v")) then .[:-2][]
+    else .[:-1][] | select($now_s - .used > 3 * 3600)
+    end
+  | "\(.id)\t\(.key)"
 ' "$caches_json"

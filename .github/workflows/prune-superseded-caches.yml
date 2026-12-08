@@ -4,8 +4,9 @@ name: prune superseded caches
 # (scripts/ci/prune-superseded-caches.sh says which). The repository has a 10 GB cache limit;
 # without this, every integration merge adds a Console build cache copy that no build reads,
 # and once the limit is passed GitHub evicts the caches builds do read, such as the Rust
-# compile caches. Runs on every push to integration, so at most two entries of a family exist
-# between runs. It is a separate job so the test jobs never get write access to caches.
+# compile caches. Runs on every push to integration. A cache that another workflow saves after
+# this run lists the caches is handled by the next push's run. It is a separate job so the
+# test jobs never get write access to caches.
 
 on:
   push:
@@ -45,7 +46,7 @@ jobs:
           gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > caches.json
           bash scripts/ci/prune-superseded-caches.sh caches.json > superseded.txt
           echo "$(wc -l < superseded.txt) superseded entries"
-          while IFS= read -r key; do
-            gh cache delete "$key" --ref refs/heads/integration --repo "$REPO" \
-              || echo "::warning::could not delete $key"
+          # Delete by ID: a key can hold several versions, and only this one was selected.
+          while IFS=$'\t' read -r id key; do
+            gh cache delete "$id" --repo "$REPO" || echo "::warning::could not delete $id $key"
           done < superseded.txt
