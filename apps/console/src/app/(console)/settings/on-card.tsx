@@ -81,7 +81,7 @@ function shortCost(facts: OnRouteFact[]): string | null {
 }
 
 /** The way a live route runs through, from the route's own provider. */
-export type OnWay = { title: string; provider: string; reach: Inventory["providers"][number]["reach"] };
+export type OnWay = { title: string; provider: string; reach: Inventory["providers"][number]["reach"]; /** The way's own note about a port in this address, as written. */ portNote?: string | null };
 
 type AccessStatus = { status: string; sentence: string; tone: "available" | "attention" | "quiet" };
 
@@ -177,7 +177,7 @@ export function OnCard({
   const ends = expiryLine(route, { ...dates, now });
   const cost = shortCost(facts);
   const readers = trafficReaders(facts);
-  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}` : null;
+  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}${way.portNote ? `. ${way.portNote}` : ""}` : null;
   const access = accessStatuses(route, way?.reach);
   return (
     <section aria-label="On" className="grid">

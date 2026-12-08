@@ -21,7 +21,7 @@ import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routePortNote, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -1697,11 +1697,15 @@ export function RemoteAccessSetting({
             // The way the route runs through, from the provider that created it — never the way
             // the catalog happens to select now.
             const routeProvider = route.providerId != null ? inventory?.providers.find((item) => item.providerId === route.providerId) : undefined;
-            const onWay = routeProvider
+            // A port chosen as the way starts is known only from the route; before that, from the way.
+            const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
+            const routeNote = routePortNote(route);
+            const onWay = routeProvider && onRow
               ? {
-                  title: plain(wayRow(routeProvider, capabilities, blocks).title),
+                  title: plain(onRow.title),
                   provider: serviceName(routeProvider.providerId),
                   reach: routeProvider.reach,
+                  portNote: routeNote === undefined ? onRow.portNote : routeNote,
                 }
               : null;
             return (

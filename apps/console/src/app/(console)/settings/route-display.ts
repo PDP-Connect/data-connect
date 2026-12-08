@@ -22,6 +22,8 @@ export type RouteDisplayInput = {
   binding?: { remedy?: { id?: string } | null };
   /** True when the owner asked for a stop that settled. False when the host holds no such stop. Absent when it was not asked. */
   stopRequested?: boolean;
+  /** What the way says about this route's address once it is on. Absent while the server does not pass it. */
+  properties?: { address?: { portInAddress?: boolean | null; portNote?: string | null } };
 };
 
 /** A route can be offered only while published and verified. */
@@ -183,6 +185,16 @@ export function routeCardProofLine(
   if (route.state === "released" && route.cleanup.state === "confirmed") return null;
   const verified = route.presentation ? route.presentation.label === "Verified" : route.verification.status === "verified";
   return verified ? proofLine(route, now, options) : null;
+}
+
+/**
+ * The route's own data about a port in its address: the way's note when the address has a port, null when
+ * it has none or the way wrote no note, and undefined when the route says nothing.
+ */
+export function routePortNote(route: RouteDisplayInput): string | null | undefined {
+  const address = route.properties?.address;
+  if (typeof address?.portInAddress !== "boolean") return undefined;
+  return address.portInAddress && typeof address.portNote === "string" && address.portNote.trim() !== "" ? address.portNote : null;
 }
 
 /** Under "Turning on" while the first check of a new address runs. */

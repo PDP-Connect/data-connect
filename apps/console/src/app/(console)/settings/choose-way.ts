@@ -22,6 +22,8 @@ export type WayRow = {
   usable: boolean;
   /** What stops the way, in plain words. Null when nothing does. */
   missing: Missing | null;
+  /** The way's own note about a port, shown as written, only when its address is known to carry one. */
+  portNote: string | null;
 };
 
 /** What the list is for. An assistant that runs on the internet cannot use an address that works only on your own devices. */
@@ -44,6 +46,35 @@ const isDevelopmentOnly = (provider: Provider) => {
 };
 
 const prerequisiteState = (provider: Provider, id: string) => provider.prerequisites.find((item) => item.id === id)?.state;
+
+type Known<T> = { known: true; value: T } | { known: false; reason: string };
+/**
+ * What a way states about its address and account, as the relay library declares them. The server may
+ * not pass them yet: absent means not known, and then nothing is shown or reordered for it.
+ */
+type WayFacts = { needsAccount?: Known<boolean>; accountFree?: Known<boolean>; portInAddress?: Known<boolean>; portNote?: string | null };
+const factsOf = (provider: Provider): WayFacts => provider as Provider & WayFacts;
+const isKnown = (fact: Known<boolean> | undefined, value: boolean) => fact?.known === true && fact.value === value;
+
+/** The way's own note about a port, when its address is known to carry one. A port chosen as the way starts is not known yet. */
+function portNoteOf(provider: Provider): string | null {
+  const { portInAddress, portNote } = factsOf(provider);
+  return isKnown(portInAddress, true) && typeof portNote === "string" && portNote.trim() !== "" ? portNote : null;
+}
+
+/** True when the way's data says it needs an account and that the account is free. */
+const freeAccountOf = (provider: Provider): boolean => isKnown(factsOf(provider).needsAccount, true) && isKnown(factsOf(provider).accountFree, true);
+
+/**
+ * For an assistant on the internet: among the ready ways that keep their address and whose port is known,
+ * the ones with no port go first, each keeping its own order. Every other way keeps its place.
+ */
+function noPortFirst(providers: Provider[], ready: (item: Provider) => boolean): Provider[] {
+  const moves = (item: Provider) => ready(item) && !isQuickTest(item.providerId) && factsOf(item).portInAddress?.known === true;
+  const moving = providers.filter(moves);
+  const queue = [...moving.filter((item) => !isKnown(factsOf(item).portInAddress, true)), ...moving.filter((item) => isKnown(factsOf(item).portInAddress, true))];
+  return providers.map((item) => (moves(item) ? queue.shift()! : item));
+}
 
 const isTailscale = (provider: Provider) => provider.providerId.startsWith("tailscale-");
 
@@ -131,15 +162,17 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
 /**
  * Every way this console has words for, for the assistant being connected, in list order, not by readiness.
  * For an assistant on the internet a way whose address can stop within minutes goes last: the assistant
- * keeps the address it was given.
+ * keeps the address it was given. For that assistant a ready way whose address has no port also comes
+ * before a ready one whose address has a port.
  */
-function listedProviders(inventory: Inventory, scope: WayScope): Provider[] {
+function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Provider) => boolean): Provider[] {
   const forAssistant = scope.assistantReach === "internet";
   const rank = (item: Provider) => (forAssistant && isQuickTest(item.providerId) ? WAY_IDS.length : 0) + WAY_IDS.indexOf(item.providerId);
-  return inventory.providers
+  const listed = inventory.providers
     .filter((item) => !isDevelopmentOnly(item) && Object.hasOwn(WAY_TEXT, item.providerId))
     .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
     .sort((a, b) => rank(a) - rank(b));
+  return forAssistant ? noPortFirst(listed, ready) : listed;
 }
 
 /**
@@ -154,9 +187,8 @@ export function recommendedWay(
   blocks: Blocks = {},
   scope: WayScope = {}
 ): Provider | undefined {
-  return listedProviders(inventory, scope).find(
-    (item) => !(scope.assistantReach === "internet" && isQuickTest(item.providerId)) && missingFor(item, capabilities, blocks) === null
-  );
+  const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
+  return listedProviders(inventory, scope, ready).find((item) => !(scope.assistantReach === "internet" && isQuickTest(item.providerId)) && ready(item));
 }
 
 export function wayRow(
@@ -176,6 +208,7 @@ export function wayRow(
     line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
     usable: missing === null,
     missing,
+    portNote: portNoteOf(provider),
   };
 }
 
@@ -190,7 +223,8 @@ export function wayList(
   capabilities: Capabilities,
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } & WayScope = {}
 ): { featured: WayRow[]; more: WayRow[] } {
-  const rows = listedProviders(inventory, options)
+  const ready = (item: Provider) => missingFor(item, capabilities, options.blocks ?? {}) === null;
+  const rows = listedProviders(inventory, options, ready)
     .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
     .filter((row) => !row.missing?.cannotRun);
   if (options.assistantReach === "internet") {
@@ -204,16 +238,17 @@ export function wayList(
 }
 
 /**
- * For an assistant on the internet: the name of the first way in the list that keeps its address and is
- * not ready yet, or null when the list has none. The way's data as the console receives it does not say
- * whether its address stays the same, so a way that is not a quick test counts as keeping it.
+ * For an assistant on the internet: the first way in the list that keeps its address and is not ready yet,
+ * by name, and whether its data says it needs an account that is free; null when the list has none. A way
+ * that is not a quick test counts as keeping its address.
  */
 export function lastingWayToSetUp(
   inventory: Inventory,
   capabilities: Capabilities,
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
-): string | null {
+): { name: string; freeAccount: boolean } | null {
   const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
   const row = [...featured, ...more].find((item) => !isQuickTest(item.providerId) && !item.usable);
-  return row ? serviceName(row.providerId) : null;
+  const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
+  return row && provider ? { name: serviceName(row.providerId), freeAccount: freeAccountOf(provider) } : null;
 }

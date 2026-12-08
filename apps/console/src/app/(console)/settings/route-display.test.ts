@@ -329,7 +329,7 @@ test("server presentation controls On even when the raw route and lifecycle say 
 
 test("once a way is on, its route says whether the address has a port; without that the route says nothing", () => {
   const note = "Made-up note the way wrote about its port.";
-  const withAddress = (address: unknown) => ({ ...staleRoute, properties: { address } });
+  const withAddress = (address: { portInAddress: boolean | null; portNote: string | null }): RouteDisplayInput => ({ ...staleRoute, properties: { address } });
   assert.equal(routePortNote(withAddress({ portInAddress: true, portNote: note })), note);
   assert.equal(routePortNote(withAddress({ portInAddress: false, portNote: null })), null);
   assert.equal(routePortNote(withAddress({ portInAddress: true, portNote: null })), null, "the way wrote no note");
