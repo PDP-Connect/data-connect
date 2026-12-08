@@ -11,7 +11,7 @@ import { InviteFlow } from "./invite-flow.tsx";
 const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
-const expectedCopy2 = /Set a password/;
+const expectedCopy2 = /Your name and password/;
 const expectedCopy3 = /already signed in/;
 const expectedCopy4 = /can’t be used/;
 const expectedCopy5 = /reopen the original link/;
@@ -110,13 +110,15 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
+      assert.match(container.textContent ?? "", /This invite expires on/);
+      assert.equal(dom.window.sessionStorage.length, 0);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
       assert.equal(container.querySelector("details"), null);
       assert.match(container.textContent ?? "", /Whoever controls the server could get at what it stores/);
 
       await act(async () => button(container, "Continue").click());
-      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
       assert.equal(container.querySelector('[role="status"]'), null);
       await act(async () => button(container, "Set a password").click());
@@ -158,7 +160,7 @@ test("offers provider sign-in through a native same-origin form when configured"
     async (container, dom) => {
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
-      assert.match(container.querySelector("h1")?.textContent ?? "", /How do you want to sign in/);
+      assert.match(container.querySelector("h1")?.textContent ?? "", /Choose how you’ll sign in/);
       assert.equal(providerReads, 1);
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);
@@ -236,7 +238,7 @@ test("does not wait for provider lookup before allowing password sign-in", async
       await act(async () => button(container, "Continue").click());
       assert.match(container.textContent ?? "", /Checking for a sign-in service/);
       await act(async () => button(container, "Set a password").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
       resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
       await act(async () => Promise.resolve());
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
@@ -266,6 +268,7 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
     },
     async (container) => {
       assert.match(container.textContent ?? "", expectedCopy3);
+      assert.equal(container.querySelector('a[href="/"]')?.textContent?.trim(), "Back to DataConnect");
       assert.equal(container.querySelector("form"), null);
       assert.deepEqual(calls, [previewPath]);
       await act(async () => button(container, "Sign out").click());
@@ -403,7 +406,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
       `#token=${token}`,
       () => Response.json({ error: { code } }, { status })
     );
-    assert.equal(result?.title, "How do you want to sign in?");
+    assert.equal(result?.title, "Choose how you’ll sign in");
     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
     assert.equal(result?.providerForm, false);
     assert.equal(result?.passwordChoice, true);
