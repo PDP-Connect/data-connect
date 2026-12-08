@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readPersonZone } from "../../../history/server-day.ts";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
@@ -48,11 +48,12 @@ export default async function SourceTechnicalRoute({
 					))}
 				</RowGroup>
 				{process.env.NODE_ENV !== "production" && sp.demo ? null : (
-					<SourcePackageDetails connectorId={model.connectorId} sourceName={model.displayName} zone={await readPersonZone()} />
+					<SourcePackageDetails connectorId={model.connectorId} language={await readPersonLanguage()} sourceName={model.displayName} zone={await readPersonZone()} />
 				)}
         <SourceTechnicalDetails
 					model={model}
 					now={new Date().toISOString()}
+					language={await readPersonLanguage()}
 					zone={await readPersonZone()}
 					dangerError={sp.error}
 					dangerMessage={sp.message}

@@ -2131,11 +2131,9 @@ export async function getDatasetSummary(): Promise<DatasetSummary> {
 /**
  * Force a synchronous rebuild of the dataset-summary projection via the
  * existing owner-authenticated `POST /_ref/dataset/summary/rebuild` route.
- * This is the owner recovery path for a projection auto-heal has given up
- * on (`failed` after exhausting its bounded consecutive-failure cap in
- * `dataset-summary-read-model.ts`) — it calls the same bounded-retry
- * rebuild directly, independent of the read path's own cooldown/cap, so an
- * owner is never blocked from trying again immediately.
+ * This is the owner recovery path for a projection the read path's retained-size
+ * auto-reconcile has not repaired — it rebuilds directly, independent of the
+ * read path's own cooldown, so an owner is never blocked from trying again.
  */
 export async function rebuildDatasetSummary(): Promise<DatasetSummary> {
   return (await refFetch("/_ref/dataset/summary/rebuild", undefined, {
@@ -2398,6 +2396,19 @@ export interface DeploymentDiagnostics {
       | "relation_key_indexes_missing";
     message: string;
   }>;
+}
+
+/** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
+export const SERVER_ADDRESS_READ_MS = 5000;
+
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
+ * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
+ * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
+ */
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
@@ -3836,9 +3847,9 @@ export async function abandonBrowserEnrollmentShell(
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
 }
 
-export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
 export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
-export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {

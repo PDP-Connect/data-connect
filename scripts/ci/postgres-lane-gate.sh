@@ -7,8 +7,9 @@
 # its diff from the first parent. With POSTGRES_LANE_GATE_PATHS=stdin it reads
 # the changed paths from standard input instead (for the test).
 # Schedule, manual and push runs always run the lane. A pull request runs it when
-# its base is integration or a design/set1-on-integration-* branch, when it is
-# the batch PR from integration into main, or when it changes one of the lane's
+# its base is integration, feat/people, a feat/people-* or people/* branch or a
+# design/set1-on-integration-* branch, when it is the batch PR from integration
+# into main, or when it changes one of the lane's
 # inputs below, whatever its base.
 set -euo pipefail
 event="$1"
@@ -16,8 +17,11 @@ base="$2"
 head="${3:-}"
 # The batch PR from integration into main is the last full PostgreSQL run
 # before main, because PRs into integration may run only affected files.
-if [[ "$event" != pull_request || "$base" == integration || "$base" == design/set1-on-integration-* ||
-  ("$base" == main && "$head" == integration) ]]; then
+if [[ "$event" != pull_request || "$base" == integration || "$base" == feat/people || "$base" == feat/people-* ||
+  "$base" == people/* || "$base" == design/set1-on-integration-* || ("$base" == main && "$head" == integration) ]]; then
+  # Read any piped path list before exiting, so a caller still writing it
+  # never gets EPIPE.
+  [[ "${POSTGRES_LANE_GATE_PATHS:-}" == stdin ]] && cat >/dev/null
   echo run=true
   exit 0
 fi

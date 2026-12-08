@@ -23,7 +23,7 @@ mock.module("../lib/data-source.ts", {
   namedExports: { liveDashboardDataSource: { listConnectorSummaries: () => Promise.resolve({ data: [] }) } },
 });
 mock.module("../lib/rs-client.ts", { namedExports: { listConnectorManifests: () => Promise.resolve([]) } });
-mock.module("../history/server-day.ts", { namedExports: { readPersonOffset: () => Promise.resolve(0) } });
+mock.module("../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: () => Promise.resolve(0) } });
 mock.module("../apps/load-source-names.ts", {
   namedExports: { loadSourceNames: () => Promise.resolve(new Map()) },
 });

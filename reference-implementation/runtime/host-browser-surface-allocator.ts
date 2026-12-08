@@ -21,11 +21,6 @@ const DEFAULT_RELEASE_RECONCILE_MAX_INTERVAL_MS = 600_000;
 const RELEASE_RETRY_JITTER = 0.2;
 
 export interface HostBrowserSurfaceLeaseBinding {
-	/**
-	 * True only when the owner has exactly one connection of this connector,
-	 * so the host may move its old per-connector profile to this connection.
-	 */
-	readonly migrateConnectorProfile?: boolean;
 	readonly runId: string;
 	readonly surfaceId: string;
 }
@@ -246,7 +241,6 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #token: string;
 	readonly #leasesBySurfaceId = new Map<string, HostLeaseRecord>();
 	readonly #pendingRunIdsBySurfaceId = new Map<string, string>();
-	readonly #migrateProfileBySurfaceId = new Map<string, boolean>();
 	readonly #surfaceIdsByRunId = new Map<string, string>();
 	/**
 	 * Runs whose start was sent and whose host state nothing owns yet. A run
@@ -307,10 +301,6 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 
 	bindRunToSurface(binding: HostBrowserSurfaceLeaseBinding): void {
 		this.#pendingRunIdsBySurfaceId.set(binding.surfaceId, binding.runId);
-		this.#migrateProfileBySurfaceId.set(
-			binding.surfaceId,
-			binding.migrateConnectorProfile === true,
-		);
 	}
 
 	lastStartFailure(runId: string): HostBrowserSurfaceStartFailure | undefined {
@@ -423,8 +413,6 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				connector_id:
 					canonicalConnectorKey(request.connectorId) ?? request.connectorId,
 				connection_id: connectionId,
-				migrate_connector_profile:
-					this.#migrateProfileBySurfaceId.get(request.surfaceId) === true,
 				headless: this.#headless,
 			});
 			hostLease = parseHostSurfaceLeaseResponse(response);
@@ -666,7 +654,6 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	#forgetBinding(surfaceId: string, runId: string): void {
 		if (this.#isBound(surfaceId, runId)) {
 			this.#pendingRunIdsBySurfaceId.delete(surfaceId);
-			this.#migrateProfileBySurfaceId.delete(surfaceId);
 		}
 	}
 

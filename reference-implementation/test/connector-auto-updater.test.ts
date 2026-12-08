@@ -548,7 +548,10 @@ test("owner routes: the switch is read and set, and the history row never leaves
       handleError: (_res, error) => { throw error; },
       pdppError: (_res, status, code) => { failures.push({ code, status }); },
       readinessResolver: { resolveMany: async () => [] } as never,
+      callerIsAdmin: async () => true,
+      requireAdmin: () => undefined,
       requireOwner: () => undefined,
+      requirePerson: () => undefined,
       requireToken: () => undefined,
       service,
     });
@@ -588,7 +591,10 @@ async function projectionOf(service: ReturnType<typeof createConnectorInstallSer
     handleError: (_res, error) => { throw error; },
     pdppError: () => undefined,
     readinessResolver: { resolveMany: async () => [] } as never,
+    callerIsAdmin: async () => true,
+    requireAdmin: () => undefined,
     requireOwner: () => undefined,
+    requirePerson: () => undefined,
     requireToken: () => undefined,
     service,
   });

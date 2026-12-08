@@ -30,13 +30,13 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   __resetClientEventSubscriptionStoreForTests,
-  claimDueQueue,
+  claimQueueDelivery,
   createPostgresClientEventSubscriptionStore,
   getDefaultClientEventSubscriptionStore,
-  insertAttempt,
+  finishQueueDelivery,
   listActiveSubscriptions,
   listAttemptsForQueue,
-  updateQueueAttempt,
+  listDueQueue,
 } from "../server/stores/client-event-subscription-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -114,7 +114,7 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     // Enqueue a test event and confirm the worker-facing claim path
     // surfaces it joined to the subscription's secret + status.
     await executeEnqueueTestEvent(actor, created.subscriptionId, deps(store));
-    const due = await claimDueQueue(new Date(Date.now() + 60_000).toISOString());
+    const due = await listDueQueue(new Date(Date.now() + 60_000).toISOString());
     assert.ok(due.length >= 1, "expected at least the verify + test events to be due");
     const testRow = due.find((r) => r.event_type === "pdpp.subscription.test");
     assert.ok(testRow, "pdpp.subscription.test must be claimable");
@@ -124,9 +124,20 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     assert.ok(testRow.secret_text.length > 0);
 
     // Attempt log path (worker behavior).
-    const now = new Date().toISOString();
-    await insertAttempt(testRow.queue_id, now, 200, true, 12, null, "ok");
-    await updateQueueAttempt(testRow.queue_id, 1, now, "delivered", null);
+    const nowMs = Date.now();
+    const firstClaim = await claimQueueDelivery(testRow, nowMs);
+    assert.ok(firstClaim);
+    assert.equal(await claimQueueDelivery(testRow, nowMs), null);
+    const afterExpiryMs = nowMs + 120_000;
+    const recoveredClaim = await claimQueueDelivery(testRow, afterExpiryMs);
+    assert.ok(recoveredClaim && recoveredClaim !== firstClaim);
+    const now = new Date(afterExpiryMs).toISOString();
+    const transition = {
+      attemptCount: 1, nextAttemptAt: now, status: "delivered", lastError: null,
+      attempt: { statusCode: 200, ok: true, latencyMs: 12, responseSnippet: "ok" },
+    } as const;
+    assert.equal(await finishQueueDelivery(testRow, firstClaim, now, transition), false);
+    assert.equal(await finishQueueDelivery(testRow, recoveredClaim, now, transition), true);
     const attempts = await listAttemptsForQueue(testRow.queue_id);
     assert.equal(attempts.length, 1);
     const [firstAttempt] = attempts;
@@ -149,7 +160,7 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
     assert.equal(revoke.affected, 1);
     assert.equal(revoke.notified, 1);
 
-    const dueAfter = await claimDueQueue(new Date(Date.now() + 60_000).toISOString());
+    const dueAfter = await listDueQueue(new Date(Date.now() + 60_000).toISOString());
     const revokedEvent = dueAfter.find((r) => r.event_type === "pdpp.grant.revoked");
     assert.ok(revokedEvent, "grant.revoked envelope must be queued");
     assert.equal(revokedEvent.subscription_status, "disabled_revoked");

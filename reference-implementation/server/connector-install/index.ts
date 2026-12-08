@@ -1033,6 +1033,18 @@ async function installStagedEntry(options: {
   }
 }
 
+/**
+ * `currentVersionOnly` limits an install to the catalog's current approved target, the one `update` picks.
+ * An install without it may choose any version the verified catalog still lists, which is also the
+ * deliberate rollback path, so the caller must be an admin.
+ */
+export interface ConnectorInstallOptions {
+  readonly currentVersionOnly?: boolean;
+}
+
+/** What `installEntry` takes: the caller's limits plus, for an unattended swap, the facts it was planned on. */
+type InstallEntryOptions = ConnectorInstallOptions & { readonly unattended?: UnattendedSwap };
+
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
@@ -1062,7 +1074,12 @@ export interface ConnectorInstallService {
     signal?: AbortSignal,
     onPendingChange?: () => void
   ) => Promise<void>;
-  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
+  install: (
+    connectorId: string,
+    digest: string,
+    mode?: "add" | "pinned",
+    options?: ConnectorInstallOptions
+  ) => Promise<ConnectorInstallRecord>;
   /** The signed manifest of the catalog's latest release, or of the release with `digest` when one is named. */
   resolveManifestFromCatalog?: (connectorId: string, digest?: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
@@ -1080,7 +1097,7 @@ export interface ConnectorInstallService {
    */
   update: (
     connectorId: string,
-    options?: { readonly expectDigest?: string; readonly unattended?: UnattendedSwap }
+    options?: ConnectorInstallOptions & { readonly expectDigest?: string; readonly unattended?: UnattendedSwap }
   ) => Promise<ConnectorInstallRecord>;
   /** Automatic-update state: the owner's switch, the previous-install history row, the swap in flight, held and skipped updates. */
   readonly autoUpdateState?: AutoUpdateStateStore;
@@ -1757,17 +1774,21 @@ export function createConnectorInstallService(options: {
     }
     return failed;
   };
+  /** The target `update` picks: the catalog's current entry for this connector. */
+  const currentCatalogTarget = async (connectorId: string, signal?: AbortSignal): Promise<ConnectorCatalogEntry | undefined> =>
+    connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
-    stopSignal?: AbortSignal, plan?: UnattendedSwap
+    stopSignal?: AbortSignal, options?: InstallEntryOptions
   ): Promise<ConnectorInstallRecord>;
   function installEntry(
     connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
-    stopSignal?: AbortSignal, plan?: UnattendedSwap
+    stopSignal?: AbortSignal, installOptions: InstallEntryOptions = {}
   ): Promise<ConnectorInstallRecord | null> {
+    const plan = installOptions.unattended;
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
     const signal = stopSignal ? AbortSignal.any([deadline.signal, stopSignal]) : deadline.signal;
@@ -1806,6 +1827,13 @@ export function createConnectorInstallService(options: {
                 );
                 return { record: inspected.record, changed: false };
               }
+            }
+            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
+            // when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
+                code: "connector_version_not_current",
+              });
             }
             signal.throwIfAborted();
             // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
@@ -1848,9 +1876,9 @@ export function createConnectorInstallService(options: {
     });
     return result.record;
   }
-  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned", options) => {
     if (mode === "add") {
-      return await installEntry(connectorId, { addDigest: digest });
+      return await installEntry(connectorId, { addDigest: digest }, false, undefined, options);
     }
     const entries = await freshCatalog();
     const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
@@ -1858,7 +1886,7 @@ export function createConnectorInstallService(options: {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
-    return await installEntry(connectorId, entry);
+    return await installEntry(connectorId, entry, false, undefined, options);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
     connectorIds, report, signal, onPendingChange
@@ -2106,7 +2134,7 @@ export function createConnectorInstallService(options: {
       }
       if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      return await installEntry(connectorId, candidate, false, undefined, updateOptions?.unattended);
+      return await installEntry(connectorId, candidate, false, undefined, updateOptions);
     },
   };
 }

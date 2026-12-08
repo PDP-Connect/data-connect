@@ -29,6 +29,7 @@ const TOP_LEVEL_REGEX_2 = /spine exploded/;
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import {
   emitSpineEvent,
   getLatestRunEvent,
@@ -41,6 +42,7 @@ import {
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { MountRefRunStatusContext, RunStatusBody } from "../server/routes/ref-run-status.ts";
 import { mountRefRunStatus } from "../server/routes/ref-run-status.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
@@ -70,7 +72,10 @@ function makeApp() {
       if (typeof handler !== "function") {
         throw new Error("route handler missing");
       }
-      routes[`GET ${path}`] = handler as TestHandler;
+      routes[`GET ${path}`] = async (req, res) => (handler as TestHandler)(
+        { ...req, readAuthority: await mintReadAuthority("person_session", "owner_local") } as TestRequest,
+        res
+      );
       middleware[`GET ${path}`] = fns.slice(0, -1);
       return app;
     },
@@ -117,6 +122,8 @@ const INSTALL_OWNER = personScopeFromOwnerToken({});
 
 function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return {
+    canAccessRun: () => Promise.resolve(true),
+    getActiveRunOwner: () => "owner_local",
     controller: { findActiveRunByRunId: () => null },
     getRunRecordOutcomes: () => ({ rejected_in_batches: 0, unaccounted_by_stream: {} }),
     getRunStartedEvent: () => null,
@@ -136,6 +143,7 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
     },
     // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
     requireOwnerSession: () => {},
+    requireReadAuthority: () => undefined,
     ...overrides,
   };
 }
@@ -144,9 +152,9 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
 function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return makeCtx({
     getLatestRunEvent: (runId, connectionId, scope) => getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key) => getRunRecordOutcomes(key),
-    getRunStartedEvent: (runId, connectionId) => getRunStartedEvent(runId, connectionId),
-    getRunTerminalEvent: (runId, connectionId) => getRunTerminalEvent(runId, connectionId),
+    getRunRecordOutcomes: (key, scope) => getRunRecordOutcomes(key, scope.personId),
+    getRunStartedEvent: (runId, scope, connectionId) => getRunStartedEvent(runId, scope.personId, connectionId),
+    getRunTerminalEvent: (runId, scope, connectionId) => getRunTerminalEvent(runId, scope.personId, connectionId),
     listRunConnectionIds: (runId, scope) => listRunLifecycleConnectionIds(runId, scope),
     ...overrides,
   });
@@ -158,9 +166,10 @@ function getRoute(app: ReturnType<typeof makeApp>, route: string): TestHandler {
   return handler;
 }
 
-function freshDb(t: { after: (callback: () => void) => void }): void {
+async function freshDb(t: { after: (callback: () => void) => void }): Promise<void> {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-run-status-"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   t.after(() => {
     closeDb();
   });
@@ -234,7 +243,7 @@ test("run-status route: gated by requireOwnerSession before the handler", () => 
   mountRefRunStatus(app, makeCtx({ requireOwnerSession: ownerGate }));
   const middleware = app.middleware[ROUTE];
   assert.ok(middleware);
-  assert.equal(middleware.length, 1, "exactly one middleware is registered");
+  assert.equal(middleware.length, 2, "session and authority middleware are registered");
   assert.equal(middleware[0], ownerGate, "requireOwnerSession is that middleware");
 });
 
@@ -281,7 +290,7 @@ test("run-status route: active run resolves with status active and identity fiel
 // ---------------------------------------------------------------------------
 
 test("run-status route: terminal run resolves from the spine with typed failure summary", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_done");
   await emitFailed("run_done");
 
@@ -309,7 +318,7 @@ test("run-status route: terminal run resolves from the spine with typed failure 
 });
 
 test("run-status route: completed run has no failure summary", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_ok");
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
@@ -338,7 +347,7 @@ test("run-status route: completed run has no failure summary", async (t) => {
 // Collection Profile 0.2.0, Sections 5.5 and 5.11: no action is inferred
 // from the connector's error text, and that text stays visible.
 test("run-status route: a connector auth error code is kept as the connector's text, with no inferred guidance", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_auth_failed");
   await emitFailed("run_auth_failed", { connectorErrorMessage: "ynab_auth_failed" });
 
@@ -356,7 +365,7 @@ test("run-status route: a connector auth error code is kept as the connector's t
 });
 
 test("run-status route: known_gaps passes through from the terminal event, window-independent of the timeline page", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_gaps");
   const knownGaps = [
     { kind: "stream_skipped", reason: "manifest_stream_unresolved", severity: "transient", stream: "messages" },
@@ -470,7 +479,7 @@ async function fetchRunStatus(runId: string): Promise<TestResponse> {
 }
 
 test("run-status route: record_outcomes sums every batch and evidence event of an active run", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_active");
   await emitBatch("run_outcomes_active", "orders", 2);
   await emitBatch("run_outcomes_active", "orders", 0);
@@ -492,7 +501,7 @@ test("run-status route: record_outcomes sums every batch and evidence event of a
 });
 
 test("run-status route: the terminal event's rejected total wins over the batch sum", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_terminal");
   await emitBatch("run_outcomes_terminal", "orders", 2);
   await emitCompleted("run_outcomes_terminal", { records_permanently_rejected: 7 });
@@ -504,7 +513,7 @@ test("run-status route: the terminal event's rejected total wins over the batch 
 });
 
 test("run-status route: a finished run with no terminal total falls back to the batch sum", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_fallback");
   await emitBatch("run_outcomes_fallback", "orders", 2);
   await emitBatch("run_outcomes_fallback", "orders", 1);
@@ -516,7 +525,7 @@ test("run-status route: a finished run with no terminal total falls back to the 
 });
 
 test("run-status route: a run with no rejected or unaccounted records reports zero and no streams", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_clean");
   await emitBatch("run_outcomes_clean", "orders", 0);
   await emitEvidence("run_outcomes_clean", "orders", 0);
@@ -528,7 +537,7 @@ test("run-status route: a run with no rejected or unaccounted records reports ze
 });
 
 test("run-status route: batch events without a count make the rejected total absent, not 0", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_legacy");
   await emitBatch("run_outcomes_legacy", "orders", 2);
   await emitBatch("run_outcomes_legacy", "orders");
@@ -541,13 +550,13 @@ test("run-status route: batch events without a count make the rejected total abs
 });
 
 test("run-status route: totals cover a run whose events span more than one timeline page", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_outcomes_long");
   for (let i = 0; i < 250; i += 1) {
     await emitBatch("run_outcomes_long", "orders", 1);
   }
   await emitEvidence("run_outcomes_long", "orders", 9);
-  const firstPage = await listSpineEventsPage("run", "run_outcomes_long", { limit: 100 });
+  const firstPage = await listSpineEventsPage("run", "run_outcomes_long", { subjectId: "owner_local", limit: 100 });
   assert.equal(firstPage.events.length, 100, "the timeline needs several pages for this run");
 
   const res = await fetchRunStatus("run_outcomes_long");
@@ -757,7 +766,7 @@ test("run-status route: a run whose connection cannot be read reports no rejecte
 });
 
 test("run-status route: terminal event wins over not-yet-finalized flight state", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_racing");
   await emitFailed("run_racing");
 
@@ -786,7 +795,7 @@ test("run-status route: terminal event wins over not-yet-finalized flight state"
 // ---------------------------------------------------------------------------
 
 test("run-status route: started run with no terminal event and no flight state reads active", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_orphaned");
 
   const app = makeApp();
@@ -802,7 +811,7 @@ test("run-status route: started run with no terminal event and no flight state r
 });
 
 test("run-status route: browser-surface-only failure resolves instead of dangling 404", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitSpineEvent({
     actor_id: "chase",
     actor_type: "runtime",
@@ -854,7 +863,7 @@ test("run-status route: browser-surface-only failure resolves instead of danglin
 // ---------------------------------------------------------------------------
 
 test("run-status route: unknown run id gets the typed not_found envelope", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const app = makeApp();
   mountRefRunStatus(app, makeSpineCtx());
   const res = makeRes();
@@ -866,7 +875,7 @@ test("run-status route: unknown run id gets the typed not_found envelope", async
 });
 
 test("run-status route: no controller configured still resolves spine-known runs", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   await emitStarted("run_no_controller");
   await emitFailed("run_no_controller");
 

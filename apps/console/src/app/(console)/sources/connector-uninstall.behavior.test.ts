@@ -90,6 +90,10 @@ const components = (async () => {
       },
     },
   });
+  // A server action: under Next.js the client imports only its reference, so the test stands it in too.
+  mock.module(new URL("./add/approve-offered-connector-update.ts", import.meta.url).href, {
+    namedExports: { approveOfferedConnectorUpdate: async () => ({ ok: true }) },
+  });
   const { PackageTable } = await import("../settings/packages/package-table.tsx");
   return { PackageTable, dom };
 })();
@@ -115,6 +119,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 }
 
 const row: PackageRow = {
+  autoUpdateKnown: true,
   failedLine: null,
   held: null,
   needsYou: false,

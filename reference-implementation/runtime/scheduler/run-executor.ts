@@ -1059,6 +1059,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     watchdog: AttemptWatchdog,
     connectorId: string,
     connectorInstanceId: string,
+    ownerSubjectId: string,
     unregisterCancellationBox: { value: (() => void) | null }
   ): NonNullable<RunConnectorCall["onStarted"]> {
     return (run) => {
@@ -1075,6 +1076,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           cancel: () => watchdog.cancel(),
           connectorId,
           connectorInstanceId,
+          ownerSubjectId,
           runId: startedRun.runId,
         }) ?? null;
     };
@@ -1247,6 +1249,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         watchdog,
         connectorId,
         connectorInstanceId,
+        schedule.ownerSubjectId,
         unregisterCancellationBox
       ),
       runId,

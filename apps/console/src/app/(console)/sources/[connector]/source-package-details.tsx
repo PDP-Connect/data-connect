@@ -52,7 +52,7 @@ export function PackageDetailsRows({ details }: { details: PackageDetails }) {
 }
 
 /** Reads the installed version and update facts. A server that cannot answer leaves this section out. */
-export async function SourcePackageDetails({ connectorId, sourceName, zone }: { connectorId: string; sourceName: string; zone: PersonZone }) {
+export async function SourcePackageDetails({ connectorId, language, sourceName, zone }: { connectorId: string; language: string; sourceName: string; zone: PersonZone }) {
   const [installed, autoUpdate] = await Promise.all([
     listConnectorInstallStatus().catch(() => []),
     getConnectorAutoUpdate().catch(() => null),
@@ -62,7 +62,7 @@ export async function SourcePackageDetails({ connectorId, sourceName, zone }: { 
       details={buildPackageDetails({
         autoUpdate,
         connectorId,
-        formatDate: (iso) => personDate(Date.parse(iso), zone, false),
+        formatDate: (iso) => personDate(Date.parse(iso), zone, language),
         installed,
         sourceName,
       })}

@@ -9,7 +9,7 @@ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { sourceAppRecency } from "./source-app-recent.ts";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module("next/headers", { namedExports: { cookies: () => ({ get: () => undefined }) } });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: () => ({ get: () => undefined }) } });
 
 const NOW = Date.parse("2026-12-06T00:00:00Z");
 const row = (connectionIds: string[], issued: string, lastRead: string | null = null) => ({
@@ -85,7 +85,7 @@ test("more than three apps show the first three and a row to the full list, with
     registration(name, `${name.toLowerCase()}.example`, `2026-11-0${index + 1}T00:00:00Z`));
   const apps = groupGrantAccessByApp(registrations, NOW).filter((candidate) => candidate.state === "reading");
   const { SourceAppsList } = await import("./source-apps.tsx");
-  const html = renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail", lastReads: [] }));
+  const html = renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps, connectionId: "mail", lastReads: [] }));
   assert.doesNotMatch(html, /<details/);
   assert.match(html, /See all apps/);
   assert.match(html, /5 apps can read this/);
