@@ -12,27 +12,24 @@
  * changes nothing. Because the database applies the change, every writer that
  * touches `records` keeps the count exact, including repairs and scripts.
  *
- * A count is trusted only for a connection listed in `record_live_count_seeds`.
- * Seeding replaces the connection's counts with a grouped count of its live
- * records. Install compares the triggers and functions it finds with the ones
+ * A count is trusted only for a connection whose `record_live_count_seeds`
+ * row has a `seeded_at`. Seeding corrects the connection's counts to a grouped
+ * count of its live records. Install compares the triggers and functions it finds with the ones
  * it creates. Anything missing, disabled or different (a fresh install, a
  * restore, a rebuilt table, a hand edit) drops every seed, so counts are never
  * trusted across a gap.
  *
  * Seeding is safe beside concurrent writers. On SQLite, writes are serialized.
- * On PostgreSQL, the row trigger takes a shared transaction lock on the
- * connection and the seed takes it exclusively. The seed therefore waits for
- * every writer of that connection already in flight, and any later writer waits
- * in its trigger until the seed commits. Each write is either inside the seed's
- * grouped count or applied once on top of it. The PostgreSQL race tests in
- * `test/record-live-counts.test.ts` exercise both orders.
+ * On PostgreSQL the seed never blocks a writer: see
+ * `seedPostgresRecordLiveCounts`. The PostgreSQL race tests in
+ * `test/record-live-counts.test.ts` exercise writers and seeds in every order.
  *
  * Counting is install-wide maintenance keyed by connection, so every entry
  * point takes a `SystemScope`. Phase 1 only maintains and seeds the counts;
  * nothing displays them yet.
  */
 
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 
 import type { SystemScope } from "./person-scope.ts";
 
@@ -53,6 +50,9 @@ export interface RecordLiveCountsSqliteSeeder extends RecordLiveCountsSqlite {
 
 /** Minimal PostgreSQL client surface (a pool client or `pg.Client`). */
 export type RecordLiveCountsPostgres = Pick<PoolClient, "query">;
+
+/** A PostgreSQL pool: the seed runs its own transactions on one connection. */
+export type RecordLiveCountsPostgresPool = Pick<Pool, "connect">;
 
 export interface StreamLiveCount {
   liveCount: number;
@@ -195,12 +195,6 @@ export function countSqliteLiveRecords(
 }
 
 const POSTGRES_TRIGGER = "pdpp_record_live_counts";
-/**
- * Advisory lock class for the seed fence (two-key form: class, hashtext(id)).
- * A hash collision only makes two connections' seeds and writes wait on each
- * other; it never changes a count.
- */
-const SEED_LOCK_CLASS = 74_201;
 const POSTGRES_TRUNCATE_TRIGGER = "pdpp_record_live_counts_truncate";
 const POSTGRES_FUNCTIONS = [
   "pdpp_record_live_count_apply",
@@ -213,12 +207,17 @@ export async function installPostgresRecordLiveCounts(
   scope: SystemScope,
   client: RecordLiveCountsPostgres
 ): Promise<void> {
-  await client.query("BEGIN");
+  await inTransaction(client, "BEGIN", () => installPostgresRecordLiveCountsInTransaction(scope, client));
+}
+
+async function inTransaction<T>(client: RecordLiveCountsPostgres, begin: string, fn: () => Promise<T>): Promise<T> {
+  await client.query(begin);
   try {
-    await installPostgresRecordLiveCountsInTransaction(scope, client);
+    const value = await fn();
     await client.query("COMMIT");
+    return value;
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
 }
@@ -238,8 +237,11 @@ async function installPostgresRecordLiveCountsInTransaction(
     );
     CREATE TABLE IF NOT EXISTS record_live_count_seeds (
       connector_instance_id TEXT PRIMARY KEY,
-      seeded_at TEXT NOT NULL
+      seeded_at TEXT,
+      generation BIGINT NOT NULL DEFAULT 0
     );
+    ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL;
+    ALTER TABLE record_live_count_seeds ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
   `);
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
@@ -264,11 +266,9 @@ async function installPostgresRecordLiveCountsInTransaction(
         RETURN NULL;
       END IF;
       IF TG_OP <> 'INSERT' AND NOT OLD.deleted THEN
-        PERFORM pg_advisory_xact_lock_shared(${SEED_LOCK_CLASS}, hashtext(OLD.connector_instance_id));
         PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
       END IF;
       IF TG_OP <> 'DELETE' AND NOT NEW.deleted THEN
-        PERFORM pg_advisory_xact_lock_shared(${SEED_LOCK_CLASS}, hashtext(NEW.connector_instance_id));
         PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
       END IF;
       RETURN NULL;
@@ -319,45 +319,85 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
   return result.rows[0]?.fingerprint ?? "[]";
 }
 
+export type PostgresSeedOutcome = "seeded" | "raced";
+
 /**
- * Replaces one connection's counts with a grouped count. Run inside a
- * READ COMMITTED transaction, and commit soon after: the grouped count is a
- * statement after the exclusive lock, so it sees every writer the lock waited
- * for. Rejects any other calling context.
+ * Makes one connection's counts exact and trusted without blocking any writer.
+ *
+ * 1. Claim: add one to the connection's seed generation, and commit.
+ * 2. Snapshot: in one REPEATABLE READ snapshot, count the live records per
+ *    stream and read the maintained counts.
+ * 3. Finish: lock the seed row, check the generation is still the claimed one,
+ *    add (grouped count - maintained count) from the snapshot to each stream,
+ *    and mark the connection seeded.
+ *
+ * A record write and its count change commit together, so a write is in both
+ * snapshot numbers or in neither. A write that commits after the snapshot has
+ * already added its change to the maintained count, and adding the difference
+ * keeps it. Another seed, a TRUNCATE or an install reset after the claim
+ * changes or removes the seed row, and this seed returns "raced" and writes
+ * nothing; the caller tries again later.
  */
 export async function seedPostgresRecordLiveCounts(
   _scope: SystemScope,
-  client: RecordLiveCountsPostgres,
+  pool: RecordLiveCountsPostgresPool,
   connectorInstanceId: string,
-  now: string
-): Promise<void> {
-  // SAVEPOINT fails outside a transaction block, where the lock would release
-  // after its own statement.
-  await client.query("SAVEPOINT pdpp_record_live_count_seed; RELEASE SAVEPOINT pdpp_record_live_count_seed");
-  const isolation = await client.query<{ level: string }>("SELECT current_setting('transaction_isolation') AS level");
-  if (isolation.rows[0]?.level !== "read committed") {
-    // A snapshot taken before the lock could miss a writer the lock waited for.
-    throw new Error("seedPostgresRecordLiveCounts must run in a READ COMMITTED transaction");
+  now: string,
+  hooks: { readonly afterSnapshot?: () => Promise<void> } = {}
+): Promise<PostgresSeedOutcome> {
+  const client = await pool.connect();
+  try {
+    const claimed = await client.query<{ generation: string }>(
+      `INSERT INTO record_live_count_seeds AS s (connector_instance_id, seeded_at, generation) VALUES ($1, NULL, 1)
+         ON CONFLICT (connector_instance_id) DO UPDATE SET generation = s.generation + 1
+         RETURNING generation`,
+      [connectorInstanceId]
+    );
+    const generation = claimed.rows[0]?.generation;
+    const corrections = await inTransaction(client, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", async () => {
+      const grouped = await client.query<{ stream: string; n: string }>(
+        `SELECT stream, COUNT(*) FILTER (WHERE NOT deleted) AS n FROM records
+          WHERE connector_instance_id = $1 GROUP BY stream`,
+        [connectorInstanceId]
+      );
+      const maintained = await client.query<{ stream: string; n: string }>(
+        "SELECT stream, live_count AS n FROM record_live_counts WHERE connector_instance_id = $1",
+        [connectorInstanceId]
+      );
+      const difference = new Map<string, bigint>();
+      for (const row of grouped.rows) {
+        difference.set(row.stream, BigInt(row.n));
+      }
+      for (const row of maintained.rows) {
+        difference.set(row.stream, (difference.get(row.stream) ?? 0n) - BigInt(row.n));
+      }
+      return [...difference].filter(([, delta]) => delta !== 0n);
+    });
+    await hooks.afterSnapshot?.();
+    return await inTransaction(client, "BEGIN", async () => {
+      const current = await client.query<{ generation: string }>(
+        "SELECT generation FROM record_live_count_seeds WHERE connector_instance_id = $1 FOR UPDATE",
+        [connectorInstanceId]
+      );
+      if (current.rows[0]?.generation !== generation) {
+        return "raced";
+      }
+      if (corrections.length > 0) {
+        await client.query(
+          `SELECT pdpp_record_live_count_apply($1, c.stream, c.delta)
+             FROM unnest($2::text[], $3::bigint[]) AS c(stream, delta)`,
+          [connectorInstanceId, corrections.map(([stream]) => stream), corrections.map(([, delta]) => delta.toString())]
+        );
+      }
+      await client.query("UPDATE record_live_count_seeds SET seeded_at = $2 WHERE connector_instance_id = $1", [
+        connectorInstanceId,
+        now,
+      ]);
+      return "seeded";
+    });
+  } finally {
+    client.release();
   }
-  // A queued exclusive request also holds back new writers of this connection,
-  // so give up quickly rather than stall ingest; the caller retries later. The
-  // caller's own timeout is restored once the lock is held.
-  const previous = await client.query<{ value: string }>("SELECT current_setting('lock_timeout') AS value");
-  await client.query("SELECT set_config('lock_timeout', '2s', true)");
-  await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [SEED_LOCK_CLASS, connectorInstanceId]);
-  await client.query("SELECT set_config('lock_timeout', $1, true)", [previous.rows[0]?.value ?? "0"]);
-  await client.query("DELETE FROM record_live_counts WHERE connector_instance_id = $1", [connectorInstanceId]);
-  await client.query(
-    `INSERT INTO record_live_counts (connector_instance_id, stream, live_count)
-       SELECT connector_instance_id, stream, COUNT(*) FILTER (WHERE NOT deleted)
-         FROM records WHERE connector_instance_id = $1 GROUP BY connector_instance_id, stream`,
-    [connectorInstanceId]
-  );
-  await client.query(
-    `INSERT INTO record_live_count_seeds (connector_instance_id, seeded_at) VALUES ($1, $2)
-       ON CONFLICT (connector_instance_id) DO UPDATE SET seeded_at = EXCLUDED.seeded_at`,
-    [connectorInstanceId, now]
-  );
 }
 
 /** The maintained counts for a seeded connection, or null when not seeded. */
@@ -366,9 +406,10 @@ export async function readPostgresRecordLiveCounts(
   client: RecordLiveCountsPostgres,
   connectorInstanceId: string
 ): Promise<StreamLiveCount[] | null> {
-  const seeded = await client.query("SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = $1", [
-    connectorInstanceId,
-  ]);
+  const seeded = await client.query(
+    "SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = $1 AND seeded_at IS NOT NULL",
+    [connectorInstanceId]
+  );
   if (seeded.rowCount === 0) {
     return null;
   }
