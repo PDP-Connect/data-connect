@@ -15,6 +15,9 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
+// Short uppercase tokens and optional numeric offsets can be machine values (UTC, GMT+2).
+// Apply this conservative check only when borrowing text, not to an explicit title.
+const FALLBACK_CODE_RE = /^[A-Z]{2,5}(?:[+-]\d{1,2}(?::?\d{2})?)?$/u;
 /** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
 const UNBROKEN_TOKEN_MIN_CHARS = 32;
 const OPAQUE_TOKEN_MIN_CHARS = 16;
@@ -52,7 +55,7 @@ function looksBase64(text: string): boolean {
 function humanTitleText(value: string | undefined, strict = false): string | undefined {
   const text = humanRecordTitle(value);
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
-  if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
+  if (strict && (FALLBACK_CODE_RE.test(text) || CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
     if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
     if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) return undefined;
@@ -82,6 +85,7 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
+  hideSource?: boolean;
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
@@ -103,11 +107,11 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number };
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
+  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title, true);
   if (named) return { fromKind: false, title: named };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
-  if (!from) return { fromKind: true, title: "Untitled record" };
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (!hideSource ? connectionDisplayName?.trim() : "");
+  if (!from) return { fromKind: true, title: hideSource ? recordLabel ?? singularKind(humanizeFieldLabel(stream)) : "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
 }
 
@@ -159,7 +163,7 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined; hideSource?: boolean }, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
@@ -256,15 +260,22 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
+export function dateFallbackRunLabel(run: readonly FallbackSource[], hideSource = false): string {
+  const first = run[0];
+  if (!first) return "";
+  const label = `${run.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()}`;
+  const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+  return hideSource ? label : `${label} from ${source}`;
+}
+
 export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
       items.push({
-        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        label: dateFallbackRunLabel(open),
         run: open,
       });
     } else {

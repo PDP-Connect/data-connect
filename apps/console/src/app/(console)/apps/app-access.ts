@@ -34,6 +34,8 @@ export interface AppAccess {
   hrefId: string;
   lastRead: string | null;
   name: string;
+  /** Distinguish an accepted declared name from display fallbacks such as a return host. */
+  hasUsableDeclaredName?: boolean;
   neverRead?: boolean;
   pendingId?: string;
   place: string;
@@ -361,7 +363,7 @@ export function groupGrantAccessByApp(
   for (const registration of registrations) {
     // The console and the owner key are the person's own, not apps: no list of apps has them.
     if (isInternalOwnerClient(registration.client_id)) continue;
-    const suppliedName = registration.client_name.trim();
+    const suppliedName = registration.client_name?.trim() ?? "";
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
     const place = registration.returns_to_this_computer
@@ -379,6 +381,7 @@ export function groupGrantAccessByApp(
         hrefId: "",
         lastRead: null,
         name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
+        hasUsableDeclaredName: pendingApprovalAppName(name, "") !== "",
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,

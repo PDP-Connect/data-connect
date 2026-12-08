@@ -174,6 +174,7 @@ import {
   exploreDataSourceRows,
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
+  dateFallbackRunLabel,
   exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
@@ -1816,7 +1817,7 @@ function FeedRow({
   const account = multiAccountConnectors.has(entry.connectorId)
     ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -1827,7 +1828,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, true) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
       {children}
     </RecordRunRow>
   );
@@ -1858,6 +1859,7 @@ function BurstRow({
   recordsBasePath: string;
   selectedPeekParam: string | null;
 }) {
+  const { singleSource } = useContext(ExploreRowContext);
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
   const kindLabel = rep?.stream ? humanizeFieldLabel(rep.stream) : "Records";
@@ -1886,7 +1888,7 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
+      <div className="rr-x-burst__head">{kindLabel}{singleSource ? null : ` · ${sourceName}`}</div>
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
@@ -1907,7 +1909,7 @@ function BurstRow({
           aria-label={
             expanded
               ? `Show fewer ${kindLabel} records`
-              : `Show more ${kindLabel} records from ${sourceName}`
+              : `Show more ${kindLabel} records${singleSource ? "" : ` from ${sourceName}`}`
           }
           className="rr-x-burst__toggle"
           onClick={onToggle}

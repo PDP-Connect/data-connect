@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildRecordPreview, parseFieldRole, type FieldRole } from "@pdpp/display";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
@@ -165,4 +167,30 @@ test("exploreResultsLine never invents a total", () => {
   assert.equal(exploreResultsLine({ kind: "filtered_exact", total: 1 } as never, 1), "1 result");
   assert.equal(exploreResultsLine({ kind: "relevance_bounded", total: 40 } as never, 10), "Top 10 of 40 results");
   assert.equal(exploreResultsLine({ kind: "keyword_pageable", has_more: true } as never, 20), "20 or more results");
+});
+
+test("a nameless shipped usage summary skips code-like secondary values without suppressing real titles", () => {
+  const manifest = JSON.parse(readFileSync(new URL(
+    "../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json",
+    import.meta.url,
+  ), "utf8")) as { streams: Array<{ name: string; schema: { properties: Record<string, { x_pdpp_role?: unknown }> } }> };
+  const stream = manifest.streams.find(({ name }) => name === "usage_summary");
+  assert.ok(stream);
+  const roles: Record<string, FieldRole> = {};
+  for (const [field, declaration] of Object.entries(stream.schema.properties)) {
+    const role = parseFieldRole(declaration.x_pdpp_role);
+    if (role) roles[field] = role;
+  }
+  const secondary = Object.keys(roles).find((field) => roles[field] === "secondary");
+  assert.ok(secondary);
+  const presentation = { stream: stream.name, language: "en-US", now: Date.UTC(2026, 11, 8), displayAt: "2026-12-07T12:00:00Z", connectionDisplayName: "ChatGPT" };
+  for (const value of ["UTC", "PST", "GMT+2", "a1b2c3d4e5f6", "550e8400-e29b-41d4-a716-446655440000", "42"]) {
+    const preview = buildRecordPreview("generic", { [secondary]: value }, null, roles);
+    assert.ok(preview);
+    assert.equal(exploreRecordTitle({ ...presentation, preview }), "Usage summary from Dec 7", value);
+  }
+  const preview = buildRecordPreview("generic", { [secondary]: "Weekly digest" }, null, roles);
+  assert.ok(preview);
+  assert.equal(exploreRecordTitle({ ...presentation, preview }), "Weekly digest");
+  assert.equal(exploreRecordTitle({ ...presentation, preview: { kind: "titled", title: "USA" } }), "USA");
 });
