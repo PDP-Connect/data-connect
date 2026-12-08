@@ -246,6 +246,8 @@ export const approvalSummaryWords = {
 /** The person's clock for {@link approvalEnd}. Without a zone or offset the runtime's own zone is used. */
 export interface ApprovalClock {
   now?: number;
+  /** The caller's date style, when it differs from the server-drawn default. */
+  dateLanguage?: string;
   /** An IANA zone name ("America/Chicago"). */
   timeZone?: string;
   /** Minutes east of UTC, for a person whose zone name is not known. */
@@ -271,7 +273,7 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
   const showTime = soon || clock.includeTime === true;
-  const shown = new Intl.DateTimeFormat("en-GB", {
+  const shown = new Intl.DateTimeFormat(clock.dateLanguage ?? "en-GB", {
     day: "numeric",
     month: "short",
     ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
