@@ -54,14 +54,15 @@ import {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "@pdpp/display";
+import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
+import { technicalListLabel, technicalLists } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
@@ -534,15 +535,15 @@ function SourceRow({
             <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
-        <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
           aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
-        </Button>
+        </Button> : null}
       </div>
       <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
-        {source.streams.map((stream) => (
+        {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
@@ -604,7 +605,7 @@ function ReviewSourceRow({
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
-        {collapsible ? (
+        {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
             aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
             disabled={Boolean(searchQuery)}
@@ -614,17 +615,23 @@ function ReviewSourceRow({
         ) : null}
       </div>
       <div className={styles.streamList} id={`kinds-${source.id}`} hidden={!expanded}>
-        {source.streams.map(stream => (
-          <div className={styles.streamRow} key={stream.id}>
-            <Check aria-hidden="true" className={styles.reviewCheck} />
-            <div className={styles.streamContent}>
-              <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
-              {limits[stream.id] ? <p className={styles.limitSummary}><bdi>{limits[stream.id]}</bdi></p> : null}
-            </div>
-          </div>
+        {source.streams.filter(stream => !stream.inventoryOnly).map(stream => (
+          <ReviewStreamRow key={stream.id} stream={stream} limit={limits[stream.id]} />
         ))}
       </div>
     </section>
+  );
+}
+
+function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
+  return (
+    <div className={styles.streamRow}>
+      <Check aria-hidden="true" className={styles.reviewCheck} />
+      <div className={styles.streamContent}>
+        <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+        {limit ? <p className={styles.limitSummary}><bdi>{limit}</bdi></p> : null}
+      </div>
+    </div>
   );
 }
 
@@ -717,10 +724,8 @@ function jumpToSources(event: { preventDefault(): void }) {
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
-  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
-  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
-    ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
-  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
+  // The presentation split below never changes selection, limits or the scope sent back to the server.
+  const model = inputModel;
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -807,6 +812,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
   const activeSource = visibleSources[activeIndex];
+  const technical = technicalLists(visibleSources);
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -1140,6 +1146,127 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     </div>
   ) : null;
 
+  const read = (
+    <RowGroup
+      label={model.sources.length ? approvalLabels.read : undefined}
+      note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
+    >
+      <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
+        {model.sources.length === 0 ? (
+          <div className={styles.searchEmpty}>
+            <p>You have no data sources yet, so there is nothing to share.</p>
+            <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+              Add a data source
+            </a>
+          </div>
+        ) : review ? (
+          <>
+            {search_}
+            {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
+            {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
+            {noMatch}
+            {services.map(([service, accounts]) => (
+              <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
+                {accounts.length > 1 ? serviceHead(accounts) : null}
+                {accounts.map(source => (
+                  <ReviewSourceRow
+                    collapsible={model.sources.length > 12}
+                    grouped={accounts.length > 1}
+                    hidden={!visibleSources.includes(source)}
+                    key={source.id}
+                    limits={review.facts.limits}
+                    searchQuery={query}
+                    shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
+                    source={source}
+                  />
+                ))}
+              </section>
+            ))}
+          </>
+        ) : (
+          <>
+            {search_}
+            <div className={styles.listHeading}>
+              {dataSourceCount ? <span>{dataSourceCount}</span> : null}
+                <div className={styles.fieldBulkActions}>
+                <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
+                <span aria-hidden="true">·</span>
+                <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
+              </div>
+            </div>
+            {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{limitedAccounts.length} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
+            {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
+              <span>{hiddenTickedCount} more ticked, not shown.</span>
+              <button type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</button>
+            </div> : null}
+            {noMatch}
+            {services.map(([service, accounts]) => <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
+              {accounts.length > 1 ? serviceHead(accounts) : null}
+              {accounts.map((source) => {
+              const isHidden = !visibleSources.includes(source);
+              const visibleIndex = visibleSources.indexOf(source);
+              return (
+                <SourceRow
+                  grouped={accounts.length > 1}
+                  shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
+                  active={visibleIndex >= 0 && visibleIndex === activeIndex}
+                  fieldSelection={fieldSelection}
+                  hidden={isHidden}
+                  initiallyOpen={openKinds}
+                  key={source.id}
+                  onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
+                  onSelectAll={(streamId) => selectFields(streamId, true)}
+                  onSelectNone={(streamId) => selectFields(streamId, false)}
+                  onToggleField={toggleField}
+                  onToggleSource={(checked) => toggleSource(source.id, checked)}
+                  onToggleStream={(streamName) => toggleStream(source.id, streamName)}
+                  ranges={ranges}
+                  searchQuery={query}
+                  selection={selection}
+                  setRange={setRange}
+                  source={source}
+                />
+              );
+            })}</section>)}
+          </>
+        )}
+        {technical.length ? (
+          <details open={query ? true : undefined}>
+            <summary>{technicalListLabel(technical.length)}</summary>
+            {technical.map(({ source, stream }) => (
+              <div key={stream.id} className={styles.streamList}>
+                <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
+                {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
+                  <StreamRow
+                    onRemoveLimits={() => removeLimits([stream])}
+                    onSelectAll={() => selectFields(stream.id, true)}
+                    onSelectNone={() => selectFields(stream.id, false)}
+                    onToggle={() => toggleStream(source.id, stream.name)}
+                    onToggleField={(fieldName, checked) => toggleField(stream.id, fieldName, checked)}
+                    ranges={ranges}
+                    searchQuery={query}
+                    selected={Boolean(selection[source.id]?.[stream.name])}
+                    selectedFields={fieldSelection[stream.id] ?? {}}
+                    setRange={setRange}
+                    source={source}
+                    stream={stream}
+                  />
+                )}
+              </div>
+            ))}
+          </details>
+        ) : null}
+      </section>
+    </RowGroup>
+  );
+  // Identity stays outside the disabled form controls, including when a decision is pending.
+  const [identity, ...controls] = approvalSections<ReactNode>({
+    identity: <WhoIsAsking key="identity" client={model.client} note={review?.facts.askingNote} purpose={purposeLine(model)} />,
+    duration: model.sources.length ? <Fragment key="duration">{duration}</Fragment> : null,
+    after: afterYouAllow ? <Fragment key="after">{afterYouAllow}</Fragment> : null,
+    read: <Fragment key="read">{read}</Fragment>,
+  });
+
   return (
     <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
       {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
@@ -1157,99 +1284,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             <StateMark tone="attention">{failure}</StateMark>
           </p>
         ) : null}
-        <WhoIsAsking
-          client={model.client}
-          note={review?.facts.askingNote}
-          purpose={purposeLine(model)}
-        />
+        {identity}
         <fieldset disabled={busy} className={styles.controls}>
-        {model.sources.length ? duration : null}
-        {afterYouAllow}
-        <RowGroup
-          label={model.sources.length ? approvalLabels.read : undefined}
-          note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
-        >
-          <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
-            {model.sources.length === 0 ? (
-              <div className={styles.searchEmpty}>
-                <p>You have no data sources yet, so there is nothing to share.</p>
-                <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
-                  Add a data source
-                </a>
-              </div>
-            ) : review ? (
-              <>
-                {search_}
-                {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-                {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
-                {noMatch}
-                {services.map(([service, accounts]) => (
-                  <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
-                    {accounts.length > 1 ? serviceHead(accounts) : null}
-                    {accounts.map(source => (
-                      <ReviewSourceRow
-                        collapsible={model.sources.length > 12}
-                        grouped={accounts.length > 1}
-                        hidden={!visibleSources.includes(source)}
-                        key={source.id}
-                        limits={review.facts.limits}
-                        searchQuery={query}
-                        shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
-                        source={source}
-                      />
-                    ))}
-                  </section>
-                ))}
-              </>
-            ) : (
-              <>
-                {search_}
-                <div className={styles.listHeading}>
-                  {dataSourceCount ? <span>{dataSourceCount}</span> : null}
-                    <div className={styles.fieldBulkActions}>
-                    <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
-                    <span aria-hidden="true">·</span>
-                    <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
-                  </div>
-                </div>
-                {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{limitedAccounts.length} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
-                {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
-                  <span>{hiddenTickedCount} more ticked, not shown.</span>
-                  <button type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</button>
-                </div> : null}
-                {noMatch}
-                {services.map(([service, accounts]) => <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
-                  {accounts.length > 1 ? serviceHead(accounts) : null}
-                  {accounts.map((source) => {
-                  const isHidden = !visibleSources.includes(source);
-                  const visibleIndex = visibleSources.indexOf(source);
-                  return (
-                    <SourceRow
-                      grouped={accounts.length > 1}
-                      shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
-                      active={visibleIndex >= 0 && visibleIndex === activeIndex}
-                      fieldSelection={fieldSelection}
-                      hidden={isHidden}
-                      initiallyOpen={openKinds}
-                      key={source.id}
-                      onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
-                      onSelectAll={(streamId) => selectFields(streamId, true)}
-                      onSelectNone={(streamId) => selectFields(streamId, false)}
-                      onToggleField={toggleField}
-                      onToggleSource={(checked) => toggleSource(source.id, checked)}
-                      onToggleStream={(streamName) => toggleStream(source.id, streamName)}
-                      ranges={ranges}
-                      searchQuery={query}
-                      selection={selection}
-                      setRange={setRange}
-                      source={source}
-                    />
-                  );
-                })}</section>)}
-              </>
-            )}
-          </section>
-        </RowGroup>
+          {controls}
         </fieldset>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>

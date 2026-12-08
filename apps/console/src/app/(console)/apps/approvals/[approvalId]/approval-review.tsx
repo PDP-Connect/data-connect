@@ -9,6 +9,8 @@ import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSource
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
+import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
+import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
@@ -266,6 +268,7 @@ export function ApprovalReview({
   clientUnreadable = false,
   connectorDetailsUnavailable = false,
   connectorIcons = {},
+  connectorManifests = [],
   nameSource = appSourceName,
   canAllow = true,
 }: {
@@ -282,6 +285,7 @@ export function ApprovalReview({
   clientUnreadable?: boolean;
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
+  connectorManifests?: readonly ConnectorManifest[];
   nameSource?: AppSourceNamer;
   /**
    * Owner-device requests only: false when the request the page was asked for and the one it found do not
@@ -308,7 +312,7 @@ export function ApprovalReview({
         <>
           {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
           <ConsentScreen
-            model={reviewed.model}
+            model={withConsentStreamPresentation(reviewed.model, connectorManifests)}
             review={{
               approveAction,
               denyAction,

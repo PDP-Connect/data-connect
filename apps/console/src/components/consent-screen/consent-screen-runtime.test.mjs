@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { approvalCopies, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -1715,5 +1716,87 @@ test("a review says its end date in the person's time zone once the browser know
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
     else process.env.TZ = savedZone;
+  }
+});
+
+test("the rendered consent picker uses the shared order before its decision controls", () => {
+  const view = pickerRegressionView(buildConsentDemoModel("one"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
+  assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
+  assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("approval has one last counted technical fold and sends the full selected scope", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const technical = { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: false, inventoryOnly: true };
+  const ordinary = { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: false };
+  let posted;
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources: [{ ...source, streams: [technical, ordinary] }] },
+    openKinds: true,
+    acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => ({ ok: false, message: "unused" }),
+  }));
+
+  const summary = view.getByText("1 technical list", { selector: "summary" });
+  const fold = summary.closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  assert.equal(view.queryAllByText(/technical lists?/, { selector: "summary" }).length, 1);
+  assert.ok(view.getByText("Daily entries").compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(within(fold).getByText("Archive metadata"));
+  fireEvent.click(view.getByRole("button", { name: "Select all" }));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.ok(posted);
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["archive_metadata", "daily_entries"]);
+});
+
+test("two technical kinds across sources share one plural fold in fixed review", () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const sources = [0, 1].map(index => ({
+    ...source, id: `example:${index}`, name: `Example ${index}`,
+    streams: [{ ...stream, id: `example:tech:${index}`, name: `technical_${index}`, label: `Archive metadata ${index}`, inventoryOnly: true }],
+  }));
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources },
+    review: { facts: { approvalId: "fixture", requestUri: "fixture", accessMode: "continuous", expiresAt: null, limits: {} }, approveAction: async () => {}, denyAction: async () => {} },
+  }));
+  const summaries = view.getAllByText("2 technical lists", { selector: "summary" });
+  assert.equal(summaries.length, 1);
+  const fold = summaries[0].closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  for (let index = 0; index < 2; index += 1) {
+    assert.ok(within(fold).getByText(`Archive metadata ${index}`));
+  }
+});
+
+test("folding a technical list leaves the submitted approval unchanged", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const streams = [
+    { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: true },
+    { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: true },
+  ];
+  const submit = async (presented, selectAll) => {
+    let posted;
+    const view = render(createElement(ConsentScreen, {
+      model: { ...model, sources: [{ ...source, streams: presented }] },
+      openKinds: true,
+      acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    }));
+    if (selectAll) fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    cleanup();
+    assert.ok(posted);
+    return posted;
+  };
+  const folded = streams.map(entry => entry.name === "archive_metadata" ? { ...entry, inventoryOnly: true } : entry);
+  for (const selectAll of [false, true]) {
+    assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
   }
 });

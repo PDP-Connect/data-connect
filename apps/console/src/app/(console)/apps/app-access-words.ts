@@ -4,7 +4,6 @@
 import { formatRelative } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
-import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
@@ -15,7 +14,7 @@ export function appServiceLabel(name: string, accountCount: number): string {
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
-  return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
+  return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));
 }
 
 /** A short description of the kinds a source allows, shared by Home and Apps. */

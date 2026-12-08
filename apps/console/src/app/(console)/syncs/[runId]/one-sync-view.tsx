@@ -21,6 +21,7 @@ import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed);
+  const collectedKinds = (m.kinds ?? []).filter(kind => kind.count > 0 && isOwnerRecordKind(kind.kind, m.currentSource?.kinds));
   // The one sentence and tone the source page uses for this state, from the shared status words.
   const answer = m.currentSource?.currentAnswer;
   const sourceHref = practice && m.connection
@@ -57,7 +58,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset,language)} at ${clockLabel(m.at,offset)}` : ""}`}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >
-    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
+    {collectedKinds.length > 0 ? <RowGroup label="What it brought">{collectedKinds.map(kind => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
     {m.missing.some(row=>row.name === "records") ? <p>Some records didn’t come.</p> : null}
     {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second="Didn’t come at this sync." />)}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${m.name}`} /></RowGroup> : null}
