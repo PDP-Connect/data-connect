@@ -304,7 +304,7 @@ test("the run's typed reason wins over a stale status reason and over text that 
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  // It reads as the connector's own failure, never as the typed sign-in fault it names.
+  // The connector did give a reason, and the table has no words for it: the page says that, not that nothing is known.
   assert.equal(spoof.note, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.");
   // A connector failure with a message and no code gets the same answer the source status gives it.
   const messageOnly = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: "The export page did not load" });
@@ -595,4 +595,19 @@ test("a file import says importing, not syncing, and its headings carry no full 
   assert.equal(headingWords(done.title), "Import complete");
   assert.doesNotMatch(visibleText(await markup(done)), /Import complete\./);
   assert.equal(headingWords("Wait..."), "Wait...");
+});
+
+test("a first sync that stops on a hinted reason keeps the shared sentence and still offers its own next step beside it", () => {
+  const hinted = (recovery_hint: string) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint } as never });
+  const blocked = hinted("upstream_unblock");
+  assert.equal(blocked.note, "Amazon blocked this sync.");
+  const changed = hinted("update_selector");
+  assert.equal(changed.note, "Amazon changed its site, and this data source can't read it yet.");
+  const needsUpdate = hinted("retry_on_connector_upgrade");
+  assert.equal(needsUpdate.note, "This data source needs an update before it can sync again.");
+  for (const outcome of [blocked, changed, needsUpdate]) {
+    // The page's own next step (here the retry button for a saved sign-in) is still there; the shared sentence never replaces it.
+    assert.deepEqual(outcome.primary, firstSyncOutcome(failed, "Amazon", noCounts).primary);
+    assert.notEqual(outcome.primary, undefined);
+  }
 });
