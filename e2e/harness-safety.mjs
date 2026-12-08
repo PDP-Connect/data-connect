@@ -95,16 +95,18 @@ export async function assertHarnessOwnership(
 export function startWatcher(tick, intervalMs) {
   let stopped = false
   let timer
+  let failed = false
   let failure
   let pending
   const run = () => {
     pending = Promise.resolve()
       .then(tick)
       .catch(error => {
+        failed = true
         failure = error
       })
       .finally(() => {
-        if (!stopped && !failure) timer = setTimeout(run, intervalMs)
+        if (!stopped && !failed) timer = setTimeout(run, intervalMs)
       })
   }
   run()
@@ -112,6 +114,6 @@ export function startWatcher(tick, intervalMs) {
     stopped = true
     clearTimeout(timer)
     await pending
-    if (failure) throw failure
+    if (failed) throw failure
   }
 }

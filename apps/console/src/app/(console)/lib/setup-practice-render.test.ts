@@ -59,7 +59,7 @@ test("every plain setup page practice state renders without folds, raw paths, co
           React.createElement(ScheduleRow, {
             key: summary.connection_id,
             summary,
-            runsHref: "/syncs",
+            runsHref: "/sync-history",
             presentation: "plain",
             practice: true,
           })

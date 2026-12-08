@@ -28,7 +28,7 @@ test("each browser readiness reason gives a recovery action or a new check", () 
   }
   assert.equal(browserSetupBlock("Example", "host_requirement_unmet").message, "This server can't open the browser Example needs.");
   assert.equal(browserSetupBlock("Example", null).message, "Couldn't check whether Example can be added.");
-  assert.equal(browserSetupBlock("Example", "artifact_invalid").links[0]?.href, "/settings/packages");
+  assert.equal(browserSetupBlock("Example", "artifact_invalid").links[0]?.href, "/settings/data-source-updates");
 });
 
 test("storage recovery explains the missing setting and links to a guide", () => {

@@ -170,7 +170,7 @@ describe("LocalDeviceBlobSpool", () => {
           throw boom;
         })()
       ),
-      /source read failed/
+      /source read failed/u
     );
 
     // A short read must never be addressable as a complete artifact, and the
@@ -322,7 +322,7 @@ describe("LocalDeviceBlobSpool", () => {
           throw enospc;
         })()
       ),
-      /ENOSPC/
+      /ENOSPC/u
     );
     assert.deepEqual(readdirSync(join(root, "tmp")), [], "no partial file is left behind");
   });

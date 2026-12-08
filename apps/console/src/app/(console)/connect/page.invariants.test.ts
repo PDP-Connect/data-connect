@@ -31,11 +31,11 @@ test("copy-paste setup uses the public origin and never an owner credential", as
   assert.match(html, /https:\/\/public.example/);
   assert.doesNotMatch(html, /Bearer|owner_token|Authorization|sk-live/i);
   assert.match(read("./load-connect.ts"), /loadServerAddress\(\)/);
-  assert.doesNotMatch(read("./load-connect.ts") + read("./technical/page.tsx"), /getReferencePublicOrigin/);
+  assert.doesNotMatch(read("./load-connect.ts") + read("../connect-an-app/technical/page.tsx"), /getReferencePublicOrigin/);
 });
 
 test("technical connection details explain scoped access and fold owner credentials", () => {
-  const source = read("./technical/page.tsx");
+  const source = read("../connect-an-app/technical/page.tsx");
   const connections = source.indexOf('<Section title="Connection details">');
   assert.ok(connections >= 0);
   const details = source.slice(source.lastIndexOf("<details", connections), source.indexOf("</details>", connections));

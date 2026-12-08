@@ -16,12 +16,12 @@ test("Settings composes none of the moved blocks", () => {
 
 test("Settings has one row for each moved block, with its own page", () => {
   assert.match(source, /<RemoteAccessRow\b/)
-  assert.match(source, /href="\/settings\/sign-in"[^>]*name="Password and sign-in"|name="Password and sign-in"[^>]*href="\/settings\/sign-in"/)
+  assert.match(source, /href="\/settings\/password-and-sign-in"[^>]*name="Password and sign-in"|name="Password and sign-in"[^>]*href="\/settings\/password-and-sign-in"/)
   assert.doesNotMatch(source, /id="remote-access"/)
   assert.doesNotMatch(source, /id="owner-password"/)
 })
 
 test("Settings reaches access for scripts through the For developers row", () => {
-  assert.match(source, /href="\/settings\/developers"/)
-  assert.doesNotMatch(source, /href="\/deployment\/tokens"/)
+  assert.match(source, /href="\/settings\/for-developers"/)
+  assert.doesNotMatch(source, /href="\/server-checks\/access-for-scripts-and-tools"/)
 })

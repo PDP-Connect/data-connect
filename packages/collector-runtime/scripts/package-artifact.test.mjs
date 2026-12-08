@@ -8,8 +8,8 @@ import test, { after, before } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createArtifactTestFixture } from "../../connector-protocol/scripts/package-artifact-fixture.mjs";
 
-const COMMIT_FIRST_ERROR = /commit first/i;
-const PROTOCOL_DECLARATIONS_DRIFT_ERROR = /connector-protocol declarations drift/;
+const COMMIT_FIRST_ERROR = /commit first/iu;
+const PROTOCOL_DECLARATIONS_DRIFT_ERROR = /connector-protocol declarations drift/u;
 
 const fixture = await createArtifactTestFixture("collector-runtime");
 after(async () => {

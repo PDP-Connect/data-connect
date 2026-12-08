@@ -51,6 +51,8 @@ services:
       # today (the URL is a literal), and this keeps it that way.
       PDPP_DEPLOYMENT_STORAGE_CONTRACT: postgres
       PDPP_DATABASE_URL: postgresql://pdpp:${PDPP_POSTGRES_PASSWORD:-pdpp}@postgres:5432/pdpp
+      # Where free disk space is measured for the relationship-key index build.
+      PDPP_PG_DISK_PATH: /var/lib/pdpp-postgres-volume
       # Optional scripted owner-password override. When omitted, the hosted
       # reference server prints a one-time setup token; claim the install at
       # /setup and choose the password there. The encryption key is required.
@@ -81,6 +83,10 @@ services:
       GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS: ${GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS:-}
     volumes:
       - pdpp-data:/var/lib/pdpp
+      # Read-only view of the database volume, only so the background index
+      # builder can read its free space (statfs) before it starts a build.
+      # It reads no file from it. Without it the builder skips and says why.
+      - pdpp-postgres-data:/var/lib/pdpp-postgres-volume:ro
     ports:
       - "${PDPP_WEB_PORT:-7662}:3000"
     depends_on:

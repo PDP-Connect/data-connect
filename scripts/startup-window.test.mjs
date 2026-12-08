@@ -28,16 +28,17 @@ test('start minimized does not open the startup window', () => {
   assert.match(setup, /if should_show\s*&&/);
 });
 
-const startupPage = invoke => {
+const startupPage = (invoke, timers = []) => {
   const html = readFileSync('public/startup.html', 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const elements = Object.fromEntries(['message', 'actions', 'retry', 'logs', 'log-error'].map(id => [id, {
+  const elements = Object.fromEntries(['message', 'detail', 'actions', 'retry', 'logs', 'log-error'].map(id => [id, {
     hidden: true,
     addEventListener(_event, callback) { this.click = callback; },
   }]));
   runInNewContext(script, {
     document: { querySelector: selector => elements[selector.slice(1)] },
     window: { __TAURI__: { core: { invoke }, event: { listen() {} } } },
+    setInterval: callback => { timers.push(callback); },
   });
   return elements;
 };
@@ -63,4 +64,38 @@ test('a restored startup page shows the failure and Try again invokes retry', as
   assert.equal(page.actions.hidden, false);
   page.retry.click();
   assert.deepEqual(commands, ['startup_window_status', 'startup_retry']);
+});
+
+test('a long start says why, in the server\'s words, and stops saying it once the note is gone', async () => {
+  const sentence = 'Preparing your records. This happens once and can take a minute.';
+  let answer = { message: 'Starting DataConnect on this computer', failed: false, detail: null };
+  const timers = [];
+  const page = startupPage(() => Promise.resolve(answer), timers);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.detail.hidden, true, 'no note until the server is preparing records');
+  answer = { ...answer, detail: sentence };
+  timers.forEach(tick => tick());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.message.textContent, 'Starting DataConnect on this computer');
+  assert.equal(page.detail.textContent, sentence);
+  assert.equal(page.detail.hidden, false);
+  assert.equal(page.actions.hidden, true, 'a long start is never shown as a failure');
+  answer = { ...answer, detail: null };
+  timers.forEach(tick => tick());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.detail.hidden, true);
+});
+
+test('the startup page asks again only while it is not showing a failure', async () => {
+  const commands = [];
+  const timers = [];
+  let answer = { message: 'Starting', failed: false };
+  startupPage(command => { commands.push(command); return Promise.resolve(answer); }, timers);
+  await new Promise(resolve => setImmediate(resolve));
+  answer = { message: "DataConnect couldn't start. Try again or show the log.", failed: true };
+  timers.forEach(tick => tick());
+  await new Promise(resolve => setImmediate(resolve));
+  const before = commands.length;
+  timers.forEach(tick => tick());
+  assert.equal(commands.length, before);
 });

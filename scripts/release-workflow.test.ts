@@ -2,18 +2,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync, spawnSync } from "node:child_process"
 import {
-  mkdtempSync,
+  existsSync,
   mkdirSync,
-  readFileSync,
+  mkdtempSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, dirname, join, matchesGlob, resolve } from "node:path"
+import {
+  basename,
+  dirname,
+  join,
+  matchesGlob,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 import { load } from "js-yaml"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 const releaseWorkflowPath = resolve(
@@ -26,39 +36,142 @@ function readReleaseWorkflow() {
 }
 
 type ReleaseWorkflow = {
-  on: { pull_request: { paths: string[] } }
+  on: {
+    pull_request: { paths: string[] }
+    push: { branches: string[]; paths: string[] }
+  }
+  concurrency: { group: string; "cancel-in-progress": boolean }
   jobs: { build: { steps: { run?: string; "working-directory"?: string }[] } }
 }
 
-// Repository files a pull-request installer build executes: every script a
-// build step runs with node or bash (resolved against the step's
-// working-directory), the scripts in Tauri's beforeBuildCommand, and their
-// relative imports, followed transitively. A missing file throws, naming it.
-function filesRunByInstallerBuild() {
-  const workflow = load(readReleaseWorkflow()) as ReleaseWorkflow
+// npm runs these package.json scripts around `npm ci`.
+const NPM_INSTALL_HOOKS = [
+  "preinstall",
+  "install",
+  "postinstall",
+  "prepublish",
+  "preprepare",
+  "prepare",
+  "postprepare",
+]
+
+type BuildCommand = { dir: string; text: string }
+
+// Every shell command the installer build runs: the `run:` steps, Tauri's
+// beforeBuildCommand, and the package.json scripts they reach (`npm run x`
+// with its pre and post hooks, and the install hooks that `npm ci` runs),
+// each resolved against the package.json of the directory it runs in.
+function commandsRunByInstallerBuild(workflow: ReleaseWorkflow) {
   const tauriConfig = JSON.parse(
     readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
   ) as { build: { beforeBuildCommand: string } }
-  const commands = workflow.jobs.build.steps.flatMap(step =>
+  const pending: BuildCommand[] = workflow.jobs.build.steps.flatMap(step =>
     step.run ? [{ dir: step["working-directory"] ?? ".", text: step.run }] : []
   )
-  commands.push({ dir: ".", text: tauriConfig.build.beforeBuildCommand })
-  const pending = commands.flatMap(({ dir, text }) =>
-    [...text.matchAll(/\b(?:node|bash)\s+(scripts\/[\w./-]+)/g)].map(match =>
-      join(dir, match[1])
+  pending.push({ dir: ".", text: tauriConfig.build.beforeBuildCommand })
+  const commands: BuildCommand[] = []
+  const expanded = new Set<string>()
+  for (let command = pending.pop(); command; command = pending.pop()) {
+    commands.push(command)
+    const { scripts = {} } = JSON.parse(
+      readFileSync(resolve(process.cwd(), command.dir, "package.json"), "utf8")
+    ) as { scripts?: Record<string, string> }
+    const expand = (name: string) => {
+      const key = `${command.dir}:${name}`
+      if (!scripts[name] || expanded.has(key)) return
+      expanded.add(key)
+      pending.push({ dir: command.dir, text: scripts[name] })
+    }
+    for (const match of command.text.matchAll(/\bnpm\s+run\s+([\w:-]+)/g)) {
+      expand(`pre${match[1]}`)
+      expand(match[1])
+      expand(`post${match[1]}`)
+    }
+    if (/\bnpm\s+ci\b/.test(command.text)) NPM_INSTALL_HOOKS.forEach(expand)
+  }
+  return commands
+}
+
+// Source files tsc type-checks in the frontend build (`tsc -b`): the tsconfig
+// include lists plus everything they import, as the compiler resolves it.
+// Imported data files (connectors/lock.json) are not counted; the filter
+// never covered them.
+function filesTypeCheckedByInstallerBuild() {
+  const files = new Set<string>()
+  for (const config of ["tsconfig.app.json", "tsconfig.node.json"]) {
+    const parsed = ts.getParsedCommandLineOfConfigFile(
+      resolve(process.cwd(), config),
+      {},
+      {
+        ...ts.sys,
+        onUnRecoverableConfigFileDiagnostic: diagnostic => {
+          throw new Error(
+            ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")
+          )
+        },
+      }
     )
+    if (!parsed) throw new Error(`Cannot read ${config}`)
+    const program = ts.createProgram(parsed.fileNames, parsed.options)
+    for (const source of program.getSourceFiles()) {
+      const file = relative(process.cwd(), source.fileName)
+      if (
+        /\.[cm]?[jt]sx?$/.test(file) &&
+        !file.startsWith("..") &&
+        !file.split(sep).includes("node_modules")
+      ) {
+        files.add(file.split(sep).join("/"))
+      }
+    }
+  }
+  return files
+}
+
+// Repository files a pull-request installer build uses. Seeds: every script a
+// build command runs with node or bash (resolved against the command's
+// working directory), plus every file tsc type-checks. From each script,
+// followed transitively: its relative imports, and any file under scripts/
+// it names in a string (a child process it spawns, a file it copies into the
+// bundle). Comment-only lines are ignored. A seed that does not exist throws,
+// naming it.
+function filesRunByInstallerBuild() {
+  const workflow = load(readReleaseWorkflow()) as ReleaseWorkflow
+  const pending = commandsRunByInstallerBuild(workflow).flatMap(
+    ({ dir, text }) =>
+      [...text.matchAll(/\b(?:node|bash)\s+(?:--test\s+)?(scripts\/[\w./-]+)/g)].map(match =>
+        join(dir, match[1])
+      )
   )
   const seen = new Set<string>()
+  const exists = (file: string) => existsSync(resolve(process.cwd(), file))
   for (let file = pending.pop(); file; file = pending.pop()) {
     if (seen.has(file)) continue
     seen.add(file)
     const source = readFileSync(resolve(process.cwd(), file), "utf8")
+      .split("\n")
+      .filter(line => !/^\s*(?:\/\/|\/\*|\*|#)/.test(line))
+      .join("\n")
     for (const match of source.matchAll(
       /\b(?:from|import|require)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g
     )) {
-      pending.push(join(dirname(file), match[1]))
+      // An import-looking string inside generated code may name nothing.
+      const base = join(dirname(file), match[1])
+      const target = [
+        base,
+        ...[".js", ".mjs", ".cjs", ".ts"].map(e => base + e),
+      ]
+      pending.push(...target.filter(exists).slice(0, 1))
+    }
+    if (file.startsWith("scripts/")) {
+      for (const match of source.matchAll(
+        /(?:scripts\/)?([\w-]+(?:\.[\w-]+)*\.(?:mjs|cjs|js|ts|sh))\b/g
+      )) {
+        if (exists(join("scripts", match[1])))
+          pending.push(join("scripts", match[1]))
+      }
     }
   }
+  for (const file of filesTypeCheckedByInstallerBuild()) seen.add(file)
   return [...seen].sort()
 }
 
@@ -331,24 +444,124 @@ describe("release workflow", () => {
     expect(scripts[3].script).toContain("pwsh -NoProfile")
   })
 
-  it("builds installers on a pull request whenever it changes a file the build runs", () => {
-    const { paths } = (load(readReleaseWorkflow()) as ReleaseWorkflow).on
-      .pull_request
+  it("builds installers on a pull request only when it changes a file the build uses", () => {
+    const { pull_request: pullRequest } = (
+      load(readReleaseWorkflow()) as ReleaseWorkflow
+    ).on
+    const { paths } = pullRequest
     const files = filesRunByInstallerBuild()
 
+    // A command, an import, an npm script, an install hook, a child process
+    // and a type-checked file, each reached a different way.
     expect(files).toContain("scripts/ensure-reference-stack.js")
+    expect(files).toContain("scripts/reference-stack-smoke.mjs")
+    expect(files).toContain("scripts/reference-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/resolve-node-binary.mjs")
     expect(files).toContain("scripts/is-main-module.js")
     expect(files).toContain(
       "personal-server/scripts/verify-artifact-relocatable.js"
     )
+    expect(files).toContain("scripts/check-startup-asset.mjs") // npm run build
+    expect(files).toContain("scripts/sync-skills.js") // postinstall of npm ci
+    expect(files).toContain("scripts/resolve-connectors.js") // spawned
+    expect(files).toContain("scripts/parent-lifeline.mjs") // copied into the stage
+    expect(files).toContain("scripts/lockstep-packages.ts") // type-checked
     expect(files.filter(file => !includedByPaths(file, paths))).toEqual([])
-    // Build steps also reach scripts through npm scripts and child
-    // processes, which the scan above cannot follow, so every file under
-    // scripts/ counts, whatever its name.
-    expect(includedByPaths("scripts/lib/helper.mjs", paths)).toBe(true)
-    expect(includedByPaths("scripts/lib/package-input.test.mjs", paths)).toBe(
-      true
+
+    // The reverse: a scripts/ entry is a file the build uses, or one of these
+    // globs, each of which must still match a file the build uses.
+    const namedGlobs: Record<string, string> = {
+      // tsconfig.node.json includes this directory, so `tsc -b` type-checks it.
+      "scripts/mutation-falsification/**": "tsc include",
+    }
+    const scriptEntries = paths.filter(path => path.startsWith("scripts/"))
+    expect(scriptEntries.length).toBeGreaterThan(0)
+    for (const entry of scriptEntries) {
+      if (/[*?[]/.test(entry)) {
+        expect(Object.keys(namedGlobs), entry).toContain(entry)
+        expect(
+          files.some(file => matchesGlob(file, entry)),
+          entry
+        ).toBe(true)
+      } else {
+        expect(files, entry).toContain(entry)
+      }
+    }
+    // A script the build does not use does not start the installer build.
+    for (const file of [
+      "scripts/check-railway-deploy-env.ts",
+      "scripts/check-railway-deploy-env.test.ts",
+      "scripts/lib/helper.mjs",
+      "scripts/ensure-reference-stack.test.js",
+    ]) {
+      expect(includedByPaths(file, paths), file).toBe(false)
+    }
+    // The packaging inputs outside scripts/ still start it.
+    for (const file of [
+      "package.json",
+      "package-lock.json",
+      "src-tauri/tauri.conf.json",
+      "src-tauri/src/main.rs",
+      ".github/workflows/release.yml",
+      "personal-server/index.js",
+    ]) {
+      expect(includedByPaths(file, paths), file).toBe(true)
+    }
+  })
+
+  it("builds the full installer matrix after a merge into integration, counting all of scripts/", () => {
+    const { on } = load(readReleaseWorkflow()) as ReleaseWorkflow
+    const outsideScripts = (paths: string[]) =>
+      paths.filter(path => !path.startsWith("scripts/"))
+
+    expect(on.push.branches).toEqual(["integration"])
+    // Same packaging inputs as a pull request, with every script counted,
+    // because that list cannot see a helper reached only through a child
+    // process.
+    expect(outsideScripts(on.push.paths)).toEqual(
+      outsideScripts(on.pull_request.paths)
     )
+    expect(on.push.paths.filter(path => path.startsWith("scripts/"))).toEqual([
+      "scripts/**",
+    ])
+    for (const file of filesRunByInstallerBuild()) {
+      expect(includedByPaths(file, on.push.paths), file).toBe(true)
+    }
+    expect(
+      includedByPaths("scripts/check-railway-deploy-env.ts", on.push.paths)
+    ).toBe(true)
+  })
+
+  it("queues integration builds one at a time without cancelling a running one", () => {
+    const { concurrency } = load(readReleaseWorkflow()) as ReleaseWorkflow
+    const group = (eventName: string, runId: number) => {
+      const expression = concurrency.group
+        .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+        .replaceAll("github.event_name", "eventName")
+        .replaceAll("github.run_id", "runId")
+        .replace(/format\('([^']*)', ([^)]*)\)/, "`$1`.replace('{0}', $2)")
+      return new Function("eventName", "runId", `return ${expression}`)(
+        eventName,
+        runId
+      ) as string
+    }
+
+    // GitHub keeps one pending run per group, so a running build is never
+    // cancelled and the newest head waits behind it.
+    expect(concurrency["cancel-in-progress"]).toBe(false)
+    expect(group("push", 1)).toBe(group("push", 2))
+    // Any other run, including the release path's call, gets its own group.
+    for (const event of [
+      "pull_request",
+      "release",
+      "workflow_dispatch",
+      "workflow_run",
+    ]) {
+      expect(group(event, 1), event).not.toBe(group(event, 2))
+      expect(group(event, 1), event).not.toBe(group("push", 1))
+    }
   })
 
   it("builds manual-install artifacts on demand without an updater", () => {
@@ -383,6 +596,38 @@ describe("release workflow", () => {
     expect(workflow).toContain("Install PDPP runtime dependencies")
     expect(workflow).toContain("node scripts/ensure-pdpp-runtime.js")
     expect(workflow).toContain("Stage reference-stack roots")
+    const stackSmoke = readWorkflowStep(
+      workflow,
+      "Smoke staged reference and Console stacks"
+    )
+    const stageRoots = readWorkflowStep(workflow, "Stage reference-stack roots")
+    const stackSmokeTests = readWorkflowStep(
+      workflow,
+      "Test staged stack smoke helpers"
+    )
+    expect(workflow.indexOf("Stage reference-stack roots")).toBeLessThan(
+      workflow.indexOf("Smoke staged reference and Console stacks")
+    )
+    expect(stageRoots).toContain("node scripts/ensure-reference-stack.js \\")
+    expect(stageRoots).toContain("node scripts/ensure-console-stack.js --profile release")
+    expect(workflow.indexOf("Smoke staged reference and Console stacks")).toBeLessThan(
+      workflow.indexOf("Verify staged reference implementation")
+    )
+    expect(stackSmoke).toContain(
+      `PDPP_NODE_BINARY="$node_binary" node scripts/reference-stack-smoke.mjs --profile release`
+    )
+    expect(stackSmoke).toContain(
+      `node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"`
+    )
+    expect(stackSmoke).toContain(
+      `node_binary="\${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-\${{ matrix.target }}"`
+    )
+    expect(stackSmoke).toContain(`node_binary="\${node_binary}.exe"`)
+    expect(stackSmokeTests).toContain("node --test scripts/reference-stack-smoke.test.mjs")
+    expect(stackSmokeTests).toContain("node --test scripts/console-stack-smoke.test.mjs")
+    expect(
+      readFileSync(resolve(process.cwd(), "scripts/console-stack-smoke.mjs"), "utf8")
+    ).toContain(`argument === "--node-binary"`)
     expect(workflow).toContain(
       "node scripts/ensure-console-stack.js --profile release"
     )
@@ -395,6 +640,105 @@ describe("release workflow", () => {
     expect(workflow).not.toMatch(
       /updater|latest\.json|TAURI_SIGNING_PRIVATE_KEY/i
     )
+  })
+
+  it("restores dependency caches on every run and saves them only on pushes", () => {
+    const workflow = readReleaseWorkflow()
+    const { on } = load(workflow) as ReleaseWorkflow
+    const setupNode = readWorkflowStep(workflow, "Setup Node.js")
+    const restoreCaches = readWorkflowStep(
+      workflow,
+      "Restore dependency download caches"
+    )
+    const saveCaches = readWorkflowStep(
+      workflow,
+      "Save dependency download caches"
+    )
+    const cacheAction = readFileSync(
+      resolve(
+        process.cwd(),
+        ".github/actions/dependency-download-cache/action.yml"
+      ),
+      "utf8"
+    )
+    const rustCache = readWorkflowStep(
+      workflow,
+      "Cache Rust dependencies and build output"
+    )
+    const coreImageBuild = readWorkflowStep(
+      workflow,
+      "Build Core image without pushing"
+    )
+    const cacheActionPath =
+      ".github/actions/dependency-download-cache/action.yml"
+
+    expect(on.pull_request.paths).toContain(cacheActionPath)
+    expect(on.push.paths).toContain(cacheActionPath)
+    expect(setupNode).toContain(`architecture: \${{ matrix.node_arch }}`)
+    expect(setupNode).not.toContain("cache: npm")
+    expect(restoreCaches).toContain(
+      "uses: ./.github/actions/dependency-download-cache"
+    )
+    expect(saveCaches).toContain("if: github.event_name == 'push'")
+    expect(saveCaches).toContain("save: 'true'")
+    expect(cacheAction).toContain(
+      `node-cache-\${{ runner.os }}-\${{ steps.npm-settings.outputs.arch }}-npm-\${{ hashFiles('package-lock.json') }}`
+    )
+    expect(cacheAction).toContain(
+      `connector-release-archives-v2-\${{ runner.os }}-\${{ hashFiles('connectors/lock.json') }}`
+    )
+    // Every cache save in the shared action must carry its own push guard;
+    // one guarded step must not mask an unguarded one.
+    const cacheActionSteps = (
+      load(cacheAction) as {
+        runs: { steps: Array<{ name?: string; uses?: string; if?: string }> }
+      }
+    ).runs.steps
+    const cacheSaveSteps = cacheActionSteps.filter((step) =>
+      step.uses?.startsWith("actions/cache/save@")
+    )
+    expect(cacheSaveSteps.map((step) => step.name)).toEqual([
+      "Save npm downloads",
+      "Save connector release archives",
+    ])
+    for (const step of cacheSaveSteps) {
+      expect(step.if, step.name).toMatch(
+        /^github\.event_name == 'push' && inputs\.save == 'true' && /
+      )
+    }
+    // actions/cache (restore + post-job save) would write on pull requests.
+    expect(
+      cacheActionSteps.filter((step) => step.uses?.startsWith("actions/cache@"))
+    ).toEqual([])
+    expect(rustCache).toContain(
+      `save-if: \${{ github.event_name == 'push' }}`
+    )
+    expect(rustCache).toContain(
+      `cache-directories: \${{ matrix.os_family == 'windows' && env.CARGO_BUILD_BUILD_DIR || '' }}`
+    )
+    expect(coreImageBuild).toContain(
+      "github.event_name == 'push' && format('type=gha,mode=max,scope={0}', 'core') || ''"
+    )
+  })
+
+  it("puts Windows Cargo and npm caches on a Dev Drive", () => {
+    const workflow = readReleaseWorkflow()
+    const devDrive = readWorkflowStep(workflow, "Setup Windows Dev Drive")
+    const targetLink = readWorkflowStep(
+      workflow,
+      "Link Windows Cargo target to Dev Drive"
+    )
+
+    expect(devDrive).toContain(
+      "samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0"
+    )
+    expect(devDrive).toContain("CARGO_HOME,{{ DEV_DRIVE }}\\cargo")
+    expect(devDrive).toContain("CARGO_TARGET_DIR,{{ DEV_DRIVE }}\\target")
+    expect(devDrive).toContain(
+      "CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\\t"
+    )
+    expect(devDrive).toContain("NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\\npm-cache")
+    expect(targetLink).toContain("New-Item -ItemType Junction")
   })
 
   it("does no macOS signing or notarization and has no Vana or Corsali release dependency", () => {
@@ -757,6 +1101,7 @@ describe("release workflow", () => {
       [{ event: "workflow_dispatch", releaseTag: "v2.4.0" }, ["clean-install"]],
       [{ event: "workflow_dispatch", releaseTag: "" }, ["build"]],
       [{ event: "pull_request" }, ["build"]],
+      [{ event: "push" }, ["build"]],
       [
         { event: "workflow_run", publishTag: "v1.2.3" },
         ["build", "publish", "publish-core-image", "promote-core-latest"],
@@ -1090,7 +1435,8 @@ describe("release workflow", () => {
     expect(readWorkflowStep(workflow, "Push the scanned Core image")).toContain(
       "id: push-core"
     )
-    expect(workflow.match(/concurrency:/g)).toHaveLength(1)
+    // Job-level only; the workflow-level group queues integration builds.
+    expect(workflow.match(/^ {4}concurrency:/gm)).toHaveLength(1)
     expect(promoter).toContain(
       "promote-core-latest:\n    if: inputs.publish_tag != '' || (github.event_name == 'release' && !github.event.release.prerelease)\n    needs: publish-core-image"
     )

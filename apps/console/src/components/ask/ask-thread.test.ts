@@ -740,6 +740,23 @@ test("Not right marks the answer and Copy report copies it without anything secr
 	await ui.unmount();
 });
 
+test("Details and Not right are 44px targets with text of at least 14px", async () => {
+	const ui = await mount([{ text: ["One."] }]);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(150);
+	const details = [...ui.container.querySelectorAll("summary")].find((node) => node.textContent === "Details");
+	const notRight = [...ui.container.querySelectorAll("button")].find((node) => node.textContent === "Not right");
+	assert.ok(details && notRight);
+	for (const target of [details, notRight]) {
+		assert.match(target.className, /\bmin-h-11\b/);
+		assert.match(target.className, /\bmin-w-11\b/);
+		assert.match(target.closest("div.mt-1")?.className ?? "", /\btext-sm\b/);
+	}
+	assert.doesNotMatch(details.closest("div.mt-1")?.className ?? "", /\btext-xs\b/);
+	await ui.unmount();
+});
+
 test("an ended session says so in the thread", async () => {
 	const ui = await mountWith((m) => {
 		const scripted = m.createScriptedModel([{ text: ["x"] }]);

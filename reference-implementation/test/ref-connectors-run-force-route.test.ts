@@ -10,6 +10,7 @@ const DRAFT_NOT_ADMITTED = /draft connection not admitted/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunAdmission } from "../runtime/controller.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import type { MountOwnerConnectionRunContext } from "../server/routes/owner-connection-run.ts";
@@ -24,6 +25,7 @@ import { mountRefConnectionRun, mountRefConnectorRun } from "../server/routes/re
 // signatures without pulling in the transport's ambient (untyped) types.
 interface FakeRequest {
   readonly body?: Readonly<Record<string, unknown>> | null;
+  readonly readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>>;
   readonly params: Readonly<Record<string, string>>;
   readonly query: Readonly<Record<string, unknown>>;
   readonly tokenInfo?: {
@@ -136,7 +138,6 @@ function buildHarness(
     getFleetHealthVerdict: () => {
       throw new Error("getFleetHealthVerdict is not used by the run route");
     },
-    getOwnerSubjectId: () => "owner_local",
     getRuntimeStatus: () => {
       throw new Error("getRuntimeStatus is not used by the run route");
     },
@@ -154,6 +155,7 @@ function buildHarness(
       throw err;
     },
     requireOwnerSession: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
+    requireReadAuthority: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
     ...(harnessOptions.resumeHistoricalArchiveConnectionIfPaused ? { resumeHistoricalArchiveConnectionIfPaused } : {}),
     resolveOwnerConnectorNamespace(_req, connectorId, options = {}) {
       calls.resolveOwnerConnectorNamespace.push({ connectorId, options });
@@ -244,7 +246,8 @@ function buildHarness(
         },
         statusCode: null,
       };
-      await handler({ body, params, query: {} }, res);
+      const readAuthority = await mintReadAuthority("person_session", "owner_local");
+      await handler({ body, params, query: {}, readAuthority }, res);
       return res;
     },
   };
@@ -810,7 +813,7 @@ test("POST /_ref/connections/:id/run resumes a paused historical_archive row bef
 });
 
 
-test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection", async () => {
+test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection, never a set-aside item", async () => {
   initDb(":memory:");
   try {
     const store = createSqliteConnectorDetailGapStore();
@@ -837,7 +840,7 @@ test("an explicit older-item retry requeues only recoverable terminal gaps on th
     assert.equal((await harness.invoke({ params })).statusCode, 202);
     assert.equal((await store.getGapById(parked))?.status, "terminal");
     assert.equal((await harness.invoke({ params, body: { retry_older_items: true } })).statusCode, 202);
-    assert.equal((await store.getGapById(parked))?.status, "pending");
+    assert.equal((await store.getGapById(parked))?.status, "terminal", "a set-aside (quarantined) item made no progress over repeated tries; the owner's retry leaves it");
     assert.equal((await store.getGapById(exhausted))?.status, "pending");
     assert.equal((await store.getGapById(permanent))?.status, "terminal");
     assert.equal((await store.getGapById(other))?.status, "terminal");

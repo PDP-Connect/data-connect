@@ -53,6 +53,7 @@
 //         actions" → "Agent inspects available actions" (inspect diagnostics) +
 //         "Agent targets connector type when instance is ambiguous")
 
+import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import {
   auditActorKind,
   buildAuditTrace,
@@ -116,7 +117,7 @@ export interface MountOwnerConnectionDiagnosticsContext {
   // Shared connection-scoped diagnostics read. Owner-scoped because the
   // namespace was already resolved owner-side; returns `null` when no
   // configured connection matches the resolved instance id.
-  getOwnerConnectionDiagnostics: (connectorInstanceId: string) => Promise<unknown | null>;
+  getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) => Promise<unknown | null>;
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   // Lists the owner's active connection bindings for a connector. Used to
@@ -281,11 +282,15 @@ function buildDiagnosticsHandler(
         // Resolve by connection_id (== connector_instance_id). The resolver
         // verifies the connection belongs to this owner and is active; a
         // foreign or unknown id surfaces as connector_instance_not_found (404).
-        namespace = await ctx.resolveOwnerConnectorNamespace(req, null, {
-          allowDefaultAccount: false,
-          connectorInstanceId: addressed,
-          ownerSubjectId,
-        });
+        try {
+          namespace = await ctx.resolveOwnerConnectorNamespace(req, null, {
+            allowDefaultAccount: false,
+            connectorInstanceId: addressed,
+            ownerSubjectId,
+          });
+        } catch (resolveErr) {
+          throw foreignConnectionAsUnknown(resolveErr, addressed);
+        }
       } else {
         const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
         connectorKey = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
@@ -305,7 +310,7 @@ function buildDiagnosticsHandler(
       connectionId = namespace.connectorInstanceId;
       connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
-      const diagnostics = await ctx.getOwnerConnectionDiagnostics(namespace.connectorInstanceId);
+      const diagnostics = await ctx.getOwnerConnectionDiagnostics(namespace.connectorInstanceId, ownerSubjectId);
       if (!diagnostics) {
         // The namespace resolved (owner owns an active binding) but the
         // diagnostics read-model has no summary row for it yet (e.g. a

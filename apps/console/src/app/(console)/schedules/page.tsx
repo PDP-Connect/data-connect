@@ -58,7 +58,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     throw err;
   }
 
-  if (page.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (page.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
         <ListPage title="Schedules">
@@ -93,14 +94,14 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
                 deviceName={practice ? "Work computer" : deviceNames.get(summary.connection_id)}
                 presentation="plain"
                 practice={practice !== null}
-                runsHref="/syncs"
+                runsHref="/sync-history"
                 summary={summary}
               />
             ))}
           </ul>
         ) : (
           <RowGroup>
-            <EmptyRows add={{ href: "/sources/add", label: "Add a data source" }} note="No data sources yet." />
+            <EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="No data sources yet." />
           </RowGroup>
         )}
         <ConnectorSummaryPager

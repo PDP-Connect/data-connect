@@ -7,10 +7,11 @@ import { listSyncHistory } from "../lib/ref-client.ts";
 import { currentRunsOrUnread } from "./current-runs.ts";
 import { visibleDays, historyRange } from "../history/day-cut.ts";
 import { loadHistorySources } from "../history/load-sources.ts";
-import { readPersonOffset } from "../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
 import { practiceEnabled, syncPractice } from "../history/practice.ts";
 export async function loadSyncHistory(params: Record<string,string | undefined>) {
   const offset = await readPersonOffset();
+  const language = await readPersonLanguage();
   if (practiceEnabled(params.demo)) {
     const model = syncPractice(params.demo as string,offset);
     if (model.history.mode === "days") { model.history.data = model.history.data.filter(row => (!params.connection_id || row.connection_id === params.connection_id) && (params.only_problems !== "true" || syncDayProblem(row))); }
@@ -20,7 +21,7 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
       model.history.data=model.history.data.filter(row=>shown.includes(row.day));
     }
     if (params.connection_id) { model.now = []; }
-    return { ...model, nowUnread: false, offset, ...await loadHistoryRuns(model.history.mode === "days" ? model.history.data : [],offset,params.demo) };
+    return { ...model, nowUnread: false, offset, language, ...await loadHistoryRuns(model.history.mode === "days" ? model.history.data : [],offset,params.demo) };
   }
   const [history,sources] = await Promise.all([
     listSyncHistory({ ...historyRange(offset), days: 7, ...(params.before ? {before:params.before} : {}), ...(params.date ? {last:params.date} : {}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
@@ -28,5 +29,5 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
   ]);
   if(history.mode === "days") { history.data=withCurrentSourceState(history.data,sources).filter(row=>params.only_problems!=="true" || syncDayProblem(row)); }
   const current = await currentRunsOrUnread(sources);
-  return { history, sources, now: (current ?? []).filter(row => !params.connection_id || row.connection === params.connection_id), nowUnread: current === null, offset, ...await loadHistoryRuns(history.mode === "days" ? history.data : [],offset) };
+  return { history, sources, now: (current ?? []).filter(row => !params.connection_id || row.connection === params.connection_id), nowUnread: current === null, offset, language, ...await loadHistoryRuns(history.mode === "days" ? history.data : [],offset) };
 }

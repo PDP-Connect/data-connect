@@ -33,5 +33,5 @@ test("desktop password branches control the command", () => {
   assert.doesNotMatch(local, /aria-label="Command"/);
 });
 test("password window returns to the selected Connect page", () => {
-  assert.equal(passwordReturnUrl("/connect", "?app=claude-code", CONNECT_PASSWORD_SET_FRAGMENT), "/connect?app=claude-code#connect-password-set");
+  assert.equal(passwordReturnUrl("/connect-an-app", "?app=claude-code", CONNECT_PASSWORD_SET_FRAGMENT), "/connect-an-app?app=claude-code#connect-password-set");
 });

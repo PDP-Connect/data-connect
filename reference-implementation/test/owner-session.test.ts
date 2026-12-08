@@ -21,6 +21,7 @@ import {
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -28,7 +29,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 test("owner-session default lifetime balances dashboard persistence with finite expiry", () => {
-  assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 7 * 24 * 60 * 60);
+  assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 30 * 24 * 60 * 60);
 });
 
 test("owner-session primitives round-trip signed sessions through cookie headers", () => {
@@ -161,6 +162,8 @@ test("Postgres owner-session store supports device replacement, revocation, and 
       try {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         const subjectId = "owner_postgres_test";
+        // Server start adopts the install owner as a person; a session is accepted only for an existing person.
+        await createPeopleStore().adoptInstallOwner(subjectId);
         const controller = createOwnerSessionController({
           password: "postgres-session-test-password",
           sessionStore: getOwnerSessionStore(),

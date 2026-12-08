@@ -35,6 +35,10 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `snap_at_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -261,7 +265,7 @@ async function assertEmptyCorpusReportsActualCaptureTime(deps: ExploreTimelineDe
 test("snapshot_at (sqlite): future-dated emitted_at never changes snapshot_at", async () => {
   initDb(":memory:");
   try {
-    await assertSnapshotAtIsCaptureTimeNotRecordAggregate(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertSnapshotAtIsCaptureTimeNotRecordAggregate(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -270,7 +274,7 @@ test("snapshot_at (sqlite): future-dated emitted_at never changes snapshot_at", 
 test("snapshot_at (sqlite): backfilled emitted_at never changes snapshot_at", async () => {
   initDb(":memory:");
   try {
-    await assertBackfillNeverChangesSnapshotAt(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertBackfillNeverChangesSnapshotAt(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -279,7 +283,7 @@ test("snapshot_at (sqlite): backfilled emitted_at never changes snapshot_at", as
 test("snapshot_at (sqlite): pagination membership stays snapshotSeq-based", async () => {
   initDb(":memory:");
   try {
-    await assertMembershipStaysSnapshotSeqBased(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertMembershipStaysSnapshotSeqBased(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -288,7 +292,7 @@ test("snapshot_at (sqlite): pagination membership stays snapshotSeq-based", asyn
 test("snapshot_at (sqlite): resumed/rewound pages retain the original capture instant", async () => {
   initDb(":memory:");
   try {
-    await assertResumedAndRewoundPagesRetainOriginalCaptureTime(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertResumedAndRewoundPagesRetainOriginalCaptureTime(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -297,7 +301,7 @@ test("snapshot_at (sqlite): resumed/rewound pages retain the original capture in
 test("snapshot_at (sqlite): equals nowCeiling — one captured instant, not two", async () => {
   initDb(":memory:");
   try {
-    await assertSnapshotAtEqualsNowCeiling(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertSnapshotAtEqualsNowCeiling(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -306,7 +310,7 @@ test("snapshot_at (sqlite): equals nowCeiling — one captured instant, not two"
 test("snapshot_at (sqlite): empty corpus reports actual capture time, not epoch sentinel", async () => {
   initDb(":memory:");
   try {
-    await assertEmptyCorpusReportsActualCaptureTime(buildSqliteExploreTimelineDeps(), "sqlite");
+    await assertEmptyCorpusReportsActualCaptureTime(buildSqliteExploreTimelineDeps(INSTALL_OWNER), "sqlite");
   } finally {
     closeDb();
   }
@@ -328,7 +332,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertSnapshotAtIsCaptureTimeNotRecordAggregate(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertSnapshotAtIsCaptureTimeNotRecordAggregate(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();
@@ -340,7 +344,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertBackfillNeverChangesSnapshotAt(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertBackfillNeverChangesSnapshotAt(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();
@@ -352,7 +356,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertMembershipStaysSnapshotSeqBased(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertMembershipStaysSnapshotSeqBased(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();
@@ -364,7 +368,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertResumedAndRewoundPagesRetainOriginalCaptureTime(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertResumedAndRewoundPagesRetainOriginalCaptureTime(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();
@@ -376,7 +380,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertSnapshotAtEqualsNowCeiling(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertSnapshotAtEqualsNowCeiling(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();
@@ -388,7 +392,7 @@ if (POSTGRES_URL) {
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      await assertEmptyCorpusReportsActualCaptureTime(buildPostgresExploreTimelineDeps(), "postgres");
+      await assertEmptyCorpusReportsActualCaptureTime(buildPostgresExploreTimelineDeps(INSTALL_OWNER), "postgres");
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();

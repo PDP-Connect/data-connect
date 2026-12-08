@@ -30,6 +30,8 @@ export const OWNER_SESSION_COOKIE = "pdpp_owner_session";
 
 interface RequestContext {
   readonly cookie: string | null;
+  readonly csrf: string | null;
+  readonly renderCache: Map<unknown, unknown>;
 }
 
 const requestStore = new AsyncLocalStorage<RequestContext>();
@@ -42,24 +44,41 @@ export class RedirectSignal extends Error {
   }
 }
 
-/** Run `fn` as one incoming browser request carrying `cookie` (or none). */
-export function asRequest<T>(cookie: string | null, fn: () => Promise<T>): Promise<T> {
-  return requestStore.run({ cookie }, fn);
+/** Run `fn` as one incoming browser request carrying `cookie` (or none), and `csrf` when the browser holds one. */
+export function asRequest<T>(cookie: string | null, fn: () => Promise<T>, csrf: string | null = null): Promise<T> {
+  return requestStore.run({ cookie, csrf, renderCache: new Map() }, fn);
 }
 
-export function installNextRequestMocks(t: typeof test): void {
+export function installNextRequestMocks(t: typeof test, { renderCache = false } = {}): void {
   assert.equal(
     typeof t.mock.module,
     "function",
     "run with --experimental-test-module-mocks (npm --prefix apps/console test passes it)"
   );
+  if (renderCache) {
+    // React's cache is a passthrough outside an RSC render. Give zero-argument
+    // cache calls the same request lifetime as the mocked Next headers.
+    t.mock.module("react", {
+      namedExports: {
+        cache(fn: (...args: unknown[]) => unknown) {
+          return (...args: unknown[]) => {
+            const requestCache = requestStore.getStore()?.renderCache;
+            if (!requestCache || args.length > 0) return fn(...args);
+            if (!requestCache.has(fn)) requestCache.set(fn, fn());
+            return requestCache.get(fn);
+          };
+        },
+      },
+    });
+  }
   t.mock.module("server-only", { namedExports: {} });
   t.mock.module("next/headers", {
     namedExports: {
       cookies: async () => ({
         get(name: string) {
-          const cookie = requestStore.getStore()?.cookie ?? null;
-          return name === OWNER_SESSION_COOKIE && cookie ? { name, value: cookie } : undefined;
+          const request = requestStore.getStore();
+          const cookie = name === OWNER_SESSION_COOKIE ? request?.cookie : name === "pdpp_owner_csrf" ? request?.csrf : null;
+          return cookie ? { name, value: cookie } : undefined;
         },
       }),
       headers: async () => new Headers({ host: "localhost" }),

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { NextRequest } from "next/server";
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
-import { hostedApprovalHref } from "./app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+import { hostedApprovalHref } from "./app/(console)/apps/approvals/[approvalId]/approval-review.tsx";
 import { GET as getOwnerRoute, POST as postOwnerRoute } from "./app/owner/[...path]/route.ts";
 import proxy from "./proxy.ts";
 

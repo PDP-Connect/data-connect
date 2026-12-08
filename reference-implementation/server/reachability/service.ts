@@ -148,6 +148,10 @@ export class ReachabilityService {
   private readonly drafts = new Map<string, SavedDraft>();
   private readonly reviews = new Map<string, Review>();
   private readonly routes = new Map<string, Route>();
+  // Routes (by exact handle) whose latest observation or proof check failed. The cached row
+  // no longer vouches for its address, so `publishedOrigins` skips it until a fresh
+  // observation of the same handle arrives.
+  private readonly proofLost = new Set<string>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
@@ -202,21 +206,39 @@ export class ReachabilityService {
   }
   // Routes extend the same lock through their journal write. Nested service calls
   // join that transaction; a settled transaction cannot grant a later call entry.
-  async withProvider<T>(providerId: string, fn: () => Promise<T>): Promise<T> {
+  // With `waitMs`, a caller that has not got the lane by then is refused ("operation_in_progress") and runs nothing.
+  // The place it held in the line is given back when the call ahead of it ends, so those behind it still wait their turn.
+  async withProvider<T>(providerId: string, fn: () => Promise<T>, options: { waitMs?: number } = {}): Promise<T> {
     const held = this.providerLock.getStore();
     if (held?.active && held.providerId === providerId) return fn();
     const previous = this.providerQueues.get(providerId) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>(resolve => { release = resolve; });
     this.providerQueues.set(providerId, next);
-    await previous;
+    const giveBack = () => {
+      release();
+      if (this.providerQueues.get(providerId) === next) this.providerQueues.delete(providerId);
+    };
+    if (options.waitMs === undefined) {
+      await previous;
+    } else {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = await Promise.race([
+        previous.then(() => false),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), options.waitMs); }),
+      ]);
+      clearTimeout(timer);
+      if (late) {
+        void previous.then(giveBack, giveBack);
+        throw new ReachabilityError("operation_in_progress");
+      }
+    }
     const token = { providerId, active: true };
     try {
       return await this.providerLock.run(token, fn);
     } finally {
       token.active = false;
-      release();
-      if (this.providerQueues.get(providerId) === next) this.providerQueues.delete(providerId);
+      giveBack();
     }
   }
   withDraft<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -288,7 +310,7 @@ export class ReachabilityService {
       starting: this.starting,
     };
   }
-  capabilities() {
+  capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {
     const ids = new Set([
       "installer.execute",
       "privilege.elevate",
@@ -297,15 +319,19 @@ export class ReachabilityService {
       "runtime.durable",
       ...Object.keys(this.host.hostCapabilities),
     ]);
-    return Object.fromEntries(
-      [...ids].map((id) => {
-        const observation = hostCapability(this.host.hostCapabilities, id);
-        return [
-          id,
-          observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
-        ];
-      })
-    );
+    return {
+      ...Object.fromEntries(
+        [...ids].map((id) => {
+          const observation = hostCapability(this.host.hostCapabilities, id);
+          return [
+            id,
+            observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
+          ];
+        })
+      ),
+      // The operating system this process runs on: the console says plainly when remote access cannot run there.
+      "host.platform": { known: true, value: process.platform },
+    };
   }
   async hostSettings() {
     return this.host.hostSettings
@@ -747,6 +773,33 @@ export class ReachabilityService {
     }
     scope.acknowledgment = request;
     return { acknowledged: true, origin: request.origin, handle: { id: request.handle.id, generation: request.handle.generation }, attemptId: request.attemptId };
+  }
+  /**
+   * The exact origins of the routes this process holds that are usable and verified right now.
+   * Discovery and sign-in may name these instead of the loopback address. A route that stops,
+   * is lost or loses its proof leaves this list with its next observed state.
+   */
+  publishedOrigins(now = Date.now()): string[] {
+    const origins: string[] = [];
+    for (const route of this.routes.values()) {
+      if (!this.vouchesForAddress(route, now)) continue;
+      const origin = route.published ? URL.parse(route.published) : null;
+      if (origin?.protocol === "https:") origins.push(origin.origin);
+    }
+    return origins;
+  }
+  // The cached row still proves its address: owned, usable, verified, its proof not past its
+  // validity (the same rule `state()` applies to the lifecycle), and no failure observed since.
+  private vouchesForAddress(route: Route, now: number): boolean {
+    const until = route.verification.validUntil;
+    return (
+      route.ownership === "gozar-owned" &&
+      route.state === "usable" &&
+      route.verification.status === "verified" &&
+      until.known &&
+      Date.parse(until.value) > now &&
+      !this.proofLost.has(handleKey(route.handle))
+    );
   }
   approvesChallengeAuthority(authority: string): boolean {
     const origins = [
@@ -1236,6 +1289,7 @@ export class ReachabilityService {
           event.route.handle.generation === handle.generation
         ) {
           this.routes.set(handle.id, event.route);
+          this.proofLost.delete(handleKey(handle));
           if (event.route.cleanup.state === "confirmed") this.ownerOrigins.delete(handleKey(handle));
           if (event.type === "terminal") {
             this.unsettled.delete(handle.id);
@@ -1254,6 +1308,7 @@ export class ReachabilityService {
       }
     } catch {
       if (!signal.aborted) {
+        this.proofLost.add(handleKey(handle));
         this.reasons.set(handle.id, "route_observation_unavailable");
         if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
       }
@@ -1294,6 +1349,7 @@ export class ReachabilityService {
         return this.route(id, generation);
       }
       this.routes.set(id, current);
+      this.proofLost.delete(handleKey(current.handle));
       this.unsettled.delete(id);
       this.transition({
         epoch: this.lifecycle.epoch,
@@ -1301,8 +1357,10 @@ export class ReachabilityService {
       });
       return current;
     } catch (error) {
-      // A check that failed could not re-observe the target, so the last one no longer vouches for the label.
+      // A check that failed could not re-observe the target, so the last one no longer vouches for
+      // the label, and the cached row no longer vouches for the address.
       this.servedTarget = null;
+      this.proofLost.add(handleKey(route.handle));
       if ((error as { code?: string }).code === "route_not_found") this.unsettled.delete(id);
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");

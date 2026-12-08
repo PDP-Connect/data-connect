@@ -8,58 +8,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import {
-  countOtherConnectionsOfConnector,
-  createBrowserProfilePurger,
-  purgeLocalBrowserProfiles,
-} from "../server/browser-profile-purge.ts";
-import { canonicalConnectorKey } from "../server/connector-key.ts";
-
-// The purge removes a connector's browser profile only when the owner has no
-// other connection of it. A key no build ever saw must still count its own
-// connections, or the profile of a live connection would be deleted.
-test("other connections of a connector no build listed count by their own key", () => {
-  assert.equal(canonicalConnectorKey("whatsapp-web"), "whatsapp-web");
-  assert.equal(
-    countOtherConnectionsOfConnector(
-      [
-        { connectorInstanceId: "cin_a", connectorId: "whatsapp-web" },
-        { connectorInstanceId: "cin_b", connectorId: "whatsapp-web" },
-      ],
-      { connectorInstanceId: "cin_a", connectorKey: "whatsapp-web" },
-      canonicalConnectorKey
-    ),
-    1
-  );
-});
-
-test("connections of different unlisted connectors are not counted together", () => {
-  assert.equal(
-    countOtherConnectionsOfConnector(
-      [
-        { connectorInstanceId: "cin_a", connectorId: "whatsapp-web" },
-        { connectorInstanceId: "cin_b", connectorId: "other-unlisted" },
-      ],
-      { connectorInstanceId: "cin_a", connectorKey: "whatsapp-web" },
-      canonicalConnectorKey
-    ),
-    0
-  );
-});
-
-test("a registry-URL connection and a key connection count as the same connector", () => {
-  assert.equal(
-    countOtherConnectionsOfConnector(
-      [
-        { connectorInstanceId: "cin_a", connectorId: "whatsapp-web" },
-        { connectorInstanceId: "cin_b", connectorId: "https://registry.pdpp.dev/connectors/whatsapp-web" },
-      ],
-      { connectorInstanceId: "cin_a", connectorKey: "whatsapp-web" },
-      canonicalConnectorKey
-    ),
-    1
-  );
-});
+import { createBrowserProfilePurger, purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
 
 function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-purge-unit-"));
@@ -226,45 +175,21 @@ test("an unreachable host is reported as a failed purge, not an exception", asyn
   assert.equal(logged.length, 1);
 });
 
-test("host mode resets only this connection's profile while the owner has other connections of the connector", async () => {
+test("host mode reports that the named connection has no profile", async () => {
   const calls: string[] = [];
-  const counted: unknown[] = [];
   const purge = createBrowserProfilePurger({
-    countOtherConnections: (input) => {
-      counted.push(input);
-      return 1;
-    },
     env: hostEnv(),
     fetchImpl: (async (url: string) => {
       calls.push(url);
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 404 });
     }) as typeof fetch,
     logger: null,
   });
 
-  const result = await purge({ connectorInstanceId: "cin_a", connectorKey: "amazon", ownerSubjectId: "owner_1" });
+  const result = await purge({ connectorInstanceId: "cin_a", connectorKey: "amazon" });
 
-  assert.deepEqual(result, { removed: 1, status: "purged", target: "host" });
+  assert.deepEqual(result, { status: "absent", target: "host" });
   assert.deepEqual(calls, ["http://127.0.0.1:9/browser-surface/profiles/amazon/cin_a"]);
-  assert.deepEqual(counted, [{ connectorInstanceId: "cin_a", connectorKey: "amazon", ownerSubjectId: "owner_1" }]);
-});
-
-test("host mode also removes the old per-connector profile when this was the owner's only connection", async () => {
-  const calls: string[] = [];
-  const purge = createBrowserProfilePurger({
-    countOtherConnections: () => 0,
-    env: hostEnv(),
-    fetchImpl: (async (url: string) => {
-      calls.push(url);
-      return new Response(null, { status: 204 });
-    }) as typeof fetch,
-    logger: null,
-  });
-
-  const result = await purge({ connectorInstanceId: "cin_a", connectorKey: "amazon", ownerSubjectId: "owner_1" });
-
-  assert.deepEqual(result, { removed: 1, status: "purged", target: "host" });
-  assert.deepEqual(calls, ["http://127.0.0.1:9/browser-surface/profiles/amazon/cin_a?legacy=remove"]);
 });
 
 test("a connection with a run in progress keeps its profile even without a SingletonLock (headless shell)", async () => {

@@ -1,0 +1,48 @@
+name: personal-server-tests
+
+on:
+  pull_request:
+    branches-ignore: [testeng/integration]
+    paths:
+      - personal-server/**
+      - .github/workflows/personal-server-tests.yml
+  workflow_dispatch: {}
+
+concurrency:
+  group: personal-server-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Personal Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: personal-server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install Personal Server dependencies
+        env:
+          # No step needs onnxruntime-node's CUDA download (scripts/ci-onnxruntime-install.test.ts).
+          ONNXRUNTIME_NODE_INSTALL: "skip"
+        run: npm ci
+
+      - name: Test Personal Server
+        run: npm test
+
+      - name: Test Personal Server packaging and startup scripts
+        run: node --test scripts/*.test.js

@@ -1,0 +1,27 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+
+/**
+ * Why DataConnect did not set up an automatic schedule for a source. These
+ * reasons come from the server's auto-enrolment check (`auto-enroll-eligible-schedules.ts`).
+ * Anything not listed has no sentence: the page prints its code, once.
+ */
+export function scheduleReasonSentence(reason: string): string {
+  if (reason === "recommended_mode=paused") {
+    return "This connector asks to be run by hand, so it is not set to sync on its own.";
+  }
+  if (reason === "manifest declares no capabilities") {
+    return "This connector did not provide the details DataConnect needs to set up an automatic schedule.";
+  }
+  if (reason === "manifest declares an unsupported auth requirement") {
+    return "DataConnect couldn’t set up an automatic schedule with this connector’s sign-in settings.";
+  }
+  if (reason === "schedule enrollment failed") {
+    return "DataConnect could not set up a schedule for this source.";
+  }
+  if (reason.startsWith("derived_mode=")) {
+    return "This connector may need you to be there, so it is not set to sync on its own.";
+  }
+  return "";
+}

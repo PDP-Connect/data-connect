@@ -14,7 +14,7 @@ import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from ".
 import { serviceReadinessAction } from "./service-ready-actions.ts";
 
 export type GettingReadyView =
-  | { readonly kind: "installing" | "checking" }
+  | { readonly kind: "idle" | "installing" | "checking" }
   | Exclude<GettingReadyOutcome, { kind: "ready" | "blocked" }>;
 
 export function GettingReadyBody({ name, onRetry, view }: {
@@ -22,25 +22,25 @@ export function GettingReadyBody({ name, onRetry, view }: {
   onRetry: () => void;
   view: GettingReadyView;
 }) {
-  if (view.kind !== "installing" && view.kind !== "checking") {
+  if (view.kind === "installing" || view.kind === "checking") {
     return (
-      <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-        <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
-        {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
-        {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
-        <div>
-          <Button tone="filled" onClick={onRetry} type="button">
-            {view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry}
-          </Button>
-        </div>
+      <div data-testid="getting-ready" role="status">
+        <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
+        <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
+        {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext}</p> : null}
       </div>
     );
   }
+  // One action at a time: Add before the press, then Try again or Check again after a failure.
+  const label = view.kind === "idle" ? gettingReadyCopy.add(name) : view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry;
+  const action = <Button onClick={onRetry} tone="filled" type="button">{label}</Button>;
+  if (view.kind === "idle") return action;
   return (
-    <div data-testid="getting-ready" role="status">
-      <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
-      <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
-      {view.kind === "installing" ? <p>The first time this can take up to a minute. The form opens by itself when it is ready.</p> : null}
+    <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
+      <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+      {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
+      {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
+      <div>{action}</div>
     </div>
   );
 }
@@ -51,35 +51,57 @@ export function GettingReady({ connectorKey, install, name }: {
   name: string;
 }) {
   const router = useRouter();
-  const [view, setView] = useState<GettingReadyView>({ kind: install ? "installing" : "checking" });
-  const [attempt, setAttempt] = useState(0);
+  const [view, setView] = useState<GettingReadyView>({ kind: "checking" });
+  // Whether the person has pressed Add on this page. Opening the page or a refresh never installs.
+  const [added, setAdded] = useState(false);
+  // Each press starts one run. Add installs at once; "Try again" after a failed install may install if
+  // the check still needs it; "Check again" only checks, and a check that finds an install needed shows Add.
+  const [run, setRun] = useState<{ n: number; install: "now" | "if-needed" | "never" }>({ n: 0, install: "never" });
   const started = useRef<number | null>(null);
 
   useEffect(() => {
-    // One run per attempt; strict mode mounts twice and must not install twice.
-    if (started.current === attempt) return;
-    started.current = attempt;
-    setView({ kind: install && attempt === 0 ? "installing" : "checking" });
+    if (install && !added) return;
+    // One run per press; strict mode mounts twice and must not install twice.
+    if (started.current === run.n) return;
+    started.current = run.n;
+    const allowInstall = run.install !== "never";
+    setView({ kind: run.install === "now" ? "installing" : "checking" });
     void getServiceReady({
-      check: () => serviceReadinessAction(connectorKey),
-      checkFirst: attempt > 0,
+      check: async () => {
+        const result = await serviceReadinessAction(connectorKey);
+        return result.state === "install" && !allowInstall ? { state: "blocked" } : result;
+      },
+      checkFirst: run.install !== "now",
       install: (latestTarget) => {
         const target = latestTarget ?? install;
         if (!target) return Promise.resolve({ ok: false });
         setView({ kind: "installing" });
         return installConnectorAction(target.connectorId, target.digest);
       },
-      needsInstall: install !== null,
+      needsInstall: run.install === "now" && install !== null,
       onChecking: () => setView({ kind: "checking" }),
     }).then((outcome: GettingReadyOutcome) => {
-      if (outcome.kind === "blocked") router.refresh();
-      else if (outcome.kind === "ready") {
+      if (outcome.kind === "blocked") {
+        // Back to the page's own state: if support must be installed, the refresh offers Add again;
+        // otherwise the person can check again rather than wait on a page that never changes.
+        setAdded(false);
+        setView({ kind: "unconfirmed" });
+        router.refresh();
+      } else if (outcome.kind === "ready") {
         if (outcome.href === addSourceHref(connectorKey)) router.refresh();
         else router.replace(outcome.href);
       } else setView(outcome);
     });
-  }, [attempt, connectorKey, install, router]);
+  }, [added, connectorKey, install, router, run]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return <GettingReadyBody name={name} onRetry={retry} view={view} />;
+  const retry = useCallback(
+    () => setRun({ n: run.n + 1, install: view.kind === "unconfirmed" ? "never" : "if-needed" }),
+    [run.n, view.kind],
+  );
+  const add = useCallback(() => {
+    setAdded(true);
+    setRun({ n: run.n + 1, install: "now" });
+  }, [run.n]);
+  const idle = install !== null && !added;
+  return <GettingReadyBody name={name} onRetry={idle ? add : retry} view={idle ? { kind: "idle" } : view} />;
 }

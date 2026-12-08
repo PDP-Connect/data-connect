@@ -199,6 +199,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOauthAuthorizationCodesUpsertPending: MutationQuery;
   readonly authOauthClientsDeleteByClientId: MutationQuery;
   readonly authOauthClientsGetByClientId: ReadOneQuery;
+  readonly authOauthClientsGetByClientIdForOwner: ReadOneQuery;
   readonly authOauthClientsListByIssuerSubject: SmallEnumerationQuery;
   readonly authOauthClientsUpsert: MutationQuery;
   // Auth — oauth_refresh_tokens (hosted MCP durable OAuth sessions)
@@ -213,10 +214,16 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOwnerDeviceAuthGetByDeviceCode: ReadOneQuery;
   readonly authOwnerDeviceAuthGetByUserCode: ReadOneQuery;
   readonly authOwnerDeviceAuthInsert: MutationQuery;
+  readonly authOwnerDeviceAuthApproveIfPending: MutationQuery;
   readonly authOwnerDeviceAuthMarkApproved: MutationQuery;
   readonly authOwnerDeviceAuthMarkDenied: MutationQuery;
   readonly authOwnerDeviceAuthMarkExpired: MutationQuery;
+  readonly authOwnerDeviceAuthRecordWrongCode: MutationQuery;
   readonly authOwnerDeviceAuthUpdateLastPolled: MutationQuery;
+  // Auth — owner_device_code_guesses (per-owner window for code-only device approvals)
+  readonly authOwnerDeviceCodeGuessesGetWindow: ReadOneQuery;
+  readonly authOwnerDeviceCodeGuessesRefund: MutationQuery;
+  readonly authOwnerDeviceCodeGuessesReserve: MutationQuery;
   readonly authPendingConsentsGetByApprovalId: ReadOneQuery;
   // Auth — pending_consents (device-flow staged consent records)
   readonly authPendingConsentsGetByDeviceCode: ReadOneQuery;
@@ -304,6 +311,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesDeleteTombstoneByBinding: MutationQuery;
   readonly connectorInstancesGetByBinding: ReadOneQuery;
   readonly connectorInstancesGetById: ReadOneQuery;
+  readonly connectorInstancesGetByIdForOwner: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByBinding: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByConnectionId: ReadOneQuery;
   readonly connectorInstancesInsert: MutationQuery;
@@ -472,6 +480,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchBackfillActiveInstances: IterateQuery;
   readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
@@ -582,11 +591,15 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly spineSearchListRunSummariesByLike: ReadManyQuery;
   readonly spineSearchListTraceSummariesByLike: ReadManyQuery;
   readonly webPushDeleteAllForTests: MutationQuery;
+  readonly webPushCompleteDispatchFailure: MutationQuery;
+  readonly webPushCompleteDispatchSuccess: MutationQuery;
   readonly webPushGetByEndpoint: ReadOneQuery;
+  readonly webPushIsEligibleForDispatch: ReadOneQuery;
   readonly webPushListActiveSubscriptions: SmallEnumerationQuery;
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;
   readonly webPushMarkSuccess: MutationQuery;
+  readonly webPushRevokeSignedOutSession: MutationQuery;
   readonly webPushRevokeSubscription: MutationQuery;
   readonly webPushUpsertSubscription: MutationQuery;
 }
@@ -832,9 +845,15 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authOwnerDeviceAuthGetByApprovalId",
     "authOwnerDeviceAuthGetByUserCode",
     "authOwnerDeviceAuthInsert",
+    "authOwnerDeviceAuthApproveIfPending",
     "authOwnerDeviceAuthMarkApproved",
     "authOwnerDeviceAuthMarkDenied",
     "authOwnerDeviceAuthMarkExpired",
+    "authOwnerDeviceAuthRecordWrongCode",
+    // Auth — owner_device_code_guesses
+    "authOwnerDeviceCodeGuessesGetWindow",
+    "authOwnerDeviceCodeGuessesRefund",
+    "authOwnerDeviceCodeGuessesReserve",
     "authOwnerDeviceAuthUpdateLastPolled",
     // Auth — oauth_clients
     "authOauthClientsUpsert",

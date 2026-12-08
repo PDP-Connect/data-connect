@@ -1638,7 +1638,7 @@ function localCollectorRecoverPreviewCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_RECOVER_COMMAND,
     kind: "local_collector_recover_preview",
-    label: "Preview recovery",
+    label: "Preview what catching up would do",
   };
 }
 
@@ -1646,7 +1646,7 @@ function localCollectorRecoverApplyCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_RECOVER_APPLY_COMMAND,
     kind: "local_collector_recover_apply",
-    label: "Recover and run the collector",
+    label: "Catch up and run DataConnect on that computer",
   };
 }
 
@@ -1654,7 +1654,7 @@ function localCollectorDoctorCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_DOCTOR_COMMAND,
     kind: "local_collector_doctor",
-    label: "Check local collector health",
+    label: "Check DataConnect on that computer",
   };
 }
 
@@ -1666,7 +1666,7 @@ function localCollectorDoctorCommand(): ActionRemediationCommand {
  * never the warning.
  */
 const DEAD_LETTER_SUMMARY_UNCOUNTED =
-  "The local collector has records on its host that failed to upload and will not retry on their own. Recovering them is a manual step.";
+  "Some records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.";
 
 /**
  * Bound the dead-letter backlog the system already counted. Returns `null`
@@ -1707,7 +1707,7 @@ function deadLetterSummary(snapshot: ConnectionHealthSnapshot): string {
   const magnitude = deadLetterMagnitude(snapshot.local_device_outbox_counts);
   return magnitude === null
     ? DEAD_LETTER_SUMMARY_UNCOUNTED
-    : `${magnitude} on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.`;
+    : `${magnitude} on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.`;
 }
 
 function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediationCause {
@@ -1763,9 +1763,9 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
+        label: "Run DataConnect on that computer again",
         summary:
-          "The server cannot read the collector's last state from that host. Run the local collector again there.",
+          "The server cannot read what DataConnect on that computer last saved. Run DataConnect there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "dead_letter_backlog":
@@ -1800,7 +1800,7 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         kind: "local_collector_recovery",
         label: "Wait for upload retry",
         summary:
-          "The local collector hit temporary server or network errors while uploading. It will retry without owner action.",
+          "DataConnect on that computer hit temporary server or network errors while uploading. It tries again on its own.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "stale_pending":
@@ -1808,8 +1808,8 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
-        summary: "The local collector has queued work that stopped moving. Run it again on that host.",
+        label: "Run DataConnect on that computer again",
+        summary: "DataConnect on that computer has saved records that stopped uploading. Run it there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "stale_heartbeat":
@@ -1817,9 +1817,9 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
+        label: "Run DataConnect on that computer again",
         summary:
-          "The local collector reported starting or retrying but stopped checking in. Run it again on that host.",
+          "DataConnect on that computer said it was starting or trying again, but stopped checking in. Run it there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     default:
@@ -1827,8 +1827,8 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorDoctorCommand()],
         kind: "local_collector_recovery",
-        label: "Check the local collector",
-        summary: "The local collector is not making progress. Check it on the host that holds the data.",
+        label: "Check DataConnect on that computer",
+        summary: "DataConnect on that computer is not making progress. Check it on the computer that holds this data.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
   }
@@ -2490,7 +2490,7 @@ function buildForwardStatement(
  */
 function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, streams: readonly StreamRollup[]): string {
   if (snapshot.axes.outbox === "active") {
-    return "The local collector is uploading saved records.";
+    return "DataConnect on that computer is uploading saved records.";
   }
   if (freshnessNotApplicable(snapshot)) {
     return "This one-time import finished. There is nothing left to run.";

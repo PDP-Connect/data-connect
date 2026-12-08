@@ -50,7 +50,8 @@ import {
 } from "@pdpp/display";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const LIST_PAGE = `${HERE}page.tsx`;
+const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
+const RECORD_ROW = `${HERE}../../../data-sources/[connector]/[stream]/record-row.tsx`;
 
 // Source-pin regexes for the wiring tests, hoisted to module scope per the
 // project's `useTopLevelRegex` lint rule and the sibling
@@ -67,7 +68,9 @@ const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldT
 // Grouping reads the JSON-Schema type; the declared presentation type never carries `integer`.
 const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(streamMetadata\)/;
 const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;
-const ROW_AMOUNT_AT_END = /<span className="ml-auto flex shrink-0 items-center gap-4">[\s\S]*?preview\?\.amount[\s\S]*?tabular-nums/;
+// The record row is the shared grid row: the preview amount rides in the row's
+// trailing slot (`.rr-g-row__time`, aligned at the row end) beside its time.
+const ROW_AMOUNT_AT_END = /time=\{\s*<span>\s*\{preview\?\.amount \? <span className="rr-g-record-figure">\{preview\.amount\}<\/span> : null\}\s*\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}\s*<\/span>\s*\}/;
 const JSON_SYNTAX_RE = /[{}[\]"]/;
 
 // Local mirror of `rs-client.ts`'s `stringifyCell` empty/plain contract. The real
@@ -176,6 +179,6 @@ test("BEHAVIOR a money record shows its declared amount at the end of the visibl
   const preview = buildRecordPreview(kind, data, fieldTypes, roles);
   assert.equal(preview?.amount, "30.00");
 
-  const src = await readFile(LIST_PAGE, "utf8");
+  const src = await readFile(RECORD_ROW, "utf8");
   assert.match(src, ROW_AMOUNT_AT_END, "the preview amount is visible and aligned at the row end");
 });

@@ -41,23 +41,77 @@ for (const root of new Set([source, target])) mock.module(pathToFileURL(root + '
 await import(pathToFileURL(target + '/reference-implementation/' + process.env.GATE_ENTRY).href);
 `
 
-function withBase(run: (root: string, runnerPath: string) => void) {
+interface BaseWorktree {
+  readonly root: string
+  readonly runnerPath: string
+  readonly scratch: string
+}
+
+let reusableBase: BaseWorktree | undefined
+let baseCaseActive = false
+
+function getBaseWorktree(): BaseWorktree {
+  if (reusableBase) return reusableBase
+
   const scratch = mkdtempSync(join(scratchRoot, "base-"))
   const root = join(scratch, "worktree")
+  const runnerPath = join(scratch, "runner.mjs")
+  let worktreeAdded = false
   try {
-    execFileSync(
-      "git",
-      ["-C", source, "worktree", "add", "--detach", root, base],
-      { stdio: "pipe" }
-    )
-    const runnerPath = join(scratch, "runner.mjs")
-    writeFileSync(runnerPath, runner)
-    run(root, runnerPath)
-  } finally {
-    execFileSync("git", ["-C", source, "worktree", "remove", "--force", root], {
+    execFileSync("git", ["-C", source, "worktree", "add", "--detach", root, base], {
       stdio: "pipe",
     })
-    rmSync(scratch, { recursive: true, force: true })
+    worktreeAdded = true
+    writeFileSync(runnerPath, runner)
+    const fixture = { root, runnerPath, scratch }
+    reusableBase = fixture
+    return fixture
+  } catch (error) {
+    try {
+      if (worktreeAdded) {
+        execFileSync("git", ["-C", source, "worktree", "remove", "--force", root], {
+          stdio: "pipe",
+        })
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+    throw error
+  }
+}
+
+function resetBaseWorktree(root: string): void {
+  execFileSync("git", ["-C", root, "reset", "--hard", base], { stdio: "pipe" })
+  execFileSync("git", ["-C", root, "clean", "-fdx"], { stdio: "pipe" })
+}
+
+function removeBaseWorktree(): void {
+  const fixture = reusableBase
+  reusableBase = undefined
+  if (!fixture) return
+  try {
+    execFileSync("git", ["-C", source, "worktree", "remove", "--force", fixture.root], {
+      stdio: "pipe",
+    })
+  } finally {
+    rmSync(fixture.scratch, { recursive: true, force: true })
+  }
+}
+
+test.after(removeBaseWorktree)
+
+function withBase(run: (root: string, runnerPath: string) => void) {
+  if (baseCaseActive) throw new Error("base worktree cases must run sequentially")
+  const { root, runnerPath } = getBaseWorktree()
+  baseCaseActive = true
+  try {
+    run(root, runnerPath)
+  } finally {
+    try {
+      resetBaseWorktree(root)
+    } finally {
+      baseCaseActive = false
+    }
   }
 }
 
