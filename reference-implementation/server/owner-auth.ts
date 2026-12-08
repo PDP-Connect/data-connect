@@ -926,6 +926,34 @@ function replyLogoutCsrfFailure(req: AuthRequest, res: AuthResponse, providerNam
     });
 }
 
+function replyLogoutSessionChanged(req: AuthRequest, res: AuthResponse, providerName: string): void {
+  if (wantsHtml(req)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(409).send(
+      renderHostedDocument({
+        body: renderPageIntro({
+          eyebrow: "Owner approval UI",
+          lede: "This browser session changed. Reload the page before signing out.",
+          title: "Sign-out not done",
+        }),
+        providerName,
+        title: `${providerName} — Sign-out not done`,
+      })
+    );
+    return;
+  }
+  res
+    .status(409)
+    .setHeader("Content-Type", "application/json")
+    .json({
+      error: {
+        code: "session_changed",
+        message: "The session this sign-out was for is not the current session.",
+        type: "invalid_request",
+      },
+    });
+}
+
 function sendOwnerLoginPage(
   res: AuthResponse,
   providerName: string,
@@ -1136,6 +1164,14 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
     return;
   }
   const endingSession = context.enabled ? await context.session.readSessionRecord(req) : null;
+  // Console forms name the session they were drawn for. Validate that binding
+  // before revocation or any cookie changes; older clients may omit it.
+  if (context.enabled && req.body && Object.hasOwn(req.body, "session_ref")) {
+    if (!endingSession || endingSession.publicId !== req.body.session_ref) {
+      replyLogoutSessionChanged(req, res, context.providerName);
+      return;
+    }
+  }
   await context.session.revokeSession(req);
   if (endingSession) {
     try {
@@ -1947,9 +1983,15 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        const session = await context.session.readSessionRecord(req);
+        if (!session || session.sub !== current.sub) {
+          denyOwnerAccess(req, res);
+          return;
+        }
         res.status(200).json({
           object: "owner_account",
           name: person.name,
+          sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
         });

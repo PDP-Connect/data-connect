@@ -206,20 +206,16 @@
 		"console page /apps/request": [
 			"AS GET /_ref/connections",
 			"AS GET /_ref/connectors",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /consent/approve",
 			"AS POST /consent/deny",
 			"AS POST /consent/review",
 			"AS POST /oauth/par",
 			"AS POST /oauth/register",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /chat": [
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /consent": [
@@ -243,11 +239,9 @@
 			"AS DELETE /_ref/web-push/subscriptions",
 			"AS GET /_ref/web-push/config",
 			"AS GET /_ref/web-push/subscriptions",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /_ref/web-push/subscriptions",
 			"AS POST /_ref/web-push/test",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /privacy": [
@@ -266,9 +260,7 @@
 		"console page /server-checks": [
 			"AS GET /.well-known/oauth-authorization-server",
 			"AS GET /_ref/deployment",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /server-checks/access-for-scripts-and-tools": [
@@ -276,7 +268,6 @@
 			"AS DELETE /oauth/register/:clientId",
 			"AS GET /_ref/clients",
 			"AS GET /_ref/clients/:clientId/tokens",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS PATCH /oauth/register/:clientId",
 			"AS POST /device/approve",
@@ -285,13 +276,10 @@
 			"AS POST /oauth/register",
 			"AS POST /oauth/token",
 			"AS POST /owner/bearers/:publicId/revoke",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /server-checks/access-for-scripts-and-tools/technical": [
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /server-checks/sign-in-apps-for-data-sources": [
@@ -320,17 +308,13 @@
 			"AS POST /owner/logout"
 		],
 		"console page /settings/for-developers": [
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /settings/how-people-sign-in": [
-			"AS GET /owner/login",
 			"AS GET /owner/password",
 			"AS GET /owner/provider/config",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/provider/config",
 			"AS POST /owner/provider/enable"
@@ -380,20 +364,16 @@
 			"AS GET /_ref/event-subscriptions",
 			"AS GET /_ref/event-subscriptions/:subscription_id",
 			"AS GET /_ref/grants",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /_ref/event-subscriptions/:subscription_id/disable",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console page /webhooks/:subscriptionId": [
 			"AS GET /_ref/clients",
 			"AS GET /_ref/event-subscriptions/:subscription_id",
 			"AS GET /_ref/grants",
-			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /_ref/event-subscriptions/:subscription_id/disable",
-			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
 		"console route GET /api/connect-outcome": [
