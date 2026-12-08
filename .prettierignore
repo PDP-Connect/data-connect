@@ -22,3 +22,6 @@ src-tauri/target
 
 # Playwright
 playwright-runner/node_modules
+
+# PDPP conformance target: formatted with the pinned suite's toolchain, not this repo's
+conformance

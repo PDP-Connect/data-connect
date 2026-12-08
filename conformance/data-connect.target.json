@@ -1,0 +1,107 @@
+{
+  "_comment": [
+    "Data Connect's AS + RS, as served by reference-implementation/server/index.ts in this repository.",
+    "",
+    "This is the full AS/RS, not a demo: it authenticates, issues real grants through",
+    "PAR + owner consent, and enforces them.",
+    "",
+    "conformance/run.sh is the one command. scripts/data-connect-target.sh writes a per-run copy",
+    "of this template with the resolved URLs, the actual data-connect version and the review",
+    "identity, and runs the suite with --target src/data-connect-target.ts.",
+    "targetVersion names the data-connect commit this target is known to work",
+    "with; conformance/suite.env pins the same commit (DATA_CONNECT_COMMIT)."
+  ],
+  "targetId": "data-connect",
+  "targetVersion": "data-connect@59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113",
+  "asUrl": "http://127.0.0.1:4401",
+  "rsUrl": "http://127.0.0.1:4402",
+  "subjectId": "subject_conformance",
+  "foreignSubjectId": "subject_conformance_other",
+  "foreignSubjectRecordIds": {
+    "repositories": [],
+    "starred": []
+  },
+  "dcrInitialAccessToken": "conformance-dcr-token",
+  "source": {
+    "kind": "connector",
+    "id": "https://registry.pdpp.dev/connectors/github"
+  },
+  "roles": [
+    "resource-server",
+    "authorization-server"
+  ],
+  "capabilities": {
+    "separatedDeployment": true,
+    "ownerTokens": true,
+    "selfExport": true,
+    "incrementalSync": true,
+    "views": false,
+    "singleUseGrants": true,
+    "refreshTokens": false,
+    "blobs": true
+  },
+  "streams": [
+    {
+      "name": "repositories",
+      "fields": [
+        "id",
+        "name",
+        "full_name",
+        "description",
+        "language",
+        "stargazers_count",
+        "forks_count",
+        "is_private",
+        "is_fork",
+        "topics",
+        "source_created_at",
+        "source_updated_at"
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "cursorField": "source_updated_at",
+      "consentTimeField": "source_created_at",
+      "semantics": "mutable_state",
+      "recordCount": 2,
+      "expectedOwnerMetadata": {
+        "schemaRequired": [
+          "id",
+          "name",
+          "full_name"
+        ]
+      }
+    },
+    {
+      "name": "starred",
+      "fields": [
+        "id",
+        "full_name",
+        "description",
+        "language",
+        "stargazers_count",
+        "starred_at"
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "cursorField": "starred_at",
+      "consentTimeField": "starred_at",
+      "semantics": "mutable_state",
+      "recordCount": 2,
+      "expectedOwnerMetadata": {
+        "schemaRequired": [
+          "id",
+          "full_name"
+        ]
+      }
+    }
+  ],
+  "ownerReadParams": {
+    "connector_id": "https://registry.pdpp.dev/connectors/github"
+  },
+  "introspectionCredentials": {
+    "clientId": "conformance-rs",
+    "clientSecret": "conformance-rs-secret"
+  }
+}
