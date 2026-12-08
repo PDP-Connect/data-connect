@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { lockPersonAccessExclusive } from "./access-keys.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import { realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -162,6 +163,7 @@ async function finishPurge(subject: string, cutoff: number, now: number): Promis
   }
   await createPeopleStore().withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
     if (!(await tx.query(PURGE_READY, [subject, cutoff]))[0]) return;
+    await lockPersonAccessExclusive((sql, params) => tx.query(sql, params), subject);
     for (const [sql, params] of purgeOperations(subject, now)) await tx.exec(sql, params);
   });
 }
