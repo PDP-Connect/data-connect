@@ -25,7 +25,7 @@ const dependencyRefusal = /needs to add a password or be removed/;
 const discoveryFailure = /address didn’t answer/;
 const inviteOnly = /Only people you invite can join/;
 async function withSettings(
-  respond: (path: string, request: RequestInit) => Response,
+  respond: (path: string, request: RequestInit) => Response | Promise<Response>,
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
   query = "",
   hasPassword = true
@@ -455,29 +455,172 @@ test("a saved draft whose read-back gets no answer offers only Check, which read
   );
 });
 
-test("an enabled service's fold stays open when an edit is undone", async () => {
+async function setValue(dom: JSDOM, input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  assert.ok(setter);
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  await settle();
+}
+
+// The browser reports a fold toggle in a later task.
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+async function toggleFold(container: HTMLElement) {
+  const summary = container.querySelector("summary");
+  assert.ok(summary);
+  await act(async () => summary.click());
+  await settle();
+}
+
+test("an enabled service's fold stays open when an edit is undone or a confirmation is cancelled", async () => {
+  const draft = { ...active, label: "Home ID", revision: "draft" };
   await withSettings(
-    () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+    (path, init) =>
+      path === configPath && init.method === undefined
+        ? Response.json({ active, callback, csrfToken: "csrf", draft: null })
+        : Response.json({ revision: draft.revision }, { status: 201 }),
     async (container, dom) => {
       const fold = container.querySelector("details");
       assert.ok(fold);
+      assert.equal(fold.open, false);
+      await toggleFold(container);
+      assert.equal(fold.open, true);
       const input = container.querySelector<HTMLInputElement>("#provider-label");
       assert.ok(input);
-      const setValue = async (value: string) => {
-        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
-        assert.ok(setter);
-        await act(async () => {
-          setter.call(input, value);
-          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        });
-        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      };
-      await setValue("Home ID");
-      assert.equal(input.value, "Home ID");
-      assert.ok(container.textContent?.includes("Save") || container.textContent?.includes("Test sign-in"), container.textContent ?? "");
-      assert.equal(fold.open, true, `the fold opens on the first edit; html: ${fold.outerHTML.slice(0, 120)}`);
-      await setValue("Pocket ID");
+      await setValue(dom, input, "Home ID");
+      assert.equal(fold.open, true);
+      await setValue(dom, input, "Pocket ID");
       assert.equal(fold.open, true, "undoing the edit does not close the form the person is using");
+    }
+  );
+});
+
+test("an enabled service's fold stays open after the confirmation screen is cancelled", async () => {
+  const draft = { ...active, revision: "draft" };
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft }),
+    async (container) => {
+      await toggleFold(container);
+      await act(async () => button(container, "Test sign-in").click());
+      assert.equal(container.querySelector("details"), null);
+      await act(async () => button(container, "Cancel").click());
+      assert.equal(container.querySelector("details")?.open, true);
+    }
+  );
+});
+
+test("a refusal that arrives after the fold was closed opens it with the reason inside", async () => {
+  let refuse: (response: Response) => void = () => undefined;
+  await withSettings(
+    (path, init) =>
+      init.method === "POST"
+        ? new Promise<Response>((resolve) => {
+            refuse = resolve;
+          })
+        : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+    async (container, dom) => {
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      await toggleFold(container);
+      const issuer = container.querySelector<HTMLInputElement>("#provider-issuer");
+      assert.ok(issuer);
+      await setValue(dom, issuer, "http://new-id.example.test");
+      const secret = container.querySelector<HTMLInputElement>('input[name="clientSecret"]');
+      assert.ok(secret);
+      await act(async () => button(container, "Test sign-in").click());
+      await toggleFold(container);
+      assert.equal(fold.open, false, "the person closed the fold while the test was running");
+      await act(async () => refuse(Response.json({ error: { code: "invalid_provider_config" } }, { status: 400 })));
+      await settle();
+      assert.equal(fold.open, true);
+      assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", /Check the provider address/);
+    }
+  );
+});
+
+const unreachable = () => Response.json({ error: { code: "reference_unreachable" } }, { status: 502 });
+const checkOnly = (container: HTMLElement) => {
+  assert.match(container.textContent ?? "", /Couldn’t confirm the change\. It may have been saved\./);
+  assert.equal(container.querySelector("form"), null);
+  assert.deepEqual(
+    Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+    ["Check"]
+  );
+};
+
+test("a draft save the proxy could not deliver offers only Check", async () => {
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      if (init.method === "POST") {
+        return unreachable();
+      }
+      reads += 1;
+      return Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Test sign-in").click());
+      checkOnly(container);
+      await act(async () => button(container, "Check").click());
+      assert.equal(reads, 2);
+      assert.equal(container.querySelectorAll("form").length, 1);
+    }
+  );
+});
+
+test("a draft save whose answer is unreadable offers only Check", async () => {
+  await withSettings(
+    (path, init) =>
+      init.method === "POST"
+        ? new Response("<html>bad gateway</html>", { status: 201 })
+        : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+    async (container) => {
+      await act(async () => button(container, "Test sign-in").click());
+      checkOnly(container);
+    }
+  );
+});
+
+test("turning on a service the proxy could not deliver to offers only Check", async () => {
+  const draft = { ...active, revision: "draft", tested: true };
+  await withSettings(
+    (path) =>
+      path === configPath
+        ? Response.json({ active: null, callback, csrfToken: "csrf", draft })
+        : unreachable(),
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      checkOnly(container);
+    }
+  );
+});
+
+test("a turn-on that succeeded but whose read-back fails offers only Check, which shows the service is on", async () => {
+  const draft = { ...active, revision: "draft", tested: true };
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path !== configPath) {
+        return new Response(null, { status: 204 });
+      }
+      reads += 1;
+      if (reads === 2) {
+        throw new TypeError("network down");
+      }
+      return Response.json(
+        reads === 1
+          ? { active: null, callback, csrfToken: "csrf", draft }
+          : { active: draft, callback, csrfToken: "csrf", draft: null }
+      );
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      checkOnly(container);
+      await act(async () => button(container, "Check").click());
+      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
     }
   );
 });

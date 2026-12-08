@@ -3,7 +3,7 @@
 
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -29,8 +29,20 @@ function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) 
 export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
   const settings = useProviderSettings(testResult);
   const { load } = settings;
-  // Whether the fold is open now: kept here so it survives the test screen and edits that are undone.
+  // Whether the fold is open now, as the person last left it (the toggle reports it): kept here so it survives
+  // the test screen and edits that are undone. A new result or edit opens it, even if it was closed meanwhile.
   const [foldOpen, setFoldOpen] = useState(false);
+  const waitingForSave = settings.tested || settings.edited;
+  useEffect(() => {
+    if (settings.feedback) {
+      setFoldOpen(true);
+    }
+  }, [settings.feedback]);
+  useEffect(() => {
+    if (waitingForSave) {
+      setFoldOpen(true);
+    }
+  }, [waitingForSave]);
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
   }
@@ -76,11 +88,11 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
         </section>
       ) : null}
 
-      {/* Closed on a plain visit; open while a result or the next step (Save) is waiting inside it. */}
+      {/* Closed on a plain visit; opened when a result or the next step (Save) arrives inside it. */}
       <SettingsDisclosure
         label={active ? `Change ${active.label} settings` : undefined}
         onToggle={setFoldOpen}
-        open={foldOpen || Boolean(feedback) || settings.tested || settings.edited}
+        open={foldOpen}
       >
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={callback} />

@@ -153,6 +153,9 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
 /** A write was sent and may have been saved, but its result could not be read. */
 class UnconfirmedWrite extends Error {}
 
+/** The console's proxy lost the connection to the owner service: the write may or may not have been applied. */
+const unreachableCode = "reference_unreachable";
+
 async function saveDraft(fields: Fields, clientSecret: string): Promise<string> {
   // A rejected request may still have reached the server, so it is unconfirmed, not a plain failure.
   let saved: Response;
@@ -167,7 +170,8 @@ async function saveDraft(fields: Fields, clientSecret: string): Promise<string> 
     throw new UnconfirmedWrite(unconfirmedMessage);
   }
   if (!saved.ok) {
-    throw await problem(saved, "Couldn’t save the sign-in settings. Try again.");
+    const issue = await problem(saved, "Couldn’t save the sign-in settings. Try again.");
+    throw issue.code === unreachableCode ? new UnconfirmedWrite(unconfirmedMessage) : issue;
   }
   const result = revisionSchema.safeParse(await saved.json().catch(() => null));
   if (!result.success) {
@@ -320,6 +324,10 @@ export function useProviderSettings(testResult?: string) {
       const saved = await request("/enable", { revision: config.draft.revision });
       if (!saved.ok) {
         const issue = await problem(saved, "Couldn’t turn on the sign-in service. Try again.");
+        if (issue.code === unreachableCode) {
+          uncertain();
+          return;
+        }
         if (issue.code === "stale") {
           setNeedsTest(true);
         }
