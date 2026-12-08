@@ -21,7 +21,7 @@ import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
-  isConnectorProtocolCapabilityArray,
+  capabilityListProblem,
   PERMANENT_DETAIL_GAP_REASON,
   RETRYABLE_DETAIL_GAP_REASONS,
   unsupportedRequiredProtocolCapabilities,
@@ -98,7 +98,8 @@ import { declaredReasonTokensFor } from "./declared-reason-tokens.ts";
 import { createDetailGapPageReader, validateDetailGapsPageRequest } from "./detail-gap-paging.ts";
 import { normalizeBindingDeclarations, planBindingPlacement, startBindingsFor } from "./binding-declarations.ts";
 import {
-  collectionProfileDeclarationProblem,
+  collectionProfileDeclarationRefusal,
+  declarationFailureReason,
   PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON,
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
@@ -533,6 +534,11 @@ export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
 export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
 
 export interface RuntimeRunConnectorOptions {
+  /** Timer seam for interaction deadlines; production uses the global timer functions. */
+  interactionTimeoutTimers?: {
+    clearTimeout: (timer: unknown) => void;
+    setTimeout: (callback: () => void, delayMs: number) => unknown;
+  };
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
    * owner-owned configured instance before this runtime emits `run.started`.
@@ -581,7 +587,9 @@ export interface RuntimeRunConnectorOptions {
    * The runtime records a non-terminal `run.cancel_requested` event, terminates
    * the connector child via the graceful-then-`SIGKILL` escalation, and (when
    * the child exits without `DONE`) resolves the run terminal as
-   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`. Abort after
+   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`, or
+   * `system_cancelled` when the signal's reason is `"system_cancelled"` (a cancel
+   * DataConnect requested itself, not the owner's Stop). Abort after
    * a terminal event is recorded is a no-op.
    * A signal reason of `"run_timed_out"` is recorded as a runtime timeout
    * rather than owner cancellation.
@@ -637,8 +645,12 @@ export interface RuntimeRunConnectorOptions {
   manifest: ConnectorManifest;
   onInteraction?: ((interaction: ConnectorMessage) => unknown) | null;
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
+  /** Test-visible signal after the run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: (input: { runId: string; assistanceRequestId: string }) => void;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /** Test-only notification when Node reports that the connector child spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   /**
    * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
    * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
@@ -2621,16 +2633,20 @@ function isObservationMessage(value: unknown): boolean {
  * name fails closed, and so does a required capability this runtime does not
  * implement. An advisory capability never blocks the run.
  */
-function protocolCapabilityRefusal(message: string): Error {
-  return Object.assign(new Error(message), { failure_reason: PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON });
+function protocolCapabilityRefusal(
+  message: string,
+  failureReason: string = PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON
+): Error {
+  return Object.assign(new Error(message), { failure_reason: failureReason });
 }
 
 function validateRequiredProtocolCapabilities(manifest: ConnectorManifest): void {
   const declared = manifest.protocol_capabilities === undefined ? [] : manifest.protocol_capabilities;
-  if (!isConnectorProtocolCapabilityArray(declared)) {
-    throw protocolCapabilityRefusal("Connector manifest protocol_capabilities must be an array of known capability names");
+  const listProblem = capabilityListProblem(declared);
+  if (listProblem !== null) {
+    throw protocolCapabilityRefusal(`Connector manifest ${listProblem.message}`, declarationFailureReason(listProblem.kind));
   }
-  const unsupported = unsupportedRequiredProtocolCapabilities(declared, RUNTIME_PROTOCOL_CAPABILITIES);
+  const unsupported = unsupportedRequiredProtocolCapabilities(declared as readonly ConnectorProtocolCapability[], RUNTIME_PROTOCOL_CAPABILITIES);
   if (unsupported.length > 0) {
     throw protocolCapabilityRefusal(
       `Connector requires protocol capabilities this runtime does not support: ${unsupported.join(", ")}`
@@ -2986,6 +3002,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     onInteraction = defaultInteractionHandler,
     onInteractionTerminal = null,
+    onAssistanceRequestRecordedForTest,
     onProgress = defaultOnProgress,
     onStarted = null,
     // Mode-A streaming registration: per-run shared secret the parent
@@ -3054,9 +3071,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const declaredHumanInteraction: ReadonlySet<unknown> = new Set(
     Array.isArray(declaredHumanInteractionValues) ? declaredHumanInteractionValues : []
   );
-  const declarationProblem = collectionProfileDeclarationProblem(manifest as unknown as Record<string, unknown>);
+  const declarationProblem = collectionProfileDeclarationRefusal(manifest as unknown as Record<string, unknown>);
   if (declarationProblem !== null) {
-    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem}`);
+    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem.message}`, declarationFailureReason(declarationProblem.kind));
   }
   validateRequiredProtocolCapabilities(manifest);
   const profileDeclaration = readCollectionProfileDeclaration(manifest as unknown as Record<string, unknown>);
@@ -3263,6 +3280,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
+
+    if (opts.onConnectorSpawnedForTest) {
+      proc.once("spawn", () => {
+        const { pid } = proc;
+        if (typeof pid !== "number") return;
+        try {
+          opts.onConnectorSpawnedForTest?.(pid);
+        } catch {
+          // A test observer must not change the run's outcome.
+        }
+      });
+    }
 
     // Register terminal observation immediately after spawn, before any of the
     // asynchronous pre-START work below. A fast connector can consume START,
@@ -3789,6 +3818,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let observationDiagnosisWrite: Promise<void> | null = null;
   let runTimedOut = false;
   let ownerCancelForced = false;
+  // The cancel was DataConnect's own request (signal reason `system_cancelled`),
+  // not the owner's Stop. The run is recorded `system_cancelled` either way it ends.
+  let cancelledBySystem = false;
+  const cancelTerminalReason = (): "owner_cancel_forced" | "owner_cancelled" | "system_cancelled" =>
+    cancelledBySystem ? "system_cancelled" : ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
   const knownGaps: Record<string, unknown>[] = [];
   // Streams whose batch ingest was rejected as not_found for a stream the runtime
@@ -5231,11 +5265,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!runTimedOut) {
         ownerCancelRequested = true;
+        // Owner attribution needs the owner's own tag (`owner_cancelled`, sent by the controller's cancelRun). A
+        // system cancel, a signal with no reason and one with an unknown reason all stop the run without claiming that
+        // the owner did: the audit event is the runtime's and the terminal is not an owner stop.
+        cancelledBySystem = cancelSignal?.reason !== "owner_cancelled";
         // Emit the audit marker without blocking the terminate path; the terminal
         // `run.cancelled` event is emitted later by the close handler.
         emitRunSpineEvent({
           actor_id: connectorId,
-          actor_type: "owner",
+          actor_type: cancelledBySystem ? "runtime" : "owner",
           data: { source: runSource, ...(triggerKind ? { trigger_kind: triggerKind } : {}) },
           event_type: "run.cancel_requested",
           object_id: runId,
@@ -5738,6 +5776,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
       scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
       onProgress(assistanceMsg);
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's assistance handling.
+      }
     }
 
     async function handleStateMessage(msg: ConnectorMessage): Promise<void> {
@@ -6538,7 +6581,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       violation: Promise<InteractionResponse>,
       autoResolve: Promise<InteractionResponse>
     ): Promise<InteractionResponse> {
-      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutHandle: unknown = null;
       try {
         const responsePromise = Promise.resolve(
           interactionHandler(interaction) as InteractionResponse | Promise<InteractionResponse>
@@ -6549,9 +6592,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         }));
         const waitForResponse: Promise<InteractionResponse>[] = [responsePromise];
         if (Number.isFinite(timeoutSeconds) && (timeoutSeconds as number) > 0) {
+          const setInteractionTimeout = opts.interactionTimeoutTimers?.setTimeout ?? setTimeout;
           waitForResponse.push(
             new Promise<InteractionResponse>((resolveResponse) => {
-              timeoutHandle = setTimeout(
+              timeoutHandle = setInteractionTimeout(
                 () =>
                   resolveResponse({
                     request_id: requestId,
@@ -6568,7 +6612,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return await Promise.race(waitForResponse);
       } finally {
         if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
+          if (opts.interactionTimeoutTimers) {
+            opts.interactionTimeoutTimers.clearTimeout(timeoutHandle);
+          } else {
+            clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
+          }
         }
       }
     }
@@ -6745,6 +6793,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordInteractionRequest(
         msg as unknown as Parameters<typeof attentionWriter.recordInteractionRequest>[0]
       );
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId: interactionRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's interaction handling.
+      }
 
       const response = await waitForInteractionResponse(
         msg,
@@ -7118,7 +7171,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return "connector_reported_failed";
       }
       if (status === "cancelled") {
-        return ownerCancelRequested ? "owner_cancelled" : "connector_reported_cancelled";
+        return ownerCancelRequested ? cancelTerminalReason() : "connector_reported_cancelled";
       }
       return null;
     }
@@ -7239,11 +7292,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // The owner cancelled this run and the connector child exited without
       // DONE. Keep this intentional stop distinct from connector failure.
       finalStatus = "cancelled";
-      const cancelReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+      const cancelReason = cancelTerminalReason();
       await closeOpenStructuredAssistance("cancelled", { reason: cancelReason });
       await emitRunSpineEvent({
         actor_id: connectorId,
-        actor_type: "owner",
+        actor_type: cancelledBySystem ? "runtime" : "owner",
         data: buildRunTerminalData({
           connectorError: null,
           exitCode: code,
@@ -7332,7 +7385,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (runTimedOut) {
         closeTerminalReason = runtimeTimeoutReason || "run_timed_out";
       } else if (finalStatus === "cancelled" && ownerCancelRequested) {
-        closeTerminalReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+        closeTerminalReason = cancelTerminalReason();
       }
       const closeTerminalPhase = derivedTerminal.phase;
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;

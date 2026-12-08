@@ -26,6 +26,7 @@
  *       reference-implementation-architecture/spec.md
  */
 
+import { scopeFor } from "./scope-for.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,7 +115,7 @@ export function createSqliteConsentDeviceAuthDriver() {
   return {
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async approveOwnerDeviceAuth(userCode: string) {
-      return approveOwnerDeviceAuthorization(userCode);
+      return approveOwnerDeviceAuthorization(userCode, scopeFor("owner_local"));
     },
 
     async approvePendingConsent(requestUri: string) {
@@ -131,13 +132,13 @@ export function createSqliteConsentDeviceAuthDriver() {
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async denyOwnerDeviceAuth(userCode: string) {
-      return denyOwnerDeviceAuthorization(userCode);
+      return denyOwnerDeviceAuthorization(userCode, scopeFor("owner_local"));
     },
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async denyPendingConsent(requestUri: string) {
       const deviceCode = pendingConsentDeviceCode(requestUri);
-      return denyGrant(deviceCode);
+      return denyGrant(deviceCode, { scope: scopeFor("owner_local") });
     },
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
@@ -191,7 +192,7 @@ export function createSqliteConsentDeviceAuthDriver() {
     },
 
     async lookupOwnerDeviceAuthByUserCode(userCode: string) {
-      const view = await getOwnerDeviceAuthorizationByUserCode(userCode);
+      const view = await getOwnerDeviceAuthorizationByUserCode(userCode, scopeFor("owner_local"));
       if (!view) {
         return null;
       }
@@ -267,6 +268,7 @@ export function createSqliteConsentDeviceAuthDriver() {
       const result = await initiateOwnerDeviceAuthorization(clientId, {
         expiresIn,
         interval,
+        subjectId: "owner_local",
       });
       const row = getDb()
         .prepare("SELECT approval_id FROM owner_device_auth WHERE device_code = ?")

@@ -11,16 +11,20 @@ const TEST_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const BASELINE = 183;
 const HAND_ROLLED_TEARDOWN = /(?:async\s+)?function\s+closeServer\s*\(|(?:const|let)\s+closeServer\s*=|\.\s*closeAllConnections\s*\(/;
 
-function testFiles(directory: string): string[] {
+function testAndFixtureFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) return testFiles(path);
-    return entry.name.endsWith(".test.ts") && entry.name !== "close-test-server-ratchet.test.ts" ? [path] : [];
+    if (entry.isDirectory()) {
+      return testAndFixtureFiles(path);
+    }
+    // Extracting teardown into a sibling fixture still counts as hand-rolled.
+    const testOrFixture = entry.name.endsWith(".test.ts") || entry.name.endsWith(".fixture.ts");
+    return testOrFixture && entry.name !== "close-test-server-ratchet.test.ts" ? [path] : [];
   });
 }
 
 test("test files do not increase the hand-rolled server teardown count", () => {
-  const count = testFiles(TEST_ROOT).filter((path) => HAND_ROLLED_TEARDOWN.test(readFileSync(path, "utf8"))).length;
+  const count = testAndFixtureFiles(TEST_ROOT).filter((path) => HAND_ROLLED_TEARDOWN.test(readFileSync(path, "utf8"))).length;
 
   assert.ok(
     count <= BASELINE,

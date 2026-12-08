@@ -66,7 +66,7 @@ export function routeGate(codeRoot: string, scenes: readonly Scene[], without: R
 }
 
 /** Pages that list or configure connectors: each must show every kind. */
-export const KIND_PAGES = ["/sources", "/sources/add", "/settings/packages"] as const
+export const KIND_PAGES = ["/data-sources", "/data-sources/add", "/settings/data-source-updates"] as const
 
 export function kindGate(codeRoot: string) {
   const manifests = readShippedManifests(codeRoot)

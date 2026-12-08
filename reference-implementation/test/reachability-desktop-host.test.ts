@@ -3,22 +3,18 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
-async function scratch() {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  return mkdtemp(join(parent, "rhd-"));
-}
+const scratch = () => privateTempRoot("rhd-");
 
 test("desktop host accepts the owned console port only with the current parent lease and proof", async (t) => {
   const root = await scratch();
@@ -26,6 +22,10 @@ test("desktop host accepts the owned console port only with the current parent l
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -77,6 +77,7 @@ test("desktop host accepts the owned console port only with the current parent l
   });
   assert.deepEqual(host.service.capabilities()["installer.execute"], { known: true, value: false });
   assert.deepEqual(host.service.capabilities()["secrets.backend"], { known: true, value: true });
+  assert.deepEqual(host.service.capabilities()["host.platform"], { known: true, value: process.platform });
   assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 3_600_000 });
   assert.deepEqual(host.usage("attached"), { kind: "attached" });
   assert.throws(() => host.usage("durable"), { code: "host_runtime_unavailable" });
@@ -86,6 +87,8 @@ test("desktop host accepts the owned console port only with the current parent l
     asPort: 0, rsPort: 0, dbPath: ":memory:", bindHost: "127.0.0.1", quiet: true,
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    // This test covers startup routing, not library recovery; bound its detached scan to 1ms.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
   });
   try {
     const post = async (path: string, body: Record<string, string>) => (
@@ -158,6 +161,10 @@ test("desktop host accepts an exec'd launcher whose lease names the server's own
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     PDPP_LAUNCHER_PID: String(process.pid),
@@ -210,6 +217,10 @@ test("desktop host reports loopback confinement once the service is created", as
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -264,6 +275,12 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    // Keeps the home under the scratch folder, not the account's real home.
+    PDPP_REACHABILITY_HOME: home,
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -301,4 +318,5 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const report = await host.statePaths.inspect();
   assert.deepEqual(report.paths, []);
+  assert.equal(report.home, home, "diagnostics name the home set by hand, not the default one");
 });

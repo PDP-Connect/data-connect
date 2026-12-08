@@ -7,7 +7,7 @@
  * Scope:
  *   - protects state-changing POSTs from the server-rendered hosted UI:
  *     `/owner/login`, `/owner/logout`, `/consent/approve`, `/consent/deny`,
- *     `/device/approve`, `/device/deny`.
+ *     `/device/lookup`, `/device/approve`, `/device/deny`.
  *
  * Design — signed double-submit:
  *   - On a hosted-form GET we mint a random nonce and an HMAC signature

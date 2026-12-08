@@ -36,7 +36,7 @@ const ACTION_GUARDS_CONNECTION_RE = /if \(!connectionId\)/;
 const ACTION_GUARDS_EMPTY_RE = /if \(!trimmed\)/;
 const ACTION_GUARDS_LENGTH_RE = /MAX_DISPLAY_NAME_LENGTH/;
 const ACTION_CALLS_STORE_RE = /setConnectionDisplayName\(connectionId, trimmed\)/;
-const ACTION_REVALIDATES_RE = /revalidatePath\("\/sources"\)/;
+const ACTION_REVALIDATES_RE = /revalidatePath\("\/data-sources"\)/;
 const ACTION_RETURNS_OK_RE = /return \{ ok: true, display_name: trimmed \}/;
 const ACTION_REDIRECT_RE = /redirect\(/;
 

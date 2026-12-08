@@ -97,7 +97,7 @@ const VERDICT_TONE_STATUS: Record<SourceVerdictTone, Pick<SourceStatusFlag, "dot
  */
 export interface SourceVerdictInput {
   readonly annotations?: readonly { readonly kind?: string | null; readonly text?: string | null }[] | null;
-  readonly pill?: { readonly label?: string | null; readonly tone?: string | null } | null;
+  readonly pill?: { readonly code?: string | null; readonly label?: string | null; readonly tone?: string | null } | null;
 }
 
 /**

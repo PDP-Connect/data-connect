@@ -20,5 +20,5 @@ test("Today keeps its optional app link quiet; Data sources retains the button r
   // round-4.md: only the first attention row is primary.
   assert.match(list, /<NeedsYou entries=/);
   assert.match(list, /const tone = useNeedActionTone\(\)/);
-  assert.match(read("../sources/page.tsx"), /actionEmphasis\(/);
+  assert.match(read("../data-sources/page.tsx"), /actionEmphasis\(/);
 });

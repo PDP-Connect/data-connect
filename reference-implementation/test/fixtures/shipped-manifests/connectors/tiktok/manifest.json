@@ -9,7 +9,7 @@
 	},
 	"connector_key": "tiktok",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/tiktok",
-	"version": "0.3.15",
+	"version": "0.3.23",
 	"display_name": "TikTok (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",
@@ -118,8 +118,7 @@
 					"created_at": {
 						"type": ["string", "null"],
 						"format": "date-time",
-						"description": "When the account was created, in UTC.",
-						"x_pdpp_role": "event-time"
+						"description": "When the account was created, in UTC."
 					}
 				},
 				"required": [
@@ -483,6 +482,14 @@
 				"detail": "For each collection, the videos in it: who posted each, its caption and when it was posted."
 			},
 			"semantics": "mutable_state",
+			"relationships": [
+				{
+					"name": "collection",
+					"stream": "favorite_collections",
+					"foreign_key": "collection_id",
+					"cardinality": "has_one"
+				}
+			],
 			"parent_streams": ["favorite_collections"],
 			"schema": {
 				"type": "object",

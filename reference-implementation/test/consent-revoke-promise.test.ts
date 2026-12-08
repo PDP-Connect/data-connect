@@ -11,7 +11,7 @@
 // Only the last granularity is a problem, and it is the one that matters
 // most. `POST /grants/:grantId/revoke` exists in the reference server and the
 // console proxies it, but no UI calls it: the only revoke control that ships
-// is the all-or-nothing package cascade at `/grants/packages/:packageId`.
+// is the all-or-nothing package cascade at `/apps/packages/:packageId`.
 // The hosted UI has no grants dashboard at all.
 //
 // Reversibility is the promise that makes "yes" feel safe. Promising a

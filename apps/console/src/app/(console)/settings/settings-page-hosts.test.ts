@@ -15,6 +15,7 @@ type Page = typeof import("./page.tsx")
 type RemoteAccessPage = typeof import("./remote-access/page.tsx")
 
 let loaded: Promise<Page> | null = null
+let currentAdmin = true
 let loadedRemoteAccess: Promise<RemoteAccessPage> | null = null
 // Whether the request carries the desktop window's reveal proof cookie.
 let revealProof = false
@@ -55,11 +56,15 @@ function loadPage(): Promise<Page> {
     })
     mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
       namedExports: {
-        loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, sessions: [] }),
+        loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: currentAdmin, sessions: [] }),
       },
     })
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
-      namedExports: { loadOwnerPasswordSource: async () => "app", loadOwnerPasswordSet: async () => true },
+      namedExports: {
+        loadOwnerPasswordSet: async () => true,
+        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: true, isAdmin: currentAdmin, source: "app" }),
+        loadOwnerPasswordSource: async () => "app",
+      },
     })
     return await import("./page.tsx")
   })()
@@ -67,29 +72,35 @@ function loadPage(): Promise<Page> {
 }
 
 // Remote access has its own page; the same stubs apply (loadPage installs them).
-async function renderRemoteAccess(managedDesktopHost: boolean): Promise<string> {
+async function renderRemoteAccess(managedDesktopHost: boolean, isAdmin = true): Promise<string> {
   await loadPage()
   loadedRemoteAccess ??= import("./remote-access/page.tsx")
   const { default: RemoteAccessPage } = await loadedRemoteAccess
   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
+  const previousAdmin = currentAdmin
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
+  currentAdmin = isAdmin
   try {
     return renderToStaticMarkup(await RemoteAccessPage({}))
   } finally {
+    currentAdmin = previousAdmin
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
   }
 }
 
-async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesktopHost): Promise<string> {
+async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesktopHost, isAdmin = true): Promise<string> {
   const { default: SettingsPage } = await loadPage()
   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
+  const previousAdmin = currentAdmin
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
+  currentAdmin = isAdmin
   revealProof = inDesktopWindow
   try {
     return renderToStaticMarkup(await SettingsPage({}))
   } finally {
     revealProof = false
+    currentAdmin = previousAdmin
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
   }
@@ -129,21 +140,29 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "For developers", "This computer", "About"]
+  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Server", "For developers", "This computer", "About"]
   // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  assert.match(html, /href="\/settings\/developers"[\s\S]*?For developers/)
+  assert.match(html, /href="\/settings\/for-developers"[\s\S]*?For developers/)
   // Tokens, webhooks, sign-in apps, collectors and server checks are one row away, not on this page.
-  for (const gone of ["/deployment/tokens", "/event-subscriptions", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
+  for (const gone of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
     assert.ok(!html.includes(gone), gone)
   }
 })
 
+test("only an admin can open the server sign-in settings", async () => {
+  const admin = await render(false, false, true)
+  assert.match(admin, /href="\/settings\/how-people-sign-in"[\s\S]*?How people sign in/)
+
+  const member = await render(false, false, false)
+  assert.doesNotMatch(member, /href="\/settings\/how-people-sign-in"/)
+})
+
 test("the Experimental data sources switch lives on For developers, not on Settings", async () => {
   const settings = readFileSync(new URL("./page.tsx", import.meta.url), "utf8")
-  const developers = readFileSync(new URL("./developers/page.tsx", import.meta.url), "utf8")
+  const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8")
   assert.ok(!settings.includes("DeveloperModeSetting"))
   assert.ok(developers.includes("<DeveloperModeSetting />"))
 })

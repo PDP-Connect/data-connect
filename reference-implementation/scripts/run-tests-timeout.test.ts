@@ -20,21 +20,64 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { RUN_MARKER_FILE } from "./killed-file-diagnostics.ts";
 import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { ProcessLedger } from "./test-process-groups.ts";
+
+// Every runner this file starts (each leads a process group) and every grandchild a fixture reports, so a failed,
+// timed-out or interrupted test cannot leave a SIGTERM-proof process running after the file ends.
+const spawned = new ProcessLedger();
+// The scratch directories this file made, each with a unique name. The checkout is shared: another run's fixture
+// directories sit beside these, and their pid files name processes that are not ours.
+const ownScratch = new Set<string>();
+
+/**
+ * Record the grandchild a hung fixture left in one of this file's scratch directories. The fixture wrote its pid and
+ * its start time (`grandchild.token`) as it spawned it, while it held the process. The pid alone proves nothing: it
+ * may name a later, unrelated process. A pid whose start time no longer matches is not recorded.
+ */
+async function enrollGrandchild(dir: string): Promise<void> {
+  try {
+    const pid = Number(await readFile(join(dir, "grandchild.pid"), "utf8"));
+    const token = await readFile(join(dir, "grandchild.token"), "utf8");
+    spawned.trackPid(pid, token);
+  } catch {
+    // no grandchild was started, or its files are already gone
+  }
+}
+
+after(async () => {
+  // The runner starts each test file in a process group of its own, so killing the runner's group does not reach a
+  // file's grandchild. A fixture that was interrupted before its own cleanup still has its files in its directory.
+  for (const dir of ownScratch) {
+    await enrollGrandchild(dir);
+  }
+  await spawned.reapAndAssertNoneAlive();
+});
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
+
+async function makeScratch(): Promise<string> {
+  const dir = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  ownScratch.add(dir);
+  return dir;
+}
 const runTestsPath = join(scriptsDir, "run-tests.ts");
 const RESULT_PREFIX = "PDPP_TEST_ACCOUNTING_RESULT ";
+// Exception: this end-to-end test needs a short real OS deadline to kill and reap a child process.
+const IDLE_TIMEOUT_MS = 1_500;
 
 function runRunner(args: string[], env: NodeJS.ProcessEnv) {
   return new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--import", "tsx", runTestsPath, ...args], {
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawned.trackGroup(
+      spawn(process.execPath, ["--import", "tsx", runTestsPath, ...args], {
+        detached: true,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    );
     let stderr = "";
     let stdout = "";
     child.stdout.on("data", (chunk) => {
@@ -59,17 +102,21 @@ const SECRETS = [
 // Output shapes that hid a secret from a redactor in past review rounds. The
 // runner now prints none of this text, so every secret must be absent from
 // everything it writes, and present only in the private file.
+// Exception: the fixture keeps a real child alive so the parent can test its OS-level idle kill and reap path.
 const HUNG_FILE = [
   'import { spawn } from "node:child_process";',
   'import { writeFileSync } from "node:fs";',
   'import test from "node:test";',
+  'import { processStartToken } from "../test-process-groups.ts";',
   'test("hang", () => {',
   '  const grandchild = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000);"], { stdio: "ignore" });',
+  // The start time is read while this file holds the grandchild, and written before the pid so a reader of the pid has it.
+  '  writeFileSync(new URL("./grandchild.token", import.meta.url), String(processStartToken(grandchild.pid)));',
   '  writeFileSync(new URL("./grandchild.pid", import.meta.url), String(grandchild.pid));',
   '  process.stderr.write("HUNG-FIXTURE-OUTPUT Authorization: Bearer SYNTHETIC-HUNG-SECRET\\n");',
-  // A header whose value arrives on the next line after a pause.
+  // A header whose value arrives on the next line from a later event-loop turn.
   '  process.stderr.write("Authorization: Bearer\\n");',
-  '  setTimeout(() => process.stderr.write("SYNTHETIC-HUNG-MULTILINE-SECRET\\n"), 700);',
+  '  setImmediate(() => process.stderr.write("SYNTHETIC-HUNG-MULTILINE-SECRET\\n"));',
   // A label, 3,000 spaces, then the value on the next line.
   '  process.stderr.write(`{"password":${" ".repeat(3000)}\\n"SYNTHETIC-PAD-SECRET"\\n}\\n\\n`);',
   '  process.stderr.write("-----BEGIN PRIVATE KEY-----\\nSYNTHETIC-PEM-SECRET\\n-----END PRIVATE KEY-----\\n\\n");',
@@ -127,7 +174,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
   for (const ci of [false, true]) {
     const label = `${mode.join(" ") || "default isolation"}, ${ci ? "CI=1" : "CI unset"}`;
     test(`a hung file is reported failed with structured fields only and the next file still runs (${label})`, async () => {
-      const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+      const scratch = await makeScratch();
       // Stands in for the run's TMPDIR, which test:scratch and test-sandbox own
       // and remove when the run ends: the raw tail must not go there.
       const tmp = await mkdtemp(join(tmpdir(), "ri-timeout-tmp-"));
@@ -164,7 +211,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
           NODE_TEST_CONTEXT: undefined,
           PDPP_TEST_CONCURRENCY: "1",
           PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-          PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+          PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
           PDPP_TEST_PROFILE: "memory-default",
           TMPDIR: tmp,
           PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
@@ -178,7 +225,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
             assert.doesNotMatch(shown, new RegExp(secret), `${secret} is in the runner's output`);
           }
           assert.doesNotMatch(shown, /HUNG-FIXTURE-OUTPUT/, "no raw output of the hung file is printed");
-          assert.match(stdout, /TIMED OUT \(idle\) after 2500ms/, `the timeout is named\n${shown}`);
+          assert.match(stdout, /TIMED OUT \(idle\) after 1500ms/, `the timeout is named\n${shown}`);
           assert.match(stdout, /==> .*a-hang\.test\.mjs/, "the hung file's header is kept");
           assert.match(stdout, /elapsed: \d+ms/);
           assert.doesNotMatch(shown, /last test started/, "the started test's name is untrusted and never printed");
@@ -218,12 +265,8 @@ for (const mode of [[], ["--test-isolation=none"]]) {
           assert.equal(result.counts.completed_files, 2, "both files' children exited");
           assert.equal(result.counts.failed_files, 1, `only the hung file fails\n${shown}`);
         } finally {
-          try {
-            const pid = Number(await readFile(join(scratch, "grandchild.pid"), "utf8"));
-            process.kill(pid, "SIGKILL");
-          } catch {
-            // gone, as expected
-          }
+          // Ended by the after hook, only if it is still the process this scratch directory's fixture started.
+          await enrollGrandchild(scratch);
         }
       } finally {
         await rm(scratch, { force: true, recursive: true });
@@ -234,19 +277,20 @@ for (const mode of [[], ["--test-isolation=none"]]) {
   }
 }
 
+// Exception: this test proves the parent watchdog sees real output from a separate Node child; its clock cannot be faked.
 // The reporter swallows a test's own output. A healthy test that only logs
 // must still count as progress, or the idle watchdog kills it.
 const LOGGING_FILE = [
   'import test from "node:test";',
-  'test("logs every 300 ms and finishes after 4.5 s", async () => {',
-  '  const timer = setInterval(() => process.stderr.write("still working\\n"), 300);',
-  "  await new Promise((resolve) => setTimeout(resolve, 4500));",
+  'test("logs every 200 ms and finishes after 1.8 s", async () => {',
+  '  const timer = setInterval(() => process.stderr.write("still working\\n"), 200);',
+  "  await new Promise((resolve) => setTimeout(resolve, 1800));",
   "  clearInterval(timer);",
   "});",
 ].join("\n");
 
 test("a test that logs but takes longer than the idle budget is not killed (default isolation)", async () => {
-  const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  const scratch = await makeScratch();
   const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
   try {
     await writeFile(join(scratch, "logging.test.mjs"), LOGGING_FILE);
@@ -270,14 +314,14 @@ test("a test that logs but takes longer than the idle budget is not killed (defa
       NODE_TEST_CONTEXT: undefined,
       PDPP_TEST_CONCURRENCY: "1",
       PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-      PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+      PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
       PDPP_TEST_PROFILE: "memory-default",
       PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
       XDG_STATE_HOME: stateHome,
     });
     const shown = `${stdout}\n${stderr}`;
     assert.doesNotMatch(stdout, /TIMED OUT/, `the logging test was killed as idle\n${shown}`);
-    assert.match(stdout, /"type":"test:pass".*"logs every 300 ms/);
+    assert.match(stdout, /"type":"test:pass".*"logs every 200 ms/);
     // The exit code is not the oracle: a one-file authority run is a complete
     // suite, so named-skip finalization fails it for the skips it did not run.
     const line = stdout.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
@@ -325,10 +369,11 @@ function accountingCounts(stdout: string, shown: string) {
 // a test can forge the reporter's `test:running` line. The name it carries is
 // untrusted and must reach no public channel.
 const FORGED_NAME_SECRET = "SYNTHETIC_REVIEW_NAME_SECRET";
+// Exception: this fixture keeps the node:test child alive for the parent's real timeout and redaction assertions.
 const FORGED_NAME_FILE = [
   'import test from "node:test";',
-  'test("ordinary static name", async () => {',
-  `  setTimeout(() => process.stdout.write('PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"Authorization: Bearer ${FORGED_NAME_SECRET}"}}\\n'), 300);`,
+  `test("Authorization: Bearer ${FORGED_NAME_SECRET}", async () => {`,
+  `  process.stdout.write('PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"Authorization: Bearer ${FORGED_NAME_SECRET}"}}\\n');`,
   "  setInterval(() => {}, 100);",
   "  await new Promise(() => {});",
   "});",
@@ -336,7 +381,7 @@ const FORGED_NAME_FILE = [
 
 for (const ci of [false, true]) {
   test(`a forged started-test name reaches no public channel (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
-    const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+    const scratch = await makeScratch();
     const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
     try {
       await writeFile(join(scratch, "forged-name.test.mjs"), FORGED_NAME_FILE);
@@ -347,7 +392,7 @@ for (const ci of [false, true]) {
         NODE_TEST_CONTEXT: undefined,
         PDPP_TEST_CONCURRENCY: "1",
         PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-        PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+        PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
         PDPP_TEST_PROFILE: "memory-default",
         PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
         XDG_STATE_HOME: stateHome,
@@ -375,6 +420,7 @@ for (const ci of [false, true]) {
   });
 }
 
+// Exception: this fixture waits for the real child watchdog to kill a hung test file.
 // A killed file, a failing todo and a named skip run together. The todo
 // rejection is an accounting error for its file, not a runner crash: the final
 // accounting result must still be emitted, with every file counted, and the
@@ -384,7 +430,7 @@ for (const ci of [false, true]) {
 // carry test names, as for every file.)
 for (const ci of [false, true]) {
   test(`an accounting error keeps the run's accounting result and prints no test text (${ci ? "CI=1" : "CI unset"})`, async () => {
-    const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+    const scratch = await makeScratch();
     const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
     try {
       await writeFile(
@@ -411,7 +457,7 @@ for (const ci of [false, true]) {
         NODE_TEST_CONTEXT: undefined,
         PDPP_TEST_CONCURRENCY: "1",
         PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-        PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+        PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
         PDPP_TEST_PROFILE: "memory-default",
         PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
         XDG_STATE_HOME: stateHome,
@@ -459,7 +505,7 @@ for (const [kind, line] of [
 ] as const) {
   for (const ci of [false, true]) {
     test(`a forged ${kind} event prints only the error kind (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
-      const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+      const scratch = await makeScratch();
       const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
       try {
         await writeFile(
@@ -496,7 +542,7 @@ for (const [kind, line] of [
 // exits 0 when only a todo test fails). The gate goes red for it, and the file
 // must count as failed.
 test("a file whose child exits 0 but whose summary records a failure counts as a failed file", async () => {
-  const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  const scratch = await makeScratch();
   const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
   try {
     const reporterModule = pathToFileURL(join(scriptsDir, "test-accounting", "node-reporter.ts")).href;

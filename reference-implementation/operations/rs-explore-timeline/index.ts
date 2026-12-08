@@ -186,6 +186,12 @@ export interface CompositeCursorPayload {
  * Frontend note: never render raw `connector_instance_id` as a display name;
  * resolve the human label via `connector_id` against the connector registry.
  */
+export interface TimelineParentFacts {
+  readonly record_key: string;
+  readonly stream: string;
+  readonly title?: string;
+}
+
 export interface ExploreTimelineRecord {
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   readonly connector_id: string;
@@ -194,6 +200,8 @@ export interface ExploreTimelineRecord {
   readonly data: unknown;
   readonly emitted_at: string;
   readonly object: "timeline_record";
+  readonly parent_facts?: TimelineParentFacts;
+  readonly child_line?: string;
   readonly record_key: string;
   /**
    * The SEMANTIC time this record is ORDERED by — COALESCE(NULLIF(semantic_time,
@@ -346,8 +354,10 @@ export interface ExploreTimelineOutput {
   readonly data: readonly ExploreTimelineRecord[];
   readonly has_more: boolean;
   /**
-   * Count of records ingested (across all partitions) after `snapshot_at`.
-   * UI can show an "N new" pill and refresh on click.
+   * Count of records ingested (across all partitions) after `snapshot_at`,
+   * counted up to 1,000. 1,001 means "more than 1,000": the count stops there
+   * so it never makes the reader wait. UI can show an "N new" pill and refresh
+   * on click.
    */
   readonly new_since_snapshot: number;
   /**
@@ -388,6 +398,7 @@ export interface ExploreTimelineOutput {
 }
 
 export interface ExploreTimelineDependencies {
+  projectParentFacts?: (entries: readonly ExploreTimelineRecord[], snapshotSeq: number) => Promise<readonly ExploreTimelineRecord[]>;
   /**
    * Count records with `id > snapshotSeq` across all visible partitions.
    * Used for the "N new" pill. May return 0 if the feature is expensive and
@@ -1211,14 +1222,16 @@ export async function executeExploreTimeline(
     deps
   );
 
+  const upcoming = upcomingResult.rows.map(partitionRowToRecord);
+  const projected = await deps.projectParentFacts?.([...emitted, ...upcoming], snapshotSeq);
   return {
-    data: emitted,
+    data: projected?.slice(0, emitted.length) ?? emitted,
     has_more: hasMore,
     new_since_snapshot: newSinceSnapshot,
     next_cursor: nextCursor,
     object: "list",
     snapshot_at: snapshotAt,
-    upcoming: upcomingResult.rows.map(partitionRowToRecord),
+    upcoming: projected?.slice(emitted.length) ?? upcoming,
     upcoming_has_more: upcomingNextCursor !== null,
     upcoming_next_cursor: upcomingNextCursor,
     upcoming_total: upcomingResult.total,
@@ -1325,10 +1338,11 @@ export async function executeExploreUpcoming(
     { nowCeiling: cursor.nowCeiling, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
     deps
   );
+  const upcoming = result.rows.map(partitionRowToRecord);
   return {
     object: "list",
     snapshot_at: cursor.snapshotAt,
-    upcoming: result.rows.map(partitionRowToRecord),
+    upcoming: await deps.projectParentFacts?.(upcoming, cursor.snapshotSeq) ?? upcoming,
     upcoming_has_more: nextCursor !== null,
     upcoming_next_cursor: nextCursor,
   };

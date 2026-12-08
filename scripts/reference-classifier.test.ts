@@ -17,7 +17,7 @@ const classify = workflow.jobs.classify.steps.find((step) => step.id === "change
 function selectedFor(path: string): string {
   const dir = mkdtempSync(join(tmpdir(), "reference-classify-"))
   try {
-    writeFileSync(join(dir, "changed"), `${path}\n`)
+    writeFileSync(join(dir, "changed"), `${path}\0`)
     writeFileSync(join(dir, "git"), `#!/bin/sh\ncat "${join(dir, "changed")}"\n`)
     chmodSync(join(dir, "git"), 0o755)
     const output = join(dir, "output")
@@ -39,6 +39,8 @@ describe("reference workflow classifier", () => {
     "reference-implementation/vendor/brand/styles/tokens/approval-type.css",
     "reference-implementation/server/hosted-ui-tokens.generated.css",
     "public/desktop-ui-tokens.generated.css",
+    "scripts/ci-test-resource-sampler.mjs",
+    "scripts/ci-test-resource-sampler.test.mjs",
   ])("selects reference shards for %s", (path) => {
     expect(selectedFor(path)).toBe("reference_impacting=true")
   })

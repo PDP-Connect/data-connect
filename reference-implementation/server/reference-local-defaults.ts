@@ -29,6 +29,21 @@ export const CONSOLE_OWNER_CLIENT_ID = "dataconnect-console";
 export const LEGACY_POLYFILL_OWNER_CLIENT_ID = "pdpp-polyfill-owner-bootstrap";
 export const LEGACY_POLYFILL_OWNER_KEY_LABEL = "You (owner key)";
 
+/**
+ * The clients that are the person's own: the console, and the old owner key. What they read is the person
+ * reading their own data, so it is never an app's read. This is the one list; every history read, the
+ * recent-records read, the app inventory and Activity decide with it.
+ */
+export const INTERNAL_OWNER_CLIENT_IDS: readonly string[] = Object.freeze([
+  CONSOLE_OWNER_CLIENT_ID,
+  LEGACY_POLYFILL_OWNER_CLIENT_ID,
+]);
+
+/** Whether a client id is one of the person's own (see INTERNAL_OWNER_CLIENT_IDS). An exact match, never a prefix. */
+export function isInternalOwnerClient(clientId: string | null | undefined): boolean {
+  return clientId != null && INTERNAL_OWNER_CLIENT_IDS.includes(clientId);
+}
+
 /** The client the connector runtime mints its owner bearer as. */
 export const CONNECTOR_RUNTIME_OWNER_CLIENT_ID = "dataconnect-connector-runtime";
 

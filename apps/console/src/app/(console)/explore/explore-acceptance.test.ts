@@ -61,7 +61,8 @@ const DAY_GROUP_CLASS_RE = /rr-x-day/;
 const BURST_CLASS_RE = /rr-x-burst/;
 const BROWSE_ALL_MATCHING_RE = /Browse all matching records, newest first/;
 const BUILD_SEARCH_SORT_HREF_RECENT_RE = /buildSearchSortHref\(["']recent["']\)/;
-const SEARCH_SORT_THREADED_RE = /searchSort,\s*\}\),\s*\[/;
+const SEARCH_SORT_THREADED_RE =
+  /const buildSearchSortHref = useCallback\(\s*\(searchSort:[^)]*\)\s*=>\s*(?:rememberedSavedViewHref\()?buildHref\(explorePath,\s*\{[^}]*\bsearchSort,\s*\}\)/;
 const SEARCH_SORT_PARAM_RE =
   /opts\.searchSort === ["']recent["'][\s\S]*params\.set\(["']search_sort["'], ["']recent["']\)/;
 

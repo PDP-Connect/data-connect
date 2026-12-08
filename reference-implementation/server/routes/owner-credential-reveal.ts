@@ -6,14 +6,8 @@
 //
 //   GET /v1/owner/credential/reveal   -> { data: { password: string } }
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the SAME guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`, `owner-recovery-key.ts`). No new auth scheme, and
-// no new secret-exposure surface: a bearer that already passes this guard
-// already has full owner control (every other `/v1/owner/*` mutation), so
-// this route does not let a stolen session do anything it could not already
-// do -- it just answers a question ("what is the owner password") that a
-// stolen session's holder does not need answered.
+// Auth: an active admin acting from their own session, with CSRF proof.
+// The route is available only on a one-person desktop install.
 //
 // Why this route exists at all: the desktop app mints the owner password
 // itself (32 random bytes, `src-tauri/src/owner_credential.rs`) and logs the
@@ -65,7 +59,11 @@ interface AppLike {
 
 export interface MountOwnerCredentialRevealContext {
   handleError: (res: unknown, err: unknown) => void
-  isEligibleForReveal: (req: RouteRequest) => boolean
+  /**
+   * Whether this deployment offers the reveal at all. With several people
+   * there is no single "owner password" to show, so it is refused for everyone.
+   */
+  isEligibleForReveal: (req: RouteRequest) => boolean | Promise<boolean>
   /**
    * Reads the owner password this process was started with, or `null` when
    * owner auth is disabled (no password configured). Never mints or
@@ -73,13 +71,23 @@ export interface MountOwnerCredentialRevealContext {
    * memory for login comparison.
    */
   readOwnerPassword: () => string | null
-  requireOwner: MiddlewareHandler
-  requireToken: MiddlewareHandler
+  requireAdmin: MiddlewareHandler
 }
 
 const OWNER_AUTH_DISABLED_MESSAGE = "Owner auth is not enabled on this deployment; there is no password to reveal."
 const OWNER_CREDENTIAL_REVEAL_UNAVAILABLE_MESSAGE = "Owner credential reveal is not available on this deployment."
 const LOCAL_REVEAL_PROOF_HEADER = "x-pdpp-local-owner-credential-reveal-proof"
+
+/**
+ * The one rule for offering the owner-credential reveal by people count: only
+ * while the install has at most one person, because with several there is no
+ * single owner password to show. Used by the reveal route's eligibility check
+ * and by GET /owner/password, so the console's offer and the server's refusal
+ * cannot drift apart.
+ */
+export function ownerCredentialRevealPeopleAllowed(peopleCount: number): boolean {
+  return peopleCount <= 1;
+}
 
 export function localOwnerCredentialRevealProofHeader(proof: string): Record<string, string> {
   return { [LOCAL_REVEAL_PROOF_HEADER]: proof }
@@ -94,11 +102,11 @@ export function hasLocalOwnerCredentialRevealProof(req: RouteRequest, proof: str
 }
 
 export function mountOwnerCredentialReveal(app: AppLike, ctx: MountOwnerCredentialRevealContext): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+  const guarded = [ctx.requireAdmin] as const
 
-  app.get("/v1/owner/credential/reveal", ...guarded, (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/owner/credential/reveal", ...guarded, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      if (!ctx.isEligibleForReveal(req)) {
+      if (!(await ctx.isEligibleForReveal(req))) {
         res.status(404).json({
           error: {
             code: "owner_credential_reveal_unavailable",

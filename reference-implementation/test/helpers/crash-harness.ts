@@ -7,10 +7,8 @@
  * A test runs real store or install work in a child process, parks the child
  * at a named `crashPoint(...)` (server/crash-point.ts), SIGKILLs it there, and
  * then reopens the same SQLite file, Postgres database or data directory to
- * assert recovery. Parking is a blocking read on a pipe, not a sleep, so the
- * kill lands exactly at the named boundary. (If the inherited pipe is ever
- * non-blocking, the read is retried every 5 ms; the child's code still does
- * not run.)
+ * assert recovery. The parent waits for a named control-pipe event, so the
+ * kill lands exactly at the requested boundary.
  *
  * Cleanup: a child still alive when the test that spawned it ends is SIGKILLed.
  * A child whose parent dies kills itself: at once if parked, else within
@@ -155,8 +153,18 @@ export function spawnCrashChild(script: string, options: CrashChildOptions = {})
         throw new Error(`crash child did not reach crash point "${point}" in ${timeoutMs} ms: ${describe(exit)}`);
       }
       await new Promise<void>((settle) => {
-        wake = settle;
-        setTimeout(settle, 50).unref();
+        const remainingMs = Math.max(1, deadline - Date.now());
+        const timer = setTimeout(() => {
+          wake = null;
+          settle();
+        }, remainingMs);
+        wake = () => {
+          clearTimeout(timer);
+          wake = null;
+          settle();
+        };
+        // Close the race between checking the queue and subscribing to the pipe event.
+        if (parkEvents.length > 0 || done) wake();
       });
     }
     const reached = parkEvents.shift();
@@ -198,6 +206,7 @@ export async function runCrashChild(
   options: Omit<CrashChildOptions, "points"> = {}
 ): Promise<CrashChildExit> {
   const child = spawnCrashChild(script, options);
+  // Exception: a hung child must be killed by a real OS signal before its database can be reused.
   const timer = setTimeout(() => void child.kill(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const exit = await child.exited;
   clearTimeout(timer);
@@ -218,6 +227,7 @@ function blockUntilResumed(): void {
       if ((error as NodeJS.ErrnoException).code !== "EAGAIN") {
         throw error;
       }
+      // Exception: this synchronous crash hook must wait on the parent's real pipe write while its event loop is blocked.
       Atomics.wait(pause, 0, 0, 5);
       continue;
     }
@@ -247,6 +257,7 @@ export function armCrashPoints(): void {
     }
   };
   exitIfOrphaned();
+  // Exception: a parent killed by SIGKILL cannot notify its child, so this unref'd check reaps orphaned children.
   setInterval(exitIfOrphaned, 250).unref();
   const armed = new Set<string>(JSON.parse(points) as string[]);
   if (armed.size === 0) {

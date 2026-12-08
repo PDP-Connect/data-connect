@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}../grants/approvals/[approvalId]/page.tsx`;
+const PAGE_FILE = `${HERE}../apps/approvals/[approvalId]/page.tsx`;
 const ERROR_CLEARS_CONFIRM_RE = /confirm=\{!query\.approval_error && query\.confirm === "1"\}/;
 
 test("source: approval error clears confirmation before rerendering the materialized review", async () => {

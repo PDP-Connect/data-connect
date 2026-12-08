@@ -4,11 +4,11 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
-import { appReadsPhrase } from "../../grants/app-rows.tsx";
-import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../grants/app-access.ts";
-import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appReadsPhrase } from "../../apps/app-rows.tsx";
+import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
+import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
 import type {
   AppAccess,
   DatasetSummary,
@@ -21,10 +21,11 @@ import type {
 import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay, type PersonClock } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
-import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
+import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
+import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
+import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
 
 
 export interface HomeHrefs {
@@ -63,7 +64,12 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
-export interface HomeReads {
+export type HomeSummaryRead =
+  | { status: "not-read" }
+  | { status: "failed" }
+  | { status: "read"; value: DatasetSummary | null };
+
+export type HomeReads = {
   apps: AppsRead;
   approvals: PendingApproval[];
   approvalsFailed: boolean;
@@ -76,10 +82,11 @@ export interface HomeReads {
     kind: "error" | "ok";
     sources: RefConnectorSummary[];
   };
-  summary: DatasetSummary | null;
-  summaryFailed: boolean;
   serverUnreachable?: boolean;
-}
+} & (
+  | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
+  | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
+);
 
 export interface HomeSourceRow {
   href: string;
@@ -140,11 +147,13 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   return "The rest are not active.";
 }
 
-export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
+/** `incomplete`: the reads worked but did not finish and listed no app, so Home can say neither "some" nor "none". */
+export type HomeAppsState = "not-read" | "failed" | "empty" | "incomplete" | "some";
 
 export interface HomeData {
   addSourceHref: string;
-  activeTokenCount: number;
+  /** Full-access sign-ins in use. Null while the apps are unread or the read was short: not zero, not known. */
+  activeTokenCount: number | null;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
@@ -166,11 +175,13 @@ export interface HomeData {
   setupSourceCount: number;
   needsVisible: boolean;
   /**
-   * True when what Home says about first run, setup or an empty install depends on the apps reads: no data source
-   * is shown. Otherwise those statements cannot depend on apps, and the Apps section may arrive after the first paint.
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: the source read
+   * succeeded and shows no data source. Otherwise those statements cannot depend on apps (a failed source read rules
+   * setup out by itself), and the Apps section may arrive after the first paint.
    */
   needsApps: boolean;
   noSources: boolean;
+  now: number;
   /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
@@ -189,18 +200,20 @@ export interface HomeData {
   /** "All N data sources" when a complete read has more rows than Home shows; null on a paged read. */
   sourceTotalLink: string | null;
   subtitle: string | null;
-  title: string;
+  /** Needs that began more than a week ago: one quiet line under the records, linking to the list that still shows them. */
+  /** One quiet line per kind of older need, each linking to the page that shows that kind; null when none. */
+  olderNeeds: { href: string; line: string }[] | null;
   tokensHref: string;
   warning: boolean;
 }
 
-export interface HomeInputs extends HomeReads {
+export type HomeInputs = HomeReads & {
   hrefs: HomeHrefs;
   now: Date;
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
-}
+};
 
 interface PreparedSource extends HomeSourceRow {
   actionSurface: string | null;
@@ -243,8 +256,17 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
   return source.owner_state?.evidence_as_of ?? source.last_run?.started_at ?? null;
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
-  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
+function visibleInHome(source: RefConnectorSummary, observedAt: number): boolean {
+  return setupAttemptVisibility(source, observedAt) !== "hide";
+}
+
+export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], observedAt: number): boolean {
+  return sources.some((source) => visibleInHome(source, observedAt));
+}
+
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, language: string, offset?:number): PreparedSource[] {
+  const observedAt = now.getTime();
+  const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
@@ -253,7 +275,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { now,offset }),
+    status: sourceStatusWords(source, { language, now, offset }),
   }));
 }
 
@@ -347,11 +369,36 @@ function counted(value: number, one: string, many: string): string {
   return `${number(value)} ${value === 1 ? one : many}`;
 }
 
-export function buildHomeViewModel(input: HomeInputs): HomeData {
+export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
+  const projection = summary.status === "read" ? summary.value?.projection : undefined;
+  const summaryError = summary.status === "failed";
+  return {
+    warning: (summaryError && !hasRecordTotal) ||
+      projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
+    summaryError,
+  };
+}
+
+/** The apps the reads describe, grouped as the Apps section and the subtitle both show them. */
+export function homeAppGroups(reads: HomeAppsReads, now: number): ProjectedApp[] {
+  return reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], now);
+}
+
+/**
+ * The apps the subtitle may name. The newest read is only known when every grant and trace was read: with a
+ * failed read, or more grants or traces than the page holds, a newer read could be missing, so Home says nothing
+ * about apps.
+ */
+export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedApp[] | null {
+  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
+}
+
+/** `language` is the person's own, for every date Home writes. */
+export function buildHomeViewModel(input: HomeInputs & { language: string }): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.language, input.offset ?? undefined);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
-  const appGroups = reads === null ? [] : reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], input.now.getTime());
+  const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
   const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
@@ -365,10 +412,16 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     (source) => source.status.row !== 1 && source.status.row !== 3,
   );
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
-  const sourceGroups = Map.groupBy(needingSources, needKind);
+  // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
+  const nowMs = input.now.getTime();
+  const recentSources = needingSources.filter((row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
+  const recentApprovals = input.approvals.filter((approval) => isRecentNeed(approvalNeedingSince(approval), nowMs));
+  const olderSourceCount = needingSources.length - recentSources.length;
+  const olderApprovalCount = input.approvals.length - recentApprovals.length;
+  const sourceGroups = Map.groupBy(recentSources, needKind);
   const needsFor = (kind: HomeNeedKind) =>
     sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now);
-  const approvals = oldestFirst(input.approvals, (approval) => approval.created_at).map((approval) =>
+  const approvals = oldestFirst(recentApprovals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames),
   );
   const needsInOrder = [
@@ -389,12 +442,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       left.name.localeCompare(right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
-  const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
-      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
+      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime(), input.language);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
@@ -418,13 +470,16 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !reads.grantsHaveMore &&
     !reads.tracesFailed &&
     !tokenReadIncomplete;
-  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
+  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || tokenReadIncomplete);
+  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : appsIncomplete ? "incomplete" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
+  // Older needs are folded out of `needs`, but they are still needs: Home is neither first run nor empty with one waiting.
+  const anyNeed = needingSources.length + input.approvals.length > 0;
   const firstRun =
     sourceReadComplete &&
     preparedSources.length === 0 &&
-    needs.length === 0 &&
+    !anyNeed &&
     !needsReadIncomplete &&
     reads !== null &&
     apps.length === 0 &&
@@ -434,21 +489,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
-    !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
-  let title = "Nothing needs you";
-  if (firstRun || noSources) {
-    title = ADD_SOURCE_INTRO;
-  } else if (!sourceReadComplete || needsReadIncomplete) {
-    title = "Data sources";
-  } else if (needingSources.length || approvals.length) {
-    title = homeNeedsTitle(needingSources.length, approvals.length);
-  } else if (syncingSources.length > 0) {
-    title = syncingSources.length === 1
-      ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
-      : `Syncing ${syncingSources.length} data sources`;
-  } else if (activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))) {
-    title = "Everything is up to date";
-  }
+    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
@@ -480,10 +521,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // A stale total with no error is the ordinary state after a sync: nothing
   // failed, and Home counts the source list itself. Only a failed rebuild, or a
   // stale total that carries an error, means the totals could not be checked.
-  const projection = input.summary?.projection;
-  const warning =
-    (input.summaryFailed && recordTotal === null) ||
-    projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error));
+  const summaryRead: HomeSummaryRead = input.summaryState === "not-read"
+    ? { status: "not-read" }
+    : input.summaryFailed
+      ? { status: "failed" }
+      : { status: "read", value: input.summary };
+  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -491,7 +534,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       ? `All ${counted(preparedSources.length, "data source", "data sources")}`
       : null;
   return {
-    activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
+    activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
     allAppsHref: input.hrefs.grants,
     allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
       ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
@@ -512,8 +555,9 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
-    needsApps: sourceReadFailed || preparedSources.length === 0,
+    needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
+    now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
       : null,
@@ -530,9 +574,14 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     shownSourceCount: dataSources.length + needingSources.length,
     sourceTotalLink,
     subtitle,
-    summaryError: input.summaryFailed,
+    summaryError,
     serverUnreachable: input.serverUnreachable,
-    title,
+    olderNeeds: olderSourceCount + olderApprovalCount > 0
+      ? [
+          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),
+          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount) }] : []),
+        ]
+      : null,
     tokensHref: input.hrefs.deploymentTokens,
     warning,
   };

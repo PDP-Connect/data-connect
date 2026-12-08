@@ -52,6 +52,7 @@
 
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
+import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
 // Keep this in lock-step with Spine's canonical terminal set. In particular,
@@ -150,6 +151,9 @@ const FACTS_JSON_KEYS = [
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
+  // What started the run (manual, scheduled, retry, webhook), so a reader can
+  // tell a sync the person pressed from one the schedule ran.
+  "trigger_kind",
   "browser_surface_lease_id",
   "browser_surface_profile_key",
   "browser_surface_status",
@@ -203,7 +207,11 @@ function runtimeFailureConnectorErrorJson(data: Record<string, unknown>): string
   });
 }
 
-function failureReasonFromTerminalData(data: Record<string, unknown>): string | null {
+function failureReasonFromTerminalData(data: Record<string, unknown>, failed: boolean): string | null {
+  if (failed && (isSignInPageUnexpected(data.connector_error_code, data.connector_error_message) ||
+      isSignInPageUnexpected(data.connector_error_code, data.failure_message))) {
+    return SIGN_IN_PAGE_UNEXPECTED;
+  }
   return typeof data.failure_message === "string" && data.failure_message ? data.failure_message : null;
 }
 
@@ -363,7 +371,7 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 
@@ -474,7 +482,7 @@ export async function writePostgresRunHistoryForSpineEvent(
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 

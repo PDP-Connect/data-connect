@@ -30,12 +30,12 @@ export type WorldId = (typeof WORLD_IDS)[number]
 /** The pages every world shows: where connectors are listed, configured or updated. */
 export const WORLD_PAGES: readonly ScenePage[] = [
   { expect: "Settings", name: "settings", path: "/settings" },
-  { expect: "Data source updates", name: "packages", path: "/settings/packages" },
-  { expect: "Sign-in apps for data sources", name: "sign-in-apps", path: "/deployment/provider-apps" },
-  { expect: "Password", name: "sign-in", path: "/settings/sign-in" },
-  { expect: "Storage", name: "server", path: "/deployment" },
-  { expect: "Data sources", name: "sources", path: "/sources" },
-  { expect: "Add a data source", name: "add", path: "/sources/add" },
+  { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
+  { expect: "Sign-in apps for data sources", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
+  { expect: "Password", name: "sign-in", path: "/settings/password-and-sign-in" },
+  { expect: "Storage", name: "server", path: "/server-checks" },
+  { expect: "Data sources", name: "sources", path: "/data-sources" },
+  { expect: "Add a data source", name: "add", path: "/data-sources/add" },
 ]
 
 /** One version behind `version`, as a release before it would be numbered. */

@@ -47,7 +47,7 @@ test("has_many usable relation links to the filtered child list, not a child det
   assert.equal(link.navigable, true);
   assert.equal(link.targetStream, "user_stats");
   assert.equal(link.childParentKeyField, "user_id");
-  assert.equal(link.href, "/sources/github/user_stats?filter[user_id]=101");
+  assert.equal(link.href, "/data-sources/github/user_stats?filter[user_id]=101");
   // The parent key must never appear as a child record-detail segment.
   assert.ok(!(link.href ?? "").includes("/user_stats/101"), "must not build a child detail URL from the parent key");
 });
@@ -57,7 +57,7 @@ test("has_many link percent-encodes connection, stream, field, and parent key", 
   const links = buildRelatedLinks([cap], { connectionId: "git hub", parentRecordKey: "1/0 1" });
   const [link] = links;
   assert.ok(link);
-  assert.equal(link.href, "/sources/git%20hub/user%20stats?filter[user%20id]=1%2F0%201");
+  assert.equal(link.href, "/data-sources/git%20hub/user%20stats?filter[user%20id]=1%2F0%201");
 });
 
 test("unusable relation renders inert with the manifest reason as advisory", () => {
@@ -114,7 +114,7 @@ test("child field matching a declared relation links back to the parent record",
   assert.ok(link);
   assert.equal(link.parentStream, "user");
   assert.equal(link.childParentKeyField, "user_id");
-  assert.equal(link.href, "/sources/github/user/101");
+  assert.equal(link.href, "/data-sources/github/user/101");
 });
 
 test("child back-link can be resolved for the requested relation field", () => {
@@ -135,7 +135,7 @@ test("child back-link can be resolved for the requested relation field", () => {
   assert.ok(link);
   assert.equal(link.parentStream, "owners");
   assert.equal(link.childParentKeyField, "owner_id");
-  assert.equal(link.href, "/sources/github/owners/owner-1");
+  assert.equal(link.href, "/data-sources/github/owners/owner-1");
 });
 
 test("child back-link is absent when no declared relation targets the child stream", () => {
@@ -221,7 +221,7 @@ test("short connection connector key resolves child-declared relationship manife
     { connectionId: "cin_029a67a16d8a252f6e3eb896" }
   );
 
-  assert.equal(links[0]?.href, "/sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
+  assert.equal(links[0]?.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
 });
 
 test("parentRelationsForChild derives linkable relations from live expand_capabilities metadata", () => {
@@ -290,7 +290,7 @@ test("child-declared has_one links to the parent record detail page", () => {
   assert.ok(link);
   assert.equal(link.parentStream, "accounts");
   assert.equal(link.childParentKeyField, "account_id");
-  assert.equal(link.href, "/sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
+  assert.equal(link.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
 });
 
 test("child-declared has_one percent-encodes connection, stream, and key value", () => {
@@ -304,7 +304,7 @@ test("child-declared has_one percent-encodes connection, stream, and key value",
   );
   const [link] = links;
   assert.ok(link);
-  assert.equal(link.href, "/sources/my%20conn/open%20orders/ref%2F42");
+  assert.equal(link.href, "/data-sources/my%20conn/open%20orders/ref%2F42");
 });
 
 test("child-declared has_many relationships are ignored by childHasOneBackLinksFromManifest", () => {
@@ -392,7 +392,7 @@ test("childHasOneBackLinkForField links a declared has_one cell to the parent re
   assert.ok(link);
   assert.equal(link.parentStream, "accounts");
   assert.equal(link.childParentKeyField, "account_id");
-  assert.equal(link.href, "/sources/cin_chase/accounts/1212486749");
+  assert.equal(link.href, "/data-sources/cin_chase/accounts/1212486749");
 });
 
 test("childHasOneBackLinkForField resolves each field of a two-edges-to-same-parent stream independently", () => {
@@ -405,8 +405,8 @@ test("childHasOneBackLinkForField resolves each field of a two-edges-to-same-par
   const b = childHasOneBackLinkForField(YNAB_TRANSACTIONS_TWO_ACCOUNT_EDGES, record, "transfer_account_id", {
     connectionId: "cin_ynab",
   });
-  assert.equal(a?.href, "/sources/cin_ynab/accounts/acc-A");
-  assert.equal(b?.href, "/sources/cin_ynab/accounts/acc-B");
+  assert.equal(a?.href, "/data-sources/cin_ynab/accounts/acc-A");
+  assert.equal(b?.href, "/data-sources/cin_ynab/accounts/acc-B");
   assert.notEqual(a?.href, b?.href);
 });
 
@@ -420,7 +420,7 @@ test("childHasOneBackLinkForField percent-encodes connection, parent stream, and
     "order id",
     { connectionId: "my conn" }
   );
-  assert.equal(link?.href, "/sources/my%20conn/open%20orders/ref%2F42");
+  assert.equal(link?.href, "/data-sources/my%20conn/open%20orders/ref%2F42");
 });
 
 test("childHasOneBackLinkForField returns null for an undeclared field or empty/absent value", () => {
@@ -471,7 +471,7 @@ test("Chase accounts parent yields a transactions filtered-list link, never a de
   assert.equal(link.childStream, "transactions");
   assert.equal(link.foreignKey, "account_id");
   // Filtered child LIST, keyed by the parent key as the filter value.
-  assert.equal(link.href, "/sources/cin_029a67a16d8a252f6e3eb896/transactions?filter[account_id]=1212486749");
+  assert.equal(link.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/transactions?filter[account_id]=1212486749");
   // Must NOT build a `.../transactions/<accountKey>` child record-detail URL.
   assert.ok(!link.href.includes("/transactions/1212486749"), "must not build a child detail URL from the parent key");
 });
@@ -485,7 +485,7 @@ test("reverse link is a filtered list URL with a filter[…] query, never a deta
   assert.ok(link);
   // The path part ends at the child stream; the parent key is only in the query.
   const [path, query] = link.href.split("?");
-  assert.equal(path, "/sources/chase/transactions");
+  assert.equal(path, "/data-sources/chase/transactions");
   assert.equal(query, "filter[account_id]=acc1");
 });
 
@@ -551,7 +551,7 @@ test("reverse link percent-encodes connection, child stream, filter field, and p
     parentStream: "open orders",
   });
   assert.ok(link);
-  assert.equal(link.href, "/sources/my%20conn/line%20items?filter[order%20id]=ref%2F42");
+  assert.equal(link.href, "/data-sources/my%20conn/line%20items?filter[order%20id]=ref%2F42");
 });
 
 test("reverse links resolve via findManifestForConnectorId for URL-form and short connector keys", () => {
@@ -572,7 +572,7 @@ test("reverse links resolve via findManifestForConnectorId for URL-form and shor
       parentStream: "accounts",
     });
     assert.equal(links.length, 1);
-    assert.equal(links[0]?.href, "/sources/cin_live/transactions?filter[account_id]=a1");
+    assert.equal(links[0]?.href, "/data-sources/cin_live/transactions?filter[account_id]=a1");
   }
 });
 
@@ -778,8 +778,8 @@ test("a Chase accounts list renders a distinct filtered-transactions link per ro
   assert.equal(perRow[1]?.length, 1);
   // Each row's link filters by THAT row's key — distinct filter values, never a
   // child record-detail URL built from the parent key.
-  assert.equal(perRow[0]?.[0]?.href, "/sources/cin_live/transactions?filter[account_id]=1212486749");
-  assert.equal(perRow[1]?.[0]?.href, "/sources/cin_live/transactions?filter[account_id]=9988776655");
+  assert.equal(perRow[0]?.[0]?.href, "/data-sources/cin_live/transactions?filter[account_id]=1212486749");
+  assert.equal(perRow[1]?.[0]?.href, "/data-sources/cin_live/transactions?filter[account_id]=9988776655");
   assert.notEqual(perRow[0]?.[0]?.href, perRow[1]?.[0]?.href);
   for (const links of perRow) {
     for (const link of links) {
@@ -824,8 +824,8 @@ test("two child-declared has_one edges to the same parent stream via different f
   const merged = mergeParentBackLinks(null, childLinks);
   assert.equal(merged.length, 2, "both account edges must survive the merge");
   const byField = new Map(merged.map((l) => [l.childParentKeyField, l]));
-  assert.equal(byField.get("account_id")?.href, "/sources/cin_ynab/accounts/acc-A");
-  assert.equal(byField.get("transfer_account_id")?.href, "/sources/cin_ynab/accounts/acc-B");
+  assert.equal(byField.get("account_id")?.href, "/data-sources/cin_ynab/accounts/acc-A");
+  assert.equal(byField.get("transfer_account_id")?.href, "/data-sources/cin_ynab/accounts/acc-B");
   // The two links point at DIFFERENT account records, not the same one.
   assert.notEqual(byField.get("account_id")?.href, byField.get("transfer_account_id")?.href);
 });
@@ -835,7 +835,7 @@ test("mergeParentBackLinks collapses the SAME edge discovered via both sources",
   // account_id) edge → one link, metadata-derived preferred.
   const metadata: ParentBackLink = {
     childParentKeyField: "account_id",
-    href: "/sources/cin/accounts/acc-A",
+    href: "/data-sources/cin/accounts/acc-A",
     parentStream: "accounts",
   };
   const childDeclared = childHasOneBackLinksFromManifest(

@@ -160,6 +160,18 @@ test("5 consecutive same-class failures yield 4x base interval (2^2)", () => {
   assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS * 4);
 });
 
+test("a busy-saving failure counts in the streak and backs off like any other failure reason", () => {
+  // The words for a busy stop ("DataConnect will try again on its own") rest on this rule: no special case.
+  const busy = () => failedRun({ failureReason: "ingest_endpoint_saturated" });
+  assert.equal(reasonClassOf(busy()), "failure:ingest_endpoint_saturated");
+  const decision = computeNextRunWithBackoff(Array.from({ length: 4 }, busy), BASE_INTERVAL_MS, T0);
+  assert.equal(decision.backoffApplied, true);
+  assert.equal(decision.consecutiveFailures, 4);
+  assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS * 2);
+  const other = computeNextRunWithBackoff(Array.from({ length: 4 }, () => failedRun({ terminalReason: "authentication_error" })), BASE_INTERVAL_MS, T0);
+  assert.equal(decision.effectiveIntervalMs, other.effectiveIntervalMs);
+});
+
 // ─── Mixed reasons must break the streak ──────────────────────────────────
 
 test("mixed reason classes do not engage back-off — must be the same class", () => {

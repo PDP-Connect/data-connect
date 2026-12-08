@@ -3506,6 +3506,10 @@
   color: var(--muted-foreground);
   white-space: nowrap;
 }
+.rr-x-chart__gap {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
 .rr-x-chart__total-num {
   /* The count is a machine value → tabular figures in the sans face. */
   font-family: var(--font-sans);

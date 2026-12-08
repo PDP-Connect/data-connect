@@ -22,7 +22,7 @@ export const unknownFailureScenes = [
     steps: [steam("a", steamRun(2)), scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
-      { expect: "DataConnect will try again at the next check.", name: "sources", path: "/sources" },
+      { expect: "DataConnect will try again at the next check.", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
@@ -31,7 +31,7 @@ export const unknownFailureScenes = [
     steps: [steam("a", steamRun(2)), scheduledFailure, scheduledFailure, scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
-      { expect: "has not synced since", name: "sources", path: "/sources" },
+      { expect: "has not synced since", name: "sources", path: "/data-sources" },
     ],
   }),
 ] as const

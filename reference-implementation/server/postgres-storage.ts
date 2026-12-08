@@ -35,24 +35,34 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
+  computePostgresBootstrapSchemaFingerprint,
+  POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+  type PostgresCatalogQueryable,
+  readPostgresTemplateCloneState,
+} from "./postgres-bootstrap-fingerprint.ts";
+import { RELATION_KEY_INDEX_NAME_PATTERN } from "./relation-key-index-declarations.ts";
+import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
   claimPostgresMigration,
   completePostgresMigration,
   ensurePostgresMigrationLedger,
   LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID,
-  readPostgresMigrationLedgerRow,
   RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID,
+  readPostgresMigrationLedgerRow,
 } from "./postgres-migration-ledger.ts";
-import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
-import { bumpStorageGeneration } from "./storage-generation.ts";
+import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
 const LEGACY_SYNC_STATE_OWNER_SUBJECT_ID = "owner_local";
@@ -125,7 +135,9 @@ let activeDatabaseUrl: string | null = null;
  * single-process deployment. `max_connections` on this instance is 100, so
  * 8 + 3 + 1 is nowhere near the server ceiling; the point is not to conserve
  * connections but to make the interactive lane's supply independent of bulk
- * demand.
+ * demand. A refresh run's deadline cancel (`bounded-pg-statement.ts`) opens a
+ * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
+ * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
 const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
@@ -389,6 +401,15 @@ function semanticHotHnswPredicate(connectorInstanceId: string): string {
   );
 }
 const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK = [482_571, 154];
+/** One read-path index built after start-up: `table(columns) INCLUDE (include)`, partial when `where` is set. */
+interface ReadPathIndex {
+  readonly name: string;
+  readonly table: "run_history" | "spine_events";
+  readonly columns: string;
+  readonly include?: string;
+  readonly where?: string;
+}
+
 /**
  * Read-path indexes on run_history (scheduler-store.ts newestRunHistoryPerConnectionSql
  * probes the first once per source; listScheduledFailureStreaks probes the second).
@@ -397,13 +418,83 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HIST
 export const RUN_HISTORY_INSTANCE_INDEXES = [
   {
     name: "idx_pg_run_history_instance_latest",
+    table: "run_history",
     columns: "connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC",
   },
   {
     name: "idx_pg_run_history_instance_completed",
+    table: "run_history",
     columns: "connector_instance_id, completed_at DESC, id DESC",
   },
+] as const satisfies readonly ReadPathIndex[];
+
+/**
+ * The key of the Home reads' combination index: what separates one "kind of read" from another, in the order the
+ * skip scan in lib/app-history.ts steps through it. `lib/app-history.ts` builds its statements from the same
+ * expressions (`SERVED_COMBINATION_KEY`), so the index and the statement cannot drift apart.
+ */
+export const SERVED_COMBINATION_INDEX_NAME = "idx_pg_spine_events_served_combination";
+/** Each column is `v` + the value, or `n` for NULL: an empty string and a missing value are different keys. */
+export const SERVED_COMBINATION_KEY_COLUMNS = [
+  "coalesce('v' || grant_id, 'n')",
+  "coalesce('v' || client_id, 'n')",
+  "coalesce('v' || connector_instance_id, 'n')",
+  "coalesce('v' || source_id, 'n')",
+  "coalesce('v' || source_kind, 'n')",
+  "coalesce('v' || subject_id, 'n')",
+  "coalesce('v' || (data_json->>'requested_connection_id'), 'n')",
+  "coalesce('v' || (data_json->>'query_shape'), 'n')",
 ] as const;
+export const SERVED_TIME_INDEX_NAME = "idx_pg_spine_events_served_time";
+export const REVOKED_GRANT_INDEX_NAME = "idx_pg_spine_events_revoked_grant";
+
+/**
+ * Read-path indexes on spine_events for the Home reads (lib/app-history.ts, lib/postgres-spine.ts): the combination
+ * index (one entry per kind of served read, newest first), the 7-day count and the grant revocations. Built after
+ * start-up with CREATE INDEX CONCURRENTLY, never in schema setup; until one is valid the reads use the statements
+ * they used before it existed (isPostgresReadIndexValid).
+ */
+export const SPINE_HOME_READ_INDEXES = [
+  {
+    name: SERVED_COMBINATION_INDEX_NAME,
+    table: "spine_events",
+    columns: `${SERVED_COMBINATION_KEY_COLUMNS.join(", ")}, occurred_at DESC`,
+    where: "event_type = 'disclosure.served'",
+  },
+  {
+    name: SERVED_TIME_INDEX_NAME,
+    table: "spine_events",
+    columns: "occurred_at",
+    include: "grant_id, connector_instance_id",
+    where: "event_type = 'disclosure.served'",
+  },
+  {
+    name: REVOKED_GRANT_INDEX_NAME,
+    table: "spine_events",
+    columns: "grant_id",
+    include: "connector_instance_id, occurred_at",
+    where: "event_type = 'grant.revoked'",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+// The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
+// connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
+// ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
+// starts alike.
+const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
+  ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
+  ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredTableIndexPatterns: [
+    { namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" },
+    { namePattern: "^records_child_key_idx$", table: "records" },
+  ],
+};
+
+/** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
+export async function computePostgresBootstrapSchemaVersion(queryable: PostgresCatalogQueryable): Promise<string> {
+  return computePostgresBootstrapSchemaFingerprint(queryable, POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS);
+}
 
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -837,6 +928,32 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
   `);
 }
 
+// Wrong user codes typed against an owner-device request; existing rows start at zero.
+// A NOT NULL column with a constant default is catalog-only (no table rewrite), but the ALTER still needs a
+// momentary ACCESS EXCLUSIVE lock, which queues behind any open transaction on the table and blocks everything
+// behind it. So it runs only when the column is missing (a booted database never takes the lock again), and
+// with a bounded lock wait, like the run_history ALTER at boot: a contended table fails boot with a lock
+// timeout instead of stalling live traffic.
+async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
+  const present = await client.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'owner_device_auth' AND column_name = 'wrong_attempts'`
+  );
+  if (present.rowCount) {
+    return;
+  }
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
   // Legacy claims remain spent. Nullable columns are deliberate: an old row
   // cannot be safely upgraded into terminal evidence, so the store rejects it
@@ -978,15 +1095,29 @@ async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): 
   }
 }
 
+async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
+  await client.query(`
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS consent_time_field TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS bounds_dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0
+  `);
+}
+
 async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): Promise<void> {
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_global'
+        AND table_name = 'retained_size_connection'
         AND column_name = 'record_rejection_payload_bytes'`
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -1013,10 +1144,7 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
     SELECT connector_instance_id, MAX(connector_id), 1
       FROM record_rejections
      GROUP BY connector_instance_id
-    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections)
+    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1
   `);
 }
 
@@ -1478,30 +1606,24 @@ export type PostgresTransactionClient = PoolClient;
 
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
-  options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
-): Promise<T> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    if (options?.lockConnectorInstanceId) {
-      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
-    }
-    if (options?.lockConnectorInstanceIds) {
-      await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
-    }
-    const value = await fn(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original transaction error.
-    }
-    throw err;
-  } finally {
-    client.release();
+  options?: {
+    lockConnectorInstanceId?: string;
+    lockConnectorInstanceIds?: readonly string[];
+    /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
+    bounds?: PostgresTransactionBounds | undefined;
   }
+): Promise<T> {
+  return await runPostgresTransaction(getPostgresPool(), fn, {
+    bounds: options?.bounds,
+    prepare: async (client) => {
+      if (options?.lockConnectorInstanceId) {
+        await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
+      }
+      if (options?.lockConnectorInstanceIds) {
+        await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
+      }
+    },
+  });
 }
 
 /**
@@ -1662,6 +1784,29 @@ export async function initExistingPostgresRepairStorage(
   }
 }
 
+// A verified test-template clone already ran bootstrap against these exact
+// migrations. Re-read the live extension/column capabilities that bootstrap
+// normally records so request routing uses the same backend choices.
+async function initializePostgresRuntimeCapabilitiesFromCurrentSchema(client: PoolClient): Promise<void> {
+  lexicalPgSearchAvailability = (await detectPgSearchExtension(client)) ? "available" : "unavailable";
+
+  if (!(await hasPgvectorExtension(client))) {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  const embeddingType = await postgresColumnUdtName(client, "semantic_search_blob", "embedding");
+  if (embeddingType !== "vector") {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  semanticEmbeddingColumnMode = "vector";
+  semanticIterativeScanSupported = await detectSemanticIterativeScanSupport(client);
+}
+
 export async function initPostgresStorage(
   config: StorageConfig | null | undefined,
   {
@@ -1670,7 +1815,15 @@ export async function initPostgresStorage(
     },
     bootstrapLockTimeoutMs,
     testOnlyAlreadyAdmittedChildAttachment,
-  }: { log?: StorageLog; bootstrapLockTimeoutMs?: number; testOnlyAlreadyAdmittedChildAttachment?: string } = {}
+    testOnlyExpectedSchemaVersion,
+    onBootstrapComplete,
+  }: {
+    log?: StorageLog;
+    bootstrapLockTimeoutMs?: number;
+    testOnlyAlreadyAdmittedChildAttachment?: string;
+    testOnlyExpectedSchemaVersion?: string;
+    onBootstrapComplete?: (skipped: boolean) => void;
+  } = {}
 ) {
   if (config?.backend !== "postgres") {
     activeBackend = "sqlite";
@@ -1694,6 +1847,24 @@ export async function initPostgresStorage(
     }
   }
 
+  let testOnlyExpectedTemplateSchemaVersion: string | null = null;
+  if (testOnlyExpectedSchemaVersion !== undefined) {
+    const databaseName = decodeURIComponent(new URL(config.databaseUrl).pathname.slice(1));
+    const expectedVersion = process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
+    const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
+    if (
+      testDatabaseGuardActive() &&
+      /^[a-f0-9]{64}$/.test(identity ?? "") &&
+      /^[a-f0-9]{64}$/.test(expectedVersion ?? "") &&
+      expectedVersion === testOnlyExpectedSchemaVersion &&
+      process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME === databaseName
+    ) {
+      testOnlyExpectedTemplateSchemaVersion = expectedVersion;
+    } else {
+      log("test-only PostgreSQL template check is not eligible; running full schema bootstrap");
+    }
+  }
+
   if (pool) {
     await closePostgresStorage();
   }
@@ -1711,7 +1882,55 @@ export async function initPostgresStorage(
   // never touch this new one.
   bumpStorageGeneration();
 
-  await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  let skippedBootstrap = false;
+  if (testOnlyExpectedTemplateSchemaVersion !== null) {
+    try {
+      const state = await readPostgresTemplateCloneState(getPostgresPool());
+      const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
+      if (
+        state?.schema_version === testOnlyExpectedTemplateSchemaVersion &&
+        state.template_identity_digest === identity &&
+        state.schema_generation === POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION &&
+        state.schema_ddl_tracker_active &&
+        state.schema_ddl_tracker_unchanged &&
+        state.schema_ddl_function_unchanged &&
+        state.migration_ledger_tracker_active &&
+        state.migration_ledger_tracker_unchanged &&
+        state.migration_ledger_function_unchanged
+      ) {
+        const client = await getPostgresPool().connect();
+        try {
+          await initializePostgresRuntimeCapabilitiesFromCurrentSchema(client);
+        } finally {
+          client.release();
+        }
+        skippedBootstrap = true;
+        log("test-only PostgreSQL template schema matched; skipped schema bootstrap");
+      } else {
+        log(
+          `test-only PostgreSQL template schema generation changed or was unverified; running full schema bootstrap ${JSON.stringify(
+            {
+              schemaVersionMatched: state?.schema_version === testOnlyExpectedTemplateSchemaVersion,
+              identityMatched: state?.template_identity_digest === identity,
+              schemaGeneration: state?.schema_generation ?? null,
+              ddlTrackerActive: state?.schema_ddl_tracker_active ?? false,
+              ddlTrackerUnchanged: state?.schema_ddl_tracker_unchanged ?? false,
+              ddlFunctionUnchanged: state?.schema_ddl_function_unchanged ?? false,
+              migrationLedgerTrackerActive: state?.migration_ledger_tracker_active ?? false,
+              migrationLedgerTrackerUnchanged: state?.migration_ledger_tracker_unchanged ?? false,
+              migrationLedgerFunctionUnchanged: state?.migration_ledger_function_unchanged ?? false,
+            }
+          )}`
+        );
+      }
+    } catch (error) {
+      log(`test-only PostgreSQL template schema could not be verified; running full schema bootstrap: ${String(error)}`);
+    }
+  }
+  if (!skippedBootstrap) {
+    await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  }
+  onBootstrapComplete?.(skippedBootstrap);
   return pool;
 }
 
@@ -1730,6 +1949,8 @@ export async function closePostgresStorage() {
   // The verified-index cache describes the database being closed, not whatever
   // database a later initPostgresStorage() attaches.
   semanticGlobalHnswVerifiedUsable = false;
+  readPathIndexValidity.clear();
+  resetReadPathIndexProbe();
   lexicalPgSearchAvailability = "unavailable";
   // Storage-lifecycle fence: any deferred index-maintenance work scheduled
   // against the pool this just closed must never run against whatever pool
@@ -1941,6 +2162,16 @@ async function bootstrapPostgresSchemaOnce({
         ON connector_instance_groups(owner_subject_id);
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instance_groups_canonical
         ON connector_instance_groups(canonical_connector_instance_id);
+
+      -- Postgres mirror of the SQLite client_domain_verifications table (see
+      -- server/db.ts): a recorded re-validation of an https client's metadata.
+      CREATE TABLE IF NOT EXISTS client_domain_verifications (
+        client_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+        method TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        verified_at TEXT NOT NULL
+      );
 
       -- Reset-safe record-source checkpoint: incremented by a supported
       -- stream/connector-wide reset over the distinct stream namespaces it
@@ -2324,12 +2555,15 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS cimd_client_documents (
         document_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT,
         client_name TEXT,
         redirect_uris JSONB NOT NULL DEFAULT '[]'::jsonb,
         logo_uri TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE cimd_client_documents ADD COLUMN IF NOT EXISTS owner_subject_id TEXT;
 
       CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
         id TEXT PRIMARY KEY,
@@ -2490,6 +2724,7 @@ async function bootstrapPostgresSchemaOnce({
         grant_id TEXT,
         package_id TEXT,
         refresh_family_id TEXT,
+        owner_session_id_hash TEXT,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2654,6 +2889,11 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE tokens
         ADD COLUMN IF NOT EXISTS refresh_family_id TEXT;
+      -- Preserve unbound Console bearers for local-open mode; authenticated
+      -- introspection rejects this credential family without a session.
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
+        ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens
@@ -2728,10 +2968,17 @@ async function bootstrapPostgresSchemaOnce({
         request_id TEXT,
         trace_id TEXT,
         scenario_id TEXT,
-        approval_id TEXT UNIQUE
+        approval_id TEXT UNIQUE,
+        wrong_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_owner_device_auth_status_expires
         ON owner_device_auth(status, expires_at);
+
+      CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+        owner_subject_id TEXT PRIMARY KEY,
+        window_started_at BIGINT NOT NULL,
+        reserved INTEGER NOT NULL CHECK (reserved >= 0)
+      );
 
       CREATE TABLE IF NOT EXISTS owner_sessions (
         id_hash TEXT PRIMARY KEY,
@@ -2765,10 +3012,98 @@ async function bootstrapPostgresSchemaOnce({
         updated_at BIGINT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS people (
+        person_id TEXT PRIMARY KEY,
+        subject_id TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        name_source TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider')),
+        sign_in_name TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
+        verifier_json TEXT,
+        recovery_code_hash TEXT,
+        is_admin SMALLINT NOT NULL DEFAULT 0,
+        created_at BIGINT NOT NULL,
+        last_signed_in_at BIGINT,
+        removed_at BIGINT,
+        paused_at BIGINT,
+        purged_at BIGINT
+      );
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
+
+      CREATE TABLE IF NOT EXISTS people_install_state (
+        singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
+        adopted_subject_id TEXT,
+        inviting_allowed_at BIGINT
+      );
+
+
+      CREATE TABLE IF NOT EXISTS people_invites (
+        invite_id  TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        expires_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS people_oidc_config (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+        revision TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        sealed_client_secret TEXT,
+        label TEXT NOT NULL,
+        tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+        tested_oidc_subject TEXT,
+        tested_session_id_hash TEXT,
+        tested_until BIGINT,
+        tested_name TEXT,
+        tested_contact TEXT
+      );
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
+
+      CREATE TABLE IF NOT EXISTS people_oidc_identities (
+        issuer TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        contact TEXT,
+        PRIMARY KEY (issuer, oidc_subject),
+        UNIQUE (issuer, person_id)
+      );
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
+
+      -- Existing names: the install owner's placeholder is the default (the person the install was adopted with,
+      -- or before adoption its earliest person, while still called "Admin"). A person with no password of their
+      -- own who signs in through a service was made by an invitation, whose name an admin typed ('invite').
+      -- Everyone else is 'typed': the invitation record is gone, so a person who joined with a password and kept
+      -- the invited name cannot be told from one who typed it, and keeping it is the safe side. Runs once, when
+      -- the column is added.
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'people' AND column_name = 'name_source'
+        ) THEN
+          ALTER TABLE people ADD COLUMN name_source TEXT NOT NULL DEFAULT 'default'
+            CHECK (name_source IN ('default', 'invite', 'typed', 'provider'));
+          UPDATE people SET name_source = CASE
+            WHEN name = 'Admin' AND subject_id = COALESCE(
+              (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+              (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+            ) THEN 'default'
+            WHEN verifier_json IS NULL AND EXISTS (SELECT 1 FROM people_oidc_identities i WHERE i.person_id = people.person_id)
+              AND subject_id <> COALESCE(
+                (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+                (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+              ) THEN 'invite'
+            ELSE 'typed' END;
+        END IF;
+      END $$;
+
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
-        endpoint TEXT NOT NULL UNIQUE,
+        endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -2780,8 +3115,21 @@ async function bootstrapPostgresSchemaOnce({
         last_used_at TEXT,
         user_agent TEXT,
         platform TEXT,
-        device_label TEXT
+        device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
       );
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
+          ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
+        END IF;
+      END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_endpoint
+        ON web_push_subscriptions(owner_subject_id, endpoint);
       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
 
@@ -3662,7 +4010,10 @@ async function bootstrapPostgresSchemaOnce({
         blob_count                BIGINT NOT NULL DEFAULT 0,
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
-        computed_at               TEXT
+        computed_at               TEXT,
+        blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
+        generation                BIGINT NOT NULL DEFAULT 0,
+        initialised               INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_retained_size_connection_connector
         ON retained_size_connection(connector_id);
@@ -3681,6 +4032,13 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        earliest_ingested_at      TEXT,
+        latest_ingested_at        TEXT,
+        earliest_record_time      TEXT,
+        latest_record_time        TEXT,
+        consent_time_field        TEXT,
+        bounds_dirty              INTEGER NOT NULL DEFAULT 1,
+        generation                BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4159,6 +4517,8 @@ async function bootstrapPostgresSchemaOnce({
         status          TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'final_failure', 'dropped')),
         last_error      TEXT
       );
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_id TEXT;
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_until TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_due
         ON client_event_queue(status, next_attempt_at);
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_subscription
@@ -4198,6 +4558,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresRecordRejectionBytePayload(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
+    await migratePostgresRetainedSizeStoredFigureColumns(client);
     await migratePostgresSpineSourceColumns(client);
     await migratePostgresDeviceExporterColumns(client);
     await migratePostgresManifestWriteViolations(client);
@@ -4250,6 +4611,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
+    await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
@@ -4258,6 +4620,7 @@ async function bootstrapPostgresSchemaOnce({
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
     await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
+    await installPostgresRecordLiveCounts(systemScope("record live count triggers"), client);
     await enforcePostgresBloatControlAutovacuumPolicy(client);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
@@ -5117,48 +5480,298 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
   }
 }
 
-async function runHistoryIndexState(client: Client, name: string): Promise<"absent" | "valid" | "invalid"> {
-  const result = await client.query<{ indisvalid: boolean }>(
-    "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
-    [name]
+const READ_PATH_INDEX_VALIDITY_TTL_MS = 30_000;
+const readPathIndexValidity = new Map<string, { valid: boolean; checkedAt: number }>();
+
+/** `(columns) [INCLUDE (...)] [WHERE ...]`: the part of the index's definition that follows its name and table. */
+function readPathIndexBody(index: ReadPathIndex): string {
+  return `(${index.columns})${index.include ? ` INCLUDE (${index.include})` : ""}${index.where ? ` WHERE ${index.where}` : ""}`;
+}
+
+/** The definition from `USING` on: the name and the table are left out, as they differ between an index and its probe. */
+function indexDefinitionTail(definition: string): string {
+  const at = definition.indexOf(" USING ");
+  return at < 0 ? definition : definition.slice(at);
+}
+
+/**
+ * What PostgreSQL reports (`pg_get_indexdef`) for each read-path index once it is built as written, found by building
+ * each on an empty temporary copy of its table inside a transaction that is rolled back. The server normalizes the
+ * expressions, so the text of an index in the database can only be compared with one the server itself produced.
+ * Run it on a connection that is closed afterwards (the transaction is rolled back, but the connection is not reused).
+ */
+async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Promise<Map<string, string>> {
+  await readPathIndexProbeHook?.(client);
+  const expected = new Map<string, string>();
+  await client.query("BEGIN");
+  try {
+    const copied = new Set<string>();
+    for (const [position, index] of READ_PATH_INDEXES.entries()) {
+      const copy = `pdpp_index_probe_${index.table}`;
+      if (!copied.has(index.table)) {
+        copied.add(index.table);
+        // biome-ignore lint/performance/noAwaitInLoops: a handful of statements in one transaction.
+        await client.query(`CREATE TEMP TABLE ${copy} (LIKE ${index.table}) ON COMMIT DROP`);
+      }
+      const probeName = `pdpp_index_probe_${position}`;
+      await client.query(`CREATE INDEX ${probeName} ON ${copy}${readPathIndexBody(index)}`);
+      const row = await client.query<{ definition: string }>("SELECT pg_get_indexdef(to_regclass($1)) AS definition", [`pg_temp.${probeName}`]);
+      const definition = row.rows[0]?.definition;
+      if (!definition) {
+        throw new Error(`could not read the definition of probe index ${probeName}`);
+      }
+      expected.set(index.name, indexDefinitionTail(definition));
+    }
+  } finally {
+    // The caller's connection ends with the probe, so a rollback that fails changes nothing that outlives it.
+    await client.query("ROLLBACK").catch(() => undefined);
+  }
+  return expected;
+}
+
+/** Test seam: runs first in every definition probe, so a test can make the probe slow or never finish. */
+let readPathIndexProbeHook: ((client: Pick<Client, "query">) => Promise<void>) | null = null;
+export function __setReadPathIndexProbeHookForTest(hook: typeof readPathIndexProbeHook): void {
+  readPathIndexProbeHook = hook;
+}
+
+/** The definitions once a probe has finished for the current PostgreSQL storage session. */
+let knownReadPathIndexDefinitions: Map<string, string> | null = null;
+let readPathIndexProbeInFlight: Promise<Map<string, string>> | null = null;
+let readPathIndexProbeFailedAt = 0;
+const READ_PATH_INDEX_PROBE_RETRY_MS = 30_000;
+/** A probe gives up on a lock or a slow server quickly; it reads only the table's definition. */
+const READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS = 2000;
+const READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS = 5000;
+const READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS = 5000;
+/** The server-side limits do not help when a reply never arrives, so the client also gives up after this long. */
+let readPathIndexProbeDeadlineMs = 15_000;
+const READ_PATH_INDEX_PROBE_APPLICATION_NAME = "pdpp_read_index_probe";
+
+function resetReadPathIndexProbe(): void {
+  knownReadPathIndexDefinitions = null;
+  readPathIndexProbeInFlight = null;
+  readPathIndexProbeFailedAt = 0;
+}
+/** Forget the known definitions (tests that need a probe to run again). */
+export function __forgetReadPathIndexDefinitionsForTest(): void {
+  resetReadPathIndexProbe();
+}
+/** Test seam: shorten the client-side deadline. */
+export function __setReadPathIndexProbeDeadlineMsForTest(ms: number | null): void {
+  readPathIndexProbeDeadlineMs = ms ?? 15_000;
+}
+/** Test seam: whether a probe is in flight, and the application name its connection carries. */
+export function __readPathIndexProbeStateForTest(): { applicationName: string; inFlight: boolean; known: boolean } {
+  return { applicationName: READ_PATH_INDEX_PROBE_APPLICATION_NAME, inFlight: readPathIndexProbeInFlight !== null, known: knownReadPathIndexDefinitions !== null };
+}
+
+/** Destroy the socket of a connection that must not be waited for, and ask it to end without waiting. */
+function tearDownClient(client: Client): void {
+  try {
+    (client as unknown as { connection?: { stream?: { destroy: () => void } } }).connection?.stream?.destroy();
+  } catch {
+    // Nothing more to do for a socket that is already gone.
+  }
+  client.end().catch(() => undefined);
+}
+
+/**
+ * One probe on its own connection, outside every pool, with the lock and statement limits in force from the first
+ * statement (connection options, not SETs) and a client-side deadline: if a reply never arrives, the connection is
+ * torn down and the probe fails, so nothing waits on it forever. The connection is closed when the probe ends, so
+ * nothing it set or left open is reused.
+ */
+async function runReadPathIndexProbe(databaseUrl: string): Promise<Map<string, string>> {
+  const client = new Client({
+    application_name: READ_PATH_INDEX_PROBE_APPLICATION_NAME,
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS,
+    lock_timeout: READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS,
+    statement_timeout: READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS,
+  });
+  client.on("error", () => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    const work = (async () => {
+      await client.connect();
+      return await probeReadPathIndexDefinitions(client);
+    })();
+    work.catch(() => undefined);
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        tearDownClient(client);
+        reject(new Error(`read index definition probe: no answer within ${readPathIndexProbeDeadlineMs} ms`));
+      }, readPathIndexProbeDeadlineMs);
+    });
+    return await Promise.race([work, deadline]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    if (!timedOut) {
+      const closed = await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+      if (!closed) {
+        tearDownClient(client);
+      }
+    }
+  }
+}
+
+/**
+ * The one place a definition probe starts: whoever asks while one is in flight gets that one (a read and the
+ * background builder never probe at the same time). `force` skips the 30 s wait after a failure, for the builder, which
+ * is background work that wants an answer. A read starts it with `startReadPathIndexProbeInBackground` and never awaits.
+ */
+function readPathIndexDefinitions(force: boolean): Promise<Map<string, string>> {
+  if (knownReadPathIndexDefinitions) {
+    return Promise.resolve(knownReadPathIndexDefinitions);
+  }
+  if (readPathIndexProbeInFlight) {
+    return readPathIndexProbeInFlight;
+  }
+  const databaseUrl = activeDatabaseUrl;
+  if (!databaseUrl) {
+    return Promise.reject(new Error("Postgres storage has not been initialized."));
+  }
+  if (!force && Date.now() - readPathIndexProbeFailedAt < READ_PATH_INDEX_PROBE_RETRY_MS) {
+    return Promise.reject(new Error("read index definition probe failed recently"));
+  }
+  const flight: Promise<Map<string, string>> = runReadPathIndexProbe(databaseUrl)
+    .then(
+      (definitions) => {
+        // A close detaches this flight. Its result belongs only to the database it opened.
+        if (readPathIndexProbeInFlight === flight) {
+          knownReadPathIndexDefinitions = definitions;
+        }
+        return definitions;
+      },
+      (error) => {
+        if (readPathIndexProbeInFlight === flight) {
+          readPathIndexProbeFailedAt = Date.now();
+        }
+        throw error;
+      }
+    )
+    .finally(() => {
+      if (readPathIndexProbeInFlight === flight) {
+        readPathIndexProbeInFlight = null;
+      }
+    });
+  readPathIndexProbeInFlight = flight;
+  return flight;
+}
+
+/** A read's way to learn the definitions: start (or join) the probe and do not wait for it. */
+function startReadPathIndexProbeInBackground(): void {
+  readPathIndexDefinitions(false).catch(() => undefined);
+}
+
+/**
+ * Whether a read-path index exists, is valid and has the definition this code builds, so a read that needs it can fall
+ * back to its older statement until the background build finishes. An index of the same name with other columns or
+ * another predicate (made by hand, left by an older release, or built before a key changed) would send the skip scan
+ * through the table, so it does not count. Remembered for 30 s (an answer either way); a failed look-up counts as "not
+ * valid", which only ever means the older, slower statement runs. The expected definitions come from a probe that this
+ * function never waits for: while they are unknown the answer is "not valid", is given before any query, and is not
+ * remembered.
+ */
+export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
+  const known = readPathIndexValidity.get(name);
+  if (known && Date.now() - known.checkedAt < READ_PATH_INDEX_VALIDITY_TTL_MS) {
+    return known.valid;
+  }
+  const expected = knownReadPathIndexDefinitions;
+  if (!expected) {
+    // Not known yet: start finding out, and answer without touching the pool (the answer is not remembered).
+    startReadPathIndexProbeInBackground();
+    return false;
+  }
+  const generation = currentStorageGeneration();
+  let valid = false;
+  try {
+    const index = READ_PATH_INDEXES.find((candidate) => candidate.name === name);
+    if (index) {
+      const result = await postgresQuery<{ indisvalid: boolean; indisready: boolean; on_table: boolean; definition: string }>(
+        `SELECT i.indisvalid, i.indisready, i.indrelid = to_regclass($2) AS on_table, pg_get_indexdef(i.indexrelid) AS definition
+           FROM pg_index i WHERE i.indexrelid = to_regclass($1)`,
+        [name, index.table]
+      );
+      const [row] = result.rows;
+      valid = row?.indisvalid === true && row.indisready === true && row.on_table === true && indexDefinitionTail(row.definition) === expected.get(name);
+    }
+  } catch {
+    valid = false;
+  }
+  if (!isCurrentStorageGeneration(generation)) {
+    return false;
+  }
+  readPathIndexValidity.set(name, { valid, checkedAt: Date.now() });
+  return valid;
+}
+
+/** Forget what isPostgresReadIndexValid remembered (tests that build or drop an index). */
+export function forgetPostgresReadIndexValidity(): void {
+  readPathIndexValidity.clear();
+}
+
+async function runHistoryIndexState(
+  client: Client,
+  index: ReadPathIndex,
+  expected: Map<string, string>
+): Promise<"absent" | "valid" | "invalid" | "different"> {
+  const result = await client.query<{ indisvalid: boolean; on_table: boolean; definition: string }>(
+    `SELECT indisvalid, indrelid = to_regclass($2) AS on_table, pg_get_indexdef(indexrelid) AS definition
+       FROM pg_index WHERE indexrelid = to_regclass($1)`,
+    [index.name, index.table]
   );
   const row = result.rows[0];
   if (!row) {
     return "absent";
   }
-  return row.indisvalid ? "valid" : "invalid";
+  if (!row.indisvalid) {
+    return "invalid";
+  }
+  return row.on_table && indexDefinitionTail(row.definition) === expected.get(index.name) ? "valid" : "different";
 }
 
 /**
- * Build one run_history index without blocking writers. An interrupted
+ * Build one read-path index without blocking writers. An interrupted
  * CONCURRENTLY build leaves an INVALID index that IF NOT EXISTS would treat as
  * present, so an invalid one is dropped and the build is tried once more.
  */
 async function ensureRunHistoryIndex(
   client: Client,
-  index: (typeof RUN_HISTORY_INSTANCE_INDEXES)[number],
+  index: ReadPathIndex,
   log: StorageLog,
   stop: RunHistoryIndexBuildHandle
 ): Promise<void> {
   let lastError: unknown = null;
+  // The builder is background work: it may wait for the probe, and it joins one a read already started.
+  const expected = await readPathIndexDefinitions(true);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (stop.requested) {
-      throw new Error("run_history index build stopped for shutdown");
+      throw new Error("read index build stopped for shutdown");
     }
-    const state = await runHistoryIndexState(client, index.name);
+    const state = await runHistoryIndexState(client, index, expected);
     if (state === "valid") {
       return;
     }
-    if (state === "invalid") {
-      log(`[PDPP] run_history index maintenance: dropping invalid index ${index.name}`);
+    if (state === "invalid" || state === "different") {
+      // A different definition under the name (made by hand, or left by an older release) would be kept by IF NOT EXISTS.
+      log(`[PDPP] read index maintenance: dropping ${state === "invalid" ? "invalid" : "differently defined"} index ${index.name}`);
       await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
+      readPathIndexValidity.delete(index.name);
     }
     try {
       const startedAt = Date.now();
       await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON run_history(${index.columns})`
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON ${index.table}${readPathIndexBody(index)}`
       );
-      log(`[PDPP] run_history index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
+      readPathIndexValidity.delete(index.name);
+      log(`[PDPP] read index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
     } catch (error) {
       if ((error as { code?: string }).code === "57014" || stop.requested) {
         // Cancelled by a schema bootstrap: step aside instead of retrying.
@@ -5167,14 +5780,14 @@ async function ensureRunHistoryIndex(
       lastError = error;
     }
   }
-  if ((await runHistoryIndexState(client, index.name)) === "valid") {
+  if ((await runHistoryIndexState(client, index, expected)) === "valid") {
     return;
   }
-  throw lastError ?? new Error(`run_history index ${index.name} is not valid after rebuild`);
+  throw lastError ?? new Error(`read index ${index.name} is not valid after rebuild`);
 }
 
 /**
- * Create the run_history read indexes in the background. Holds the bootstrap
+ * Create the read-path indexes (run_history, and the Home reads on spine_events) in the background. Holds the bootstrap
  * key in shared mode, as derived-index maintenance does, so a schema bootstrap
  * cancels this run instead of waiting behind its locks. Failure is logged and
  * retried on the next start.
@@ -5239,22 +5852,22 @@ export function __setRunHistoryIndexCancelHookForTest(hook: typeof runHistoryInd
   runHistoryIndexCancelHook = hook;
 }
 
-function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+function withDeadline(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   return Promise.race([
     work.then(
-      () => undefined,
-      () => undefined
+      () => true,
+      () => false
     ),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
       timer.unref();
     }),
   ]).finally(() => clearTimeout(timer));
 }
 
 /**
- * Stop any in-flight run_history index build so shutdown cannot wait on it. The
+ * Stop any in-flight read-path index build so shutdown cannot wait on it. The
  * build waits behind older writer transactions with no statement timeout. Each
  * step has its own deadline: cancel the session, wait for the build to settle,
  * then drop the connection. A cancelled CONCURRENTLY build leaves an INVALID
@@ -5295,7 +5908,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
     lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
-      log("[PDPP] run_history index maintenance: builder already owned by another process");
+      log("[PDPP] read index maintenance: builder already owned by another process");
       return;
     }
     const bootstrapExclusion = await client.query(
@@ -5304,15 +5917,27 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     );
     bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
     if (!bootstrapExclusionHeld) {
-      log("[PDPP] run_history index maintenance: schema bootstrap in progress; will retry on next start");
+      log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;
     }
-    for (const index of RUN_HISTORY_INSTANCE_INDEXES) {
-      // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
-      await ensureRunHistoryIndex(client, index, log, handle);
+    for (const index of READ_PATH_INDEXES) {
+      if (handle.requested) {
+        break;
+      }
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
+        await ensureRunHistoryIndex(client, index, log, handle);
+      } catch (error) {
+        if ((error as { code?: string }).code === "57014" || handle.requested) {
+          // Cancelled for shutdown or a schema bootstrap: step aside, as ensureRunHistoryIndex does.
+          throw error;
+        }
+        // One index failing must not leave the others unbuilt; each is retried on the next start.
+        log(`[PDPP] read index maintenance: ${index.name} failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+      }
     }
   } catch (error) {
-    log(`[PDPP] run_history index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+    log(`[PDPP] read index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
   } finally {
     // The session ends here, which releases its advisory locks and settings.
     handle.client = null;
@@ -5320,18 +5945,18 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
   }
 }
 
-/** Schedule the run_history index build outside the readiness await chain. */
+/** Schedule the read-path index build outside the readiness await chain. */
 export function schedulePostgresRunHistoryIndexMaintenance({
   log = NOOP_STORAGE_LOG,
   run = runPostgresRunHistoryIndexMaintenance,
 }: PostgresSemanticHnswMaintenanceOptions & {
   run?: (options: PostgresSemanticHnswMaintenanceOptions) => Promise<void>;
 } = {}): Promise<void> {
-  log("[PDPP] run_history index maintenance: builder scheduled after AS/RS listen");
+  log("[PDPP] read index maintenance: builder scheduled after AS/RS listen");
   return new Promise((resolve) => setImmediate(resolve))
     .then(() => run({ log }))
     .catch((error) => {
-      log(`[PDPP] run_history index maintenance: scheduler failed after listeners (retryable): ${error}`);
+      log(`[PDPP] read index maintenance: scheduler failed after listeners (retryable): ${error}`);
     });
 }
 
@@ -5536,8 +6161,13 @@ async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connect
       ORDER BY connector_instance_id`,
     [connectorId]
   );
-  if (result.rows.length === 1) {
+  const multiplePeople = (await hasPostgresTable(client, "people")) &&
+    (await client.query("SELECT 1 FROM people LIMIT 1 OFFSET 1")).rows.length > 0;
+  if (result.rows.length === 1 && !multiplePeople) {
     return result.rows[0].connector_instance_id;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${hashKey(connectorId).slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }

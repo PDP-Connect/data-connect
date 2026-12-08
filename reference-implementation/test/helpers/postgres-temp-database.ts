@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { currentTestTimingContext, writeTestTimingLine } from "../../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
 import { deriveDedicatedPostgresDbNameForFile } from "../../scripts/dedicated-postgres-db-name.ts";
@@ -42,6 +43,7 @@ async function waitForDatabaseConnectionsToClose(
   if (Number(result.rows[0]?.connection_count ?? 0) === 0 || Date.now() >= deadlineMs) {
     return;
   }
+  // Exception: PostgreSQL exposes backend exit through pg_stat_activity, so teardown polls this external state.
   await new Promise((resolve) => setTimeout(resolve, 10));
   await waitForDatabaseConnectionsToClose(admin, databaseName, deadlineMs);
 }
@@ -59,13 +61,15 @@ function defaultTemplateName(databaseOptions: string | undefined): string | null
  *
  * `DROP DATABASE ... WITH (FORCE)` is deliberate: test failures or a missed
  * pool shutdown must not turn into a durable database leak on the proof
- * cluster. The repository's Postgres test image is pg16, which supports it.
+ * cluster. Callers with external live resources may provide `assertSafeToDrop`;
+ * if it fails, preserve the database instead of racing those resources.
  */
 export async function withTemporaryPostgresDatabase(
   {
     connectionString,
     databaseName: requestedName,
     closeConnections,
+    assertSafeToDrop,
     databaseOptions,
     templateName = defaultTemplateName(databaseOptions),
     templateIdentity = templateName && templateName === process.env.PDPP_TEST_POSTGRES_TEMPLATE
@@ -76,6 +80,8 @@ export async function withTemporaryPostgresDatabase(
     /** An exact dedicated name or a fixture label mapped to one. */
     databaseName: string;
     closeConnections?: () => Promise<void>;
+    /** Refuse database removal when a fixture still owns live resources against it. */
+    assertSafeToDrop?: () => void;
     /**
      * Extra `CREATE DATABASE` options, for a database that needs a different collation or encoding than the
      * cluster's default (for example `TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' ...`). The database is
@@ -116,6 +122,14 @@ export async function withTemporaryPostgresDatabase(
   },
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
+  const testTiming = currentTestTimingContext();
+  const timingStartedAt = testTiming ? Date.now() : undefined;
+  const provisionStartedAt = testTiming ? Date.now() : undefined;
+  const coldReason = testTiming && (databaseOptions
+    ? "database-options"
+    : !templateName
+      ? currentTestFileIsPostgresTemplateEligible() ? "template-disabled" : "file-not-template-eligible"
+      : undefined);
   if (databaseOptions && templateName) {
     // A clone takes the template's collation and encoding, so the options would be dropped without a word.
     throw new Error("withTemporaryPostgresDatabase: databaseOptions cannot be combined with a template; pass templateName: null or omit it");
@@ -171,6 +185,16 @@ export async function withTemporaryPostgresDatabase(
       // templating is skipping exactly this kind of extra round-trip).
       await provisionTestDatabase(createdUrl);
     }
+    if (testTiming) {
+      writeTestTimingLine(`PDPP_TEST_DB_PROVISION ${JSON.stringify({
+        database: databaseName,
+        file: testTiming.file,
+        ms: Date.now() - (provisionStartedAt as number),
+        path: templateName ? "template-clone" : "cold-bootstrap",
+        runId: testTiming.runId,
+        ...(coldReason ? { reason: coldReason } : {}),
+      })}\n`);
+    }
     result = await callback(createdUrl);
   } catch (error) {
     operationError = error;
@@ -194,10 +218,24 @@ export async function withTemporaryPostgresDatabase(
       }
     }
 
+    let safeToDrop = true;
     try {
-      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      assertSafeToDrop?.();
     } catch (error) {
+      safeToDrop = false;
       cleanupErrors.push(error);
+    }
+    if (safeToDrop) {
+      const dropStartedAt = testTiming ? Date.now() : undefined;
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      } catch (error) {
+        cleanupErrors.push(error);
+      } finally {
+        if (testTiming) {
+          writeTestTimingLine(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - (dropStartedAt as number), runId: testTiming.runId })}\n`);
+        }
+      }
     }
   }
 
@@ -205,6 +243,10 @@ export async function withTemporaryPostgresDatabase(
     await admin.end();
   } catch (error) {
     cleanupErrors.push(error);
+  }
+
+  if (testTiming) {
+    writeTestTimingLine(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - (timingStartedAt as number), path: templateName ? "template-clone" : "cold-bootstrap", runId: testTiming.runId, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
   }
 
   if (operationError && cleanupErrors.length > 0) {

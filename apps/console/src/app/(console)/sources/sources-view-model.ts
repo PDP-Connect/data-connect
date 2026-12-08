@@ -498,7 +498,7 @@ export function sourceDetailHrefFor(routeId: string, summary: RefConnectorSummar
   if (isSetupInProgressConnector(summary)) {
     return `/connect/status/${encodeURIComponent(routeId)}`;
   }
-  return `/sources/${encodeURIComponent(routeId)}`;
+  return `/data-sources/${encodeURIComponent(routeId)}`;
 }
 
 function manifestMatchesConnectorId(manifest: SourceManifestLike, connectorId: string): boolean {
@@ -653,6 +653,7 @@ export function toSourceInstanceView(
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
     manifests?: readonly SourceManifestLike[];
+    language?: string;
     now?: Date;
     offset?: number;
   } = {}
@@ -717,7 +718,7 @@ export function toSourceInstanceView(
   const manifest = options.manifests
     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
     : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -803,7 +804,7 @@ export function toSourceInstanceView(
     passportFields,
     primaryVerdictAction,
     codeEntryHref: statusWordsNow.action?.label === ENTER_THE_CODE && actionability.primaryAction?.target?.kind === "sync"
-      ? `/syncs/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
+      ? `/sync-history/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
       : null,
     revoked,
     fusedStatus,
@@ -848,7 +849,7 @@ export function buildDuplicateSourceReview(instances: readonly SourceInstanceVie
     }
     reviews.push({
       connectorId,
-      firstUnnamedHref: unnamedItems[0]?.detailHref ?? items[0]?.detailHref ?? "/sources",
+      firstUnnamedHref: unnamedItems[0]?.detailHref ?? items[0]?.detailHref ?? "/data-sources",
       kind: items[0]?.kind ?? connectorId,
       total: items.length,
       unnamed: unnamedItems.length,
@@ -913,6 +914,7 @@ export function toSourcesView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     manifests?: readonly SourceManifestLike[];
+    language?: string;
     now?: Date;
     offset?: number;
   } = {}

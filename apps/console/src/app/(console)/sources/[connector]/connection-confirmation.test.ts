@@ -56,6 +56,8 @@ function renderConfirmation(props: Parameters<typeof ConnectionConfirmation>[0])
 const ACTIONS = {
   acknowledgeConnectionLossAction: () => Promise.resolve(),
   confirmCoverageHorizonAction: () => Promise.resolve(),
+  language: "en-US",
+  zone: 0,
 };
 
 test("the source detail surface renders both durable confirmation journeys", () => {
@@ -139,7 +141,7 @@ test("the owner sees the full structured acknowledgement record", () => {
     "provider_data_contradictory",
     "partial",
     "Alex",
-    "21 Aug 2026",
+    "Aug 21",
     "Reviewed with the owner.",
     'name="acknowledged_by"',
   ]) {
