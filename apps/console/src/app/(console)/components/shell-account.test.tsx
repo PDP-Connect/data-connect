@@ -96,7 +96,7 @@ test("an admitted open person gets a preference scope without sign-out controls"
   assert.equal(host?.querySelector("form"), null);
 });
 
-const mayaAnswer = { object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya" };
+const mayaAnswer = { object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya", sessionRef: "session-maya" };
 
 test("a page the server drew from its own read of the session stays drawn while the browser confirms it", async () => {
   const releases: Array<(response: Response) => void> = [];
@@ -153,7 +153,7 @@ test("a confirming check that finds the session gone replaces the page the serve
   assert.doesNotMatch(host?.textContent ?? "", /Home content/);
 });
 
-test("clears on hide, deduplicates history restore events, and refreshes on return", async () => {
+test("clears on pagehide and freeze, deduplicates history restore, and refreshes on return", async () => {
   const requests: Array<{ signal?: AbortSignal }> = [];
   const releases: Array<(response: Response) => void> = [];
   const fetcher = (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -189,6 +189,7 @@ test("clears on hide, deduplicates history restore events, and refreshes on retu
   assert.equal(requests.length, 2, "the paired pageshow event does not refresh twice");
 
   changeVisibility("hidden");
+  act(() => document.dispatchEvent(new Event("freeze")));
   assert.equal(requests[1]?.signal?.aborted, true);
   act(() => releases[1]?.(new Response(JSON.stringify({ object: "owner_account", name: "Stale name", csrfToken: "stale", preferencesScope: "scope-maya" }), { status: 200 })));
   assert.equal(host?.textContent?.includes("Stale name"), false);
@@ -217,14 +218,17 @@ test("a different session token reloads without showing the new account", async 
   mount(fetcher as typeof fetch, () => { sessionChanges += 1; });
   await act(async () => releases[0]?.(new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-a", preferencesScope: "scope-maya" }), { status: 200 })));
 
+  const confirmedHeading = host?.querySelector("h1");
+  assert.ok(confirmedHeading);
   changeVisibility("hidden");
-  assert.equal(host?.textContent?.includes("Maya"), false);
+  assert.equal(host?.querySelector("h1"), confirmedHeading, "ordinary hiding preserves the verified page");
   changeVisibility("visible");
+  assert.equal(host?.querySelector("h1"), confirmedHeading, "the same page stays mounted while the recheck is pending");
   assert.equal(requests.length, 2);
   await act(async () => releases[1]?.(new Response(JSON.stringify({ object: "owner_account", name: "Nina", csrfToken: "token-b", preferencesScope: "scope-maya" }), { status: 200 })));
 
   assert.equal(sessionChanges, 1);
-  assert.equal(host?.textContent?.includes("Nina"), false);
+  assert.doesNotMatch(host?.textContent ?? "", /Maya|Nina|Home content/);
   assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, undefined);
 });
 
@@ -290,23 +294,75 @@ test("confirmed browser sign-out clears only the ownerless Explore key", async (
   assert.equal(browser.localStorage.getItem("unrelated"), "preference");
 });
 
-test("a refused sign-out keeps its native form and sends no cross-tab signal", async () => {
+test("an unconfirmed sign-out retains the form and saved preferences without posting again", async () => {
+  let accountReads = 0;
+  let posts = 0;
   let nativeSubmissions = 0;
   const browser = mount(async (input) => {
-    if (String(input).endsWith("/owner/logout")) return new Response(null, { status: 403 });
-    return Response.json({ object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" });
+    if (String(input).endsWith("/owner/logout")) { posts += 1; return new Response(null, { status: 503 }); }
+    accountReads += 1;
+    return accountReads === 1 ? Response.json(mayaAnswer) : new Response(null, { status: 503 });
   });
   await flush();
   const form = host?.querySelector("form");
   assert.ok(form);
-  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "keep-on-refusal");
+  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "keep-on-uncertainty");
   Object.defineProperty(form, "submit", { value: () => { nativeSubmissions += 1; } });
   act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
   await flush();
-  assert.equal(nativeSubmissions, 1);
+  assert.equal(posts, 1);
+  assert.equal(accountReads, 2);
+  assert.equal(nativeSubmissions, 0);
+  assert.match(host?.querySelector('[role="alert"]')?.textContent ?? "", /try again/i);
   assert.equal(browser.localStorage.getItem("pdpp.owner.signOut"), null);
-  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), "keep-on-refusal");
+  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), "keep-on-uncertainty");
   assert.equal(host?.querySelector("output")?.textContent, "person:scope-maya");
+});
+
+test("an interrupted sign-out retries once after checking that the same session is still signed in", async () => {
+  const steps: string[] = [];
+  const browser = mount(async (input, init) => {
+    if (String(input).endsWith("/owner/logout")) {
+      steps.push("post");
+      assert.ok(init?.body instanceof URLSearchParams);
+      assert.equal(init.body.get("session_ref"), mayaAnswer.sessionRef);
+      if (steps.filter(step => step === "post").length === 1) throw new Error("fixture interrupted");
+      return new Response(null, { status: 204 });
+    }
+    steps.push("read");
+    return Response.json(mayaAnswer);
+  });
+  await flush();
+  const form = host?.querySelector("form");
+  assert.ok(form);
+  act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+  await flush();
+  assert.deepEqual(steps, ["read", "post", "read", "post"]);
+});
+
+test("a verified account keeps the mounted page while tab return and focus recheck it", async () => {
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  const heading = host?.querySelector("h1");
+  assert.ok(heading);
+  changeVisibility("hidden");
+  changeVisibility("visible");
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1);
+  assert.equal(host?.querySelector("h1"), heading);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  assert.equal(host?.querySelector("h1"), heading);
+});
+
+test("an unusable preference scope waits for retry instead of reloading", async () => {
+  let changes = 0;
+  mount(async () => Response.json({ ...mayaAnswer, preferencesScope: "" }), () => { changes += 1; });
+  await flush();
+  assert.equal(changes, 0);
+  assert.match(host?.textContent ?? "", /Your session could not be verified/);
+  assert.ok(host?.querySelector('button[type="button"]'));
+  assert.equal(host?.querySelector("h1"), null);
 });
 
 test("a remembered page stays hidden across history restore until its scope is verified", async () => {
@@ -327,7 +383,7 @@ test("a remembered page stays hidden across history restore until its scope is v
   assert.match(host?.textContent ?? "", /Home content/);
 });
 
-test("a newly unauthenticated session reloads after the previous account clears", async () => {
+test("a background recheck that finds sign-out clears the previous account", async () => {
   let sessionChanges = 0;
   const replies = [
     new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-a", preferencesScope: "scope-maya" }), { status: 200 }),
@@ -339,12 +395,16 @@ test("a newly unauthenticated session reloads after the previous account clears"
     return reply;
   }, () => { sessionChanges += 1; });
   await flush();
+  const confirmedHeading = host?.querySelector("h1");
+  assert.ok(confirmedHeading);
   changeVisibility("hidden");
-  assert.equal(host?.textContent?.includes("Maya"), false);
+  assert.equal(host?.querySelector("h1"), confirmedHeading, "ordinary hiding preserves the verified page");
   changeVisibility("visible");
+  assert.equal(host?.querySelector("h1"), confirmedHeading, "the same page stays mounted while the recheck is pending");
   await flush();
   assert.equal(sessionChanges, 1);
   assert.equal(host?.querySelector("form"), null);
+  assert.doesNotMatch(host?.textContent ?? "", /Maya|Home content/);
 });
 
 test("does not show account controls for an invalid response", async () => {
