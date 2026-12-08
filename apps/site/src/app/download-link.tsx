@@ -7,7 +7,7 @@
 // installers are for a Mac, a Windows PC or a Linux PC. The page passes the button's class so this island
 // carries no styling code.
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 const RELEASES = "https://github.com/PDP-Connect/data-connect/releases/latest";
 
@@ -20,12 +20,14 @@ function computerName(): string | null {
   return null;
 }
 
-export function DownloadLink({ className }: { className: string }) {
-  const [computer, setComputer] = useState<string | null>(null);
-  useEffect(() => setComputer(computerName()), []);
+const noChange = () => () => {};
+
+export function DownloadLink({ className, short = false }: { className: string; short?: boolean }) {
+  // The server cannot know the computer, so the first paint is plain and the name arrives in the browser.
+  const computer = useSyncExternalStore(noChange, computerName, () => null);
   return (
     <a className={className} href={RELEASES}>
-      {computer ? `Download for ${computer}` : "Download DataConnect"}
+      {short ? "Download" : computer ? `Download for ${computer}` : "Download DataConnect"}
     </a>
   );
 }

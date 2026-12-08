@@ -1,26 +1,40 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The landing page. Words sit on paper; every picture is the app's own components drawn with Sam's records
-// (e2e/scenes/scenes/site-person.ts). The one painting is confined to the opening's picture
-// (apps/site/public/paint/MAKING.md). Pictures are not controls: no link, button or field inside one.
+// The landing page. One painting runs through it: the opening's stage, the frame around the app, the band for
+// your own server and the closing (apps/site/public/paint/MAKING.md). Every mark is the app's own, drawn from a
+// shipped connector. The page is rendered on the server; the stage, the moving paint, the download label and the
+// copy button are the only script.
 
 import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/display";
 import { Check } from "lucide-react";
-import type { ReactNode } from "react";
-import { SAM_QUESTION, SAM_TRUTH, AMAZON_ORDER_ID, UBER_ID, VENMO_ID } from "../../../../e2e/scenes/scenes/site-person.ts";
+import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../console/src/app/(console)/components/connector-mark.tsx";
 import { Row, RowGroup } from "../../../console/src/app/(console)/components/row.tsx";
-import { buttonClass } from "../../../console/src/app/(console)/components/button.tsx";
+import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
+import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SOURCE_COUNT, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
 import { type MomentView, momentViews, sliceView } from "./moments.ts";
-import { Rail } from "./rail.tsx";
-import { connectorIdOf, dollars, type SamRow, samRows } from "./sam-rows.ts";
+import { PaintCanvas } from "./paint-canvas.tsx";
+import { Stage } from "./stage.tsx";
+
+const REPO = "https://github.com/PDP-Connect/data-connect";
+const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
+const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
+const CONFORMANCE = `${REPO}/tree/integration/docs/pdpp-core-evidence`;
+
+/** The command from the README's "Run on your own server". */
+const DOCKER_LINES = [
+  "docker run -d --name pdpp --restart unless-stopped \\",
+  "  -p 127.0.0.1:7662:3000 \\",
+  "  -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \\",
+  "  -v pdpp_data:/var/lib/pdpp \\",
+  "  ghcr.io/pdp-connect/data-connect/core:latest",
+];
 
 /**
  * The approval screen's name for a stream with no label in its manifest: humanizeStreamLabel in
- * reference-implementation/server/routes/as-consent-ui-helpers.ts. Amazon's manifest streams are
- * orders, order_items and profile, none with a display label.
+ * reference-implementation/server/routes/as-consent-ui-helpers.ts.
  */
 const streamLabel = (name: string): string => {
   const words = name.split(/[\s_-]+/).filter(Boolean);
@@ -28,72 +42,28 @@ const streamLabel = (name: string): string => {
   return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
 };
 
-const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
-const id = (value: string | undefined): string => {
-  if (!value) throw new Error("Missing record id in site-person.ts");
-  return value;
-};
-
-/** The rows of records, drawn by the app's own row. The name wraps: nothing that matters is cut. */
-function RecordRows({ label, rows }: { label?: string; rows: readonly SamRow[] }) {
-  return (
-    <RowGroup label={label}>
-      {rows.map((row) => (
-        <Row
-          aria-label={`${row.name}, ${row.amount} ${row.date}`.trim()}
-          key={row.key}
-          mark={<ConnectorMark connectorId={row.connectorId} name={row.source} />}
-          name={<span className="rr-g-record-name">{row.name}</span>}
-          second={<span className="rr-g-record-second">{row.second}</span>}
-          time={
-            <span>
-              {row.amount ? <span className="rr-g-record-figure">{row.amount}</span> : null}
-              {row.date}
-            </span>
-          }
-        />
-      ))}
-    </RowGroup>
-  );
-}
-
 const listOf = (names: readonly string[]): string =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-/** "Read from": the overlapping marks of every service one message read, and their names. */
-function ReadFrom({ services }: { services: readonly { connectorId: string; name: string }[] }) {
-  return (
-    <p className="site-from">
-      <span aria-hidden="true" className="site-from__marks">
-        {services.map((service) => (
-          <span className="site-from__mark" key={service.connectorId}>
-            <ConnectorMark connectorId={service.connectorId} name={service.name} />
-          </span>
-        ))}
-      </span>
-      <span>Read from {listOf(services.map((service) => service.name))}</span>
-    </p>
-  );
-}
+/** What Sam asked in the two moments that come from Sam's records. */
+const ASKED: Readonly<Record<string, { ask: string; tab: string }>> = {
+  "switch-assistants": { ask: "Which apartment did I pick, and why?", tab: "Memory" },
+  "what-it-was": { ask: "What was that $412.89 Amazon charge?", tab: "Money" },
+};
 
-function Moment({ view }: { view: MomentView }) {
-  return (
-    <li className="site-rail__item">
-      <figure className="site-rail__picture">
-        <div className="site-frame site-card">
-          {/* TRUTH GATE: weekly check needs one assistant tested end to end */}
-          <p className="site-who">{view.startedBy === "asked" ? `Sam asked ${view.assistant}` : `${view.assistant} \u00B7 weekly check, Monday`}</p>
-          <p className="site-card__message">{view.message}</p>
-          <ReadFrom services={view.services} />
-          <div className="site-card__rows">
-            <RecordRows rows={view.rows} />
-          </div>
-        </div>
-      </figure>
-      <h3 className="site-rail__title">{view.title}</h3>
-      <p className="site-rail__why">{view.why}</p>
-    </li>
-  );
+/** A moment from Sam's records, in the stage's shape. */
+function fromRecords(view: MomentView): StageMoment | null {
+  const asked = ASKED[view.key];
+  if (!asked) return null;
+  return {
+    ask: asked.ask,
+    key: view.key,
+    message: view.message,
+    rows: view.rows.map((row) => ({ id: row.connectorId, source: row.source, text: row.name, when: row.amount.includes("$") ? `${row.amount} \u00B7 ${row.date}` : row.date })),
+    sources: view.services.map((service) => ({ id: service.connectorId, name: service.name })),
+    tab: asked.tab,
+    who: `Sam asked ${view.assistant}`,
+  };
 }
 
 function Mark() {
@@ -106,24 +76,92 @@ function Mark() {
   );
 }
 
-function Claim({ children, title }: { children: ReactNode; title: string }) {
+function GitHubMark() {
   return (
-    <li className="site-claim">
-      <h3 className="site-claim__title">{title}</h3>
-      <p className="site-claim__body">{children}</p>
+    <svg aria-hidden="true" className="site-github" viewBox="0 0 24 24">
+      <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.59.24 2.76.12 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
+    </svg>
+  );
+}
+
+/** A source's own mark, at the size its place gives it. */
+function Tile({ source }: { source: Source }) {
+  return <ConnectorMark connectorId={source.id} name={source.name} />;
+}
+
+function MomentCard({ moment }: { moment: StageMoment }) {
+  return (
+    <article className="site-moment">
+      <p className="site-moment__who">{moment.who}</p>
+      {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
+      <p className="site-moment__message">{moment.message}</p>
+      {moment.nights ? (
+        <figure className="site-nights">
+          <div aria-hidden="true" className="site-nights__bars">
+            {moment.nights.map((night, index) => (
+              // Bars only tell nights apart; the sentence above carries the finding.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the nights are a fixed, ordered list
+              <span className="site-nights__bar" data-late={night.late} key={index} style={{ "--hours": night.hours, "--n": index } as CSSProperties} />
+            ))}
+          </div>
+          <figcaption className="site-nights__key">
+            <span>Sleep, last 14 nights</span>
+            <span className="site-nights__late">Ordered after 10 pm</span>
+          </figcaption>
+        </figure>
+      ) : null}
+      {moment.stats ? (
+        <dl className="site-stats">
+          {moment.stats.map((stat) => (
+            <div className="site-stats__item" key={stat.unit}>
+              <dt className="site-stats__unit">
+                <Tile source={stat.source} />
+                {stat.unit}
+              </dt>
+              <dd className="site-stats__figure site-ink">{stat.figure}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {moment.rows ? (
+        <ul className="site-proof">
+          {moment.rows.map((row) => (
+            <li className="site-proof__row" key={row.text}>
+              <Tile source={{ id: row.id, name: row.source }} />
+              <span className="site-proof__text">{row.text}</span>
+              <span className="site-proof__when">{row.when}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="site-from">
+        <span aria-hidden="true" className="site-from__marks">
+          {moment.sources.map((source) => (
+            <span className="site-from__mark" key={source.id}>
+              <Tile source={source} />
+            </span>
+          ))}
+        </span>
+        <span>From {listOf(moment.sources.map((source) => source.name))}</span>
+      </p>
+    </article>
+  );
+}
+
+function Fact({ children, title }: { children: ReactNode; title: string }) {
+  return (
+    <li className="site-fact">
+      <h3 className="site-fact__title">{title}</h3>
+      <p className="site-fact__body">{children}</p>
     </li>
   );
 }
 
 export default async function Page() {
-  // The opening's records: one per part of the answer that has a row of its own.
-  const openingRows = await samRows([
-    id(SAM_TRUTH.parts[0]?.ids[0]),
-    id(AMAZON_ORDER_ID.mattress),
-    id(VENMO_ID.help),
-    id(UBER_ID["uber-oct18-oak"]),
-  ]);
-  const views = await momentViews();
+  const fromSam = (await momentViews()).map(fromRecords).filter((moment): moment is StageMoment => moment !== null);
+  const [friends, health, year, work] = DESIGN_MOMENTS;
+  const moments = [friends, health, ...fromSam, year, work].filter((moment): moment is StageMoment => moment !== undefined);
+  const names = new Map(LIFE_AREAS.flatMap((area) => area.sources.map((source) => [source.id, source.name] as const)));
   const slice = sliceView();
 
   return (
@@ -134,93 +172,255 @@ export default async function Page() {
           DataConnect
         </a>
         <nav aria-label="Site" className="site-bar__links">
-          <a className="site-bar__link" href="#range">
-            What it can do
+          <a className="site-bar__link" href="#sources">
+            Sources
           </a>
-          <a className="site-bar__link" href="#control">
-            Privacy
+          <a className="site-bar__link" href="#app">
+            The app
+          </a>
+          <a className="site-bar__link" href="#with">
+            Use it with
+          </a>
+          <a className="site-bar__link" href="#host">
+            Self-host
           </a>
         </nav>
+        <div className="site-bar__acts">
+          <a className="site-bar__github" href={REPO}>
+            <GitHubMark />
+            <span>GitHub</span>
+          </a>
+          <DownloadLink className="site-cta site-cta--small" short />
+        </div>
       </header>
 
       <main id="top">
         <section aria-labelledby="open-title" className="site-open">
           <div className="site-open__text">
-            <h1 className="site-headline" id="open-title">
-              The answers are already in your records.
+            <p className="site-kicker">Open source. Runs on your computer.</p>
+            <h1 className="site-display" id="open-title">
+              Your AI, meet <span className="site-ink">your life.</span>
             </h1>
-            <p className="site-lede">
-              DataConnect keeps your orders, payments, rides and chats on your computer, and lets ChatGPT or Claude answer from the parts you approve.
+            <p className="site-lede site-open__lede">
+              DataConnect gathers your messages, health, money, music and code from {SOURCE_COUNT} services onto your own computer. Then ChatGPT, Claude or any
+              AI you choose can finally work with all of it.
             </p>
-            <p className="site-open__act">
-              <DownloadLink className={buttonClass({ size: "large", tone: "filled" })} />
+            <p className="site-open__acts">
+              <DownloadLink className="site-cta" />
+              <a className="site-cta site-cta--quiet" href={REPO}>
+                <GitHubMark />
+                Star on GitHub
+              </a>
             </p>
-            <p className="site-open__privacy">Your records stay on your computer. ChatGPT or Claude reads only what you approve.</p>
+            <p className="site-open__note">Free. Apache-2.0. Self-host it with one Docker command.</p>
           </div>
 
-          <figure className="site-open__picture">
-            <div className="site-paint">
-              <div className="site-frame site-open__frame">
-                <div className="site-said">
-                  <p className="site-who">Sam asked</p>
-                  <p className="site-question">{SAM_QUESTION}</p>
-                </div>
-                <div className="site-said">
-                  <p className="site-who">
-                    ChatGPT answered <span className="site-tag">Placeholder answer</span>
-                  </p>
-                  {/* PLACEHOLDER ANSWER: never ships. The lead replaces it with a word-for-word run against Sam's records. */}
-                  <p className="site-answer site-open__wide">Your move to Portland cost {dollars(SAM_TRUTH.totalCents)}, all in.</p>
-                  <p className="site-answer site-answer--big site-open__narrow">{dollars(SAM_TRUTH.totalCents)}, all in.</p>
-                  <dl className="site-parts site-open__wide">
-                    {SAM_TRUTH.parts.map((part) => (
-                      <div className="site-parts__line" key={part.name}>
-                        <dt>{sentence(part.name)}</dt>
-                        <dd>{dollars(part.cents)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-                <div className="site-open__narrow site-said">
-                  <ReadFrom services={["Chase", "Amazon", "Venmo", "Uber"].map((name) => ({ connectorId: connectorIdOf(name), name }))} />
-                </div>
-                <div className="site-open__sources">
-                  <RecordRows label="Records it read" rows={openingRows} />
-                </div>
-              </div>
-            </div>
-            <figcaption className="site-caption">Example data. Sam is not a real person.</figcaption>
+          <figure className="site-open__picture site-paint" data-paint="sand">
+            <PaintCanvas />
+            <Stage
+              cards={moments.map((moment) => (
+                <MomentCard key={moment.key} moment={moment} />
+              ))}
+              drawnFrom={moments.map((moment) => moment.sources.map((source) => source.id))}
+              label="Things an AI can do with your life as context"
+              tabs={moments.map((moment) => moment.tab)}
+              tiles={STAGE_TILES.map((id) => ({ id, mark: <Tile source={{ id, name: names.get(id) ?? id }} /> }))}
+            />
           </figure>
         </section>
 
-        <section aria-labelledby="range-title" className="site-section" id="range">
-          <h2 className="site-title" id="range-title">
-            What your assistant can do once it has your records.
-          </h2>
-          <p className="site-section__lede">
-            ChatGPT and Claude do the work. DataConnect gives them your orders, payments, rides and chats, from every service at once.
-          </p>
-          <Rail label="Things your assistant can do">
-            {views.map((view) => (
-              <Moment key={view.key} view={view} />
+        <section aria-labelledby="sources-title" className="site-section" id="sources">
+          <div className="site-head">
+            <p className="site-kicker">{SOURCE_COUNT} sources, and more every month</p>
+            <h2 className="site-h2" id="sources-title">
+              Your life is scattered across dozens of apps. Bring it home.
+            </h2>
+            <p className="site-lede">
+              Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, run, song and chat, kept current on a schedule
+              you set.
+            </p>
+          </div>
+          <ul className="site-areas">
+            {LIFE_AREAS.map((area) => (
+              <li className="site-area" key={area.key}>
+                <h3 className="site-area__title">{area.title}</h3>
+                <p className="site-area__line">{area.line}</p>
+                <ul className="site-area__sources">
+                  {area.sources.map((source) => (
+                    <li className="site-chip" key={source.id}>
+                      <Tile source={source} />
+                      {source.name}
+                    </li>
+                  ))}
+                </ul>
+              </li>
             ))}
-          </Rail>
-          <p className="site-caption">Example data. Sam is not a real person.</p>
+            <li className="site-area site-area--more">
+              <h3 className="site-area__title">Yours next</h3>
+              <p className="site-area__line">A source is a small open-source connector. If a service shows you your data, one can be written for it.</p>
+              <a className="site-more" href={CONNECTORS_REPO}>
+                Build a connector
+              </a>
+            </li>
+          </ul>
         </section>
 
-        <section aria-labelledby="control-title" className="site-section" id="control">
-          <h2 className="site-title" id="control-title">
-            You choose what it can read.
-          </h2>
-          <div className="site-control">
-            <ul className="site-claims">
-              <Claim title="Your records stay on your computer.">DataConnect keeps them on a computer you choose.</Claim>
-              <Claim title="Your assistant reads only what you approve.">You pick the source, the kind of data and the dates. Anything you leave unticked stays private.</Claim>
-              <Claim title="You can see what it read, and take its access away.">
-                Taking access away stops later reads. It does not take back what the assistant already read.
-              </Claim>
-            </ul>
-            <figure className="site-control__picture">
+        <section aria-labelledby="app-title" className="site-section" id="app">
+          <div className="site-head site-head--centre">
+            <p className="site-kicker">The app</p>
+            <h2 className="site-h2" id="app-title">
+              One quiet place for all of it.
+            </h2>
+            <p className="site-lede">Search everything you have ever done, see what changed today, and decide exactly who gets to read what.</p>
+          </div>
+          <figure className="site-window site-paint" data-paint="sage">
+            <PaintCanvas />
+            <div className="site-window__frame">
+              <div aria-hidden="true" className="site-window__bar">
+                <span />
+                <span />
+                <span />
+              </div>
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcSet="/shots/app-dark.webp" />
+                <img alt="DataConnect’s Home: today’s new records from Gmail, Spotify, Steam, Chase and H-E-B in one list, beside the apps allowed to read them." className="site-window__shot" height={1500} loading="lazy" src="/shots/app-light.webp" width={2400} />
+              </picture>
+            </div>
+          </figure>
+          <ul className="site-points">
+            <li className="site-point">
+              <h3 className="site-point__title">One timeline</h3>
+              <p className="site-point__body">Messages, orders, workouts and chats from every service, side by side and searchable.</p>
+            </li>
+            <li className="site-point">
+              <h3 className="site-point__title">Always current</h3>
+              <p className="site-point__body">Each source refreshes on its own schedule, so your copy keeps growing while you sleep.</p>
+            </li>
+            <li className="site-point">
+              <h3 className="site-point__title">Every read, listed</h3>
+              <p className="site-point__body">See which app read which records, and when. Take its access away in one click.</p>
+            </li>
+            <li className="site-point">
+              <h3 className="site-point__title">Reachable anywhere</h3>
+              <p className="site-point__body">Keep it local, or give it an address with Tailscale, ngrok or your own domain.</p>
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="with-title" className="site-section" id="with">
+          <div className="site-head">
+            <p className="site-kicker">Use it with</p>
+            <h2 className="site-h2" id="with-title">
+              Bring it to the AI you already use.
+            </h2>
+            <p className="site-lede">
+              DataConnect speaks MCP, the open standard AI apps use to reach tools and data. If an app can add an MCP server, it can use your life as context: the
+              parts you approve, and nothing else.
+            </p>
+          </div>
+          <dl className="site-clients">
+            {CLIENT_GROUPS.map((group) => (
+              <div className="site-clients__group" key={group.title}>
+                <dt className="site-clients__title">
+                  {group.title}
+                  <span className="site-clients__line">{group.line}</span>
+                </dt>
+                <dd className="site-clients__apps">
+                  {group.apps.map((app) => (
+                    <span className="site-clients__app" key={app}>
+                      {app}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <ol className="site-steps">
+            <li className="site-step">
+              <span aria-hidden="true" className="site-step__number site-ink">
+                1
+              </span>
+              <h3 className="site-step__title">Download DataConnect</h3>
+              <p className="site-step__body">Install the desktop app, or start it on a server you own.</p>
+            </li>
+            <li className="site-step">
+              <span aria-hidden="true" className="site-step__number site-ink">
+                2
+              </span>
+              <h3 className="site-step__title">Sign in to your services</h3>
+              <p className="site-step__body">Your records are copied to your computer. No account with us, and nothing passes through us.</p>
+            </li>
+            <li className="site-step">
+              <span aria-hidden="true" className="site-step__number site-ink">
+                3
+              </span>
+              <h3 className="site-step__title">Add it to your AI</h3>
+              <p className="site-step__body">Paste one address into your AI app, approve what it may read, and ask it anything about your life.</p>
+              <p className="site-step__address">
+                <code>https://your-address/mcp</code>
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <section aria-labelledby="host-title" className="site-band site-paint" data-paint="night" data-theme="dark" id="host">
+          <PaintCanvas />
+          <div className="site-band__inner">
+            <div className="site-band__text">
+              <p className="site-kicker">Self-host</p>
+              <h2 className="site-h2" id="host-title">
+                Your computer. Or your own server.
+              </h2>
+              <p className="site-lede">
+                Run the desktop app, or put DataConnect on a home server, a NAS or a cloud machine with Docker. Same app, same data, nobody in the middle.
+              </p>
+              <p className="site-band__links">
+                <a className="site-more" href={SELF_HOST_GUIDE}>
+                  Self-hosting guide
+                </a>
+                <span className="site-band__also">Docker Compose, Fly.io and Railway files included.</span>
+              </p>
+            </div>
+            <div className="site-terminal">
+              <div className="site-terminal__bar">
+                <span className="site-terminal__name">your server</span>
+                <CopyButton className="site-terminal__copy" text={DOCKER_LINES.map((line) => line.replace(/\s*\\$/, "").trim()).join(" ")} />
+              </div>
+              <pre className="site-terminal__code">
+                <code>
+                  {DOCKER_LINES.map((line, index) => (
+                    <span className="site-terminal__line" data-first={index === 0} key={line}>
+                      {line}
+                    </span>
+                  ))}
+                </code>
+              </pre>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="trust-title" className="site-section" id="trust">
+          <div className="site-trust">
+            <div>
+              <div className="site-head">
+                <p className="site-kicker">The basics, done properly</p>
+                <h2 className="site-h2" id="trust-title">
+                  You hold the keys.
+                </h2>
+              </div>
+              <ul className="site-facts">
+                <Fact title="It stays with you">Your records live on your computer or your server. There is no DataConnect cloud to trust or to breach.</Fact>
+                <Fact title="You approve each app">Choose the source, the kind of data and the dates. What you leave unticked stays private.</Fact>
+                <Fact title="Nothing is hidden">Every read is listed. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
+                <Fact title="Open, all the way down">
+                  Apache-2.0 code on GitHub, built on PDPP, an open standard for personal data.{" "}
+                  <a className="site-inline" href={CONFORMANCE}>
+                    Test results so far
+                  </a>
+                </Fact>
+              </ul>
+            </div>
+            <figure className="site-trust__picture site-paint" data-paint="clay">
               <div className="site-frame site-approval">
                 <h3 className="site-approval__title">{approvalHeadline(slice.app, slice.sources.map((source) => source.name))}</h3>
                 <RowGroup label={approvalLabels.read} note={approvalPickerNote}>
@@ -248,31 +448,59 @@ export default async function Page() {
                 </RowGroup>
                 <p className="site-approval__limit">Limit fields or dates</p>
               </div>
-              <figcaption className="site-caption">{slice.title}. Example data.</figcaption>
             </figure>
           </div>
         </section>
 
-        <section aria-labelledby="close-title" className="site-section site-close">
-          <h2 className="site-title" id="close-title">
-            Your records, on your computer. Ready when your assistant asks.
-          </h2>
-          <p className="site-open__act">
-            <DownloadLink className={buttonClass({ size: "large", tone: "filled" })} />
-          </p>
+        <section aria-labelledby="close-title" className="site-close site-paint" data-paint="dusk">
+          <PaintCanvas />
+          <div className="site-close__inner">
+            <h2 className="site-display site-display--close" id="close-title">
+              Your AI is ready. Introduce it to your life.
+            </h2>
+            <p className="site-open__acts">
+              <DownloadLink className="site-cta" />
+              <a className="site-cta site-cta--quiet" href={REPO}>
+                <GitHubMark />
+                Star on GitHub
+              </a>
+            </p>
+          </div>
         </section>
       </main>
 
       <footer className="site-footer">
-        <p>
-          DataConnect is a project of LF Decentralized Trust Labs, a Series of LF Projects, LLC. For terms of use, trademark policy and other project
-          policies, see{" "}
-          <a className="site-footer__link" href="https://lfprojects.org">
+        <div className="site-footer__top">
+          <a className="site-bar__home" href="#top">
+            <Mark />
+            DataConnect
+          </a>
+          <nav aria-label="More" className="site-footer__links">
+            <a className="site-footer__link" href={REPO}>
+              GitHub
+            </a>
+            <a className="site-footer__link" href={`${REPO}/releases/latest`}>
+              Releases
+            </a>
+            <a className="site-footer__link" href={CONNECTORS_REPO}>
+              Connectors
+            </a>
+            <a className="site-footer__link" href={SELF_HOST_GUIDE}>
+              Self-hosting
+            </a>
+            <a className="site-footer__link" href="https://pdpp.dev">
+              PDPP
+            </a>
+          </nav>
+        </div>
+        <p className="site-footer__legal">
+          DataConnect is a project of LF Decentralized Trust Labs, a Series of LF Projects, LLC. For terms of use, trademark policy and other project policies,
+          see{" "}
+          <a className="site-inline" href="https://lfprojects.org">
             lfprojects.org
           </a>
           .
         </p>
-        <p>ChatGPT is a trademark of OpenAI. Claude is a trademark of Anthropic. Other names belong to their owners.</p>
       </footer>
     </div>
   );

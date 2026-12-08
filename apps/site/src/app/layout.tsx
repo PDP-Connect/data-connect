@@ -7,8 +7,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DataConnect",
-  description: "DataConnect lets ChatGPT or Claude read your own records, only the ones you approve.",
+  title: "DataConnect: your AI, meet your life",
+  description:
+    "DataConnect gathers your messages, health, money, music and code onto your own computer, so ChatGPT, Claude or any AI you choose can work with all of it. Free and open source.",
 };
 
 /** Follow the system theme before first paint; the app's tokens switch on data-theme. No toggle. */

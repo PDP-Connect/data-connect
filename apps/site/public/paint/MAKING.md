@@ -33,3 +33,15 @@ The four rail panels each use one painting colour. Variants are made from the sh
 - Clay: target hue 28 (`*-clay.webp`, panel 4).
 
 No variant is blue (hue 235 to 275, the app's act colour about 254) or orange (50 to 90, the app's needs-you colour about 70). Light variants keep the shipped chroma (peak 0.053 to 0.054, cap 0.061). The dark paintings are nearly grey (peak chroma 0.021 wide, 0.026 phone), so their hue would not show; dark variants are raised to a peak of 0.034 (cap 0.036). The sand dark file is left as shipped. Every variant is at most 147 KB.
+
+## Revision 4 (2026-12-08): ink for words
+
+`ink-light.webp` and `ink-dark.webp` (1200x460) fill the painted words and numerals (`.site-ink`). They are made from the shipped light paintings with Pillow and NumPy (`uv run --with numpy --with pillow`), no new generation:
+
+1. Resize `light-clay`, `light` and `light-sage` to 1200x686 and convert to OKLab.
+2. Blend them left to right (clay, sand, sage). The weights are a triangle hand-over raised to the power 1.5, then normalised.
+3. Stretch lightness from its 2nd to 98th percentile onto 0.36 to 0.58 (`ink-light`, read on the light page) or 0.80 to 0.95 (`ink-dark`, read on the dark page).
+4. Multiply chroma by 4.4 with a cap of 0.115 (`ink-light`) or by 3.0 with a cap of 0.085 (`ink-dark`).
+5. Crop rows 113 to 573 and save as WebP, quality 88.
+
+Two earlier tries were rejected: one blend read as muddy brown, and clay to dusk to sage read as a purple gradient.

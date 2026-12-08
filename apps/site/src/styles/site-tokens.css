@@ -6,71 +6,122 @@
 /* The product site's marketing tier (MARKETING-TIER.md, "AGREED"). This is the only file in
    apps/site/src that may hold a raw size, weight, radius, shadow or spacing value: each one is a
    var() of an app token, or an agreed literal marked as such. site.invariants.test.ts fails on a
-   raw value anywhere else. Breakpoints (560, 860, 1280) cannot be custom properties; they are the
-   only numbers repeated in the site's own CSS media queries. */
+   raw value anywhere else. Breakpoints (560, 860, 1100, 1280) cannot be custom properties; they are
+   the only numbers repeated in the site's own CSS media queries. */
 
 :root {
-  /* Spacing steps the app scale does not have yet. PENDING: add both to grammar-tokens.css, then
-     delete these two lines. */
+  /* Spacing steps the app scale does not have yet. PENDING: add them to grammar-tokens.css, then
+     delete these lines. */
+  --scale-48: 48px;
+  --scale-52: 52px;
+  --scale-72: 72px;
+  --scale-80: 80px;
   --scale-96: 96px;
   --scale-128: 128px;
+  --scale-160: 160px;
+  --site-full: 100%;
+  --site-hair: var(--scale-1);
 
-  /* Type: rem throughout, clamp bounds included (agreed literals). Weight, tracking and the
-     large-screen line-height come from the app's hero rung. */
-  --site-headline: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem);
-  --site-headline--line-height: 1.08;
-  --site-headline--weight: var(--text-hero--font-weight);
-  --site-headline--letter-spacing: var(--text-hero--letter-spacing);
-  --site-title: clamp(1.75rem, 1.2rem + 1.6vw, 2.5rem);
-  --site-title--line-height: var(--text-title--line-height);
-  --site-title--weight: var(--text-title--font-weight);
-  --site-title--letter-spacing: var(--text-title--letter-spacing);
-  --site-lede: clamp(1.125rem, 1rem + 0.5vw, 1.3125rem);
-  --site-lede--line-height: var(--text-lede--line-height);
+  /* Type: rem throughout, clamp bounds included (agreed literals). Weights come from the app's rungs. */
+  --site-display: clamp(2.75rem, 1.2rem + 6.6vw, 6.5rem);
+  --site-display--line-height: 1;
+  --site-display--weight: var(--text-hero--font-weight);
+  --site-display--letter-spacing: -0.045em;
+  --site-display-close: clamp(2.25rem, 1.3rem + 4vw, 4.5rem);
+  --site-h2: clamp(1.875rem, 1.3rem + 2.4vw, 3.25rem);
+  --site-h2--line-height: 1.06;
+  --site-h2--weight: var(--text-title--font-weight);
+  --site-h2--letter-spacing: -0.035em;
+  --site-h3: 1.125rem;
+  --site-h3--line-height: 1.3;
+  --site-h3--letter-spacing: -0.01em;
+  --site-lede: clamp(1.125rem, 1.02rem + 0.45vw, 1.3125rem);
+  --site-lede--line-height: 1.5;
   --site-body: 1rem;
   --site-body--line-height: 1.6;
-  --site-link: var(--text-body);
-  --site-measure: 62ch;
-  --site-measure-headline: 20ch;
+  --site-small: 0.875rem;
+  --site-tiny: 0.8125rem;
+  --site-moment: clamp(1.1875rem, 1.05rem + 0.6vw, 1.5rem);
+  --site-moment--line-height: 1.28;
+  --site-moment--letter-spacing: -0.02em;
+  --site-figure: clamp(2rem, 1.5rem + 1.6vw, 2.75rem);
+  --site-step-number: clamp(3.5rem, 2.6rem + 3vw, 5.5rem);
+  --site-code: 0.8125rem;
+  --site-code--line-height: 1.9;
+  --site-measure: 58ch;
+  --site-measure-wide: 44rem;
+  --site-measure-h2: 20ch;
+  --site-measure-close: 16ch;
 
   /* Layout */
-  --site-width: 72rem;
-  --site-width-product: 80rem;
+  --site-width: 76rem;
+  --site-width-wide: 92rem;
   --site-gutter: var(--scale-20);
-  --section-gap: var(--scale-64);
+  --section-gap: var(--scale-80);
   --site-tap: var(--scale-44);
+  --site-bar-height: 4rem;
+  --site-bar-fade: 96px;
+  --site-cta-height: 3.25rem;
+  --site-cta-height-small: 2.5rem;
+
+  /* Radii */
+  --site-radius-paint: 24px;
+  --site-radius-card: 20px;
+  --site-radius-bubble: 18px;
+  --site-radius-small: 6px;
+  --site-radius-tile: 26%;
+  --site-frame-radius: 14px;
 
   /* The frame around a live piece of the app: a picture, not a control. */
-  --site-frame-radius: 12px;
-  --site-frame-border: var(--scale-1) solid var(--border);
+  --site-frame-border: var(--site-hair) solid var(--border);
   --site-frame-fill: var(--card);
   --site-frame-shadow: var(--shadow-raised);
+
+  /* Things that float on the painting. */
+  --site-glass: color-mix(in oklab, var(--background) 74%, transparent);
+  --site-glass-line: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --site-blur: blur(18px) saturate(1.5);
+  --site-shadow-float: 0 1px 1px rgb(40 30 20 / 5%), 0 10px 20px -8px rgb(40 30 20 / 14%), 0 36px 72px -24px rgb(40 30 20 / 26%);
+  --site-shadow-tile: 0 1px 1px rgb(40 30 20 / 8%), 0 6px 14px -6px rgb(40 30 20 / 24%);
+  --site-shadow-awake: 0 0 0 3px color-mix(in oklab, var(--card) 80%, transparent), 0 14px 28px -10px rgb(40 30 20 / 40%);
+  --site-shadow-cta: 0 10px 24px -10px color-mix(in oklab, var(--foreground) 50%, transparent);
+  --site-thread: color-mix(in oklab, var(--foreground) 46%, transparent);
+  --site-thread-width: 1.5px;
+  --site-paper-shade: color-mix(in oklab, var(--muted) 55%, var(--background));
 
   /* Focus: the app's double ring. */
   --site-focus: var(--shadow-focus);
 
-  /* Site tokens from the chosen opening (folded from design C's tokens.css). */
-  --site-bar-height: 3.5rem;
-  --site-frame-fill-width: 100%;
-  --site-opening-frame-width: 34rem;
-  --site-measure-title: 26ch;
+  /* The opening's stage. */
+  --site-stage-height: 39rem;
+  --site-stage-card: 33rem;
+  --site-stage-card-share: 42%;
+  --site-stage-inset: var(--scale-16);
+  --site-tile-0: 40px;
+  --site-tile-1: 52px;
+  --site-tile-2: 68px;
+  --site-tile-band: 40px;
+  --site-drift: -9px;
+  --site-rise: 28px;
+  --site-moment-time: 7.5s;
+  --site-bars-height: 4.75rem;
+  --site-bubble-share: 88%;
+  --site-dab-width: 28px;
+  --site-dab-height: 6px;
+  --site-dot: 10px;
+  --site-shot-width: 215%;
+
+  /* The painting, and the same painting made dark enough to read as ink. */
   --site-paint-fallback: var(--muted);
   --site-paint-image: url("/paint/phone-light.webp");
   --site-paint-image-2: url("/paint/phone-light-sage.webp");
   --site-paint-image-3: url("/paint/phone-light-dusk.webp");
   --site-paint-image-4: url("/paint/phone-light-clay.webp");
-  --site-rail-gap: var(--scale-16);
-  /* How far the page content sits in from the window edge, so the rail can reach the edge and start at the gutter. cqw is the page's own width, without a scrollbar. */
-  --site-rail-bleed: calc((100cqw - (min(100cqw, var(--site-width)) - 2 * var(--site-gutter))) / 2);
-  --site-rail-panel: 86vw;
-  --site-rail-inset: var(--scale-20);
-  --site-crop-size: 230%;
-  --site-crop-1: 0% 0%;
-  --site-crop-2: 100% 20%;
-  --site-crop-3: 30% 100%;
-  --site-crop-4: 100% 100%;
-  --site-card-message: clamp(1.25rem, 1rem + 1vw, 1.875rem);
-  --site-card-message--line-height: 1.2;
+  --site-ink-image: url("/paint/ink-light.webp");
+  --site-ink-size: 180% 180%;
+  --site-ink-size-number: 600% 300%;
+  --site-ink-pad: 0.14em;
+  --site-ink-fallback: var(--foreground);
 }
 
 [data-theme="dark"] {
@@ -78,22 +129,33 @@
   --site-paint-image-2: url("/paint/phone-dark-sage.webp");
   --site-paint-image-3: url("/paint/phone-dark-dusk.webp");
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
+  --site-ink-image: url("/paint/ink-dark.webp");
+
+  /* Dark: the hairline and one fill step carry the frame. */
+  --site-frame-fill: var(--muted);
+  --site-frame-shadow: none;
+  --site-glass: color-mix(in oklab, var(--background) 62%, transparent);
+  --site-shadow-float: 0 0 0 1px rgb(255 255 255 / 8%), 0 36px 72px -24px rgb(0 0 0 / 70%);
+  --site-shadow-tile: 0 0 0 1px rgb(255 255 255 / 8%), 0 6px 14px -6px rgb(0 0 0 / 60%);
+  --site-shadow-awake: 0 0 0 3px rgb(255 255 255 / 22%), 0 14px 28px -10px rgb(0 0 0 / 80%);
 }
 
 @media (min-width: 560px) {
   :root {
     --site-body: 1.0625rem;
-    --site-headline--line-height: 1.05;
-    --site-rail-panel: 35rem;
-    --site-rail-gap: var(--scale-24);
-    --site-rail-inset: var(--scale-32);
+    --site-radius-paint: 32px;
+    --site-stage-inset: var(--scale-24);
+    --site-tile-band: 44px;
+    --site-shot-width: 150%;
   }
 }
 
 @media (min-width: 860px) {
   :root {
     --site-gutter: var(--scale-32);
-    --section-gap: var(--scale-96);
+    --section-gap: var(--scale-128);
+    --site-code: 0.875rem;
+    --site-shot-width: var(--site-full);
     --site-paint-image: url("/paint/light.webp");
     --site-paint-image-2: url("/paint/light-sage.webp");
     --site-paint-image-3: url("/paint/light-dusk.webp");
@@ -110,12 +172,7 @@
 
 @media (min-width: 1280px) {
   :root {
-    --section-gap: var(--scale-128);
+    --section-gap: var(--scale-160);
+    --site-radius-paint: 40px;
   }
-}
-
-/* Dark: the hairline and one fill step carry the frame; nothing else has a resting shadow. */
-[data-theme="dark"] {
-  --site-frame-fill: var(--muted);
-  --site-frame-shadow: none;
 }
