@@ -160,6 +160,21 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (!background) clearAccount();
       const nextController = new AbortController();
       controller = nextController;
+      // Time out the visible check even if a transport ignores abort and never settles.
+      // Keep the controller after a normal completion so pagehide/freeze can still invalidate it.
+      const deadline = setTimeout(() => {
+        if (controller !== nextController || nextController.signal.aborted) return;
+        controller = null;
+        nextController.abort();
+        checking = false;
+        accountVisible = false;
+        setRememberedViewSuspended(false);
+        setAccount(null);
+        setUnavailable(true);
+        setChecking(false);
+      }, SESSION_CHECK_DEADLINE_MS);
+      const stopDeadline = () => clearTimeout(deadline);
+      nextController.signal.addEventListener("abort", stopDeadline, { once: true });
       checking = true;
       if (!background) {
         setChecking(true);
@@ -230,6 +245,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
           }
         })
         .finally(() => {
+          stopDeadline();
+          nextController.signal.removeEventListener("abort", stopDeadline);
           if (controller === nextController) {
             checking = false;
             setChecking(false);
@@ -309,6 +326,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     window.addEventListener("storage", onStorage);
     return () => {
       controller?.abort();
+      controller = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);

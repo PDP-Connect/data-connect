@@ -207,6 +207,55 @@ test("clears on pagehide and freeze, deduplicates history restore, and refreshes
   assert.equal(requests[2]?.signal?.aborted, true);
 });
 
+for (const stalls of ["request", "response body"] as const) {
+  test(`a stalled account ${stalls} clears the old page and lets focus retry`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let release: (() => void) | undefined;
+    let bodyReads = 0;
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const browser = mount(async (_input, init) => {
+      signals.push(init?.signal);
+      if (signals.length !== 2) return Response.json(mayaAnswer);
+      if (stalls === "request") {
+        return new Promise<Response>(resolve => {
+          release = () => resolve(new Response(null, { status: 401 }));
+        });
+      }
+      const response = Response.json(mayaAnswer);
+      Object.defineProperty(response, "json", { value: () => {
+        bodyReads += 1;
+        return new Promise<unknown>(resolve => {
+          release = () => resolve(null);
+        });
+      } });
+      return response;
+    }, undefined, undefined, mayaAnswer);
+    await act(async () => {});
+
+    changeVisibility("hidden");
+    changeVisibility("visible");
+    await act(async () => {});
+    assert.equal(signals.length, 2);
+    assert.equal(bodyReads, stalls === "response body" ? 1 : 0);
+    assert.ok(release);
+    assert.match(host?.textContent ?? "", /Home content/);
+    assert.equal(signals[1]?.aborted, false);
+
+    await act(async () => { t.mock.timers.tick(4_999); });
+    assert.match(host?.textContent ?? "", /Home content/);
+    await act(async () => { t.mock.timers.tick(1); });
+    assert.equal(signals[1]?.aborted, true);
+    assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
+    assert.match(host?.textContent ?? "", /Your session could not be verified/);
+
+    await act(async () => { browser.dispatchEvent(new browser.Event("focus")); });
+    assert.equal(signals.length, 3);
+    assert.match(host?.textContent ?? "", /Home content/);
+    await act(async () => { release?.(); });
+    assert.match(host?.textContent ?? "", /Home content/, "a retired check cannot overwrite a newer answer");
+  });
+}
+
 test("a different session token reloads without showing the new account", async () => {
   let sessionChanges = 0;
   const requests: Array<{ signal?: AbortSignal }> = [];
