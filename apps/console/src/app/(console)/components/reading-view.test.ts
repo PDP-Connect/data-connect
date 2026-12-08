@@ -37,7 +37,7 @@ test("the owner is You, the service is the source's name, another is shown as wr
   assert.ok(!/rr-g-reading__who[^>]*>[^<]*<\/p><p[^>]*>A line with no author/.test(html));
 });
 
-test("with no declared kinds, no author is printed at all", () => {
+test("the view omits the author line when a row has no author", () => {
   const html = render({ items: items.filter((item) => item.kind === "message").map((item) => ({ ...item, by: null })) });
   assert.ok(!html.includes("rr-g-reading__who") && !html.includes("You") && !html.includes("ChatGPT"));
 });

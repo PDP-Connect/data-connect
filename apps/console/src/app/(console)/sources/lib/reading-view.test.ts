@@ -160,9 +160,9 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("without declared author values, safe sender words are tidied and tool and system rows stay unfolded", () => {
-  const values = ["  assistant  ", "user", "system", "tool", "other Sender", "a1b2c3d4e5f6", "a1b2 c3d4 e5f6", "Actor <name@example.test>", "42", "A\u200Bctor", null];
-  const names = ["Assistant", "User", "System", "Tool", "Other Sender", null, null, null, null, null, null];
+test("without declared author values, safe sender words are tidied (hidden marks, opaque ids and links are not) and tool and system rows stay unfolded", () => {
+  const values = ["  assistant  ", "user", "system", "tool", "other Sender", "a1b2c3d4e5f6", "a1b2 c3d4 e5f6", "Actor <name@example.test>", "42", "A\u200Bctor", "\uFEFFassistant", "aGVsbG8gd29ybGQ", "https://example.invalid/a", null];
+  const names = ["Assistant", "User", "System", "Tool", "Other Sender", null, null, null, null, null, null, null, null, null];
   const items = readingEntries(values.map((role, index) => record(String(index), { content: "Sample message", role })), noKindsEdge);
   assert.deepEqual(items.map((item) => item.kind), values.map(() => "message"));
   assert.deepEqual(items.map((item) => item.kind === "message" ? item.by : null),

@@ -534,18 +534,6 @@ export function isNotADisplayName(name: string): boolean {
   return parts.length > 1 && parts.every((part) => ID_PART_RE.test(part)) && /\d/u.test(hex) && hex.length >= SPACED_ID_MIN_HEX;
 }
 
-/** Tidy a sender value only when its spelling is safe to show; never extract an address. */
-export function undeclaredActorDisplayName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const name = value.trim();
-  if (!name || isNotADisplayName(name)) return undefined;
-  // Compact hex and UUID-like identifiers need no whitespace to be opaque.
-  const opaque = /^[0-9a-f]{12,}$/iu.test(name) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(name);
-  if (opaque && /\d/u.test(name)) return undefined;
-  const [first, ...rest] = Array.from(name);
-  return first ? first.toUpperCase() + rest.join("") : undefined;
-}
-
 function actorDisplayName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const input = value.trim();

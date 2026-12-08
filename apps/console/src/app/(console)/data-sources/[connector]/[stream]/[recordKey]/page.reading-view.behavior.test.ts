@@ -342,6 +342,23 @@ test("a true/false field on a record page reads Yes or No under a label without 
   assert.match(html, /On current branch<[\s\S]*?>No</);
 });
 
+test("a message page off the path reads its sender through the author rule: a word is tidied, an address or hidden mark stays out", async () => {
+  const record = messages.find((m) => m.id === "conv-big:alt-1") as { data: Record<string, unknown> };
+  const original = record.data.role;
+  try {
+    assert.ok((await render("messages", "conv-big:alt-1")).includes(">Assistant<"));
+    assert.ok(!(await render("messages", "conv-big:alt-1")).includes(">assistant<"));
+    for (const role of ["name@example.test", "\uFEFFassistant", "aGVsbG8gd29ybGQ", "https://example.invalid/a"]) {
+      record.data.role = role;
+      const html = await render("messages", "conv-big:alt-1");
+      assert.ok(html.includes("regenerated-reply-text"));
+      assert.ok(!html.includes("name@example.test") && !html.toLowerCase().includes("agvsbg8gd29ybgq") && !html.includes("example.invalid") && !html.includes("assistant") && !html.includes("Assistant"), role);
+    }
+  } finally {
+    record.data.role = original;
+  }
+});
+
 test("a conversation whose messages have nothing to read draws no reading view, so the page stays the plain record page", async () => {
   const html = await render("conversations", "conv-blank");
   assert.ok(html.includes("Attachments only"));

@@ -365,7 +365,12 @@ export default async function RecordDetailPage({
   const sender = senderValue && detail.sender ? senderValue : undefined;
   const author = chosen?.label;
   const promoted = new Set([chosen?.name, ownBody ? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
-  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical");
+  // An actor field that stays a row reads through the same author rule; a value it refuses stays in Technical details.
+  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical").flatMap((entry): (readonly [string, unknown])[] => {
+    if (typeof entry[1] !== "string" || fieldCapabilities.find(field => field.name === entry[0])?.role !== "actor") return [entry];
+    const label = authorOf(entry);
+    return label ? [[entry[0], label]] : [];
+  });
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
@@ -404,7 +409,7 @@ export default async function RecordDetailPage({
       </TechnicalPage> : <RecordPage
         title={detailPreview.title ?? "Record"}
         origin={updatedAt}
-        sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
+        sender={sender && detailPreview.title?.toLowerCase() !== `from ${sender}`.toLowerCase() ? sender : undefined}
         body={ownBody}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}

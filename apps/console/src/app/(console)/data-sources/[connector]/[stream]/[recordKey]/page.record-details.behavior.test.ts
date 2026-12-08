@@ -179,6 +179,19 @@ test("the breadcrumb names the record by the same title the page is titled with"
   }
 });
 
+test("a sender the title already names is not named again, whatever its capitals", async () => {
+  withBody = true;
+  data.subject = "";
+  data.from_name = "ada";
+  try {
+    const html = await withOnlyActor("from_name", () => render());
+    assert.equal((html.match(/from ada/gi) ?? []).length, 1);
+  } finally {
+    data.subject = "Lease renewal";
+    data.from_name = "Alex Rivera";
+  }
+});
+
 test("a record with no body shows its fields in the open under the same rule", async () => {
   withBody = false;
   const html = await render();

@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimestampValue } from "@pdpp/display";
-import { undeclaredActorDisplayName } from "../../../../../../../reference-implementation/vendor/display/src/record/record-preview.ts";
+import { isNotADisplayName } from "../../../../../../../reference-implementation/vendor/display/src/record/record-preview.ts";
+import { humanTitleText } from "../../explore/explore-presentation.ts";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
@@ -203,6 +204,22 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
 
 /** The owner, the data source, or another actor whose declared value is shown as written. */
 export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
+
+// Controls and invisible format marks (bidi overrides, zero-width, BOM) can disguise a name.
+const HIDDEN_MARK = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * The one rule for a sender the manifest does not classify: whether it may be shown and how it reads.
+ * Hidden characters are checked on the value as stored, before any trimming; addresses, links and opaque
+ * ids are refused by the same checks that refuse them as titles. Never extracts an address.
+ */
+export function undeclaredActorDisplayName(value: unknown): string | undefined {
+  if (typeof value !== "string" || HIDDEN_MARK.test(value)) return undefined;
+  const name = humanTitleText(value, true);
+  if (!name || isNotADisplayName(name)) return undefined;
+  const [first, ...rest] = Array.from(name);
+  return first ? first.toUpperCase() + rest.join("") : undefined;
+}
 
 /** Use a declared class when available; only an absent declaration permits a plain sender name. */
 export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown, actorValuesDeclared = false): ReadingAuthor | null {

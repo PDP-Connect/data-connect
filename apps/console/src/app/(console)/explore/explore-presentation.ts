@@ -49,7 +49,7 @@ function looksBase64(text: string): boolean {
  * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
  * fragment), and a lone token has to be one plain word.
  */
-function humanTitleText(value: string | undefined, strict = false): string | undefined {
+export function humanTitleText(value: string | undefined, strict = false): string | undefined {
   const text = humanRecordTitle(value);
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
   if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
