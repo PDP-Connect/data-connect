@@ -35,7 +35,7 @@ conformance/test.sh --tsc
 
 - `suite.env` pins the suite commit and the Data Connect commit. To change either, edit it, run
   `conformance/run.sh --out DIR --check`, regenerate `reports/` (below) and commit the difference in the same
-  commit.
+  commit. `scripts/move-pin.sh <40-hex commit>` sets `PDPP_SUITE_COMMIT` and changes no other line.
 - `scripts/suite.sh` fetches the suite once into `~/.cache/pdpp-conformance/<commit>`, installs its
   dependencies, and links `node_modules/@pdpp/conformance-suite` here to it. Git ignores the link. `src/` and
   `test/` import the suite only by that package name, its public entry point. Pass `--suite DIR` to use a PDPP
