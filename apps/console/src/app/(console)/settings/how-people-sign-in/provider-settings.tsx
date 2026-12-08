@@ -3,7 +3,7 @@
 
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -32,17 +32,18 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
   // Whether the fold is open now, as the person last left it (the toggle reports it): kept here so it survives
   // the test screen and edits that are undone. A new result or edit opens it, even if it was closed meanwhile.
   const [foldOpen, setFoldOpen] = useState(false);
+  // A new result, or the first edit, opens the fold. Adjusted while rendering, not in an effect, so there is no extra pass.
   const waitingForSave = settings.tested || settings.edited;
-  useEffect(() => {
-    if (settings.feedback) {
+  const [seen, setSeen] = useState<{ feedback: typeof settings.feedback; waitingForSave: boolean }>({
+    feedback: null,
+    waitingForSave: false,
+  });
+  if (seen.feedback !== settings.feedback || seen.waitingForSave !== waitingForSave) {
+    setSeen({ feedback: settings.feedback, waitingForSave });
+    if ((settings.feedback && settings.feedback !== seen.feedback) || (waitingForSave && !seen.waitingForSave)) {
       setFoldOpen(true);
     }
-  }, [settings.feedback]);
-  useEffect(() => {
-    if (waitingForSave) {
-      setFoldOpen(true);
-    }
-  }, [waitingForSave]);
+  }
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
   }
