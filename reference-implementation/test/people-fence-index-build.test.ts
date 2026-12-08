@@ -9,7 +9,8 @@
  * check's fence is one of those and also needs the `records` lock, so the two
  * wait for each other and PostgreSQL ends one of them. It can end the fence,
  * and the person's request then failed with a server error. The fence runs
- * again when that happens, so the check completes.
+ * again when that happens, so the check completes. A lock that stays out of
+ * reach past the deadline is the fence's busy answer (people-fence-retry.test.ts).
  *
  * The order below makes the fence the one PostgreSQL ends, without a delay:
  *   1. a writer holds `records`, so the build waits for it while holding its lock;
@@ -30,7 +31,10 @@ import {
 	closePostgresStorage,
 	initPostgresStorage,
 } from "../server/postgres-storage.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import {
+	createPeopleStore,
+	type FenceTransaction,
+} from "../server/stores/people-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -105,10 +109,72 @@ test(
 					assert.equal(outcome.kind, "ok");
 					assert.equal(outcome.kind === "ok" && outcome.invitingAllowed, true);
 					assert.notEqual(await people.readInvitingAllowedAt(), null);
-					// Either side may be the one PostgreSQL ended; the build is background work that runs again.
-					assert.match(await built, /^(built|40P01)$/);
+					// The build finished, so PostgreSQL ended the check and not the build: the check ran again.
+					assert.equal(await built, "built");
 				} finally {
 					await Promise.allSettled(clients.map((client) => client.end()));
+					await closePostgresStorage();
+					closeDb();
+				}
+			},
+		);
+	},
+);
+
+test(
+	"a fence that PostgreSQL ends for a deadlock runs again with its first attempt rolled back; other errors escape",
+	{ skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" },
+	async () => {
+		assert.ok(configuredPostgresTestUrl);
+		await withTemporaryPostgresDatabase(
+			{
+				connectionString: configuredPostgresTestUrl,
+				databaseName: `pdpp_test_people_fence_${crypto.randomBytes(4).toString("hex")}_2`,
+			},
+			async (databaseUrl) => {
+				await initDb(":memory:");
+				await initPostgresStorage({ backend: "postgres", databaseUrl });
+				try {
+					const people = createPeopleStore();
+					const admin = await people.adoptInstallOwner("owner_local");
+					const nameNow = async () =>
+						(await people.findBySubject(admin.subjectId))?.signInName ?? null;
+					const write = (tx: FenceTransaction, name: string) =>
+						tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [
+							name,
+							admin.subjectId,
+						]);
+
+					// The deadlock ends attempt one after it wrote; the write must not survive.
+					const seen: (string | null)[] = [];
+					let attempts = 0;
+					const result = await people.withPeopleWriteFence(["people"], async (tx) => {
+						attempts += 1;
+						seen.push(await nameNow());
+						await write(tx, `attempt-${attempts}`);
+						if (attempts === 1) {
+							throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+						}
+						return "committed";
+					});
+					assert.equal(result, "committed");
+					assert.equal(attempts, 2);
+					assert.equal(seen[1], seen[0], "attempt two starts from the state before attempt one");
+					assert.equal(await nameNow(), "attempt-2");
+
+					// Any other error runs once and rolls back.
+					let once = 0;
+					await assert.rejects(
+						people.withPeopleWriteFence(["people"], async (tx) => {
+							once += 1;
+							await write(tx, "never-kept");
+							throw new Error("not a lock problem");
+						}),
+						/not a lock problem/u,
+					);
+					assert.equal(once, 1);
+					assert.equal(await nameNow(), "attempt-2");
+				} finally {
 					await closePostgresStorage();
 					closeDb();
 				}

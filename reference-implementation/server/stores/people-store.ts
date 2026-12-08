@@ -15,6 +15,7 @@ import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
+import { runFenceAttempts } from "../people-fence-retry.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
@@ -276,7 +277,9 @@ export interface PeopleStore {
 	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
 	 * write lock). Its reads and writes cannot be changed in between.
 	 * `body` must be safe to run again: on PostgreSQL the whole transaction runs
-	 * again, rolled back first, when the database aborts it to end a deadlock.
+	 * again, rolled back first, after a deadlock or a lock wait that ran out.
+	 * When the locks stay out of reach for the whole retry deadline it throws
+	 * `PeopleFenceBusyError` (people-fence-retry.ts).
 	 */
 	withPeopleWriteFence: <T>(
 		lockTables: readonly string[],
@@ -301,44 +304,6 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
-
-const DEADLOCK_SQLSTATE = "40P01";
-const FENCE_DEADLOCK_MAX_ATTEMPTS = 5;
-const FENCE_DEADLOCK_FIRST_DELAY_MS = 50;
-const FENCE_DEADLOCK_MAX_DELAY_MS = 400;
-
-/**
- * Run a whole fenced transaction again when PostgreSQL aborts it to break a
- * deadlock (SQLSTATE 40P01); every other error passes through at once.
- *
- * The fence locks tables that a background `CREATE INDEX CONCURRENTLY` (the
- * records indexes the server builds just after it starts) also locks. That
- * build holds a lock the fence needs, then waits for every transaction that
- * began earlier, the fence's among them. PostgreSQL ends one side of the
- * cycle, and it can end the fence. The transaction was rolled back whole,
- * and a fence body is written to be safe to run again, so running it again
- * is the standard recovery. The build, once past its wait, no longer
- * contends. The pause happens outside any transaction so it holds nothing
- * the build could wait on.
- */
-async function retryAfterDeadlock<T>(run: () => Promise<T>): Promise<T> {
-	for (let attempt = 0; ; attempt += 1) {
-		try {
-			// biome-ignore lint/performance/noAwaitInLoops: each attempt must end before the next one starts.
-			return await run();
-		} catch (error) {
-			const code = (error as { code?: string } | null)?.code;
-			if (code !== DEADLOCK_SQLSTATE || attempt + 1 >= FENCE_DEADLOCK_MAX_ATTEMPTS) {
-				throw error;
-			}
-			const delayMs = Math.min(
-				FENCE_DEADLOCK_MAX_DELAY_MS,
-				FENCE_DEADLOCK_FIRST_DELAY_MS * 2 ** attempt,
-			);
-			await new Promise((resolve) => setTimeout(resolve, delayMs));
-		}
-	}
-}
 
 const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
@@ -964,8 +929,9 @@ export function createPeopleStore(): PeopleStore {
 		},
 		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {
-				return await retryAfterDeadlock(() =>
+				return await runFenceAttempts((lockTimeoutMs) =>
 					withPostgresTransaction(async (client) => {
+						await client.query(`SET LOCAL lock_timeout = ${Math.floor(lockTimeoutMs)}`);
 						await client.query(
 							`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
 						);

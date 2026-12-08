@@ -35,6 +35,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
+import { PEOPLE_FENCE_BUSY_MESSAGE, PeopleFenceBusyError } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
@@ -558,7 +559,15 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		let outcome: Awaited<ReturnType<typeof runFirstInviteCheck>>;
+		try {
+			outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		} catch (cause) {
+			if (!(cause instanceof PeopleFenceBusyError)) throw cause;
+			res.setHeader("Retry-After", "5");
+			error(res, 503, "starting_up", PEOPLE_FENCE_BUSY_MESSAGE);
+			return;
+		}
 		if (outcome.kind === "name_taken") {
 			error(
 				res,
