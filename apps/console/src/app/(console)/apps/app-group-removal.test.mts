@@ -5,7 +5,7 @@ import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { projectAppAccess } from "pdpp-reference-implementation/app-access";
-import { projectRelatedConnections } from "./app-presentation.ts";
+import { projectAppConnections } from "./app-presentation.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/apps/x", pretendToBeVisual: true });
 for (const name of [
@@ -25,11 +25,13 @@ const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@t
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[] }[] = [];
 let failRemoval = false;
+let removalGate: Promise<void> | undefined;
 mock.module("./remove-app-action.ts", {
   namedExports: {
     removeAppAction: (input: { client_ids: string[] }) => {
       calls.push(input);
-      return Promise.resolve(failRemoval ? { ok: false, message: "No." } : { ok: true, message: null });
+      const result = failRemoval ? { ok: false, message: "No." } : { ok: true, message: null };
+      return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
     },
   },
 });
@@ -39,6 +41,7 @@ afterEach(() => {
   cleanup();
   calls = [];
   failRemoval = false;
+  removalGate = undefined;
 });
 after(() => dom.window.close());
 
@@ -259,80 +262,131 @@ const firstGrant = "grt_primary";
 const urlGrant = "grt_earlier_b";
 const otherGrant = "grt_earlier_c";
 const newGrant = "grt_earlier_a";
+const peerGrant = "grt_peer";
 const stoppedGrant = "grt_stopped";
 const transitionNow = "2026-12-08T12:00:00Z";
 const originalRead = "2026-12-05T10:00:00Z";
 const latestRead = "2026-12-07T10:00:00Z";
 
-const storedGrant = (clientId: string, id: string, day: string, status = "active") => ({
+const storedGrant = (clientId: string, id: string, day: string, status = "active", name = "Test Reader") => ({
   grant_id: id,
   client_id: clientId,
   status,
   issued_at: `2026-11-${day}T00:00:00Z`,
   expires_at: null,
-  grant_json: { access_mode: "continuous", source: { kind: "connector", id: "test-mail" }, streams: [{ name: "messages" }] },
+  grant_json: {
+    client: { client_display: { name } },
+    access_mode: "continuous",
+    source: { kind: "connector", id: "test-mail" },
+    streams: [{ name: "messages" }],
+  },
   storage_binding_json: { connector_id: "test-mail" },
   trust_signal_json: { status: "domain_control_verified", subject: clientId },
-  metadata_json: { client_name: "Test Reader", redirect_uris: ["https://reader.example/callback"] },
+  metadata_json: { redirect_uris: ["https://reader.example/callback"] },
 });
 const currentGrant = storedGrant(firstClient, firstGrant, "20");
 const firstEarlierGrant = storedGrant(earlierClient, urlGrant, "12");
 const secondEarlierGrant = storedGrant(earlierClient, otherGrant, "12");
 const inactiveGrant = storedGrant(stoppedClient, stoppedGrant, "10", "revoked");
 const originalGrants = [firstEarlierGrant, secondEarlierGrant];
+const peer = storedGrant("https://reader.example/peer", peerGrant, "11");
 
 const readEvent = (id: string, at: string) => ({
   grant_id: id, connector_instance_id: null, last_read_at: at, revoked_at: null, reads_last_7_days: 1,
 });
-function detail(grants = originalGrants, earlierRead = originalRead) {
-  const events = [readEvent(firstGrant, "2026-12-06T10:00:00Z")];
+function detail(grants = originalGrants, earlierRead = originalRead, otherReads: readonly ReturnType<typeof readEvent>[] = []) {
+  const events = [readEvent(firstGrant, "2026-12-06T10:00:00Z"), ...otherReads];
   if (grants[0]) events.push(readEvent(grants[0].grant_id, earlierRead));
   const data = projectAppAccess([currentGrant, inactiveGrant, ...grants], events, [], [], transitionNow);
   const now = Date.parse(transitionNow);
   const apps = groupGrantAccessByApp(data, now);
   const app = apps.find((candidate) => candidate.grantIds.includes(firstGrant));
   assert.ok(app);
-  return React.createElement(AppPage, { app, relatedConnections: projectRelatedConnections(app, apps, { zone: 0, language: "en-US", now }) });
+  return React.createElement(AppPage, { app, connectionRows: projectAppConnections(app, apps, { zone: 0, language: "en-US", now }) });
 }
 
 const questionName = "Remove this earlier connection?";
 const removeName = "Remove connection";
 const connectionName = /Nov 12.*last used/;
 function openConfirmation() {
-  fireEvent.click(screen.getByRole("button", { name: removeName }));
+  const row = screen.getByRole("link", { name: connectionName }).parentElement;
+  assert.ok(row);
+  fireEvent.click(within(row).getByRole("button", { name: removeName }));
   return screen.getByRole("alertdialog", { name: questionName });
 }
 
-const transitions = [
-  { name: "a new grant becomes the link", grants: [...originalGrants, storedGrant(earlierClient, newGrant, "12")], href: newGrant, active: true, actionAfterSuccess: true },
+type RemovalStatus = "pending" | "removing" | "failed" | "succeeded";
+const defaultStatuses = ["pending", "failed", "succeeded"] as const;
+const transitions: readonly {
+  name: string;
+  grants: ReturnType<typeof storedGrant>[];
+  before?: ReturnType<typeof storedGrant>[];
+  lastRead?: string;
+  otherReads?: ReturnType<typeof readEvent>[];
+  href: string | null;
+  active: boolean;
+  actionAfterSuccess: boolean;
+  statuses?: readonly RemovalStatus[];
+}[] = [
+  { name: "a new grant becomes the link", grants: [...originalGrants, storedGrant(earlierClient, newGrant, "12")], href: newGrant, active: true, actionAfterSuccess: true, statuses: [...defaultStatuses, "removing"] },
   { name: "the earlier registration becomes primary", grants: originalGrants, lastRead: latestRead, href: urlGrant, active: true, actionAfterSuccess: false },
   { name: "all of the earlier registration’s grants are removed", grants: [], href: null, active: false, actionAfterSuccess: false },
   { name: "the grant used in the link is removed", grants: [secondEarlierGrant], href: otherGrant, active: true, actionAfterSuccess: false },
-] satisfies readonly { name: string; grants: ReturnType<typeof storedGrant>[]; lastRead?: string; href: string | null; active: boolean; actionAfterSuccess: boolean }[];
+  {
+    name: "the earlier registration is renamed by a new grant",
+    grants: [...originalGrants, storedGrant(earlierClient, newGrant, "25", "active", "Renamed Reader")],
+    href: newGrant,
+    active: true,
+    actionAfterSuccess: false,
+    statuses: ["pending", "failed"],
+  },
+  {
+    name: "the revoked registration stays in the projection and another becomes primary",
+    before: [...originalGrants, peer],
+    grants: [...originalGrants.map((grant) => ({ ...grant, status: "revoked" })), peer],
+    otherReads: [readEvent(peerGrant, latestRead)],
+    href: urlGrant,
+    active: false,
+    actionAfterSuccess: false,
+  },
+];
 
 for (const transition of transitions) {
-  for (const status of ["pending", "failed", "succeeded"] as const) {
+  for (const status of transition.statuses ?? defaultStatuses) {
     test(`earlier removal ${status} when ${transition.name}`, async () => {
-      failRemoval = status === "failed";
-      const view = render(detail());
+      const held = status === "removing" ? Promise.withResolvers<void>() : undefined;
+      const expectsFailure = status === "failed" || status === "removing";
+      failRemoval = expectsFailure;
+      removalGate = held?.promise;
+      const view = render(detail(transition.before));
       assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
       assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+      if (transition.before) {
+        assert.equal(screen.getByRole("link", { name: /Nov 11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
+      }
       const confirmation = openConfirmation();
       if (status !== "pending") {
         fireEvent.click(within(confirmation).getByRole("button", { name: removeName }));
         if (status === "failed") await screen.findByText("Access could not be removed.");
-        else await waitFor(() => assert.equal(screen.queryByRole("button", { name: removeName }), null));
+        if (status === "succeeded") await waitFor(() => {
+          assert.ok(!screen.queryByRole("alertdialog", { name: questionName }));
+          assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(Boolean(transition.before)));
+        });
         assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
         assert.ok(screen.getByRole("link", { name: connectionName }));
         assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
       }
 
-      view.rerender(detail([...transition.grants], transition.lastRead));
+      view.rerender(detail([...transition.grants], transition.lastRead, transition.otherReads));
+      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov 11/ }));
       if (status !== "succeeded") {
         const updated = screen.getByRole("alertdialog", { name: questionName });
-        assert.equal((within(updated).getByRole("button", { name: removeName }) as HTMLButtonElement).disabled, !transition.active);
+        assert.equal(
+          (within(updated).getByRole("button", { name: removeName }) as HTMLButtonElement).disabled,
+          status === "removing" || !transition.active,
+        );
         assert.ok(within(updated).getByRole("button", { name: "Cancel" }));
-        if (!transition.active) assert.ok(within(updated).getByText("No longer has access."));
+        assert.equal(Boolean(within(updated).queryByText("No longer has access.")), !transition.active);
       } else {
         assert.equal(screen.queryByRole("alertdialog", { name: questionName }), null);
         assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(transition.actionAfterSuccess));
@@ -345,14 +399,20 @@ for (const transition of transitions) {
         assert.equal(Boolean(screen.queryByText(connectionName)), status !== "succeeded");
       }
 
-      if (status === "failed") {
+      if (held) {
+        assert.equal(screen.queryByText("Access could not be removed."), null);
+        held.resolve();
+        await screen.findByText("Access could not be removed.");
+        assert.ok(screen.getByRole("alertdialog", { name: questionName }));
+      }
+      if (expectsFailure) {
         assert.ok(screen.getByText("Access could not be removed."));
         if (transition.active) {
           assert.equal(screen.getByRole("link", { name: "What went wrong" }).getAttribute("href"), `/apps/${transition.href}/technical`);
           const retry = screen.getByRole("button", { name: "Try again" });
           failRemoval = false;
           fireEvent.click(retry);
-          await waitFor(() => assert.equal(screen.queryByText("Access could not be removed."), null));
+          await waitFor(() => assert.ok(!screen.queryByText("Access could not be removed.")));
           assert.deepEqual(calls, [{ client_ids: [earlierClient] }, { client_ids: [earlierClient] }]);
           assert.equal(screen.queryByRole("button", { name: removeName }), null);
         } else {

@@ -17,7 +17,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
-import type { RelatedConnection } from "../app-presentation.ts";
+import type { AppConnectionRow } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -30,13 +30,13 @@ export const LAST_SOURCE_REMOVED = "The data sources this app could read were re
 export function AppPage({
   app,
   demo,
-  relatedConnections = [],
+  connectionRows = [],
   recent,
   hasSeparateAccess = false,
 }: {
   app: AppAccess;
   demo?: string;
-  relatedConnections?: readonly RelatedConnection[];
+  connectionRows?: readonly AppConnectionRow[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -58,6 +58,7 @@ export function AppPage({
         : null,
     demo === "app-remove-failed"
   );
+  const projectedClientIds = new Set(connectionRows.map((row) => row.clientId));
   const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
   // When access ends, in the same words as the Allow bar the person agreed from. Said once when every source the app
   // can read ends at the same time (or none ends); the source rows say the rest.
@@ -290,11 +291,11 @@ export function AppPage({
         </RowGroup>
       ) : null}
       <EarlierConnections rows={[
-        ...relatedConnections.flatMap((row) => {
+        ...connectionRows.flatMap((row) => {
           const { clientId, activeGrantIds, href, words, technicalHref } = row;
           const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
           const removed = entry?.status === "succeeded" &&
-            activeGrantIds?.every((id) => entry.grantIds.includes(id));
+            (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
           if (!row.earlier && !removed && (!entry || entry.status === "succeeded")) return [];
           const retry = clientId && activeGrantIds && !removed
             ? () => void removal.removeEarlier(clientId, words, activeGrantIds)
@@ -313,7 +314,7 @@ export function AppPage({
         }),
         ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
           entry.status !== "succeeded" && (entry.confirmationOpen || entry.status === "failed") &&
-          !relatedConnections.some((row) => row.clientId === clientId)
+          !projectedClientIds.has(clientId)
             ? [{ key: clientId, words: entry.words, details: earlierDetails(entry) }]
             : []),
       ]} />

@@ -8,7 +8,7 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { projectRelatedConnections } from "../app-presentation.ts";
+import { projectAppConnections } from "../app-presentation.ts";
 import { AppPage } from "./app-page.tsx";
 export const dynamic = "force-dynamic";
 export default async function AppDetailPage({ params, searchParams }: { params: Promise<{ grantId: string }>; searchParams: Promise<{ demo?: string }> }) {
@@ -25,9 +25,9 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   if (!app) notFound();
   const hasSeparateAccess = keyPage?.data.some((key) => key.active_token_count > 0 && pendingApprovalAppName(key.client_name, "Unnamed app") === app.name);
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
-  const relatedConnections = projectRelatedConnections(app, apps, { demo, zone, language, now: loaded.now });
+  const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} relatedConnections={relatedConnections} hasSeparateAccess={hasSeparateAccess} recent={recent} />
+    <AppPage app={app} demo={demo} connectionRows={connectionRows} hasSeparateAccess={hasSeparateAccess} recent={recent} />
   </RecordroomShellWithPalette>;
 }

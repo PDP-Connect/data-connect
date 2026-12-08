@@ -105,7 +105,7 @@ export function earlierConnectionWords(
   return `${head} · ${used ? `last used ${used}` : "never used"}`;
 }
 
-export interface RelatedConnection {
+export interface AppConnectionRow {
   readonly clientId: string | null;
   readonly earlier: boolean;
   readonly href: string;
@@ -114,32 +114,42 @@ export interface RelatedConnection {
   readonly activeGrantIds: readonly string[] | null;
 }
 
-/** Include the primary too so removal feedback can still find its target after the group is reordered. */
-export function projectRelatedConnections(
+/** Preserve the presentation order while making any registration available to an in-progress removal. */
+export function projectAppConnections(
   app: AppAccess,
   apps: readonly AppAccess[],
   { demo, zone, language, now }: { demo?: string; zone: PersonZone; language: string; now: number },
-): RelatedConnection[] {
-  if (!app.presentationIdentity) return [];
-  const related = new Map(apps.filter((item) => item.presentationIdentity === app.presentationIdentity)
-    .map((item) => [item.hrefId, item]));
-  const [group] = presentAppRegistrations([...related.values()]);
-  if (!group) return [];
+): AppConnectionRow[] {
+  const related = app.presentationIdentity ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity) : [];
+  const [group] = presentAppRegistrations(related);
+  const earlier = new Set(group?.hrefId === app.hrefId ? group.earlier.map(({ hrefId }) => hrefId) : []);
+  const registrations = new Map(apps.map((item) => [item.hrefId, item]));
+  const orderedIds = new Set([
+    ...(group ? [group.hrefId, ...group.earlier.map(({ hrefId }) => hrefId)] : []),
+    ...registrations.keys(),
+  ]);
   const primarySinces = (app.connections ?? []).map((connection) => connection.since)
     .filter((since): since is string => Number.isFinite(Date.parse(since ?? "")));
   const primaryConnectedAt = primarySinces.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
-  return [group, ...group.earlier].flatMap(({ hrefId }) => {
-    const registration = related.get(hrefId);
+  return [...orderedIds].flatMap((hrefId) => {
+    const registration = registrations.get(hrefId);
     if (!registration) return [];
-    const connection = registration.connections?.length === 1 ? registration.connections[0] : undefined;
-    return [{
-      clientId: registration.clientIds.length === 1 ? registration.clientIds[0] ?? null : null,
-      earlier: group.hrefId === app.hrefId && hrefId !== app.hrefId,
+    const isEarlier = earlier.has(hrefId);
+    const single = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+    const connections = isEarlier ? [single] : (registration.connections ?? []);
+    const removableEarlierClient = isEarlier ? earlierRemovalClientId(registration) : null;
+    return connections.map((connection) => ({
+      clientId: connection?.clientId ?? null,
+      earlier: isEarlier,
       href: earlierConnectionHref(hrefId, demo),
       technicalHref: earlierConnectionTechnicalHref(hrefId, demo),
-      words: earlierConnectionWords({ connectedAt: connection?.since ?? null, lastRead: registration.lastRead, primaryConnectedAt },
-        zone, language, now),
-      activeGrantIds: earlierRemovalClientId(registration) !== null ? connection?.grantIds ?? [] : null,
-    }];
+      words: earlierConnectionWords({
+        connectedAt: connection?.since ?? null,
+        lastRead: single ? registration.lastRead : (connection?.lastRead ?? registration.lastRead),
+        primaryConnectedAt,
+      }, zone, language, now),
+      activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
+        ? connection.grantIds : null,
+    }));
   });
 }
