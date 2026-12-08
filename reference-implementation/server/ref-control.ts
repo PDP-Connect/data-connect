@@ -8605,7 +8605,7 @@ async function loadConnectorSummaryProjectionDeps(
   ]);
   // A saving stop's automatic-try ordinal, read once per connection whose newest run may end a saving chain (rare): the
   // same read the scheduler resumes from, so the page and the scheduler never count differently. Two kinds of run may:
-  // the newest settled run stopped for a saving reason, or the newest run was cut short (DataConnect closed under it),
+  // the newest settled run stopped for a saving reason, or the newest run was closed at boot (DataConnect closed under it),
   // which `getSavingStop` reads as the end of the chain when it was an automatic try. The read stays inside the asking
   // person's own runs (`options.readNewestRun`): which connections to ask about comes from rows, never who may be read.
   const savingChainCandidates = new Map<string, string>();
@@ -8615,7 +8615,9 @@ async function loadConnectorSummaryProjectionDeps(
     }
   }
   for (const [instanceId, row] of latestRunHistoryByInstanceId ?? []) {
-    if (row.status === "abandoned" || (row.status === "running" && !activeRunsByInstanceId.has(instanceId))) {
+    // A run closed at boot is "abandoned". A running row with no live run is not asked about: a summary read stays free
+    // of spine reads while a run is going (active-run-summary-zero-spine.test.ts), and the boot sweep closes it next.
+    if (row.status === "abandoned") {
       savingChainCandidates.set(instanceId, row.connectorId);
     }
   }
