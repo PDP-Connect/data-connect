@@ -75,7 +75,7 @@ const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;
 const EXPLORE_ROW_SOURCE_RE = /exploreRecordSecond\(\{ connectionDisplayName, preview, stream \}, \{ hideKind: true \}\)[\s\S]*?rr-g-record-second/;
-const EXPLORE_ROW_TIME_RE = /\{row\.time\}/;
+const EXPLORE_ROW_TIME_RE = /\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");

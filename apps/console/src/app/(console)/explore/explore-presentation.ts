@@ -141,6 +141,16 @@ export function exploreDataSourceRows(
   }));
 }
 
+/** The line a shown record with nothing of its own to lead with reads: a grey "No text", never an empty line. */
+export interface RecordLead {
+  readonly muted: boolean;
+  readonly text: string;
+}
+
+export function recordLead(entry: { hasOwnContent?: boolean | undefined }): RecordLead | undefined {
+  return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
 export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {
@@ -212,21 +222,9 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
   return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
 }
 
-/**
- * Whether a record leads a mixed list (Home, Explore, Newest records). Choosing a kind keeps every
- * record of it reachable. Otherwise a declared part, facet or account stays out, and so does a
- * record that its own parent key places inside a parent and that says nothing itself (an empty
- * system message): it is shown inside its parent. `hasOwnContent` is judged from the record's
- * declared fields, not from how its title would be worded; when it is unknown the record stays.
- */
-export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "belongsToParent" | "feedRole" | "hasOwnContent">>, selectedStreams: readonly string[] = []) {
-  if (selectedStreams.length > 0) {
-    return true;
-  }
-  if (entry.feedRole && entry.feedRole !== "row") {
-    return false;
-  }
-  return !(entry.belongsToParent && entry.hasOwnContent === false);
+/** Only structural feed roles are handled here. Content membership is decided before paging by the server. */
+export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "feedRole">>, selectedStreams: readonly string[] = []) {
+  return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
 
 type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "mountain-project",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/mountain-project",
-	"version": "0.1.2",
+	"version": "0.1.9",
 	"display_name": "Mountain Project",
 	"brand": {
 		"icon": "icon.svg",

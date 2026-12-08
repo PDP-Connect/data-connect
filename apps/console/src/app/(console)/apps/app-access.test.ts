@@ -771,7 +771,11 @@ test("a client-id address or a custom-scheme redirect is where an app was named,
   // Control: the same host from a registered web redirect is vouched for.
   const web = ofOneApp("cli_web", { client_name: "Claude", return_host: "claude.ai" });
   assert.equal(find(groupGrantAccessByApp([verified, web]), "cli_web")?.returnsToVerifiedOrigin, true);
-  // One registration of a group that did not come from a web redirect keeps the whole group from vouching.
+  // A registration that did not come from a web redirect is never merged into the web one: it is its own row, still
+  // warned about, and it neither lends nor takes the web row's standing.
   const mixed = groupGrantAccessByApp([verified, web, native]);
-  assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, false);
+  assert.deepEqual(find(mixed, "cli_web")?.clientIds, ["cli_web"]);
+  assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, true);
+  assert.deepEqual(find(mixed, "cli_native")?.clientIds, ["cli_native"]);
+  assert.equal(find(mixed, "cli_native")?.sharesName, true);
 });

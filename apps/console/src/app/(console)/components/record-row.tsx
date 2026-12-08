@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecond, exploreRecordTime } from "../explore/explore-presentation.ts";
+import { declaredRecordDateTime, recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
+import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -31,18 +31,20 @@ export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
+  const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone);
   const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const lead = detail === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
+      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine
       mark={hideMark ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {timeLabel === undefined ? time : timeLabel}
+          {timeLabel !== undefined ? timeLabel : eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : time}
         </span>
       }
     />

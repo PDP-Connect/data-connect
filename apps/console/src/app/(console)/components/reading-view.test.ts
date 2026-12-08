@@ -1,10 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
+import { buildRecordPreview, classifyRecordKind, parseFieldRole, type FieldRole } from "@pdpp/display";
+import { StreamRecordRow } from "../data-sources/[connector]/[stream]/record-row.tsx";
+import { RecordRow } from "./record-row.tsx";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ReadingItem } from "../sources/lib/reading-view.ts";
+import { type ReadingItem, type ReadingStream, readingEntries, readingViewEdge } from "../sources/lib/reading-view.ts";
 import { ReadingView } from "./reading-view.tsx";
 Object.assign(globalThis, { React });
 
@@ -116,4 +120,90 @@ test("undeclared record prose preserves literal Markdown punctuation", () => {
   const html = render({ items: [{ by: null, id: "conversation:message", kind: "message", text }] });
   assert.ok(html.includes(text));
   assert.doesNotMatch(html, /<em>|<strong>/);
+});
+
+const whatsappManifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
+const sentAt = "2026-06-05T02:15:22.000Z";
+const whatsappMessage = { id: "msg-1", chat_id: "chat-1", author: "Practice Example", content: "Awesome!", has_attachment: false, sent_at: sentAt };
+const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4 Jun 2026[^<]*21:15<\/time>/i;
+
+test("shipped WhatsApp exports show local sent times, and no sender yet, in message rows", () => {
+  const manifest = whatsappManifest;
+  const edge = readingViewEdge(manifest.streams, "chats");
+  assert.ok(edge);
+  assert.equal(edge.actorField, "author");
+  assert.equal(manifest.streams.find(stream => stream.name === "messages")?.schema?.properties?.sent_at?.x_pdpp_role, "event-time");
+  const shown = readingEntries([
+    { id: "msg-1", data: whatsappMessage },
+    { id: "msg-2", data: { id: "msg-2", chat_id: "chat-1", author: null, content: "System event", has_attachment: false, sent_at: "invalid" } },
+  ], edge);
+  const html = render({ items: shown, sourceName: "WhatsApp", zone: "America/Chicago" });
+  const message = html.match(/<li[^>]+id="record-msg-1"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
+  assert.doesNotMatch(message, /Practice Example/);
+  assert.match(message, localSentTime);
+  assert.match(message, /Awesome!/);
+  const system = html.match(/<li[^>]+id="record-msg-2"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
+  assert.match(system, /System event/);
+  assert.doesNotMatch(system, /<time|rr-g-reading__who/);
+});
+
+test("ordinary WhatsApp rows use sent time rather than import time", () => {
+  const messageStream = whatsappManifest.streams.find(stream => stream.name === "messages");
+  assert.ok(messageStream);
+  const roles: Record<string, FieldRole> = {};
+  for (const [field, property] of Object.entries(messageStream.schema?.properties ?? {})) {
+    const role = parseFieldRole(property?.x_pdpp_role);
+    if (role) roles[field] = role;
+  }
+  const stream = messageStream.name;
+  const kind = classifyRecordKind(stream, whatsappMessage, undefined, undefined, roles).kind;
+  const preview = buildRecordPreview(kind, whatsappMessage, {}, roles) ?? undefined;
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const zone = "America/Chicago";
+  const displayAt = "2026-12-07T01:00:00Z";
+  const rows = [
+    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", now, preview, stream, zone })),
+    renderToStaticMarkup(React.createElement(RecordRow, { entry: { connectionId: "cin_whatsapp", connectorId: "whatsapp", connectionDisplayName: "WhatsApp", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "msg-1", stream }, now, zone })),
+  ];
+  for (const row of rows) {
+    assert.match(row, /Awesome!/);
+    assert.match(row, localSentTime);
+    assert.doesNotMatch(row, /Dec 2026|From today/i);
+  }
+});
+
+test("the shipped ChatGPT manifest names no author from its undeclared role field", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
+  const edge = readingViewEdge(manifest.streams, "conversations");
+  assert.ok(edge);
+  assert.equal(edge.actorField, "role");
+  const items = readingEntries(["user", "assistant", "tool"].map((role, i) => ({ id: `m${i}`, data: { id: `m${i}`, conversation_id: "c1", role, content: `Text ${role}` } })), edge);
+  assert.ok(items.every(item => item.kind === "message" && item.by === null));
+  const html = render({ items, sourceName: "ChatGPT" });
+  assert.doesNotMatch(html, /rr-g-reading__who|>assistant<|>user<|>tool<|>You<|>ChatGPT</);
+});
+
+test("rows from the shipped ChatGPT manifest show no role as a second line", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
+  const messageStream = manifest.streams.find(stream => stream.name === "messages");
+  assert.ok(messageStream);
+  const roles: Record<string, FieldRole> = {};
+  for (const [field, property] of Object.entries(messageStream.schema?.properties ?? {})) {
+    const role = parseFieldRole(property?.x_pdpp_role);
+    if (role) roles[field] = role;
+  }
+  const data = { id: "m1", conversation_id: "c1", role: "assistant", content: "Here is the plan for the trip" };
+  const stream = messageStream.name;
+  const kind = classifyRecordKind(stream, data, undefined, undefined, roles).kind;
+  const preview = buildRecordPreview(kind, data, {}, roles) ?? undefined;
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const displayAt = "2026-12-07T01:00:00Z";
+  const rows = [
+    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "ChatGPT", displayAt, href: "/m1", now, preview, stream, zone: "America/Chicago" })),
+    renderToStaticMarkup(React.createElement(RecordRow, { entry: { connectionId: "cin_chatgpt", connectorId: "chatgpt", connectionDisplayName: "ChatGPT", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "m1", stream }, now, zone: "America/Chicago" })),
+  ];
+  for (const row of rows) {
+    assert.match(row, /Here is the plan for the trip/);
+    assert.doesNotMatch(row, /assistant/);
+  }
 });

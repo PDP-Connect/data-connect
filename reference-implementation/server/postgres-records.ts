@@ -11,6 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { appendPostgresBrowsePredicate, browseTextRequested } from "./browse-content.ts";
 import { createHash } from "node:crypto";
 import {
   buildLimitClampedWarning,
@@ -2513,6 +2514,8 @@ async function queryPostgresChangesSince({
 
 async function queryPostgresRecordPage({
   after,
+  browseWhere,
+  browseParams,
   clientFilter,
   connectorInstanceId,
   countParams,
@@ -2534,6 +2537,8 @@ async function queryPostgresRecordPage({
   // A typed sort position to resume strictly after, in place of a
   // `requestParams.cursor` string (multi-connection reads).
   after?: JsonObject | null;
+  browseWhere?: string;
+  browseParams?: unknown[];
   clientFilter: ((recordJson: unknown) => boolean) | null;
   connectorInstanceId: string;
   countParams: unknown[];
@@ -2584,8 +2589,8 @@ async function queryPostgresRecordPage({
   const dir = order === "asc" ? "ASC" : "DESC";
   const nulls = "NULLS LAST";
   function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
-    const params: unknown[] = [...countParams];
-    const where = countWhere + (position ? seekAfter(position, params) : "");
+    const params: unknown[] = [...(browseParams ?? countParams)];
+    const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
     params.push(rowLimit);
     return client.query(
       `SELECT record_key, record_json, emitted_at,
@@ -2840,6 +2845,8 @@ async function queryPostgresRecordList(
   // intentionally excluded.
   const countWhere = where;
   const countParams = [...params];
+  const browseWhere: string[] = [];
+  if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
 
   return await queryPostgresRecordPage({
     ...(after === undefined ? {} : { after }),
@@ -2847,6 +2854,7 @@ async function queryPostgresRecordList(
     connectorInstanceId,
     countParams,
     countWhere,
+    ...(browseWhere.length > 0 && { browseWhere: browseWhere.join(" AND "), browseParams: params }),
     cursorSql,
     effective,
     expansions,
