@@ -110,7 +110,7 @@ test("the data source page previews the three most recent apps and links to the 
   assert.equal(allApps[0]?.querySelector(".rr-g-row__second"), null);
   const exactlyThree = new JSDOM(await render(inventory.slice(0, -2))).window.document;
   assert.equal(read(exactlyThree).length, 3);
-  assert.equal(exactlyThree.querySelector('a[href="/apps?source=mail"]'), null);
+  assert.equal(exactlyThree.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
   // The preview rows are Apps rows from the same inventory, with two
   // older apps left to the full list. The two pages
   // order rows by different rules, so this is a set relation, not a prefix.
@@ -132,6 +132,21 @@ test("the data source page previews the three most recent apps and links to the 
   // The preview is in recency order; the Apps page adds the lookalike and Archive Reader.
   assert.deepEqual(names(read(source)), ["Claude Code", "Claude", "Claude"]);
   assert.deepEqual([...names(read(list))].sort(), ["Archive Reader", "Claude", "Claude", "Claude", "Claude Code"]);
+});
+
+test("the source preview and its All apps link count verified sign-ins as one app", async () => {
+  const source = new JSDOM(await render([
+    claude("first-sign-in", "Claude"),
+    claude("second-sign-in", "Claude"),
+    registration("weather", { client_name: "Weather Reader", return_host: "weather.example" }),
+    registration("archive", { client_name: "Archive Reader", return_host: "archive.example" }),
+  ])).window.document;
+  const rows = [...source.querySelectorAll('a[href^="/apps/"]')];
+  assert.equal(rows.length, 3);
+  for (const name of ["Claude", "Weather Reader", "Archive Reader"]) {
+    assert.equal(rows.filter((row) => row.textContent?.startsWith(name)).length, 1, name);
+  }
+  assert.equal(source.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
 });
 
 test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {

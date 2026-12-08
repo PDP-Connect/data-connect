@@ -21,15 +21,13 @@ export interface AddSourceRow {
   readonly accountCount: number;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
+  /** The name as supplied by the selected catalog entry. */
+  readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
   readonly collisionWay?: {
     readonly title: string;
     readonly accessibleName: string;
-    /** What the catalog calls this row. */
-    readonly catalogLabel?: string;
-    /** Set by a search, only when name and way both repeat among the rows it shows: a line that tells the rows apart. */
-    readonly distinguisher?: string;
   };
   readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
@@ -316,6 +314,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
+      catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
       displayName,
       ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
@@ -362,14 +361,6 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     : SETUP_GROUP_ORDER[row.group];
   const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
   rows.sort((a, b) => position(a) - position(b) || nameThenWay(a, b));
-  // Name and way can both repeat (two variants of one service in developer mode): keep the catalog's own
-  // label so a search can tell the rows apart, once it knows which rows are shown.
-  const catalogLabelByKey = new Map(input.catalog.map((entry) => [entry.connectorKey, entry.displayName.trim() || entry.connectorKey]));
-  const withCatalogLabel = (row: AddSourceRow): AddSourceRow => row.collisionWay
-    ? { ...row, collisionWay: { ...row.collisionWay, catalogLabel: catalogLabelByKey.get(row.connectorKey) ?? row.connectorKey } }
-    : row;
-  rows.splice(0, rows.length, ...rows.map(withCatalogLabel));
-  blocked.splice(0, blocked.length, ...blocked.map(withCatalogLabel));
   blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
@@ -385,31 +376,6 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
 export type AddSourceSearchResult =
   | { readonly kind: "rows"; readonly rows: readonly AddSourceRow[]; readonly blocked: readonly AddSourceRow[] }
   | { readonly kind: "no-match"; readonly query: string };
-
-/**
- * Rows of one name and way that are all shown need a line that tells them apart: the catalog's own label,
- * or the connector key when those labels repeat or only restate the name.
- */
-function distinguishRepeatedWays(shownRows: readonly AddSourceRow[]): (row: AddSourceRow) => AddSourceRow {
-  const nameAndWay = (row: AddSourceRow) => `${visibleNameKey(row.displayName)}\u0000${row.collisionWay?.title}`;
-  const groups = new Map<string, AddSourceRow[]>();
-  for (const row of shownRows) {
-    if (row.collisionWay) groups.set(nameAndWay(row), [...(groups.get(nameAndWay(row)) ?? []), row]);
-  }
-  const labels = new Map<string, string>();
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const raw = group.map((row) => row.collisionWay?.catalogLabel ?? row.connectorKey);
-    const usable = raw.every((label, index) => label !== group[index]?.displayName) && new Set(raw).size === raw.length;
-    group.forEach((row, index) => labels.set(row.connectorKey, usable ? raw[index] ?? row.connectorKey : row.connectorKey));
-  }
-  return (row) => {
-    const distinguisher = labels.get(row.connectorKey);
-    return row.collisionWay && distinguisher
-      ? { ...row, collisionWay: { ...row.collisionWay, accessibleName: `${row.collisionWay.accessibleName}, ${distinguisher}`, distinguisher } }
-      : row;
-  };
-}
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
@@ -427,9 +393,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
   const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
-  const distinguish = distinguishRepeatedWays([...model.rows, ...model.blocked].filter(shown));
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
-    .map(distinguish)
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);

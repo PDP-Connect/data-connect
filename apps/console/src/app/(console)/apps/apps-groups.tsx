@@ -34,10 +34,12 @@ export function AppsForSource({
   now: number;
   sourceName: string;
 }) {
+  const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
+  const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
     <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
       {apps.length ? (
-        <AppAccessList apps={sortAppsByRecentReading(apps)} clock={clock} demo={demo} language={language} now={now} />
+        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
       ) : (
         <EmptyRows note={NO_APP_CAN_READ_YET} />
       )}
