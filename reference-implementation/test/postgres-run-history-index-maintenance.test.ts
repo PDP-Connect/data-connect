@@ -69,14 +69,11 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
     return { build, holder };
   } catch (error) {
     // The caller never receives the holder, so end the writer here: left open,
-    // it would keep the build, and pool.end(), waiting forever. A connection
-    // that cannot roll back is destroyed. The build is not awaited: the
-    // caller's closePostgresStorage() cancels it within its bounded close.
-    const rolledBack = await holder.query("ROLLBACK").then(
-      () => true,
-      () => false
-    );
-    holder.release(!rolledBack);
+    // it would keep the build, and pool.end(), waiting forever. Destroying the
+    // connection makes the server abort its transaction without waiting on a
+    // ROLLBACK reply. The build is not awaited: the caller's
+    // closePostgresStorage() cancels it within its bounded close.
+    holder.release(true);
     build?.catch(() => undefined);
     throw error;
   }
