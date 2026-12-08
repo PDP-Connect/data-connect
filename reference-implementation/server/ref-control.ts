@@ -2064,8 +2064,7 @@ const DETAIL_GAP_PROJECTION_LIMIT = 100;
 
 async function getConnectorDetailGapProjection(
   connectorId: string,
-  connectorInstanceId?: string,
-  scope?: PersonScope
+  connectorInstanceId?: string
 ): Promise<DetailGapProjection> {
   try {
     const store = getDefaultConnectorDetailGapStore() as ConnectorDetailGapStoreLike;
@@ -2092,22 +2091,16 @@ async function getConnectorDetailGapProjection(
         store.listPendingGaps({ connectorId, includeNonRetryable: true, limit: DETAIL_GAP_PROJECTION_LIMIT })
       );
     }
-    // Owner-only reads: without a signed-in person (background work) the owner-display branch is not entered.
-    const distinctWaitingGaps = scope && connectorInstanceId && store.listOwnerDisplayPendingGaps
-      ? await store.listOwnerDisplayPendingGaps(scope, { connectorId, connectorInstanceId, limit: DETAIL_GAP_PROJECTION_LIMIT }).catch(() => null)
-      : null;
     return {
       gaps,
-      distinctWaitingGaps,
+      distinctWaitingGaps: null,
       latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
-      openGapCounts: connectorInstanceId && scope
-        ? await getOpenGapCounts(store, scope, connectorInstanceId)
-        : null,
+      openGapCounts: null,
       unreliable: false,
     };
   } catch {
@@ -2140,6 +2133,39 @@ async function getOpenGapCounts(
   } catch {
     return null;
   }
+}
+
+/**
+ * What only the signed-in person may read about a connection's missing items: the exact open-gap totals and the
+ * waiting rows with each item counted once. Made by {@link ownerGapReaderFor} for the person the route resolved;
+ * background work has no signed-in person and passes none, so it never reads these.
+ */
+export interface OwnerGapReader {
+  /** One connection: exact totals per stream and the distinct waiting rows, each null when it cannot be read. */
+  readonly connection: (connectorId: string, connectorInstanceId: string) => Promise<{
+    readonly distinctWaitingGaps: readonly PendingDetailGapSummary[] | null;
+    readonly openGapCounts: ReadonlyMap<string, OpenGapStreamCounts> | null;
+  }>;
+  /** A page of connections: the exact open-gap rows per connection, or null when they cannot be read. */
+  readonly page: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, readonly OpenGapCountRow[]> | null>;
+}
+
+export function ownerGapReaderFor(scope: PersonScope): OwnerGapReader {
+  const store = () => getDefaultConnectorDetailGapStore() as ConnectorDetailGapStoreLike;
+  return {
+    connection: async (connectorId, connectorInstanceId) => {
+      const gaps = store();
+      const [distinctWaitingGaps, openGapCounts] = await Promise.all([
+        gaps.listOwnerDisplayPendingGaps
+          ? gaps.listOwnerDisplayPendingGaps(scope, { connectorId, connectorInstanceId, limit: DETAIL_GAP_PROJECTION_LIMIT }).catch(() => null)
+          : null,
+        getOpenGapCounts(gaps, scope, connectorInstanceId),
+      ]);
+      return { distinctWaitingGaps, openGapCounts };
+    },
+    page: (connectorInstanceIds) =>
+      Promise.resolve(store().countOpenGapsByStreamForConnectorInstanceIds?.(scope, connectorInstanceIds)).then((rows) => rows ?? null).catch(() => null),
+  };
 }
 
 /**
@@ -5098,7 +5124,10 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(connectorInstanceIds: readonly string[], scope?: PersonScope): Promise<{
+async function loadPageProductEvidence(
+  connectorInstanceIds: readonly string[],
+  ownerGaps: OwnerGapReader | undefined
+): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -5138,7 +5167,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[], 
     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
       () => null
     ),
-    Promise.resolve(scope ? detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids) : null).catch(() => null),
+    ownerGaps ? ownerGaps.page(ids) : null,
     getDefaultConnectorAttentionStore()
       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
       .catch(() => null),
@@ -8096,8 +8125,8 @@ async function projectConnectorSummaryForInstance(
     readonly activeVisibleConnectionCount?: number;
     readonly liveCounts?: readonly StreamLiveCount[] | null;
     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
-    /** The signed-in person, for the owner-only gap reads; background work passes none. */
-    readonly scope?: PersonScope;
+    /** Owner-only gap reads for the signed-in person; background work passes none. */
+    readonly ownerGaps?: OwnerGapReader;
   } = {}
 ): Promise<ConnectorSummary | null> {
   const {
@@ -8226,7 +8255,11 @@ async function projectConnectorSummaryForInstance(
             unreliable: true,
           }
         )
-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId, options.scope),
+      : getConnectorDetailGapProjection(connectorId, connectorInstanceId).then(async (projection) =>
+          options.ownerGaps && !projection.unreliable
+            ? { ...projection, ...(await options.ownerGaps.connection(connectorId, connectorInstanceId)) }
+            : projection
+        ),
     pageProductEvidence
       ? Promise.resolve(
           pageProductEvidence.outboxByInstanceId?.get(connectorInstanceId) ?? {
@@ -9335,9 +9368,9 @@ async function projectConnectorSummaryIdentityPage(
   {
     includeRunSummaries,
     onProjectedSummary,
+    ownerGaps,
     ownerSubjectId,
     rows,
-    scope,
   }: {
     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
     readonly onProjectedSummary?: (input: {
@@ -9347,8 +9380,8 @@ async function projectConnectorSummaryIdentityPage(
     }) => Promise<void>;
     readonly ownerSubjectId: string;
     readonly rows: readonly ConnectorInstanceRow[];
-    /** The signed-in person, for the owner-only gap counts; background work passes none. */
-    readonly scope?: PersonScope;
+    /** Owner-only gap reads for the signed-in person; background work passes none. */
+    readonly ownerGaps?: OwnerGapReader;
   }
 ): Promise<readonly ConnectorSummary[]> {
   if (rows.some((row) => row.ownerSubjectId !== ownerSubjectId)) {
@@ -9356,7 +9389,7 @@ async function projectConnectorSummaryIdentityPage(
   }
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [pageEvidence, liveCounts, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(pageIds, scope),
+    loadPageProductEvidence(pageIds, ownerGaps),
     readSummaryPageLiveCounts(pageIds),
     loadConnectorSummaryProjectionDeps(controller, {
       connectorIds: rows.map((row) => row.connectorId),
@@ -9451,8 +9484,8 @@ interface ListConnectorSummaryPageOptions {
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   readonly limit: number;
   readonly ownerSubjectId: string;
-  /** The signed-in person, for the owner-only gap counts; background work passes none. */
-  readonly scope?: PersonScope;
+  /** Owner-only gap reads for the signed-in person; background work passes none. */
+  readonly ownerGaps?: OwnerGapReader;
   /**
    * Named semantic profile (Fable ruling §8). `undefined` = the full
    * (`detail`-shaped) response, unchanged. `identity_inventory` = R8.1's
@@ -9493,9 +9526,9 @@ export async function listConnectorSummaryPage(
     connectorId = null,
     includeRunSummaries = "singleton-active",
     limit,
+    ownerGaps,
     ownerSubjectId,
     profile,
-    scope,
   }: ListConnectorSummaryPageOptions
 ): Promise<
   | ListConnectorSummaryPageResult<ConnectorSummary>
@@ -9516,7 +9549,7 @@ export async function listConnectorSummaryPage(
       includeRunSummaries,
       ownerSubjectId,
       rows: identityPage.rows,
-      ...(scope ? { scope } : {}),
+      ...(ownerGaps ? { ownerGaps } : {}),
     });
   }
   const last = identityPage.rows.at(-1);
@@ -9563,15 +9596,15 @@ export async function listConnectorSourcesSummaryPage(
     after = null,
     includeRunSummaries = "singleton-active",
     limit,
+    ownerGaps,
     ownerSubjectId,
-    scope,
   }: {
     readonly after?: ConnectorIdentityPageBoundary | null;
     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
     readonly limit: number;
     readonly ownerSubjectId: string;
-    /** The signed-in person, for the owner-only gap counts; background work passes none. */
-    readonly scope?: PersonScope;
+    /** Owner-only gap reads for the signed-in person; background work passes none. */
+    readonly ownerGaps?: OwnerGapReader;
   }
 ): Promise<ListConnectorSummaryPageResult<ConnectorSummary>> {
   const identityPage = await listSourcesVisibleConnectorInstancePage(ownerSubjectId, { after, limit });
@@ -9579,7 +9612,7 @@ export async function listConnectorSourcesSummaryPage(
     includeRunSummaries,
     ownerSubjectId,
     rows: identityPage.rows,
-    ...(scope ? { scope } : {}),
+    ...(ownerGaps ? { ownerGaps } : {}),
   });
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
@@ -9711,22 +9744,22 @@ async function resolveOwnerVisibleConnectionForRoute(
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly ownerSubjectId?: string; readonly profile: "identity_inventory"; readonly scope?: PersonScope }
+  options: { readonly ownerSubjectId?: string; readonly profile: "identity_inventory" }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly ownerSubjectId?: string; readonly profile: "retained_count_summary"; readonly scope?: PersonScope }
+  options: { readonly ownerSubjectId?: string; readonly profile: "retained_count_summary" }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope }
+  options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope } = {}
+  options: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
   // The person whose connection this is. A caller with a request passes the
   // read authority's data owner; a background caller without one keeps the
@@ -9764,7 +9797,7 @@ export async function getConnectorSummaryForRoute(
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
-    ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
 }
 
@@ -9834,7 +9867,7 @@ function buildUnresolvedConnectorDetail(
 export async function getConnectorDetail(
   connectorId: string,
   controller?: ControllerLike | null,
-  options: { readonly ownerSubjectId?: string; readonly scope?: PersonScope } = {}
+  options: { readonly ownerGaps?: OwnerGapReader; readonly ownerSubjectId?: string } = {}
 ): Promise<ConnectorDetail> {
   // The person whose connection this is; a caller without a request keeps the
   // install owner it always read.
@@ -9871,7 +9904,7 @@ export async function getConnectorDetail(
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
-    ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
   if (isNullish(summary)) {
     // The connection resolved unambiguously, but the barrier-backed

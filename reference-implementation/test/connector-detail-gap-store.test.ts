@@ -20,6 +20,7 @@ import {
   sanitizeDetailGapMetadata,
 } from "../server/stores/connector-detail-gap-store.ts";
 import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { ownerGapReaderFor } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 
 // `runtime/index.ts` (the ambient signature for the still-JS runtime
@@ -123,6 +124,11 @@ test(
     assert.deepEqual(await gaps.listOwnerDisplayPendingGaps(firstScope, selection(second.connectorInstanceId)), []);
     const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(secondScope, [first.connectorInstanceId]);
     assert.equal(counts.size, 0, "the other person's connection gives no counts");
+    const viaReader = await ownerGapReaderFor(secondScope).connection(connectorId, first.connectorInstanceId);
+    assert.deepEqual(viaReader.distinctWaitingGaps, [], "the reader the route hands down is bound to its own person");
+    assert.equal(viaReader.openGapCounts?.size, 0);
+    assert.equal((await ownerGapReaderFor(firstScope).connection(connectorId, first.connectorInstanceId)).distinctWaitingGaps?.length, 1, "control: the owner's reader sees it");
+    assert.equal((await ownerGapReaderFor(secondScope).page([first.connectorInstanceId]))?.size, 0);
   })
 );
 

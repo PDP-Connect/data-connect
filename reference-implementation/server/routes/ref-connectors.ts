@@ -48,7 +48,7 @@ import {
 } from "../../operations/ref-connectors-list/pagination.ts";
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
-import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { OwnerGapReader } from "../ref-control.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
@@ -199,10 +199,10 @@ export interface MountRefConnectorsContext {
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string, options: { readonly ownerSubjectId: string; readonly scope: PersonScope }) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, options: { readonly ownerGaps?: OwnerGapReader; readonly ownerSubjectId: string }) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope }
+    options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
   ) => Promise<unknown | null> | unknown | null;
   getFleetHealthVerdict: (ownerSubjectId: string) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
@@ -212,7 +212,7 @@ export interface MountRefConnectorsContext {
   listConnectorSummaryPage?: (
     ownerSubjectId: string,
     request: ConnectorSummaryPageRequest,
-    scope: PersonScope
+    ownerGaps?: OwnerGapReader
   ) =>
     | Promise<{
         readonly data: readonly unknown[];
@@ -244,6 +244,8 @@ export interface MountRefConnectorsContext {
   purgeBrowserProfile?: BrowserProfilePurger;
   rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
+  /** Owner-only gap reads for the person this request signed in as. */
+  ownerGapReader?: (req: RouteRequest) => OwnerGapReader;
   requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
@@ -457,7 +459,7 @@ async function sendConnectionScopedConnectorSummary(
       } else if (profile === "retained_count_summary") {
         summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
       } else {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, scope: ownPersonScope(req) });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ...(ctx.ownerGapReader ? { ownerGaps: ctx.ownerGapReader(req) } : {}), ownerSubjectId });
       }
       if (summary === null || summary === undefined) {
         return [];
@@ -551,7 +553,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           getRuntimeStatus: ctx.getRuntimeStatus,
           listConnectorSummaries: () => [],
           listConnectorSummariesPage: () =>
-            listConnectorSummaryPage(ownerSubjectId, pageRequest, ownPersonScope(req)) as unknown as RefConnectorsListPage,
+            listConnectorSummaryPage(ownerSubjectId, pageRequest, ctx.ownerGapReader?.(req)) as unknown as RefConnectorsListPage,
         });
         res.json(envelope);
       } catch (err) {
@@ -622,7 +624,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id, { ownerSubjectId: ownDataOwner(req), scope: ownPersonScope(req) });
+                const detail = await ctx.getConnectorDetail(id, { ...(ctx.ownerGapReader ? { ownerGaps: ctx.ownerGapReader(req) } : {}), ownerSubjectId: ownDataOwner(req) });
                 if (!detail) {
                   return null;
                 }
