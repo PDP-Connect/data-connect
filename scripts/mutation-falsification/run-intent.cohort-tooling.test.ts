@@ -132,6 +132,8 @@ function freezeIntentFor(directory: string): {
         intentPath,
         "--selected-tests",
         join(reports, "selected-tests.txt"),
+        "--selection-outcome",
+        join(reports, "selection-outcome.txt"),
       ],
       { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
     )
