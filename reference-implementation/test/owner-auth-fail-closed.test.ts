@@ -15,6 +15,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createOwnerAuthPlaceholder, type OwnerAuthPlaceholder } from "../server/owner-auth.ts";
+import { createEphemeralInstanceIdentity } from "../server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 interface TestAuthRequestHeaders {
   accept?: string;
@@ -114,6 +117,7 @@ async function runRequireOwnerSession(
 // ── disabled + NOT allowed (hosted defense-in-depth) → fail closed ───────────
 test("disabled auth + allowUnauthenticatedWhenDisabled=false → JSON caller gets 401, no next()", async () => {
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     allowUnauthenticatedWhenDisabled: false,
     password: null,
   });
@@ -127,6 +131,7 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=false → JSON caller get
 
 test("disabled auth + allowUnauthenticatedWhenDisabled=false → HTML caller redirects to /owner/login", async () => {
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     allowUnauthenticatedWhenDisabled: false,
     password: null,
   });
@@ -138,6 +143,7 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=false → HTML caller red
 // ── disabled + allowed (local-dev / override) → open fall-through preserved ──
 test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (local-dev convenience)", async () => {
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     allowUnauthenticatedWhenDisabled: true,
     password: null,
   });
@@ -149,7 +155,7 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (l
 test("default (no posture supplied) preserves the historical open fall-through", async () => {
   // buildAsApp defaults the flag to true when no posture is supplied, so
   // low-level fixtures that construct the placeholder directly stay open.
-  const auth = createOwnerAuthPlaceholder({ password: null });
+  const auth = createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, password: null });
   const { nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
   assert.equal(nextCalled, true);
 });
@@ -157,6 +163,7 @@ test("default (no posture supplied) preserves the historical open fall-through",
 // ── enabled (password set) → always requires a session regardless of flag ────
 test("enabled auth + no session → 401 even when allowUnauthenticatedWhenDisabled=true", async () => {
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     allowUnauthenticatedWhenDisabled: true,
     password: "secret",
   });
@@ -182,7 +189,7 @@ function ownerSessionRoute(auth: OwnerAuthPlaceholder): (req: TestAuthRequest, r
 
 test("GET /owner/session: disabled auth that fails closed answers 401, not 204", async () => {
   const route = ownerSessionRoute(
-    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: false, password: null })
+    createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, allowUnauthenticatedWhenDisabled: false, password: null })
   );
   const { req, res } = makeReqRes({ accept: "application/json" });
   await route(req, res);
@@ -193,7 +200,7 @@ test("GET /owner/session: disabled auth that fails closed answers 401, not 204",
 
 test("GET /owner/session: disabled auth in the open local-dev posture answers 204", async () => {
   const route = ownerSessionRoute(
-    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: true, password: null })
+    createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, allowUnauthenticatedWhenDisabled: true, password: null })
   );
   const { req, res } = makeReqRes({ accept: "application/json" });
   await route(req, res);

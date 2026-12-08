@@ -64,6 +64,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   const settings = await request("/owner/people/first-invite", undefined, admin);
   assert.equal(settings.status, 200);
   assert.deepEqual(await settings.json(), {
+    displayName: null,
     hasOutsideAddress: false,
     invitingAllowed: false,
     object: "first_invite_check",

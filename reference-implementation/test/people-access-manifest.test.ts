@@ -521,6 +521,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",
+		"AS POST /owner/people/claim-unowned",
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",

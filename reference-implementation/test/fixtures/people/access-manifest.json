@@ -1693,6 +1693,13 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS POST /owner/people/claim-unowned": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -4400,6 +4407,13 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"console page /settings/people/before-invite": {
+			"class": "admin",
+			"evidence": "apps/console/src/app/(console)/settings/people/people-admin-only.test.ts",
+			"note": "Forwards the signed-in person's session to AS GET /owner/people/first-invite, which answers a member 404; the page then shows not found.",
+			"result": "refused",
+			"status": 404
+		},
 		"console page /settings/people": {
 			"class": "admin",
 			"evidence": "graph",
@@ -4441,6 +4455,13 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": {
+			"class": "admin",
+			"evidence": "apps/console/src/app/(console)/settings/people/people-admin-only.test.ts",
+			"note": "Forwards the signed-in person's session to AS POST /owner/people/claim-unowned, which answers a member 404; the action then reports the item as unavailable and returns nothing.",
+			"result": "refused",
+			"status": 404
 		},
 		"console action (console)/settings/people/people-actions.ts#createInvite": {
 			"class": "admin",
