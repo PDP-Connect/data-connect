@@ -54,6 +54,8 @@ export interface Computed {
 	routes: ForwardMap;
 	/** Entry key to paths the walk found that no server route, console page or file serves. */
 	other: ForwardMap;
+	/** Entry key to the functions it reaches that build a Cookie header (a place the session is attached to a request). */
+	sites: ForwardMap;
 }
 
 /**
@@ -66,11 +68,12 @@ export function computeMap(serverRouteKeys: readonly string[] = Object.keys(load
 		.routes.map(pagePatternFor)
 		.filter((pattern): pattern is NonNullable<typeof pattern> => pattern !== null);
 	const analyzer = new ForwardAnalyzer(diskFiles, CONSOLE_ALIAS_ROOT, serverRoutePatterns(serverRouteKeys), pages);
-	const computed: Computed = { other: {}, routes: {} };
+	const computed: Computed = { other: {}, routes: {}, sites: {} };
 	for (const key of sessionForwardKeys()) {
 		const { file, names } = consoleEntry(key);
 		const found = analyzer.targetsFrom(file, names);
 		computed.routes[key] = found.routes;
+		computed.sites[key] = found.sites;
 		if (found.other.length > 0) computed.other[key] = found.other;
 	}
 	return computed;
@@ -86,11 +89,13 @@ export interface StoredMap {
 	 * name, so it stays unproven until each path is read and moved to `reviewed` with a reason, or to a mapped route.
 	 */
 	unread: ForwardMap;
+	/** Entry key to the functions it reaches that build a Cookie header; each must be one the cookie check drove. */
+	cookieSites: ForwardMap;
 }
 
 export function loadMap(): StoredMap {
 	const stored = JSON.parse(readFileSync(MAP_PATH, "utf8")) as Partial<StoredMap>;
-	return { reviewed: stored.reviewed ?? {}, routes: stored.routes ?? {}, unread: stored.unread ?? {} };
+	return { reviewed: stored.reviewed ?? {}, routes: stored.routes ?? {}, unread: stored.unread ?? {}, cookieSites: stored.cookieSites ?? {} };
 }
 
 const DOC =
@@ -107,5 +112,5 @@ if (process.argv.includes("--write") && process.argv[1]?.endsWith("console-forwa
 		const rest = paths.filter((path) => !kept.includes(path));
 		if (rest.length > 0) unread[key] = rest;
 	}
-	writeFileSync(MAP_PATH, `${JSON.stringify({ _doc: DOC, reviewed, routes: computed.routes, unread }, null, "\t")}\n`);
+	writeFileSync(MAP_PATH, `${JSON.stringify({ _doc: DOC, reviewed, routes: computed.routes, unread, cookieSites: computed.sites }, null, "\t")}\n`);
 }

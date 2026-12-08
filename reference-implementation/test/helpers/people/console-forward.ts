@@ -29,7 +29,7 @@
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
 export interface SourceFiles {
@@ -48,7 +48,25 @@ interface FunctionInfo {
 	/** Set when the function sends `${getAsInternalUrl()}${PREFIX}${path}`: its callers' relative paths gain this prefix. */
 	prefix?: string;
 	/** Calls by plain name, with the first argument's path text, or null when it is not a string or template. */
-	readonly calls: { callee: string; arg: string | null }[];
+	readonly calls: { callee: string; arg: string | null; args: CallArg[] }[];
+	/** The function's own parameter names, in order. */
+	readonly params: string[];
+	/** Parameters that appear in the address a `fetch` in this function sends to: the caller chooses the path. */
+	readonly fetchParams: Set<string>;
+	/** The function builds a `Cookie` header: a place a person's session is attached to a request. */
+	cookieSite: boolean;
+	/** `fetch` calls in this function whose address the walk cannot read. */
+	readonly fetchHoles: string[];
+	/** Other things in this function the walk cannot follow (a dynamic import, a computed call). */
+	readonly holes: string[];
+	/** The function can attach the caller's session to a request: it names a session helper or builds a Cookie header. */
+	sessionCapable: boolean;
+}
+
+/** One argument of a call: its path text when it is a string, template or module constant; or the parameter it passes on. */
+interface CallArg {
+	readonly text: string | null;
+	readonly param: string | null;
 }
 
 interface ModuleInfo {
@@ -60,6 +78,18 @@ interface ModuleInfo {
 	readonly functions: Map<string, FunctionInfo>;
 	/** Top-level `const NAME = "text"`. */
 	readonly constants: Map<string, string>;
+	/** Names imported from a relative or aliased file that could not be found. */
+	readonly unresolvedImports: Set<string>;
+	/** Module-level names bound to something that is not a function the walk reads. */
+	readonly valueNames: Set<string>;
+	/** Local names bound to a server URL getter's result (`const asUrl = getAsInternalUrl()`). */
+	readonly urlAliases: Set<string>;
+	/** Names this module re-exports from a package, which the walk does not read. */
+	readonly externalNames: Set<string>;
+	/** The module has `export * from` a package. */
+	externalStar: boolean;
+	/** The module is a client component: its `fetch` calls run in the person's own browser. */
+	client: boolean;
 }
 
 const URL_GETTERS = new Set(["getAsInternalUrl", "getRsInternalUrl"]);
@@ -186,6 +216,12 @@ export class ForwardAnalyzer {
 		);
 		const info: ModuleInfo = {
 			constants: new Map(),
+			unresolvedImports: new Set(),
+			valueNames: new Set(),
+			urlAliases: new Set(),
+			externalNames: new Set(),
+			externalStar: false,
+			client: false,
 			functions: new Map(),
 			imports: new Map(),
 			namespaces: new Map(),
@@ -198,7 +234,7 @@ export class ForwardAnalyzer {
 		const unit = (name: string): FunctionInfo => {
 			let found = info.functions.get(name);
 			if (!found) {
-				found = { calls: [], paths: [], refs: new Set() };
+				found = { calls: [], cookieSite: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchHoles: [], holes: [], sessionCapable: false };
 				info.functions.set(name, found);
 			}
 			return found;
@@ -212,9 +248,10 @@ export class ForwardAnalyzer {
 			const urlPrefixed =
 				node.head.text === "" &&
 				first &&
-				ts.isCallExpression(first.expression) &&
-				ts.isIdentifier(first.expression.expression) &&
-				URL_GETTERS.has(first.expression.expression.text);
+				((ts.isCallExpression(first.expression) &&
+					ts.isIdentifier(first.expression.expression) &&
+					URL_GETTERS.has(first.expression.expression.text)) ||
+					(ts.isIdentifier(first.expression) && info.urlAliases.has(first.expression.text)));
 			const spans = urlPrefixed ? node.templateSpans.slice(1) : node.templateSpans;
 			let usedConstant = false;
 			const spanText = (span: ts.TemplateSpan): string => {
@@ -237,19 +274,96 @@ export class ForwardAnalyzer {
 			if (usedConstant && spans.length >= 2 && constantThenFinal && /^\/[^:]*:x$/.test(joined)) return { prefix: joined.slice(0, -2), text: joined };
 			return { prefix: null, text: joined };
 		};
-		const collect = (node: ts.Node, into: FunctionInfo): void => {
+		/** What a call argument is: path text (a string, template or module constant), or a parameter passed on. */
+		const argOf = (node: ts.Expression | undefined, into: FunctionInfo): CallArg => {
+			if (!node) return { param: null, text: null };
+			if (ts.isIdentifier(node)) {
+				if (info.constants.has(node.text)) return { param: null, text: info.constants.get(node.text) as string };
+				if (into.params.includes(node.text)) return { param: node.text, text: null };
+				return { param: null, text: null };
+			}
+			const found = pathOf(node);
+			return { param: null, text: found && !found.prefix ? found.text : null };
+		};
+		/**
+		 * The address `fetch` is given. `readable` when it is a string, or a template that starts at a server URL getter or
+		 * at a "/"; `pathParam` is the parameter that is the whole path (`${getAsInternalUrl()}${path}`): the caller chooses it.
+		 */
+		const addressOf = (node: ts.Expression, fn: ts.Node | undefined, depth = 0): { readable: boolean; pathParam?: string } => {
+			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { readable: true };
+			if (ts.isParenthesizedExpression(node) || ts.isAwaitExpression(node)) return addressOf(node.expression, fn, depth);
+			if (ts.isTemplateExpression(node)) {
+				const first = node.templateSpans[0];
+				const head = first?.expression;
+				const getter =
+					node.head.text === "" &&
+					!!head &&
+					((ts.isCallExpression(head) && ts.isIdentifier(head.expression) && URL_GETTERS.has(head.expression.text)) ||
+						(ts.isIdentifier(head) && info.urlAliases.has(head.text)));
+				// `${ROUTE}${path}`: a module constant that is itself a path, then the caller's rest.
+				const constantPath = node.head.text === "" && !!head && ts.isIdentifier(head) && (info.constants.get(head.text) ?? "").startsWith("/");
+				if (getter || constantPath) {
+					const next = node.templateSpans[1];
+					const whole = first?.literal.text === "" && next && ts.isIdentifier(next.expression) ? next.expression.text : undefined;
+					return whole ? { pathParam: whole, readable: true } : { readable: true };
+				}
+				return { readable: node.head.text.startsWith("/") };
+			}
+			// `new URL(address)`, and `url.toString()` / `url.href` for a local `url` built that way.
+			if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "URL" && node.arguments?.[0])
+				return addressOf(node.arguments[0], fn, depth);
+			if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "toString" && node.arguments.length === 0)
+				return addressOf(node.expression.expression, fn, depth);
+			if (ts.isPropertyAccessExpression(node) && node.name.text === "href") return addressOf(node.expression, fn, depth);
+			if (ts.isIdentifier(node) && fn && depth < 2) {
+				// A local constant built from a readable address.
+				let init: ts.Expression | undefined;
+				const find = (child: ts.Node): void => {
+					if (ts.isVariableDeclaration(child) && ts.isIdentifier(child.name) && child.name.text === node.text && child.initializer) init = child.initializer;
+					ts.forEachChild(child, find);
+				};
+				find(fn);
+				return init ? addressOf(init, fn, depth + 1) : { readable: false };
+			}
+			return { readable: false };
+		};
+		const collect = (node: ts.Node, into: FunctionInfo, owner?: ts.Node): void => {
 			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
 				const found = isComparedNotSent(node) ? null : pathOf(node);
 				if (found?.prefix) into.prefix = found.prefix;
 				else if (found) into.paths.push(found.text);
 			}
-			if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-				const argument = node.arguments[0];
-				const found = argument ? pathOf(argument) : null;
-				into.calls.push({ arg: found && !found.prefix ? found.text : null, callee: node.expression.text });
+			if (ts.isCallExpression(node)) {
+				if (ts.isIdentifier(node.expression)) {
+					const argument = node.arguments[0];
+					const found = argument ? pathOf(argument) : null;
+					into.calls.push({
+						arg: found && !found.prefix ? found.text : null,
+						args: node.arguments.map((argument) => argOf(argument, into)),
+						callee: node.expression.text,
+					});
+				}
+				const callee = node.expression;
+				if (callee.kind === ts.SyntaxKind.ImportKeyword) {
+					const spec = node.arguments[0];
+					const target = spec && ts.isStringLiteralLike(spec) ? this.resolveImport(file, spec.text) : null;
+					if (target) {
+						// A literal dynamic import is followed like a namespace import: every function in the file is reachable.
+						info.namespaces.set(`import:${target}`, target);
+						into.refs.add(`import:${target}`);
+					} else into.holes.push("a dynamic import() the walk does not follow");
+				}
+				if (ts.isElementAccessExpression(callee)) into.holes.push("a call through a computed property");
+				const isFetch = (ts.isIdentifier(callee) && callee.text === "fetch") || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
+				if (isFetch) {
+					const address = node.arguments[0] ? addressOf(node.arguments[0], owner) : { readable: false };
+					if (!address.readable) into.fetchHoles.push("a fetch to an address the walk cannot read");
+					else if (address.pathParam && into.params.includes(address.pathParam)) into.fetchParams.add(address.pathParam);
+				}
 			}
 			if (ts.isIdentifier(node)) {
 				into.refs.add(node.text);
+				if (node.text === "withOwnerSessionCookie" || node.text === "getOwnerSessionCookieHeader") into.sessionCapable = true;
 				// A module path constant named in code (`send(ADD_PATH)`) is a path this unit holds. One inside a template
 				// span is the template's prefix, which `pathOf` reads; one that is only compared is not sent.
 				const constant = info.constants.get(node.text);
@@ -261,7 +375,24 @@ export class ForwardAnalyzer {
 				)
 					into.paths.push(constant);
 			}
-			ts.forEachChild(node, (child) => collect(child, into));
+			// A Cookie header built here: an object key `Cookie`/`cookie`, or `headers.set("cookie", ...)`.
+			if (
+				((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+					(ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+					node.name.text.toLowerCase() === "cookie") ||
+				(ts.isCallExpression(node) &&
+					ts.isPropertyAccessExpression(node.expression) &&
+					["set", "append", "setHeader"].includes(node.expression.name.text) &&
+					node.arguments[0] !== undefined &&
+					ts.isStringLiteralLike(node.arguments[0]) &&
+					node.arguments[0].text.toLowerCase() === "cookie")
+			)
+				{ into.cookieSite = true; into.sessionCapable = true; }
+			ts.forEachChild(node, (child) => collect(child, into, owner));
+		};
+		const collectFunction = (node: ts.FunctionLikeDeclaration, into: FunctionInfo): void => {
+			for (const parameter of node.parameters) if (ts.isIdentifier(parameter.name)) into.params.push(parameter.name.text);
+			collect(node, into, node);
 		};
 
 		// Module string constants (`const ROUTE = "/api/x"`), so a template that holds one reads as its text.
@@ -274,11 +405,37 @@ export class ForwardAnalyzer {
 			}
 		}
 
+		info.client = source.statements.some(
+			(statement) => ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression) && statement.expression.text === "use client",
+		);
+		const aliases = (node: ts.Node): void => {
+			if (
+				ts.isVariableDeclaration(node) &&
+				ts.isIdentifier(node.name) &&
+				node.initializer &&
+				ts.isCallExpression(node.initializer) &&
+				ts.isIdentifier(node.initializer.expression) &&
+				URL_GETTERS.has(node.initializer.expression.text)
+			)
+				info.urlAliases.add(node.name.text);
+			ts.forEachChild(node, aliases);
+		};
+		aliases(source);
+
 		for (const statement of source.statements) {
 			if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
 				const target = this.resolveImport(file, statement.moduleSpecifier.text);
 				const clause = statement.importClause;
-				if (!(target && clause)) continue;
+				if (!clause) continue;
+				if (!target) {
+					// A relative or aliased file that is not there: every name taken from it is a call the walk cannot follow.
+					if (/^(\.|@\/)/.test(statement.moduleSpecifier.text)) {
+						if (clause.name) info.unresolvedImports.add(clause.name.text);
+						if (clause.namedBindings && ts.isNamedImports(clause.namedBindings))
+							for (const element of clause.namedBindings.elements) info.unresolvedImports.add(element.name.text);
+					}
+					continue;
+				}
 				if (clause.name) info.imports.set(clause.name.text, { from: target, name: "default" });
 				const bindings = clause.namedBindings;
 				if (bindings && ts.isNamedImports(bindings)) {
@@ -298,7 +455,13 @@ export class ForwardAnalyzer {
 				ts.isStringLiteral(statement.moduleSpecifier)
 			) {
 				const target = this.resolveImport(file, statement.moduleSpecifier.text);
-				if (!target) continue;
+				if (!target) {
+					// Re-exported from a package: the walk does not read packages.
+					const named = statement.exportClause;
+					if (named && ts.isNamedExports(named)) for (const element of named.elements) info.externalNames.add(element.name.text);
+					else info.externalStar = true;
+					continue;
+				}
 				const clause = statement.exportClause;
 				if (clause && ts.isNamedExports(clause)) {
 					for (const element of clause.elements)
@@ -313,14 +476,24 @@ export class ForwardAnalyzer {
 				continue;
 			}
 			if (ts.isFunctionDeclaration(statement) && statement.name) {
-				collect(statement, unit(statement.name.text));
+				collectFunction(statement, unit(statement.name.text));
 				continue;
 			}
 			if (ts.isVariableStatement(statement)) {
 				for (const declaration of statement.declarationList.declarations) {
 					if (ts.isIdentifier(declaration.name) && isFunctionLike(declaration.initializer)) {
-						collect(declaration.initializer, unit(declaration.name.text));
+						collectFunction(declaration.initializer, unit(declaration.name.text));
+					} else if (
+						ts.isIdentifier(declaration.name) &&
+						declaration.initializer &&
+						ts.isCallExpression(declaration.initializer) &&
+						declaration.initializer.arguments.some(isFunctionLike)
+					) {
+						// `const check = cache(async () => ...)`: the wrapped function is what the name runs.
+						for (const argument of declaration.initializer.arguments)
+							if (isFunctionLike(argument)) collectFunction(argument, unit(declaration.name.text));
 					} else {
+						if (ts.isIdentifier(declaration.name)) info.valueNames.add(declaration.name.text);
 						collect(declaration, unit("<module>"));
 					}
 				}
@@ -366,7 +539,7 @@ export class ForwardAnalyzer {
 	 * handler (a link, not a call), or neither (`other`). A path in `other` is a call to something no mounted route
 	 * serves, or a path this analyzer cannot place; the map test fails on it until someone has reviewed it.
 	 */
-	targetsFrom(file: string, names: readonly string[] | null): { routes: string[]; other: string[] } {
+	targetsFrom(file: string, names: readonly string[] | null): { routes: string[]; other: string[]; sites: string[] } {
 		type Node = { file: string; name: string };
 		const idOf = (node: Node) => `${node.file}#${node.name}`;
 		const edges = new Map<string, Node[]>();
@@ -414,6 +587,19 @@ export class ForwardAnalyzer {
 		// `requestPeople`, which calls `fetch`). Elsewhere it is a link to a console page.
 		const callsWithin = (node: Node, depth: number): boolean =>
 			canCall(node) || (depth > 0 && (edges.get(idOf(node)) ?? []).some((next) => callsWithin(next, depth - 1)));
+		/** Whether a server call is reachable from here at any depth the graph has. */
+		const reachesCall = (start: Node): boolean => {
+			const seen = new Set<string>();
+			const queue = [start];
+			while (queue.length > 0) {
+				const next = queue.pop() as Node;
+				if (seen.has(idOf(next))) continue;
+				seen.add(idOf(next));
+				if (canCall(next)) return true;
+				queue.push(...(edges.get(idOf(next)) ?? []));
+			}
+			return false;
+		};
 		const routes = new Set<string>();
 		const other = new Set<string>();
 		const consumed = new Set<string>();
@@ -462,7 +648,86 @@ export class ForwardAnalyzer {
 		});
 		for (const path of [...other])
 			if (prefixes.some((prefix) => this.isConsolePath(`${prefix}${path}`))) other.delete(path);
-		return { other: [...other].sort(), routes: [...routes].sort() };
+
+		// Fail closed. Anything the walk reached but cannot follow keeps the entry open: it may call a route this list
+		// does not name, and a settled route beside it must not make the entry look complete.
+		const where = (node: Node) => `${this.relative(node.file)}#${node.name}`;
+		const calleeOf = (node: Node, name: string): Node | null => {
+			const module = this.load(node.file);
+			if (module.functions.has(name)) return { file: node.file, name };
+			const imported = module.imports.get(name);
+			return imported ? this.resolveExport(imported.from, imported.name) : null;
+		};
+		// The parameters of each function that choose the path a `fetch` sends to, through any depth of wrappers.
+		const pathParams = new Map<string, Set<number>>();
+		for (const node of nodes.values()) {
+			const fn = this.load(node.file).functions.get(node.name);
+			pathParams.set(idOf(node), new Set([...(fn?.fetchParams ?? [])].map((param) => fn?.params.indexOf(param) ?? -1).filter((index) => index >= 0)));
+		}
+		for (let changed = true; changed; ) {
+			changed = false;
+			for (const node of nodes.values()) {
+				const fn = this.load(node.file).functions.get(node.name);
+				const mine = pathParams.get(idOf(node));
+				if (!(fn && mine)) continue;
+				for (const call of fn.calls) {
+					const target = calleeOf(node, call.callee);
+					for (const index of target ? (pathParams.get(idOf(target)) ?? []) : []) {
+						const own = fn.params.indexOf(call.args[index]?.param ?? "");
+						if (own >= 0 && !mine.has(own)) {
+							mine.add(own);
+							changed = true;
+						}
+					}
+				}
+			}
+		}
+		const isExternal = (file: string, name: string): boolean => {
+			const module = this.load(file);
+			const imported = module.imports.get(name);
+			if (imported) return this.load(imported.from).externalStar || this.load(imported.from).externalNames.has(imported.name) || this.load(imported.from).reexports.some((reexport) => reexport.exported === name && this.load(reexport.from).externalNames.has(reexport.local ?? name));
+			return false;
+		};
+		// An entry whose own argument chooses the path a server call goes to: the browser names the destination.
+		for (const name of starts) {
+			const start = { file, name };
+			const own = this.load(file).functions.get(name);
+			if (own && !this.load(file).client && (pathParams.get(idOf(start))?.size ?? 0) > 0) other.add(`the caller chooses the path (${where(start)})`);
+		}
+		for (const node of nodes.values()) {
+			const module = this.load(node.file);
+			const fn = module.functions.get(node.name);
+			// A client component runs in the person's own browser: its calls carry the browser's own cookies.
+			if (!fn || module.client) continue;
+			if (fn.sessionCapable) for (const found of fn.fetchHoles) other.add(`${found} (${where(node)})`);
+			for (const found of fn.holes) other.add(`${found} (${where(node)})`);
+			for (const call of fn.calls) {
+				if (module.unresolvedImports.has(call.callee))
+					other.add(`a call to ${call.callee}, imported from a file the walk cannot find (${where(node)})`);
+				const target = calleeOf(node, call.callee);
+				if (!target && module.imports.has(call.callee) && !isExternal(node.file, call.callee))
+					other.add(`a call to ${call.callee}, imported by a name the walk cannot resolve to a function (${where(node)})`);
+				for (const index of target ? (pathParams.get(idOf(target)) ?? []) : []) {
+					const supplies = fn.sessionCapable || (target ? (this.load(target.file).functions.get(target.name)?.sessionCapable ?? false) : false);
+					const argument = call.args[index];
+					if (supplies && (!argument || (argument.text === null && argument.param === null)))
+						other.add(`a path handed to ${call.callee} that the walk cannot read (${where(node)})`);
+				}
+			}
+			// A path in a function that reaches a server call only beyond the two-call limit was read as a link.
+			if (!callsWithin(node, 2) && reachesCall(node) && fn.paths.some((path) => this.isPathLike(path)))
+				other.add(`a path that reaches a server call only beyond the walk's two-call limit (${where(node)})`);
+		}
+		const sites = [...nodes.values()]
+			.filter((node) => this.load(node.file).functions.get(node.name)?.cookieSite)
+			.map(where)
+			.sort();
+		return { other: [...other].sort(), routes: [...routes].sort(), sites };
+	}
+
+	/** A file as the reports name it: relative to the console source when it is inside it. */
+	private relative(file: string): string {
+		return relative(this.aliasRoot, file);
 	}
 }
 

@@ -278,6 +278,18 @@ export interface SessionForwardObservation {
 	readonly sent: Record<"A" | "B", readonly ForwardedRequest[]>;
 	/** The session cookie each person's browser holds. */
 	readonly sessions: Record<"A" | "B", string>;
+	/**
+	 * Each place the console attaches a session to a request that the drive ran, with how many requests to the path it
+	 * is known to send reached the server for each person. A site is driven when both people's count is above zero.
+	 */
+	readonly sites: readonly { readonly site: string; readonly path: string; readonly sent: Record<"A" | "B", number> }[];
+}
+
+/** The sites (see `ForwardAnalyzer`: a function that builds a Cookie header) that were run and seen for both people. */
+export function drivenSites(observation: SessionForwardObservation): Set<string> {
+	const driven = new Set<string>();
+	for (const entry of observation.sites) if (entry.sent.A > 0 && entry.sent.B > 0) driven.add(entry.site);
+	return driven;
 }
 
 const OWN_COOKIE_NAMES = new Set(["pdpp_owner_session", "pdpp_owner_csrf"]);
@@ -307,6 +319,8 @@ export function foreignForwards(observation: SessionForwardObservation): string[
 		const foreign = cookiePairs(observation.sessions[other]).map((pair) => pair.value);
 		for (const sent of observation.sent[person]) {
 			const label = `${person}'s request ${sent.method} ${sent.path}`;
+			// A request that carries only the owner bearer is not a session forward: the bearer seam settles it.
+			if (sent.cookie === null && sent.authorization !== null) continue;
 			if (sent.cookie === null) {
 				problems.push(`${label} carried no cookie`);
 				continue;
@@ -330,46 +344,69 @@ export function foreignForwards(observation: SessionForwardObservation): string[
 }
 
 /**
- * The console functions that forward the caller's cookie, one per way the console builds the forward: the shared
- * `withOwnerSessionCookie` helper (a dashboard check, a session action), and the session cookie joined with a
- * CSRF token read from the server's login page (the recovery-kit export). Each runs as A, then B, then A, then B,
- * and every request they send to the servers is recorded with the headers it carried. Nothing is stubbed: the
- * console code and the server are the real ones.
+ * The console functions that attach the caller's session to a request, one per place the console builds the
+ * forward: the shared `withOwnerSessionCookie` helper (a dashboard check, a session action), and each client that
+ * joins the session cookie with a CSRF token read from the server's login page. Each runs as A, then B, then A,
+ * then B, and every request they send to the servers is recorded with the headers it carried, with the place it
+ * ran. Nothing is stubbed: the console code and the server are the real ones. Each call is one that changes
+ * nothing for a person: an id that names nothing, a stale revision, a password that is wrong.
  */
 export async function driveSessionForward(world: PeopleWorld): Promise<SessionForwardObservation> {
 	const harness = await startConsoleHarness(world);
-	const { readDashboardOwnerSession } = harness.ownerToken as unknown as {
-		readDashboardOwnerSession(): Promise<boolean>;
+	const load = async <T>(...segments: string[]): Promise<T> =>
+		(await import(pathToFileURL(join(APP, "(console)", ...segments)).href)) as T;
+	const { readDashboardOwnerSession } = harness.ownerToken as unknown as { readDashboardOwnerSession(): Promise<boolean> };
+	const sessionActions = await load<{ revokeOwnerBearerAction(id: string): Promise<unknown> }>("settings", "owner-sessions-actions.ts");
+	const installClient = await load<{ uninstallConnector(key: string): Promise<unknown> }>("lib", "connector-install-client.ts");
+	const configClient = await load<{ patchAppConfig(patch: { field: "closeToTray"; value: boolean }, revision: string): Promise<unknown> }>("lib", "app-config-client.ts");
+	const reachability = await load<{ forwardReachability(path: string, body?: Record<string, unknown>): Promise<unknown> }>("settings", "reachability-forward.ts");
+	const accountScope = await load<{ readDashboardOwnerAccountScope(): Promise<unknown> }>("lib", "owner-account-scope.ts");
+	const credentialClient = await load<{ revealOwnerCredential(): Promise<unknown> }>("lib", "owner-credential-client.ts");
+	const quiet = async (run: () => Promise<unknown>) => {
+		try {
+			await run();
+		} catch {
+			// A refusal is an answer; what is observed is the request the console sent.
+		}
 	};
-	const sessionActions: { revokeOwnerBearerAction(id: string): Promise<unknown> } = await import(
-		pathToFileURL(join(APP, "(console)", "settings", "owner-sessions-actions.ts")).href
-	);
+	const operations: { site: string; path: string; run: () => Promise<unknown> }[] = [
+		{ path: "/owner/session", run: () => readDashboardOwnerSession(), site: "app/(console)/lib/owner-token.ts#withOwnerSessionCookie" },
+		{ path: "/owner/bearers/", run: () => quiet(() => sessionActions.revokeOwnerBearerAction(`tok_${"x".repeat(43)}`)), site: "app/(console)/lib/owner-token.ts#withOwnerSessionCookie" },
+		{ path: "/v1/owner/recovery-kit/export", run: () => quiet(() => harness.exportRecoveryKitAction("not-the-owner-password")), site: "app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode" },
+		{ path: "/v1/owner/connector-install/uninstall", run: () => quiet(() => installClient.uninstallConnector("no-such-connector")), site: "app/(console)/lib/connector-install-client.ts#connectorInstallFetch" },
+		{ path: "/v1/owner/app-config", run: () => quiet(() => configClient.patchAppConfig({ field: "closeToTray", value: false }, "no-such-revision")), site: "app/(console)/lib/app-config-client.ts#appConfigFetch" },
+		{ path: "/v1/owner/reachability", run: () => quiet(() => reachability.forwardReachability("/host-settings", { expectedRevision: "no-such-revision", mode: "off", port: null })), site: "app/(console)/settings/reachability-forward.ts#forwardReachability" },
+		{ path: "/owner/sessions", run: () => quiet(() => accountScope.readDashboardOwnerAccountScope()), site: "app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload" },
+		{ path: "/v1/owner/credential/reveal", run: () => quiet(() => credentialClient.revealOwnerCredential()), site: "app/(console)/lib/owner-credential-client.ts#revealOwnerCredential" },
+	];
 	const sent: Record<"A" | "B", ForwardedRequest[]> = { A: [], B: [] };
+	const counts = operations.map(() => ({ A: 0, B: 0 }));
 	const realFetch = globalThis.fetch;
-	let current: "A" | "B" | null = null;
+	let current: { person: "A" | "B"; operation: number } | null = null;
 	const servers = [world.asUrl, world.rsUrl];
 	globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
 		const url = input instanceof Request ? input.url : String(input);
 		if (current && servers.some((server) => url.startsWith(server))) {
 			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-			sent[current].push({
+			const request = {
 				authorization: headers.get("authorization"),
 				cookie: headers.get("cookie"),
 				method: (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(),
 				path: new URL(url).pathname,
-			});
+			};
+			sent[current.person].push(request);
+			const operation = operations[current.operation];
+			if (operation && request.cookie !== null && request.path.includes(operation.path))
+				(counts[current.operation] as { A: number; B: number })[current.person]++;
 		}
 		return realFetch(input, init);
 	}) as typeof fetch;
 	try {
 		for (const person of ["A", "B", "A", "B"] as const) {
-			current = person;
-			await harness.asRequest(person, async () => {
-				await readDashboardOwnerSession();
-				// An id that names no bearer of anyone's: the server refuses it, and nothing changes.
-				await sessionActions.revokeOwnerBearerAction(`tok_${"x".repeat(43)}`);
-				await harness.exportRecoveryKitAction("not-the-owner-password");
-			});
+			for (const [operation, entry] of operations.entries()) {
+				current = { operation, person };
+				await harness.asRequest(person, () => quiet(entry.run));
+			}
 		}
 	} finally {
 		current = null;
@@ -378,6 +415,7 @@ export async function driveSessionForward(world: PeopleWorld): Promise<SessionFo
 	return {
 		sent,
 		sessions: { A: world.people.A.sessionCookie, B: world.people.B.sessionCookie },
+		sites: operations.map((operation, index) => ({ path: operation.path, sent: counts[index] as { A: number; B: number }, site: operation.site })),
 	};
 }
 
@@ -388,8 +426,12 @@ export interface SessionForwardFacts {
 	/** The manifest entries of the routes this entry forwards to. */
 	readonly targets: readonly { readonly key: string; readonly result: string; readonly evidence?: string | undefined }[];
 	readonly cookieIsOwn: boolean;
-	/** Paths the walk found in the entry's code and could not place: it may call a server route the map does not name. */
+	/** Things the walk found in the entry's code and could not place or follow: it may call a server route the map does not name. */
 	readonly unread: readonly string[];
+	/** The places this entry reaches that attach a session to a request (a function that builds a Cookie header). */
+	readonly sites: readonly string[];
+	/** The places the cookie check ran and saw carry only the caller's own session, for both people. */
+	readonly driven: ReadonlySet<string>;
 	/** The entry reaches the owner bearer, and B's bearer reads A's records. */
 	readonly bearerLeaks: boolean;
 }
@@ -406,7 +448,11 @@ export function sessionForwardOutcome(
 	if (!facts.cookieIsOwn) return { result: "cannot_drive", unproven: "a forward carried a cookie that is not the caller's own" };
 	if (facts.bearerLeaks) return { result: "cannot_drive", unproven: "the owner bearer it reaches reads A's records" };
 	if (facts.unread.length > 0)
-		return { result: "cannot_drive", unproven: `the walk cannot place ${facts.unread.join(", ")}, so it may call a route the map does not name` };
+		return { result: "cannot_drive", unproven: `the walk cannot place or follow ${facts.unread.join(", ")}, so it may call a route the map does not name` };
+	// The cookie check ran only some of the places that attach a session. An entry that reaches another one is not covered by it.
+	const undriven = facts.sites.filter((site) => !facts.driven.has(site));
+	if (undriven.length > 0)
+		return { result: "cannot_drive", unproven: `it reaches ${undriven.join(", ")}, which attaches a session and which the cookie check did not run` };
 	if (facts.targets.length === 0)
 		return { result: "cannot_drive", unproven: "the call walk found no route it forwards to, so no entry carries the proof" };
 	// Only an entry that a request or a named two-person test settled carries proof; one settled by reading code does not.

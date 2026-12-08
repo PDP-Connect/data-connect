@@ -123,6 +123,17 @@ test("each console entry forwards to exactly the routes the map lists, over the 
 	assert.deepEqual(listedProblems(live.routes, loadMap().routes), []);
 });
 
+test("each console entry reaches exactly the session-attaching functions the map lists", () => {
+	const stored = loadMap().cookieSites;
+	const problems: string[] = [];
+	for (const key of Object.keys(live.sites).sort()) {
+		const now = live.sites[key] ?? [];
+		const listed = stored[key] ?? [];
+		if (now.join("|") !== listed.join("|")) problems.push(`${key} now reaches ${JSON.stringify(now)}, the map lists ${JSON.stringify(listed)}; ${REGENERATE}`);
+	}
+	assert.deepEqual(problems, []);
+});
+
 test("every route a console entry forwards to has its own manifest entry", () => {
 	assert.deepEqual(entryProblems(loadMap().routes, loadManifestEntries()), []);
 });
@@ -179,6 +190,54 @@ export async function install() { return send(INSTALL_PATH); }`,
 	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["act"]), ["AS POST /owner/sessions/revoke-all"]);
 });
 
+test("a destination the walk cannot read is left over beside one it can, and a call it cannot follow is too", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { send, other } from "./client.ts";
+import { missing } from "./not-there.ts";
+export async function act(url: string, path: string) {
+	await send("/owner/sessions/revoke-all");
+	await fetch(url, await withOwnerSessionCookie({}));
+	await send(build(path));
+	await other();
+	await missing();
+	const handlers: Record<string, () => void> = {};
+	handlers["x"]();
+}`,
+			"/app/client.ts": `async function post(path: string) { return fetch(\`\${getAsInternalUrl()}\${path}\`, await withOwnerSessionCookie({})); }
+export async function send(path: string) { return post(path); }
+export async function other() { return import(somewhere); }`,
+		},
+		ROUTES,
+	);
+	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
+	assert.deepEqual(found.routes, ["AS POST /owner/sessions/revoke-all"]);
+	const text = found.other.join("\n");
+	assert.match(text, /a fetch to an address the walk cannot read \(a\.ts#act\)|a fetch to an address the walk cannot read/);
+	assert.match(text, /a path handed to send that the walk cannot read/);
+	// An entry whose own argument names the path leaves the destination to the browser.
+	assert.match(analyzerOver({ "/app/b.ts": `export async function act(path: string) { return fetch(\`\${getAsInternalUrl()}\${path}\`); }` }, ROUTES).targetsFrom("/app/b.ts", ["act"]).other.join(), /the caller chooses the path/);
+	assert.match(text, /a call to missing, imported from a file the walk cannot find/);
+	assert.match(text, /a dynamic import\(\) the walk does not follow/);
+	assert.match(text, /a call through a computed property/);
+});
+
+test("a function that builds a Cookie header is a session-attaching site, and an entry that reaches it names it", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { viaHelper } from "./helper.ts";
+import { viaOwn } from "./own.ts";
+export async function one() { return viaHelper(); }
+export async function two() { return viaOwn(); }`,
+			"/app/helper.ts": `export async function viaHelper() { return fetch(\`\${getAsInternalUrl()}/owner/sessions/revoke-all\`, await withOwnerSessionCookie({})); }`,
+			"/app/own.ts": `export async function viaOwn() { return fetch(\`\${getAsInternalUrl()}/owner/sessions/revoke-all\`, { headers: { Cookie: "x" } }); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["one"]).sites, []);
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["two"]).sites, ["../own.ts#viaOwn"]);
+});
+
 test("a path in code that cannot make a server call is a link, not a forward", () => {
 	const analyzer = analyzerOver(
 		{ "/app/a.ts": `export function go() { return "/owner/people"; }` },
@@ -222,6 +281,7 @@ export async function owner(path: string) { return fetch(\`\${getAsInternalUrl()
 	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["cancel"]), {
 		other: [],
 		routes: ["AS POST /owner/people/invites/:inviteId/cancel"],
+		sites: [],
 	});
 });
 
@@ -254,7 +314,7 @@ test("a string that is compared with, not sent, is not a call", () => {
 		},
 		ROUTES,
 	);
-	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["check"]), { other: [], routes: ["AS GET /owner/people"] });
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["check"]), { other: [], routes: ["AS GET /owner/people"], sites: [] });
 });
 
 // A console call to a route the server mounts that has no manifest row: the walk finds the route because it is seeded
@@ -280,8 +340,8 @@ test("a call to a path nothing serves is left over, and stays a failure until it
 		ROUTES,
 	);
 	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
-	assert.deepEqual(found, { other: ["/owner/not-served"], routes: [] });
-	const stored = (reviewed: StoredMap["reviewed"], unread: StoredMap["unread"] = {}): StoredMap => ({ reviewed, routes: {}, unread });
+	assert.deepEqual(found, { other: ["/owner/not-served"], routes: [], sites: [] });
+	const stored = (reviewed: StoredMap["reviewed"], unread: StoredMap["unread"] = {}): StoredMap => ({ cookieSites: {}, reviewed, routes: {}, unread });
 	assert.equal(reviewedProblems({ entry: found.other }, stored({})).length, 1);
 	assert.equal(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": " " } })).length, 1);
 	assert.deepEqual(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": "a dead link" } })), []);
