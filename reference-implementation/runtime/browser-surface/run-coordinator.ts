@@ -23,7 +23,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
-import type { PersonScope } from "../../server/person-scope.ts";
+import { detachFromRequest, type PersonScope } from "../../server/person-scope.ts";
 import type { BrowserSurfaceLeaseStore } from "../../server/stores/browser-surface-lease-store.ts";
 import {
   type BrowserSurfacePersistenceUnitOfWork,
@@ -1049,7 +1049,17 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     return await completeReclaimOfPlannedSurface(browserSurfaceLeaseManager, lease, reclaimable);
   }
 
+  /**
+   * Starts the run that waited for this lease. The run is the waiter's, not the
+   * one whose end freed the surface, so it never runs as part of the request
+   * that freed it: rebuilding a restored waiter's scope and admitting its run
+   * happen outside that request.
+   */
   async function promoteBrowserSurfaceLease(lease: BrowserSurfaceLease, reason: string): Promise<void> {
+    await detachFromRequest(() => startPromotedRun(lease, reason));
+  }
+
+  async function startPromotedRun(lease: BrowserSurfaceLease, reason: string): Promise<void> {
     const promotedOptions = pendingBrowserSurfaceLaunches.get(lease.run_id);
     pendingBrowserSurfaceLaunches.delete(lease.run_id);
     // Mirrors the inverse encoding in acquireInitialBrowserSurfaceLease

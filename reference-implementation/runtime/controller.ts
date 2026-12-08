@@ -2988,14 +2988,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
     log,
     pendingBrowserSurfaceLaunches,
     // A restart lost the queued run's launch options, so its scope is made again
-    // from the connection's owner. The promotion is server work, even when the
-    // end of a run a request started is what frees the browser surface.
+    // from the connection's owner. The browser-surface manager calls this only
+    // from a promotion, which it runs outside any request, even when the end of
+    // a run a request started is what frees the browser surface.
     resolveRunScopeForConnectorInstance: async (connectorInstanceId) => {
       const owner = await opts.resolveOwnerSubjectIdForConnectorInstance?.(connectorInstanceId);
       return owner
-        ? detachFromRequest(() =>
-            personScopeForConnectionOwner(systemScope("start a queued sync whose launch options a restart lost"), owner)
-          )
+        ? personScopeForConnectionOwner(systemScope("start a queued sync whose launch options a restart lost"), owner)
         : null;
     },
     scheduleRun(connectorId, options, onFailure) {
