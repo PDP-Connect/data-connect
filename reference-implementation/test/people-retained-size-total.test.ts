@@ -117,20 +117,38 @@ async function contract(dialect: Dialect) {
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 
+  // One connection measured, a second never measured: a sum over just the measured one would be a misleading partial number.
   await seedConnection(dialect, "cin_people_a_unmeasured", "person_a");
   await applyRetainedSizeRecordDelta(delta("cin_people_a_unmeasured", 123_456));
+  assert.equal((await listPeopleRetainedBytes()).get("person_a"), null, "one connection was never measured");
+  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0, "different owner is unaffected");
+  assert.equal(await storedSize(dialect, "cin_people_a_unmeasured").then((row) => row?.measured_at ?? null), null);
+
+  // Both measured: the sum of both measurements.
+  const second = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_people_a_unmeasured" }, {
+    stream: "items", key: "second", data: { id: "second", value: "second connection payload" }, emitted_at: NOW,
+  });
+  assert.equal(second.accepted, true);
+  await rebuildRetainedSize();
+  const firstRow = await storedSize(dialect, "cin_people_a");
+  const secondRow = await storedSize(dialect, "cin_people_a_unmeasured");
+  assert.ok(Number(secondRow?.measured_bytes) > 0);
+  const both = Number(firstRow?.measured_bytes) + Number(secondRow?.measured_bytes);
+  assert.equal((await listPeopleRetainedBytes()).get("person_a"), both);
+  assert.ok(both > Number(secondRow?.measured_bytes));
+
+  // A recount pending after both were measured still shows the last full sum.
   assert.equal((await save("larger payload after the last full measurement".repeat(8))).changed, true);
   await markRetainedSizeConnectionDirty({ connectorInstanceId: "cin_people_a" });
   const pending = await storedSize(dialect, "cin_people_a");
   assert.equal(Number(pending?.dirty), 1);
-  assert.notEqual(pending?.current_record_json_bytes, measuredRow.current_record_json_bytes);
-  assert.equal(pending?.measured_at, measuredRow.measured_at);
-  assert.equal(Number(pending?.measured_bytes), original);
-  assert.equal((await listPeopleRetainedBytes()).get("person_a"), original, "exclude the second connection and new delta until a full measure");
-  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0, "different owner stays zero");
+  assert.notEqual(pending?.current_record_json_bytes, firstRow?.current_record_json_bytes);
+  assert.equal(Number((await storedSize(dialect, "cin_people_a"))?.measured_bytes), Number(firstRow?.measured_bytes));
+  assert.equal((await listPeopleRetainedBytes()).get("person_a"), both, "last full sum until the recount runs");
+  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0);
 
   await rebuildRetainedSize();
-  assert.ok(Number((await listPeopleRetainedBytes()).get("person_a")) > original);
+  assert.ok(Number((await listPeopleRetainedBytes()).get("person_a")) > both);
 }
 
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {

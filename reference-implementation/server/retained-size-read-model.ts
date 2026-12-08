@@ -601,15 +601,16 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
 }
 
 /**
- * Sum only snapshots from complete measurements. The mutable read-model
- * columns can move independently (or contain only a first delta), even after a full measurement.
+ * A person's size is the sum of their connections' last full measurements, and only once every one of their
+ * connections has one: a sum over just the measured ones would be a misleading partial number. The mutable
+ * read-model columns can move independently (or hold only a first delta), so they are not used here.
  */
 export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
   const rows = await sqlAll<{ subject_id: string; measured_bytes: number | string | null }>(
-    `SELECT c.owner_subject_id AS subject_id, SUM(r.measured_bytes) AS measured_bytes
+    `SELECT c.owner_subject_id AS subject_id,
+            CASE WHEN COUNT(*) = COUNT(r.measured_at) THEN SUM(r.measured_bytes) END AS measured_bytes
        FROM connector_instances c
-       LEFT JOIN retained_size_connection r
-         ON r.connector_instance_id = c.connector_instance_id AND r.measured_at IS NOT NULL
+       LEFT JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
        WHERE c.owner_subject_id IS NOT NULL
        GROUP BY c.owner_subject_id`
   );
