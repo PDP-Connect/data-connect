@@ -41,6 +41,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { getConnectorDetail, RefControlError } from "../server/ref-control.ts";
 import { rebuildRetainedSize, reconcileDirtyRetainedSize } from "../server/retained-size-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/detail-connection-resolution";
@@ -192,7 +193,7 @@ test(
     getDb()
       .prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?")
       .run(WORK_INSTANCE_ID);
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
     const detail = await getConnectorDetail(CONNECTOR_ID);
 

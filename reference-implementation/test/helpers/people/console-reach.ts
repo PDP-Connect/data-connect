@@ -1,0 +1,263 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What each console page, route handler and server action can reach, read from
+ * the import graph, and the one console seam that decides whose data they
+ * read: the owner bearer in `owner-token.ts`.
+ *
+ * A console entry cannot be sent a request here (it needs the Next.js
+ * runtime). What can be driven is the seam every data call goes through:
+ * `getOwnerToken()` in the console harness, as A and then as B. If B's request
+ * is handed A's bearer, every entry whose import graph reaches `getOwnerToken`
+ * reads A's data for B. If each person gets their own bearer, those entries
+ * read their own.
+ *
+ * The graph follows static `import`/`export ... from` and dynamic `import()`
+ * with a string argument, through relative paths and the `@/` alias. It skips
+ * test files. A module counts as reaching the seam when its text names
+ * `getOwnerToken` outside `owner-token.ts` itself, as reaching the server when
+ * it names `fetch`, `getAsInternalUrl` or `getRsInternalUrl`, and as a proxy
+ * when it names `proxyReferenceRequest` or `proxyReferenceCatchAll`. Only
+ * identifiers in code count; a comment that mentions them does not.
+ */
+
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import ts from "typescript";
+
+import { consoleKeys } from "./inventory.ts";
+import { startConsoleHarness } from "./console-harness.ts";
+import type { PeopleWorld } from "./world.ts";
+
+const CONSOLE = resolve(
+	new URL("../../../../apps/console", import.meta.url).pathname,
+);
+const APP = join(CONSOLE, "src", "app");
+
+export interface Reach {
+	/** The module graph names `getOwnerToken`: its data calls carry the console's owner bearer. */
+	readonly bearer: boolean;
+	/** The module graph calls a server listener at all. */
+	readonly server: boolean;
+	/** The route handler forwards the caller's own request. */
+	readonly proxy: boolean;
+	/** Server-looking paths named in code the entry imports. */
+	readonly paths: readonly string[];
+}
+
+function resolveImport(from: string, spec: string): string | null {
+	let base: string;
+	if (spec.startsWith("@/")) base = join(CONSOLE, "src", spec.slice(2));
+	else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+	else return null;
+	for (const candidate of [
+		base,
+		`${base}.ts`,
+		`${base}.tsx`,
+		`${base}.js`,
+		`${base}.mjs`,
+		join(base, "index.ts"),
+		join(base, "index.tsx"),
+	]) {
+		if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+	}
+	return null;
+}
+
+interface Module {
+	readonly imports: string[];
+	/** Identifiers the module names in code (comments and strings do not count). */
+	readonly bearer: boolean;
+	readonly proxy: boolean;
+	readonly server: boolean;
+	/** Strings and template strings in code that look like a server path (`/_ref/runs/${id}` is `/_ref/runs/:x`). */
+	readonly paths: string[];
+}
+
+const modules = new Map<string, Module>();
+
+function load(file: string): Module {
+	let found = modules.get(file);
+	if (found) return found;
+	const source = ts.createSourceFile(
+		file,
+		readFileSync(file, "utf8"),
+		ts.ScriptTarget.Latest,
+		true,
+		file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+	);
+	const imports: string[] = [];
+	let bearer = false;
+	let proxy = false;
+	let server = false;
+	const paths: string[] = [];
+	const visit = (node: ts.Node): void => {
+		if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+			if (/^\/[A-Za-z_]/.test(node.text)) paths.push(node.text);
+		} else if (ts.isTemplateExpression(node)) {
+			const text = node.head.text + node.templateSpans.map((span) => `:x${span.literal.text}`).join("");
+			if (/^\/[A-Za-z_]/.test(text)) paths.push(text);
+		}
+		if (ts.isIdentifier(node)) {
+			if (node.text === "getOwnerToken") bearer = true;
+			if (node.text === "getAsInternalUrl" || node.text === "getRsInternalUrl" || node.text === "fetch")
+				server = true;
+			if (node.text === "proxyReferenceRequest" || node.text === "proxyReferenceCatchAll")
+				proxy = true;
+		}
+		if (
+			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+			node.moduleSpecifier &&
+			ts.isStringLiteral(node.moduleSpecifier)
+		) {
+			const target = resolveImport(file, node.moduleSpecifier.text);
+			if (target) imports.push(target);
+		}
+		if (
+			ts.isCallExpression(node) &&
+			node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+			node.arguments[0] &&
+			ts.isStringLiteral(node.arguments[0])
+		) {
+			const target = resolveImport(file, node.arguments[0].text);
+			if (target) imports.push(target);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	found = { bearer, imports, paths, proxy, server };
+	modules.set(file, found);
+	return found;
+}
+
+function closure(file: string): Set<string> {
+	const seen = new Set<string>();
+	const stack = [file];
+	while (stack.length > 0) {
+		const next = stack.pop() as string;
+		if (seen.has(next)) continue;
+		seen.add(next);
+		for (const imported of load(next).imports) stack.push(imported);
+	}
+	return seen;
+}
+
+function urlPathOf(rel: string): string {
+	const segments = rel
+		.split("/")
+		.slice(0, -1)
+		.filter((segment) => !(segment.startsWith("(") && segment.endsWith(")")))
+		.map((segment) =>
+			segment.replace(/^\[\.\.\.(.+)\]$/, "*$1").replace(/^\[(.+)\]$/, ":$1"),
+		);
+	return `/${segments.join("/")}`;
+}
+
+function appFiles(): Map<string, string> {
+	const files = new Map<string, string>();
+	const walk = (dir: string): void => {
+		for (const name of readdirSync(dir)) {
+			if (name === "node_modules" || name.startsWith(".")) continue;
+			const path = join(dir, name);
+			if (statSync(path).isDirectory()) walk(path);
+			else files.set(relative(APP, path).split(sep).join("/"), path);
+		}
+	};
+	walk(APP);
+	return files;
+}
+
+/** The file that holds a console inventory key. */
+function fileOf(key: string, files: Map<string, string>): string {
+	if (key.startsWith("console action ")) {
+		return join(APP, key.slice("console action ".length).split("#")[0] as string);
+	}
+	const match = /^console (page|route)(?: [A-Z]+)? (.*)$/.exec(key);
+	if (!match) throw new Error(`not a console key: ${key}`);
+	const kind = match[1] === "page" ? /^page\.[tj]sx?$/ : /^route\.[tj]sx?$/;
+	for (const [rel, path] of files) {
+		const base = rel.slice(rel.lastIndexOf("/") + 1);
+		if (kind.test(base) && urlPathOf(rel) === match[2]) return path;
+	}
+	throw new Error(`no file for ${key}`);
+}
+
+/** The file an inventory key lives in, and the function it names (`null` for a page or a route handler). */
+export function consoleEntry(key: string): { file: string; names: string[] | null } {
+	const file = fileOf(key, appFiles());
+	const name = key.startsWith("console action ") ? key.split("#")[1] : undefined;
+	return { file, names: name ? [name] : null };
+}
+
+export const CONSOLE_ALIAS_ROOT = join(CONSOLE, "src");
+
+/** Reach of every console page, route handler and server action in the inventory. */
+export function consoleReach(): Map<string, Reach> {
+	const files = appFiles();
+	const inventory = consoleKeys();
+	const out = new Map<string, Reach>();
+	for (const key of [...inventory.routes, ...inventory.actions]) {
+		let bearer = false;
+		let server = false;
+		let proxy = false;
+		const paths = new Set<string>();
+		for (const file of closure(fileOf(key, files))) {
+			if (/\.test\.[a-z]+$/.test(file)) continue;
+			const module = load(file);
+			// owner-token.ts defines the seam; naming it there is not reaching it.
+			if (module.bearer && !file.endsWith("lib/owner-token.ts")) bearer = true;
+			if (module.server) server = true;
+			if (module.proxy) proxy = true;
+			for (const path of module.paths) paths.add(path);
+		}
+		out.set(key, { bearer, paths: [...paths].sort(), proxy, server });
+	}
+	return out;
+}
+
+export interface SeamObservation {
+	/** B's console request was handed A's bearer. */
+	readonly bHoldsAsBearer: boolean;
+	/** The bearer B was handed reads A's records. */
+	readonly bearerReadsA: boolean;
+	/** The bearer B was handed reads B's own records. */
+	readonly bearerReadsB: boolean;
+}
+
+/**
+ * Whether the console hands B a bearer that reads A's records. That alone is
+ * the leak: whether B's bearer is the same string as A's does not matter, a
+ * separate bearer that reads both people's records gives B the same reach.
+ */
+export function seamLeaks(seam: Pick<SeamObservation, "bearerReadsA">): boolean {
+	return seam.bearerReadsA;
+}
+
+/**
+ * A's console request mints the owner bearer first; then B's console request
+ * asks for one. Whatever B is handed is then used against both people's records.
+ */
+export async function driveConsoleSeam(
+	world: PeopleWorld,
+): Promise<SeamObservation> {
+	const harness = await startConsoleHarness(world);
+	const bearerA = await harness.asRequest("A", () =>
+		harness.ownerToken.getOwnerToken(),
+	);
+	const bearerB = await harness.asRequest("B", () =>
+		harness.ownerToken.getOwnerToken(),
+	);
+	const reads = async (connectionId: string, needle: string) => {
+		const response = await fetch(
+			`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`,
+			{ headers: { Authorization: `Bearer ${bearerB}` } },
+		);
+		return response.status === 200 && (await response.text()).includes(needle);
+	};
+	return {
+		bHoldsAsBearer: bearerA === bearerB,
+		bearerReadsA: await reads(world.people.A.connectionId, "private to a"),
+		bearerReadsB: await reads(world.people.B.connectionId, "private to b"),
+	};
+}

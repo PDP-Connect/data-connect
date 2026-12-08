@@ -18,7 +18,7 @@ import { useDesktopWebview } from "./use-desktop-webview.ts";
  * or through `createReadErrorBoundary`); none draws a bare page.
  */
 export function ErrorFrame({ children }: { children: ReactNode }) {
-  return <RecordroomShellWithPalette>{children}</RecordroomShellWithPalette>;
+  return <RecordroomShellWithPalette gateOwnerAccount={false}>{children}</RecordroomShellWithPalette>;
 }
 
 export function ErrorPage({

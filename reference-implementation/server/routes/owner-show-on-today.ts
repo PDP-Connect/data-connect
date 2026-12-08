@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts"
 import type { OwnerShowOnTodayStore } from "../stores/owner-show-on-today-store.ts"
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts"
 
-interface Req { body?: unknown; tokenInfo?: { subject_id?: string | null } }
+interface Req { body?: unknown; tokenInfo?: { subject_id?: string | null }; readAuthority?: ReadAuthority }
 interface Res { json(body: unknown): unknown; status(code: number): Res }
 type Handler<Request extends Req, Response extends Res> = (req: Request, res: Response) => unknown | Promise<unknown>
 type Middleware<Request, Response> = (req: Request, res: Response, next: () => void) => unknown
@@ -17,7 +18,7 @@ export interface MountOwnerShowOnTodayContext<Request extends Req, Response exte
   store: OwnerShowOnTodayStore
   requireToken: Middleware<Request, Response>
   requireOwner: Middleware<Request, Response>
-  ownerSubjectId: (req: Request) => string
+  requireReadAuthority: Middleware<Request, Response>
   pdppError: PdppErrorFn
   handleError: (res: Response, err: Error) => void
 }
@@ -26,10 +27,10 @@ export function mountOwnerShowOnToday<Request extends Req, Response extends Res>
   app: App<Request, Response>,
   ctx: MountOwnerShowOnTodayContext<Request, Response>,
 ): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireReadAuthority] as const
   app.get("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
     try {
-      res.json({ data: await ctx.store.listHidden(ctx.ownerSubjectId(req)), object: "show_on_today_preferences" })
+      res.json({ data: await ctx.store.listHidden(ownDataOwner(req)), object: "show_on_today_preferences" })
     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
   })
   app.post("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
@@ -39,7 +40,7 @@ export function mountOwnerShowOnToday<Request extends Req, Response extends Res>
       return
     }
     try {
-      await ctx.store.set(ctx.ownerSubjectId(req), body.connectionId, body.stream, body.show)
+      await ctx.store.set(ownDataOwner(req), body.connectionId, body.stream, body.show)
       res.json({ data: { connectionId: body.connectionId, stream: body.stream, show: body.show }, object: "show_on_today_preference" })
     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
   })

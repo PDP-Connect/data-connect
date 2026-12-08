@@ -125,6 +125,30 @@ test("a title is borrowed only from the record's own connection, never from anot
   assert.equal(options.connectionId, "gmail-2");
 });
 
+test("an indexed forward relationship trusts the server child line and never adds a client lookup", async () => {
+  const manifest = gmailWithThreadRelation();
+  const thread = manifest.streams.find((stream: { name: string }) => stream.name === "threads");
+  thread.relationships = [{ cardinality: "has_many", foreign_key: "thread_id", name: "messages", stream: "messages" }];
+  const asked: unknown[] = [];
+  const dataSource = {
+    listConnectorManifests: async () => [manifest],
+    queryRecords: async (...args: unknown[]) => {
+      asked.push(args);
+      return { data: [{ data: { subject: "Must not be used" }, id: "g1" }], has_more: false, object: "list" };
+    },
+  } as never;
+  const untitled = record("gmail", "threads", "t1", { id: "t1", subject: null });
+  const entries = await presentTimelineRecords([
+    { ...untitled, child_line: "Indexed first message" },
+    { ...untitled, record_key: "t2" },
+  ], [gmailSource], dataSource);
+  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), [
+    "Indexed first message",
+    "Thread from Dec 5",
+  ]);
+  assert.deepEqual(asked, []);
+});
+
 test("the date fallback never appears twice in a row: a run of them is one row", () => {
   const fallback = (id: string, connectionId = "mail", stream = "messages") =>
     ({ connectionDisplayName: "Gmail", connectionId, connectorId: "gmail", displayAt: "2026-12-05T10:00:00Z", recordId: id, sourceName: "Gmail", stream, preview: { kind: "titled" } }) as ExplorerFeedEntry;
