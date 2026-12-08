@@ -10,7 +10,11 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { seedSqliteRecordLiveCounts } from "../server/record-live-counts.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
-import { listConnectorSourcesSummaryPage, listConnectorSummaryPage } from "../server/ref-control.ts";
+import {
+  getConnectorSummaryForRoute,
+  listConnectorSourcesSummaryPage,
+  listConnectorSummaryPage,
+} from "../server/ref-control.ts";
 
 const OWNER = "owner_local";
 const AT = "2026-08-08T00:00:00.000Z";
@@ -103,6 +107,9 @@ test("Sources reads seeded live counts immediately but preserves the unseeded re
     // The default page (source detail, fleet health) agrees with the Sources page.
     const detail = (await listConnectorSummaryPage(null, options)).data.find((row) => row.connection_id === SEEDED);
     assert.equal(detail && "total_records" in detail ? detail.total_records : null, 2);
+    // So does the single-source route behind each source's page.
+    const routed = await getConnectorSummaryForRoute(SEEDED, null);
+    assert.equal(routed && "total_records" in routed ? routed.total_records : null, 2);
     assert.deepEqual(counts(await full(UNSEEDED)), fallbackBefore);
     assert.equal((await lean(UNSEEDED)).total_records, fallbackBefore.total);
 

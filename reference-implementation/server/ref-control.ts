@@ -9101,7 +9101,7 @@ function liveStreamCountState(
   return retainsZeroProof(stream) ? "known_zero" : "unobserved";
 }
 
-// The caller has already authorized the bounded page's instance IDs.
+// The caller has already authorized these instance IDs (a bounded page or one resolved connection).
 async function readSummaryPageLiveCounts(pageIds: readonly string[]) {
   const scope = systemScope("live record counts for an authorized Sources summary page");
   return isPostgresStorageBackend()
@@ -9591,8 +9591,10 @@ export async function getConnectorSummaryForRoute(
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
 }
 
@@ -9691,8 +9693,10 @@ export async function getConnectorDetail(
   const activeVisibleConnectionCounts = await Promise.resolve(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
   );
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
   if (isNullish(summary)) {
     // The connection resolved unambiguously, but the barrier-backed
