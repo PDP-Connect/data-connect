@@ -21,7 +21,24 @@ const SAFE_IDENTIFIER = /^[a-z0-9_]{1,80}$/;
 const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
-export interface SyncCause { /** A declared recovery hint ruled out any step or retry: no button is offered for this cause. */ noAction?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+
+/** When a known sign-in entry field was never shown, not a rejected credential. */
+export const SIGN_IN_PAGE_UNEXPECTED = "sign_in_page_unexpected";
+export const SIGN_IN_PAGE_UNEXPECTED_HEADING = "The last sync couldn't finish. Your records are kept.";
+export const SIGN_IN_PAGE_BROWSER_UNAVAILABLE = "There is no visible browser to continue this sync.";
+export function signInPageNeedsYou(name: string): string {
+  return `${name} needs you to get past a page.`;
+}
+export function isSignInPageUnexpected(code: unknown, message: unknown): boolean {
+  if (typeof message !== "string" || message.length > 16_384) return false;
+  const usaa = code === "usaa_session_failed" || ((code === undefined || code === null) && /^usaa_session_failed:\s/i.test(message));
+  // First USAA sign-in input only; an arbitrary missing field (including a
+  // later password, challenge or record field) does not prove no credentials were tried.
+  return usaa && /page\.waitForSelector:\s*Timeout\s+\d+\s*ms exceeded/i.test(message) &&
+    /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
+}
+
+export interface SyncCause { /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** A declared recovery hint ruled out any step or retry: no button is offered for this cause. */ noAction?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -296,6 +313,14 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   // A declared "do not retry" or "the runtime retries" decides the action: none is offered, whatever the text says.
   const declaresNoAction = hints.includes("not_retriable") || hints.includes("retry_by_runtime");
   const fromText = (): SyncCause => {
+    const connector = recordOf(evidence.connector_error);
+    if (typedReason === SIGN_IN_PAGE_UNEXPECTED || (!REJECTED_SIGN_IN.test(typedReason) && (
+        isSignInPageUnexpected(connector?.code, connector?.message ?? evidence.connector_error) ||
+        isSignInPageUnexpected(connector?.code, evidence.error) ||
+        isSignInPageUnexpected(connector?.code, evidence.reason)))) {
+      return { sentence: `${name} showed a page DataConnect didn't expect, so it never got to sign in. Your saved sign-in was not tried.`,
+        action: null, known: true, needsPerson: true, signInPageUnexpected: true };
+    }
     // Typed recovery is the only authority when present: a declared hint, or the connector's own retryable flag. Text that
     // names a sign-in or a step for the person is a fallback for an error with neither, never a contradiction of them.
     const typedRecovery = hints.length > 0 || reportsRetryable(evidence.connector_error);

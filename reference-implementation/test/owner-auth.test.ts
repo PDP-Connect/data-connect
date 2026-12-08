@@ -1318,12 +1318,20 @@ test("owner-auth placeholder: enabled — _ref reads and mutations both require 
 test("owner-auth placeholder: logout clears the session cookie", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
+    const projection = await fetch(`${asUrl}/owner/sessions?view=account`, {
+      headers: { Accept: "application/json", Cookie: cookie || "" },
+      redirect: "manual",
+    });
+    assert.equal(projection.status, 200);
+    const { sessionRef } = await projection.json() as { sessionRef?: unknown };
+    assert.ok(typeof sessionRef === "string" && sessionRef.length > 0);
     // JSON callers logout with `Content-Type: application/json` to
     // signal "programmatic, not a browser form post." That is what
     // exempts the request from CSRF; an empty body with no
     // Content-Type would otherwise look indistinguishable from a
     // cross-origin browser POST and would now be rejected.
     const resp = await fetch(`${asUrl}/owner/logout`, {
+      body: JSON.stringify({ session_ref: sessionRef }),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
