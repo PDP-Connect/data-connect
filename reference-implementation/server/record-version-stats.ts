@@ -15,6 +15,7 @@ import { findPolicy } from "../scripts/compact-record-history.ts";
 // `compaction_class` ONCE per request, batched, before the per-row loop.
 import { getConnectorManifest } from "./auth.ts";
 import { getDb } from "./db.ts";
+import { requireStorageScope, type StorageScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { listRetainedSizeStreams } from "./retained-size-read-model.ts";
 import {
@@ -52,6 +53,7 @@ interface StreamKey {
 
 /** Optional connector-instance / stream filter for a ground-truth read. */
 interface StreamFilter {
+  /** Narrow an already-authorized scan; this selector grants no access. */
   subjectId?: string | undefined;
   connectorInstanceId?: string | undefined;
   stream?: string | undefined;
@@ -60,7 +62,7 @@ interface StreamFilter {
 /** The store adapter over the record-version ground-truth aggregates. */
 interface RecordVersionStatsStore {
   listGroundTruthForKeys: (keyList: StreamKey[]) => Row[] | Promise<Row[]>;
-  listGroundTruthStreams: (params?: StreamFilter) => Row[] | Promise<Row[]>;
+  listGroundTruthStreams: (scope: StorageScope, params?: StreamFilter) => Row[] | Promise<Row[]>;
 }
 
 export function clampRecordVersionStatsLimit(value: unknown): number {
@@ -127,8 +129,9 @@ export function classifyRecordVersionChurn({
 }
 
 function buildGroundTruthWhere(
-  { connectorInstanceId, stream, subjectId }: StreamFilter = {},
-  dialect: "sqlite" | "postgres" = "sqlite"
+  scope: StorageScope,
+  { connectorInstanceId, stream, subjectId }: StreamFilter,
+  dialect: "sqlite" | "postgres"
 ): { params: string[]; where: string } {
   const clauses: string[] = [];
   const params: string[] = [];
@@ -141,9 +144,18 @@ function buildGroundTruthWhere(
     clauses.push(`stream = ${placeholder()}`);
     params.push(stream);
   }
-  if (subjectId) {
-    clauses.push(`connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${placeholder()})`);
-    params.push(subjectId);
+  // A subject selector only narrows rows. It cannot replace the person
+  // authorized by the authenticated scope. System diagnostics may narrow
+  // their already-authorized install-wide view to a single subject.
+  if (scope.kind === "person" && (!scope.personId || (subjectId && subjectId !== scope.personId))) {
+    return { params: [], where: "WHERE 1 = 0" };
+  }
+  const owner = scope.kind === "person" ? scope.personId : subjectId;
+  if (owner) {
+    clauses.push(
+      `connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${placeholder()})`
+    );
+    params.push(owner);
   }
   return {
     params,
@@ -222,8 +234,8 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
         );
         return result.rows;
       },
-      async listGroundTruthStreams({ connectorInstanceId, stream }: StreamFilter = {}) {
-        const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "postgres");
+      async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
+        const historyFilter = buildGroundTruthWhere(requireStorageScope(scope), filters, "postgres");
         const currentWhere = historyFilter.where
           ? `${historyFilter.where} AND deleted = FALSE`
           : "WHERE deleted = FALSE";
@@ -324,10 +336,9 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
       })();
     },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared RecordVersionStatsStore contract.
-    async listGroundTruthStreams({ connectorInstanceId, stream }: StreamFilter = {}) {
-      const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "sqlite");
-      const currentFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "sqlite");
-      const currentWhere = currentFilter.where ? `${currentFilter.where} AND deleted = 0` : "WHERE deleted = 0";
+    async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
+      const filter = buildGroundTruthWhere(requireStorageScope(scope), filters, "sqlite");
+      const currentWhere = filter.where ? `${filter.where} AND deleted = 0` : "WHERE deleted = 0";
       return getDb()
         .prepare(
           `WITH history AS (
@@ -336,7 +347,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                      COUNT(DISTINCT record_key) AS record_key_count,
                      MAX(emitted_at) AS last_history_at
                 FROM record_changes
-                ${historyFilter.where}
+                ${filter.where}
                GROUP BY connector_instance_id, connector_id, stream
             ),
             current_records AS (
@@ -358,13 +369,16 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                 ON current_records.connector_instance_id = history.connector_instance_id
                AND current_records.stream = history.stream`
         )
-        .all(...historyFilter.params, ...currentFilter.params);
+        .all(...filter.params, ...filter.params);
     },
   };
 }
 
-export async function listRecordVersionGroundTruthStreams({ connectorInstanceId, stream, subjectId }: StreamFilter = {}) {
-  const rows = await getRecordVersionStatsStore().listGroundTruthStreams({ connectorInstanceId, stream, subjectId });
+export async function listRecordVersionGroundTruthStreams(
+  scope: StorageScope,
+  { connectorInstanceId, stream, subjectId }: StreamFilter = {}
+) {
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(scope, { connectorInstanceId, stream, subjectId });
   return rows.map(shapeGroundTruthRow);
 }
 
@@ -597,7 +611,7 @@ export async function buildRecordVersionStatsEnvelope(
   {
     connectorInstanceStore = null,
     listStreams = listRetainedSizeStreams,
-    listGroundTruthStreams = listRecordVersionGroundTruthStreams,
+    listGroundTruthStreams,
     listGroundTruthForKeys = listRecordVersionGroundTruthForKeys,
     getProjection,
     resolveConnectorManifest = getConnectorManifest,
