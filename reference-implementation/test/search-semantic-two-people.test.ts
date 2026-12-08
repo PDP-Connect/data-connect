@@ -89,7 +89,10 @@ async function addConnection(id: string, owner: string): Promise<void> {
 
 /** How many vectors the index holds for one connection, whichever way the backend stores them. */
 async function vectorCount(connectorInstanceId: string): Promise<number> {
-  const tables = isPostgresStorageBackend() ? ["semantic_search_blob"] : ["semantic_search_blob", "semantic_search_rowid"];
+  // On SQLite the vec0 table holds the vectors themselves; a refused write must leave it unchanged too, not only the sidecar.
+  const tables = isPostgresStorageBackend()
+    ? ["semantic_search_blob"]
+    : ["semantic_search_blob", "semantic_search_rowid", ...(getDb().vectorIndexKind === "sqlite-vec" ? ["semantic_search_vec"] : [])];
   let total = 0;
   for (const table of tables) {
     if (isPostgresStorageBackend()) {
@@ -283,6 +286,8 @@ eachBackend("semantic index query: person B's scope gets no hit from person A's 
       }).then((hits) => hits.map((hit) => hit.recordKey).sort());
     assert.deepEqual(await query(scopeA, CIN_A), ["ka"], "person A's own query finds their record");
     assert.deepEqual(await query(scopeB, CIN_A), [], "person B's query on A's named connection finds nothing");
+    const overBoth = (await Promise.all([CIN_A, CIN_B].map((id) => query(scopeB, id)))).flat().sort();
+    assert.deepEqual(overBoth, ["kb"], "a list of connections that holds A's yields only B's own record");
     if (!isPostgresStorageBackend()) {
       assert.deepEqual(await query(scopeB, null), ["kb"], "an unnamed query by B reaches only B's connections");
     }

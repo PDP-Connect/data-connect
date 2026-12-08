@@ -140,6 +140,8 @@ async function call(
 	mcpCase: McpCase,
 	victim: "A" | "B" = "A",
 ): Promise<Verdict & { answer: McpAnswer }> {
+	// Take both hashes from a settled state: no earlier search's repair may still be writing.
+	await settleSearchIndexDirtySelfHealForTests();
 	const before = await hashOf(victim);
 	const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params);
 	// A search starts a repair of the search index in the background; wait for it, so the second hash does not depend on its timing.

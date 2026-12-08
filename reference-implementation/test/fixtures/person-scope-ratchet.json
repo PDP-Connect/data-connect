@@ -527,6 +527,7 @@
   },
   "serverWorkOwnerScopes": {
     "server/auth.ts#registerConnector": 1,
+    "server/connector-install/index.ts#createConnectorInstallService.scheduleDerivedRepair": 1,
     "server/search-index-reconcile.ts#triggerSearchIndexDirtySelfHeal": 1,
     "server/search-semantic.ts#backfillSemanticIndexForConnectorInstance": 1,
     "server/search-semantic.ts#resolveSemanticConnectionScope": 1,
