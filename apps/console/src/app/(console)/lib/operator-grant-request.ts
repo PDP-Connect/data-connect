@@ -20,6 +20,7 @@ import {
   ReferenceServerUnreachableError,
   withOwnerSessionCookie,
 } from "./owner-token.ts";
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts";
 import { listConnectionsByConnector, listConnectorSummaries } from "./ref-client.ts";
 
 export type { ConnectionPinOption } from "./grant-request-connection-pin.ts";
@@ -338,13 +339,14 @@ function summarizeStagedRequest(value: unknown): Record<string, unknown> {
   return summary;
 }
 
-async function fetchAs(path: string, init: RequestInit): Promise<Response> {
+async function fetchAs(path: string, init: OwnerRequestOptions): Promise<Response> {
   try {
     return await fetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
-        ...init,
+        ...ownerRequestFields(init),
+        headers: { ...ownerRequestHeaders(init.headers) },
       })
     );
   } catch (err) {

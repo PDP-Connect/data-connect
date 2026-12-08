@@ -89,14 +89,12 @@ async function postChallenge(
   await verifyDashboardSession();
   const response = await fetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}/${action}`,
-    {
-      ...(await withOwnerSessionCookie({
-        body: JSON.stringify(body),
-        headers: { accept: "application/json", "content-type": "application/json" },
-        method: "POST",
-      })),
+    await withOwnerSessionCookie({
+      body: JSON.stringify(body),
       cache: "no-store",
-    }
+      headers: { accept: "application/json", "content-type": "application/json" },
+      method: "POST",
+    })
   );
 
   if (!response.ok) {

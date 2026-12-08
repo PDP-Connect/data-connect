@@ -13,6 +13,7 @@
  */
 import { describeError } from "./describe-error.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
 function asForm(body: Record<string, string>): string {
@@ -66,13 +67,14 @@ function readConsentReview(
   };
 }
 
-async function fetchAs(path: string, init: RequestInit): Promise<Response> {
+async function fetchAs(path: string, init: OwnerRequestOptions): Promise<Response> {
   try {
     return await fetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
-        ...init,
+        ...ownerRequestFields(init),
+        headers: { ...ownerRequestHeaders(init.headers) },
       })
     );
   } catch (err) {

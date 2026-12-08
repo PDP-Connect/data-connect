@@ -13,6 +13,7 @@ import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
@@ -1527,7 +1528,7 @@ class RefRequestError extends Error {
 export async function refFetch(
   path: string,
   params?: Record<string, string | number | undefined | readonly string[]>,
-  init: RequestInit = {}
+  init: OwnerRequestOptions = {}
 ) {
   // DAL gate: verify owner session before any AS read. The proxy already
   // redirects unauthenticated browser navigations; this catches programmatic
@@ -1559,8 +1560,8 @@ export async function refFetch(
       url.toString(),
       await withOwnerSessionCookie({
         cache: "no-store",
-        ...init,
-        headers: init.headers,
+        ...ownerRequestFields(init),
+        headers: { ...ownerRequestHeaders(init.headers) },
       })
     );
   } catch (err) {

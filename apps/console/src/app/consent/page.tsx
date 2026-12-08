@@ -43,10 +43,7 @@ export const dynamic = "force-dynamic";
 async function loadChallenge(challenge: string): Promise<ConsentScreenModel | null> {
   const response = await fetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`,
-    {
-      ...(await withOwnerSessionCookie({ headers: { accept: "application/json" } })),
-      cache: "no-store",
-    }
+    await withOwnerSessionCookie({ cache: "no-store", headers: { accept: "application/json" } })
   );
   // Unknown, expired, and already-consumed are one answer from the AS, and
   // one answer here: this decision is no longer available to make.

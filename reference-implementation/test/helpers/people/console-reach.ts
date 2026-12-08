@@ -379,7 +379,9 @@ export function foreignForwards(observation: SessionForwardObservation): string[
  * The sends credited to each entry, by the entry's own driven call and nothing else. An entry is credited only by the
  * call that runs it (`entry` names it): the call's expected request (method, exact origin and exact path) must have been
  * seen for A and for B carrying exactly that person's own session value, and a send is credited when a request
- * carrying exactly the person's own session was sent by it, for A and for B, in that same call. A call that runs no
+ * carrying exactly the person's own session was sent by it, for A and for B, in that same call. The pairing is by entry,
+ * fetch expression and each person's own session; it does not say A's and B's request went to the same destination
+ * (an auxiliary send, such as a login-page read for a CSRF value, may differ between them). A call that runs no
  * entry credits no one; an entry no call runs is not in the map.
  */
 export function drivenSites(observation: SessionForwardObservation): Map<string, Set<string>> {

@@ -42,6 +42,7 @@ import {
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts";
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 import { refErrorCode } from "./static-secret-refusal.ts";
 
@@ -56,7 +57,7 @@ const UPDATE_PATH = "/v1/owner/connector-install/update";
 
 const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
 
-async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
+async function connectorInstallFetch(path: string, init: OwnerRequestOptions = {}): Promise<unknown> {
   await verifyDashboardSession();
   // Writes, and the local sources listing (it names server folders), need an admin's own session
   // and CSRF pair. Every other read takes the owner token.
@@ -72,13 +73,13 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
-      ...init,
+      ...ownerRequestFields(init),
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
         ...(session && !mutation ? { Cookie: session } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        ...init.headers,
+        ...ownerRequestHeaders(init.headers),
       },
     });
   } catch (err) {

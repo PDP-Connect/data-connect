@@ -22,6 +22,7 @@
 import type { ConfigRevisionWire, ConnectionConfigWire } from "../sources/[connector]/connection-config-view-model.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { getOwnerToken, getRsInternalUrl, ReferenceServerUnreachableError } from "./owner-token.ts";
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
 /**
@@ -68,7 +69,7 @@ function readErrorCode(body: string): string | null {
   }
 }
 
-async function configFetch(path: string, init: RequestInit = {}): Promise<unknown> {
+async function configFetch(path: string, init: OwnerRequestOptions = {}): Promise<unknown> {
   // DAL gate, memoized per render — same contract as every other owner read.
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -77,11 +78,11 @@ async function configFetch(path: string, init: RequestInit = {}): Promise<unknow
   try {
     res = await fetch(url, {
       cache: "no-store",
-      ...init,
+      ...ownerRequestFields(init),
       headers: {
         Authorization: `Bearer ${token}`,
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        ...init.headers,
+        ...ownerRequestHeaders(init.headers),
       },
     });
   } catch (err) {

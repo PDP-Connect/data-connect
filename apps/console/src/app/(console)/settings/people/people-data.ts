@@ -21,9 +21,7 @@ export async function requestPeople(path: string, body?: object): Promise<Respon
       await withOwnerSessionCookie({
         cache: "no-store",
         redirect: "error",
-        headers: body
-          ? { Accept: "application/json", "Content-Type": "application/json" }
-          : { Accept: "application/json" },
+        headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
         ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
       })
     );

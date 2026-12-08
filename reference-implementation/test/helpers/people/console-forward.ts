@@ -159,9 +159,17 @@ function initCarriesSession(init: ts.Expression | undefined): boolean {
 /**
  * Whether the walk can read where a `fetch`'s headers come from: no options; an object literal whose spreads are
  * themselves literals (or a condition between literals), with no computed key and a `headers` that is a literal of the
- * same kind; or the shared session helper called on such literals. A variable, a parameter, `...init`, `...init.headers`
- * or another call is a header source it cannot resolve.
+ * same kind, or a spread of `ownerRequestFields(...)` / `ownerRequestHeaders(...)`; or the shared session helper called
+ * on such literals. A variable, a parameter, `...init`, `...init.headers` or another call is a header source it cannot
+ * resolve.
  */
+/**
+ * Calls whose result is a set of fields or headers the console copies from a caller by name (`owner-request.ts`):
+ * the request line and body, or an allow-list of content headers that cannot name a credential. A spread of one is
+ * a header source the walk can resolve without reading its argument.
+ */
+const COPYING_HELPERS = new Set(["ownerRequestFields", "ownerRequestHeaders"]);
+
 function initIsReadable(init: ts.Expression | undefined): boolean {
 	const literalReadable = (literal: ts.ObjectLiteralExpression, isHeaders: boolean): boolean =>
 		literal.properties.every((property) => {
@@ -177,6 +185,7 @@ function initIsReadable(init: ts.Expression | undefined): boolean {
 		if (ts.isObjectLiteralExpression(expression)) return literalReadable(expression, isHeaders);
 		if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return spreadReadable(expression.right, isHeaders);
 		if (ts.isConditionalExpression(expression)) return spreadReadable(expression.whenTrue, isHeaders) && spreadReadable(expression.whenFalse, isHeaders);
+		if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && COPYING_HELPERS.has(expression.expression.text)) return true;
 		return false;
 	};
 	if (!init) return true;

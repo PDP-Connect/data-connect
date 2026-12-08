@@ -3,19 +3,20 @@
 
 import { rethrowControlFlow } from "./control-flow.ts"
 import { getOwnerToken, getRsInternalUrl } from "./owner-token.ts"
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
 import type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
 
 export type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
 
-async function request(path: string, init?: RequestInit): Promise<Response> {
+async function request(path: string, init: OwnerRequestOptions = {}): Promise<Response> {
   await verifyDashboardSession()
   const token = await getOwnerToken()
   return fetch(`${getRsInternalUrl()}${path}`, {
-    ...init,
+    ...ownerRequestFields(init),
     cache: "no-store",
-    headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
+    headers: { Authorization: `Bearer ${token}`, ...ownerRequestHeaders(init.headers) },
   })
 }
 

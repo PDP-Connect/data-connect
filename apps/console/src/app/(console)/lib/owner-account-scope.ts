@@ -24,14 +24,15 @@ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHoldsToken: boolean }> {
   try {
     const csrf = (await cookies()).get("pdpp_owner_csrf")?.value;
-    const init = await withOwnerSessionCookie({
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-      method: "GET",
-    });
-    const headers = new Headers(init.headers);
-    if (csrf) headers.set("cookie", `${headers.get("cookie") ?? ""}; pdpp_owner_csrf=${csrf}`.replace(/^; /u, ""));
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
+    // The session cookie is added to the request's own cookie by `withOwnerSessionCookie`; the browser's CSRF cookie rides with it.
+    const response = await fetch(
+      `${getAsInternalUrl()}/owner/sessions?view=account`,
+      await withOwnerSessionCookie({
+        cache: "no-store",
+        headers: { Accept: "application/json", ...(csrf ? { cookie: `pdpp_owner_csrf=${csrf}` } : {}) },
+        method: "GET",
+      })
+    );
     if (!response.ok) return { answer: null, browserHoldsToken: false };
     const answer = (await response.json()) as unknown;
     const token = (answer as { csrfToken?: unknown } | null)?.csrfToken;

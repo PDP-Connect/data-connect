@@ -17,6 +17,7 @@ import {
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
 export interface AutostartState {
@@ -28,7 +29,7 @@ export interface AutostartState {
   pending?: boolean
 }
 
-async function autostartFetch(path: string, init: RequestInit = {}): Promise<unknown> {
+async function autostartFetch(path: string, init: OwnerRequestOptions = {}): Promise<unknown> {
   await verifyDashboardSession()
   const mutation = init.method === "POST"
   const token = mutation ? null : await getOwnerToken()
@@ -42,12 +43,12 @@ async function autostartFetch(path: string, init: RequestInit = {}): Promise<unk
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
-      ...init,
+      ...ownerRequestFields(init),
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        ...init.headers,
+        ...ownerRequestHeaders(init.headers),
       },
     })
   } catch (err) {

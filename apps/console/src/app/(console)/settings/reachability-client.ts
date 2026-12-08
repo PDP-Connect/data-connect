@@ -31,7 +31,7 @@ export async function requestReachability(
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (response.status === 401 && typeof window !== "undefined") {

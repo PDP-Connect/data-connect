@@ -17,6 +17,7 @@ import {
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
+import { type OwnerRequestOptions, ownerRequestFields, ownerRequestHeaders } from "./owner-request.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
 /** Mirrors AppConfig in src-tauri/src/commands/file_ops.rs and app-config-store.ts. */
@@ -37,7 +38,7 @@ export type AppConfigPatch = {
   [K in keyof AppConfig]: { field: K; value: AppConfig[K] }
 }[keyof AppConfig]
 
-async function appConfigFetch(path: string, init: RequestInit = {}): Promise<unknown> {
+async function appConfigFetch(path: string, init: OwnerRequestOptions = {}): Promise<unknown> {
   await verifyDashboardSession()
   const mutation = init.method === "POST"
   const token = mutation ? null : await getOwnerToken()
@@ -51,12 +52,12 @@ async function appConfigFetch(path: string, init: RequestInit = {}): Promise<unk
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
-      ...init,
+      ...ownerRequestFields(init),
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        ...init.headers,
+        ...ownerRequestHeaders(init.headers),
       },
     })
   } catch (err) {
