@@ -73,7 +73,7 @@ test("long declared text reads inline; attachment rows cap at five with the exis
 				has_more: false,
 			},
 		},
-		metadata,
+		{ ...metadata, attachments: { name: "attachments", field_capabilities: {} } },
 	);
 	assert.deepEqual(parts[0]?.texts, [{ text: body.data.text }]);
 	assert.equal(parts[0]?.rows.length, 0);

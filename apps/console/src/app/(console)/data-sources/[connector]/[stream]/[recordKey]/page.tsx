@@ -23,7 +23,7 @@ import { readPersonLanguage, readPersonZone } from "../../../../history/server-d
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
-import { buildPeekFields, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { buildPeekFields, fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate } from "../../../../explore/explore-presentation.ts";
@@ -97,6 +97,8 @@ export default async function RecordDetailPage({
   let partMetadata: Record<string, StreamMetadata | null> = {};
   let expandCapabilities: ExpandCapability[] = [];
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
+  // The metadata of streams this record may belong to, read once for their relations and their field permissions.
+  let parentStreamMetadata: Record<string, StreamMetadata | null> = {};
   interface ManifestStream {
     name: string;
     query?: { expand?: Array<{ name: string }> };
@@ -150,6 +152,7 @@ export default async function RecordDetailPage({
           connectionId,
           connectorInstanceId,
         }));
+        parentStreamMetadata[parentStream] = metadata;
         return {
           expandCapabilities: Array.isArray(metadata?.expand_capabilities) ? metadata.expand_capabilities : [],
           parentStream,
@@ -192,12 +195,7 @@ export default async function RecordDetailPage({
 
   // Withheld fields never leave the server: every value below (dates, titles, links) and every prop sent to the
   // client inspector derive from the record with them removed.
-  const visibleData = omitWithheldFields(
-    record.data,
-    hasFieldCapabilities(recordMetadata)
-      ? Object.entries(recordMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({ granted: isFieldGranted(capability), name }))
-      : null,
-  );
+  const visibleData = omitWithheldFields(record.data, fieldPolicyOf(recordMetadata));
   if (visibleData === null) {
     // Unknown field policy never falls back to the raw record: show the segment error page instead.
     throw new Error("Field permissions could not be read, so this record is not shown.");
@@ -218,6 +216,13 @@ export default async function RecordDetailPage({
       connectionId, connectorInstanceId: readInstanceId,
     })) : null;
     if (contentless) {
+      // The parent is named from its own stream's permissions; when they cannot be read, nothing of it is drawn.
+      const parentMetadata = parent && parentRecord
+        ? parent.parentStream in parentStreamMetadata
+          ? parentStreamMetadata[parent.parentStream] ?? null
+          : await optionalServerData(getStreamMetadata(connectorId, parent.parentStream, { connectionId, connectorInstanceId: readInstanceId }))
+        : null;
+      const parentData = parentRecord ? omitWithheldFields(parentRecord.data, fieldPolicyOf(parentMetadata)) : null;
       const connectorHref = `/data-sources/${encodeURIComponent(connectionId)}`;
       const ownHref = `${connectorHref}/${encodeURIComponent(streamName)}/${encodeURIComponent(record.id)}`;
       const parentHref = parent && parentRecord
@@ -225,8 +230,8 @@ export default async function RecordDetailPage({
         : null;
       const parentSchema = parent && connectorStreams.find((item) => item.name === parent.parentStream)?.schema?.properties;
       const { language, now, zone } = await readRecordPageClock();
-      const title = parent && parentRecord
-        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, { language, now, sourceName: sourceLabel, zone }).preview.title
+      const title = parent && parentData
+        ? recordDetailModel(parentData, parentMetadata?.field_capabilities, parentSchema || undefined, parent.parentStream, undefined, { language, now, sourceName: sourceLabel, zone }).preview.title
         : undefined;
       return (
         <RecordroomShellWithPalette>

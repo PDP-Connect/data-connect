@@ -762,6 +762,20 @@ export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } 
 }
 
 /**
+ * The field policy a stream's metadata carries, in the form `omitWithheldFields` takes: `null` when the metadata
+ * (or its `field_capabilities`) is missing, so a record read with it is never shown raw.
+ */
+export function fieldPolicyOf(metadata: { field_capabilities?: unknown } | null | undefined): ExplorerFieldCapability[] | null {
+  if (!hasFieldCapabilities(metadata)) {
+    return null;
+  }
+  return Object.entries(metadata?.field_capabilities as Record<string, { granted?: unknown } | null>).map(([name, capability]) => ({
+    granted: isFieldGranted(capability),
+    name,
+  }));
+}
+
+/**
  * The record body without any field the capabilities mark as not granted, or `null` when the capabilities are
  * unknown (`null`). Unknown policy never falls back to the raw body: callers show a no-body view instead. Run this
  * on the server before deriving any UI value (dates, titles, links) or serializing the body to a client
