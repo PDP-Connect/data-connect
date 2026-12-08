@@ -167,7 +167,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
     confirmCopy = `${confirm.name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`;
   } else if (confirm) {
     confirmCopy =
-      "Their sources stop syncing and their apps, tokens and collectors lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
+      "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
   }
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
@@ -189,7 +189,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                 </span>
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
-                    {person.name}
+                    {person.role === "admin" && person.name === "Admin" && person.signInName === null ? "Account" : person.name}
                     {person.role === "admin" ? <span className={styles.badge}>Admin</span> : null}
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}

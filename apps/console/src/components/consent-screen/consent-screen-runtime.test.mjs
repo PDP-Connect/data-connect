@@ -394,7 +394,7 @@ test("dates stay local to the chosen record kind and resolve against its declara
 test("until-only dates are summarized and preserved in the submitted decision", async () => {
   const { panel, submit } = await journey();
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
-  assert.ok(within(panel).getByText("Data through 31 Mar 2026"));
+  assert.ok(within(panel).getByText("Data through Mar 31, 2026"));
   assert.equal(within(panel).queryByText("All dates"), null);
   const range = (await submit()).streamRanges["spotify:account:saved_tracks"];
   assert.deepEqual(range, { until: "2026-03-31" });
@@ -1256,14 +1256,14 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getAllByRole("button",{name:"Limit fields or dates"})[0]);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
- assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+ assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  assert.ok(v.getByText("2 of 2 kinds · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
-  action();assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+  action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
  assert.ok(v.getByRole("button",{name:"Change limits"}));
  const removals=v.getAllByRole("button",{name:"Remove limits"});assert.equal(removals.length,1);
- fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from 19 Nov 2026"),null);
+ fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from Nov 19, 2026"),null);
  assert.equal(v.getByLabelText("Last updated since").value,"");assert.equal(v.getByRole("checkbox",{name:"Name"}).checked,true);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.click(v.getByRole("button",{name:"Remove all limits"}));
@@ -1286,18 +1286,18 @@ test("every duration posts the displayed terms and custom dates enforce server b
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
   else if (expiry === "custom") {
    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-GB", {
+   const cutoff = new Intl.DateTimeFormat("en-US", {
     day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
    }).format(new Date(date + "T23:59:59.999Z"));
    assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
   }
-  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
  }
@@ -1489,7 +1489,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1615,7 +1615,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
         const sentence = durationMs
-          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
@@ -1692,9 +1692,9 @@ test("a custom date preview uses the saved end instant in the owner's time zone"
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
     fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
     assert.ok(view.getByText("End date (UTC)"));
-    assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
+    assert.ok(view.getByText("Until Mar 4, 2027, 12:59."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
+    assert.ok(bar?.textContent?.includes("until Mar 4, 2027, 12:59"));
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;

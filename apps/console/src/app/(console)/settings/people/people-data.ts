@@ -8,10 +8,11 @@ import type { projectRoute } from "pdpp-reference-implementation/reachability-pr
 import { addressReach } from "../../connect/remote-access.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
-import { getAsInternalUrl, withOwnerSessionCookie } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
+import { serverInviteTarget } from "./people-invite-address.ts";
 import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
 
 export async function requestPeople(path: string, body?: object): Promise<Response> {
@@ -71,7 +72,7 @@ export async function loadPeople() {
 // public route has been verified. Use the same address proof as Remote access.
 export async function peopleInviteTarget() {
   if (!isManagedDesktopHost(null)) {
-    return { kind: "server" as const };
+    return serverInviteTarget(await getReferencePublicOrigin());
   }
   const configured = URL.parse(process.env.PDPP_REFERENCE_ORIGIN ?? "");
   if (configured && addressReach(configured.origin).kind === "private-network") {

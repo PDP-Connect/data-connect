@@ -1,3 +1,4 @@
+import { loadOwnerSessionInventory } from "./settings/owner-sessions-data.ts";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
@@ -336,6 +337,11 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
+  // This label depends on confirmed membership, not on a guessed owner name.
+  const member = setup && await loadOwnerSessionInventory("/").then(
+    ({ enabled, isAdmin }) => enabled && !isAdmin,
+    (error: unknown) => { rethrowControlFlow(error); return false; },
+  );
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
@@ -354,7 +360,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    {setup ? <HomeSetup data={data} member={member} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
 

@@ -368,7 +368,7 @@ export function ShellAccountDrawerAction() {
 function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name}</span>
+      <span className={styles.name}>{account.name.trim() && account.name.trim() !== "Admin" ? account.name : "Account"}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;

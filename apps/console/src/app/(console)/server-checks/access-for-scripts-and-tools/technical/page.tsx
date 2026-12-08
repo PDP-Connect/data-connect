@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { requireAdminConsolePage } from "../../../settings/owner-sessions-data.ts";
 import { SCRIPT_ACCESS_LABEL } from "../../../deployment/tokens/script-access-label.ts";
 
 import { developersTrail } from "../../../settings/settings-trail.ts";
@@ -343,6 +344,7 @@ export default async function DeploymentTokensPage({
 }: {
   searchParams: Promise<Params>
 }) {
+  await requireAdminConsolePage("/server-checks/access-for-scripts-and-tools/technical");
   const params = await searchParams
   const storedFlow = params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   const flow = storedFlow ? {

@@ -11,7 +11,7 @@ import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
 /** Home for a person with no data source yet. With one source Home is Today; see `needsHomeSetup`. */
-export function HomeSetup({ data, offeredSourcesSlot }: { data: HomeData; offeredSourcesSlot?: ReactNode }) {
+export function HomeSetup({ data, offeredSourcesSlot, member = false }: { data: HomeData; offeredSourcesSlot?: ReactNode; member?: boolean }) {
   return (
     <TaskPage
       title="Set up DataConnect"
@@ -26,7 +26,7 @@ export function HomeSetup({ data, offeredSourcesSlot }: { data: HomeData; offere
             content: (
               <>
                 <p className="rr-g-second">
-                  {ADD_SOURCE_INTRO}
+                  {member ? "DataConnect keeps a copy of your own data on this server." : ADD_SOURCE_INTRO}
                 </p>
                 {offeredSourcesSlot ?? <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { requireAdminConsolePage } from "../settings/owner-sessions-data.ts";
 import Link from "next/link";
 import { developersTrail } from "../settings/settings-trail.ts";
 import { CheckPage } from "../components/page-kinds.tsx";
@@ -28,6 +29,7 @@ interface DeploymentPageParams {
 // Spec: openspec/changes/make-semantic-retrieval-operational/
 //       specs/reference-implementation-architecture/spec.md
 export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
+  await requireAdminConsolePage("/server-checks");
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
   if (practice) return <RecordroomShellWithPalette><CheckPage technical="/server-checks/technical" title="Server checks" trail={developersTrail({ label: "Server checks" })}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;

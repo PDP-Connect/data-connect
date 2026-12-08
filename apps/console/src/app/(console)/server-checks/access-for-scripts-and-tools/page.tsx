@@ -20,6 +20,7 @@ import {
   type TokenGroup,
 } from "../../deployment/tokens/token-model.ts"
 import { developersTrail } from "../../settings/settings-trail.ts"
+import { loadOwnerSessionInventory } from "../../settings/owner-sessions-data.ts"
 export const dynamic = "force-dynamic"
 export default async function TokensPage({
   searchParams,
@@ -46,6 +47,10 @@ export default async function TokensPage({
     try { groups = await loadTokenGroups(); }
     catch (cause) { unstable_rethrow(cause); groups = []; inventoryFailed = true; }
   }
+  const showTechnical = practice ? true : await loadOwnerSessionInventory("/server-checks/access-for-scripts-and-tools").then(
+    ({ isAdmin }) => isAdmin,
+    (error: unknown) => { unstable_rethrow(error); return false; },
+  )
   const created = practice?.created ?? flow?.token
   return (
     <RecordroomShellWithPalette>
@@ -61,7 +66,7 @@ export default async function TokensPage({
             instead.
           </>
         }
-        technical={`/server-checks/access-for-scripts-and-tools/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`}
+        {...(showTechnical ? { technical: `/server-checks/access-for-scripts-and-tools/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}` } : {})}
         title={SCRIPT_ACCESS_LABEL}
         trail={developersTrail({ label: SCRIPT_ACCESS_LABEL })}
       >

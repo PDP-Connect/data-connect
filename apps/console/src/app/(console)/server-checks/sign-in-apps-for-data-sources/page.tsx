@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { requireAdminConsolePage } from "../../settings/owner-sessions-data.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
@@ -29,6 +30,7 @@ function InlineNotice({ message }: { message: string }) {
 }
 
 export default async function ProviderAppConfigPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  await requireAdminConsolePage("/server-checks/sign-in-apps-for-data-sources");
   const params = await searchParams;
 
   let groups: ProviderAppConfigGroup[] = [];

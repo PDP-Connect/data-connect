@@ -1,3 +1,4 @@
+import { requireAdminConsolePage } from "../../settings/owner-sessions-data.ts";
 import { developersTrail } from "../../settings/settings-trail.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
@@ -53,6 +54,7 @@ export default async function DeploymentPage({
 }: {
   searchParams: Promise<DeploymentPageParams>
 }) {
+  await requireAdminConsolePage("/server-checks/technical");
   const params = await searchParams
   let report: DeploymentDiagnostics | null = null
   let unreachable = false

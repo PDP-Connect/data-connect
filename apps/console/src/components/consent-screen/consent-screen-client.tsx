@@ -127,7 +127,8 @@ function todayPlusDays(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+const APPROVAL_DATE_LANGUAGE = "en-US";
+const HUMAN_DATE_FMT = new Intl.DateTimeFormat(APPROVAL_DATE_LANGUAGE, {
   day: "numeric",
   month: "short",
   timeZone: "UTC",
@@ -150,14 +151,14 @@ function humanDate(iso: string): string {
 }
 
 function exactCutoffSentence(end: string | number, timeZone?: string): string {
-  const sentence = approvalEndSentence(end, { includeTime: true, timeZone: timeZone || "UTC" });
+  const sentence = approvalEndSentence(end, { dateLanguage: APPROVAL_DATE_LANGUAGE, includeTime: true, timeZone: timeZone || "UTC" });
   if (!sentence) return "";
   const suffix = timeZone && timeZone !== "UTC" ? "" : " UTC";
   return `${sentence.slice(0, -1)}${suffix}.`;
 }
 
 function prospectiveCutoffSentence(end: string | number, clock: { now: number; timeZone: string }): string {
-  const sentence = approvalEndSentence(end, clock);
+  const sentence = approvalEndSentence(end, { ...clock, dateLanguage: APPROVAL_DATE_LANGUAGE });
   if (!sentence) return "";
   return `If you allow now, access ends ${sentence.slice("Until ".length).replace(/\.$/u, "")}.`;
 }
@@ -1008,7 +1009,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
     ? review.facts.expiresAt
-      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, dateLanguage: APPROVAL_DATE_LANGUAGE }) : exactCutoffSentence(review.facts.expiresAt)
       : approvalDuration(review.facts.accessMode, null)
     : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)

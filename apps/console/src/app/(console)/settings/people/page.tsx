@@ -42,7 +42,7 @@ export default async function PeoplePage() {
           <PeopleInvite
             canInvite={inviteTarget.kind !== "unavailable"}
             desktop={isManagedDesktopHost(null)}
-            outside={inviteTarget.kind === "desktop" ? inviteTarget.outside : data.firstInvite.hasOutsideAddress}
+            outside={inviteTarget.kind !== "unavailable" && inviteTarget.outside}
             passwordSet={passwordSet}
             state={data.firstInvite}
           />
