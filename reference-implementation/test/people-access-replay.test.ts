@@ -321,6 +321,17 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
 });
 
+test("a route that must do its work for B is green only when B's own data shows it", () => {
+	const key = "RS POST /example";
+	const what = "the delivered record reaching B's connection";
+	assert.equal(judge("person", key, observation({ effect: { landed: true, what } })).kind, "green");
+	const idle = judge("person", key, observation({ effect: { landed: false, what } }));
+	assert.equal(idle.kind, "undriven", "a 2xx that left B's data as it was");
+	assert.match((idle as { detail: string }).detail, /did nothing proves nothing/);
+	// A leak is still a leak whatever the effect says.
+	assert.equal(judge("person", key, observation({ changedRows: ["grants"], effect: { landed: false, what } })).kind, "leak");
+});
+
 test("the replay reads contract headers for a person's names, never cookies or credentials", () => {
 	const marker = "inert-marker-9f3c";
 	const inHeader = (name: string) => {

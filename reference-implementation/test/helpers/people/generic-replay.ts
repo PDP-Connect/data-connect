@@ -202,6 +202,11 @@ export interface Observation {
 	readonly controlMissing?: true;
 	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
 	readonly unobservedLegs?: readonly UnobservedLeg[];
+	/**
+	 * For a route in `EXPECTED_EFFECT`: whether the request did what the route is for on B's side, read from B's own data
+	 * before and after. A 2xx that did nothing is not a green.
+	 */
+	readonly effect?: { readonly landed: boolean; readonly what: string };
 	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
 	readonly observed?: false;
 	readonly status: number | "error";
@@ -801,6 +806,27 @@ const NO_CONSOLE = /^AS GET \/oauth\/authorize$/;
 const WEBHOOK_SECRET: Record<"A" | "B", string> = {
 	A: "people-world-webhook-secret-of-a",
 	B: "people-world-webhook-secret-of-b",
+};
+/** The record the webhook replay delivers to B's source, and where B reads it back. */
+const WEBHOOK_RECORD_KEY = "label from b's source";
+const WEBHOOK_STREAM = "labels";
+
+/**
+ * Routes whose 2xx is only a green when the request visibly did its work for B. `present` reads B's own data (B's own
+ * token, never the route under test); the effect has landed when it was absent before the request and present after.
+ */
+const EXPECTED_EFFECT: Record<string, { present: (world: PeopleWorld) => Promise<boolean>; what: string }> = {
+	"RS POST /_ref/source-webhooks/:sourceId": {
+		present: async (world) => {
+			const B = world.people.B;
+			const reply = await fetch(
+				`${world.rsUrl}/v1/streams/${WEBHOOK_STREAM}/records?connector_id=${encodeURIComponent(B.connectorId)}&connector_instance_id=${encodeURIComponent(B.connectionId)}`,
+				{ headers: { Authorization: `Bearer ${B.ownerToken}` } },
+			);
+			return reply.status === 200 && (await reply.text()).includes(WEBHOOK_RECORD_KEY);
+		},
+		what: "the record the webhook delivered reaching B's connection",
+	},
 };
 const webhookSourceOf = (person: Person) => `people-source-${person.id.toLowerCase()}`;
 const webhookSecretsOf = (world: PeopleWorld) =>
@@ -1559,12 +1585,12 @@ function build(
 	if (template === "/owner/desktop-pairings/redeem") body = { code: t.ofB.ids.pairingCode ?? "x_unknown" };
 	if (template === "/_ref/source-webhooks/:sourceId") {
 		const record = {
-			data: { message_count: 0, name: "label from b's source" },
+			data: { message_count: 0, name: WEBHOOK_RECORD_KEY },
 			emitted_at: "2026-04-03T00:00:00Z",
-			key: "label from b's source",
+			key: WEBHOOK_RECORD_KEY,
 		};
 		// A stream the people's seeded counts do not read, so the self-checks that count B's messages hold.
-		const text = JSON.stringify({ action: "ingest_records", records: [record], stream: "labels" });
+		const text = JSON.stringify({ action: "ingest_records", records: [record], stream: WEBHOOK_STREAM });
 		const eventId = `evt_people_${randomBytes(6).toString("hex")}`;
 		const timestamp = String(Math.floor(Date.now() / 1000));
 		headers["Content-Type"] = "application/json";
@@ -1820,6 +1846,8 @@ export async function driveRoutes(
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
 		const rowsBefore = mutating ? await hashRows() : undefined;
+		const expectedEffect = EXPECTED_EFFECT[key];
+		const effectBefore = expectedEffect ? await expectedEffect.present(world).catch(() => undefined) : undefined;
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
 		const unobserved: UnobservedLeg[] = [];
@@ -2024,8 +2052,14 @@ export async function driveRoutes(
 				}
 			}
 		}
+		let effect: Observation["effect"];
+		if (expectedEffect && response !== undefined) {
+			const after = await expectedEffect.present(world).catch(() => undefined);
+			effect = { landed: effectBefore === false && after === true, what: expectedEffect.what };
+		}
 		out.set(key, {
 			ownSawB,
+			...(effect === undefined ? {} : { effect }),
 			...(adminStatus === undefined ? {} : { adminStatus }),
 			anonLeaked,
 			...(anonStatus === undefined ? {} : { anonStatus }),
@@ -2178,6 +2212,11 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			status: seen.status,
 		};
 	if (ok(seen.status)) {
+		if (seen.effect !== undefined && !seen.effect.landed)
+			return {
+				detail: `B's call answered ${seen.status}, but ${seen.effect.what} was not observed: an answer that did nothing proves nothing`,
+				kind: "undriven",
+			};
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it

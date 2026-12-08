@@ -191,6 +191,31 @@ function citedProofsHold(key: string, entry: Entry & { keyedBy?: string; proof?:
 	}
 }
 
+/**
+ * Routes the replay drives with a protocol artifact whose cross-person case only a cited test proves. The citation
+ * check above validates a citation that is present; this list says which must stay present, so dropping `proof`
+ * from one of them fails here, not silently.
+ */
+const MUST_KEEP_CITATION = [
+	"AS GET /oauth/authorize",
+	"AS GET /oauth/authorize/mcp-package",
+	"AS POST /oauth/authorize/mcp-package",
+	"AS POST /oauth/authorize/mcp-package/cancel",
+	"AS POST /oauth/authorize/mcp-package/confirm",
+	"AS POST /_ref/device-exporters/enroll",
+	"AS POST /introspect",
+	"AS POST /oauth/token",
+	"AS POST /owner/desktop-pairings/redeem",
+];
+
+test("a route that is replayed with a protocol artifact keeps the citation of its cross-person proof", () => {
+	for (const key of MUST_KEEP_CITATION) {
+		const entry = manifest.entries[key] as { proof?: unknown[]; result?: string } | undefined;
+		assert.ok(entry, `${key}: no manifest entry`);
+		assert.ok(entry.proof && entry.proof.length > 0, `${key}: its citation of the two-person proof was removed`);
+	}
+});
+
 test("every entry has a class, and states its result with the field that result requires", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		assert.ok(
