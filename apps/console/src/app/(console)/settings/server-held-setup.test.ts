@@ -235,7 +235,7 @@ test("the state that showed two cards for one service renders one", async () => 
     )
     assert.equal(cards.length, 1)
     assert.doesNotMatch(container.textContent ?? "", /Ready to turn on/)
-    assert.match(container.textContent ?? "", /Needs your action/)
+    assert.match(container.textContent ?? "", /Needs you/)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

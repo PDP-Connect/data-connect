@@ -1,4 +1,6 @@
 "use client";
+import { countWords } from "@pdpp/display/plain-words";
+import { SERVICE_DETAILS } from "./reachability-errors.ts";
 import type {
   projectAction,
   projectFact,
@@ -30,7 +32,7 @@ export function UnknownFactsCount({ count, service }: { count: number; service: 
   if (count === 0) return null;
   return (
     <p className="pdpp-caption">
-      {count} {count === 1 ? "fact" : "facts"} {plain(service, dates)} doesn't publish.
+      {countWords(count, { one: "fact", other: "facts" }, dates.language)} {plain(service, dates)} doesn't publish.
     </p>
   );
 }
@@ -267,7 +269,7 @@ export function SetupApprovalCard({
         </>
       ) : (
         <p className="pdpp-caption" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <Button tone="filled"

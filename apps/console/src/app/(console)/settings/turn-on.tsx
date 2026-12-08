@@ -1,6 +1,9 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SERVICE_DETAILS } from "./reachability-errors.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
@@ -70,6 +73,7 @@ export function TurnOnCard({
       submitting.current = false;
     }
   }
+  const { language } = usePersonDate();
   const candidate = review.candidate;
   const consent = candidate.consent;
   const complete =
@@ -79,8 +83,8 @@ export function TurnOnCard({
     candidate.consentFactsDigest === consent.consentFactsDigest &&
     steps.every((step) => step.consent?.facts !== undefined && step.consent.disclosures != null);
   const { shown, unknown } = splitFacts(consent?.facts ?? []);
-  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate);
-  const reduced = shortFactLines(routeLines);
+  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, language);
+  const reduced = shortFactLines(routeLines, language);
   const lines = [...routeLines.map((line) => line.text), ...steps.map((step) => step.disclosure.text), ...steps.map((step) => step.label)];
   const bound = [remaining, ...steps.map((step) => step.consent?.disclosures)];
   // An unreadable shape opens Details: the owner is never asked to approve text that is hidden.
@@ -151,7 +155,7 @@ export function TurnOnCard({
         </>
       ) : (
         <p className="rr-g-text-body" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <div className="flex flex-wrap gap-3">
@@ -214,7 +218,7 @@ export function AllowCard({
       {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
       {field ? (
         <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
-          <input
+          <Input
             autoComplete="off"
             id="turn-on-field"
             onChange={(event) => setValue(event.target.value)}
@@ -226,7 +230,7 @@ export function AllowCard({
       ) : null}
       {complete ? null : (
         <p className="rr-g-text-body" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <div className="flex flex-wrap gap-3">
