@@ -94,7 +94,10 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
-  return named ?? fieldText ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
+  // Explicit title/body keeps the existing ordering. Files replace only the
+  // synthetic actor name when the record contains no readable text of its own.
+  const files = preview?.hasDeclaredText === false ? preview.attachments : undefined;
+  return named ?? fieldText ?? files ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
 }
 
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
