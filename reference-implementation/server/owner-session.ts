@@ -10,7 +10,7 @@ export {
   OWNER_SESSION_DEFAULT_SUBJECT_ID,
   OWNER_SESSION_DEFAULT_TTL_SECONDS,
 } from "./owner-session-constants.ts";
-import { type PersonScope, type SystemScope, personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { type PersonScope, type SystemScope, personScopeFromCheckedSubject, requireSystemScope, systemScope } from "./person-scope.ts";
 import {
   OWNER_SESSION_ABSOLUTE_MAX_SECONDS,
   OWNER_SESSION_COOKIE_NAME,
@@ -303,7 +303,8 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
       sessions.set(record.idHash, record);
       return undefined;
     },
-    readSession(_system: SystemScope, idHash: string, nowSeconds: number): OwnerSessionRecord | null {
+    readSession(system: SystemScope, idHash: string, nowSeconds: number): OwnerSessionRecord | null {
+      requireSystemScope(system);
       const record = sessions.get(idHash) ?? null;
       if (!record || record.revokedAt !== null || record.exp <= nowSeconds) {
         return null;

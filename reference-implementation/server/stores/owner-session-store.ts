@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { getDb } from "../db.ts";
-import { type PersonScope, type SystemScope, requirePersonScope, requireStorageScope } from "../person-scope.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   lockOwnerPasswordVerifierRevision,
@@ -140,12 +140,6 @@ export async function isCurrentConsoleBearer(
     : getDb().prepare(sql).all<OwnerBearerRow>(...args);
   const now = Date.now();
   return rows.some(row => effectiveBearerExpiry(row) > now && publicBearerId(row.token_id) === publicId);
-}
-
-function requireSystemScope(scope: SystemScope): void {
-  if (requireStorageScope(scope).kind !== "system") {
-    throw new TypeError("an install-wide scope is required to find the person a session belongs to");
-  }
 }
 
 function createDatabaseOwnerSessionStore(): OwnerSessionStore {

@@ -14,7 +14,7 @@ import {
   retainedStorageContext,
 } from "../auth.ts";
 import { getDb } from "../db.ts";
-import { type SystemScope, requireStorageScope } from "../person-scope.ts";
+import { type SystemScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
 
@@ -137,9 +137,7 @@ export async function publishConnectorActivation(
   record: ConnectorInstallRecord
 ): Promise<ConnectorActivation> {
   // One manifest is published for every connection of the connector, whoever owns it.
-  if (requireStorageScope(system).kind !== "system") {
-    throw new TypeError("publishing a connector manifest is install-wide: it takes an install-wide scope");
-  }
+  requireSystemScope(system);
   record = { ...record, manifest: await normalizeIncomingConnectorManifest(record.manifest) };
   const attemptId = randomUUID();
   const id = record.connectorId;

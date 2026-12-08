@@ -32,7 +32,7 @@ import type {
   SubscriptionStatus,
 } from "../../operations/as-client-event-subscriptions/index.ts";
 import { getDb } from "../db.ts";
-import { type PersonScope, type SystemScope, requirePersonScope, requireStorageScope } from "../person-scope.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { sqlAll } from "./people-store.ts";
 
@@ -379,12 +379,6 @@ function pgQueueRow(raw: Record<string, unknown>): QueueRow {
         ? null
         : String(raw.verification_challenge),
   };
-}
-
-function requireSystemScope(scope: SystemScope): void {
-  if (requireStorageScope(scope).kind !== "system") {
-    throw new TypeError("a delivery sweep across people takes an install-wide scope");
-  }
 }
 
 export async function listDueQueue(system: SystemScope, beforeIso: string): Promise<QueueRow[]> {
