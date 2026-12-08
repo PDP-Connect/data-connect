@@ -31,7 +31,7 @@ export async function saveAppConfigAction(config: AppConfig): Promise<AppConfigA
     const fields = Object.keys(current.config) as Array<keyof AppConfig>
     const changed = fields.filter(field => config[field] !== current.config[field])
     if (changed.length > 1) {
-      return { message: "App settings changed. Reload before saving.", ok: false }
+      return { message: "App settings changed, so nothing was saved. Try again.", ok: false }
     }
     if (changed.length === 0) return { config: current.config, ok: true }
     const field = changed[0]!
