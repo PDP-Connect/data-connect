@@ -292,7 +292,7 @@ export const rule: ScanRule = {
           const isTableEntry =
             ts.isPropertyAssignment(property) &&
             (ts.isStringLiteralLike(property.initializer) || ts.isObjectLiteralExpression(property.initializer));
-          if (isTableEntry && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && known.has(name.text)) {
+          if (isTableEntry && name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && known.has(name.text)) {
             keys.add(name.text);
           }
         }
