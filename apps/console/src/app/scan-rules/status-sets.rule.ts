@@ -14,6 +14,7 @@ const display = "reference-implementation/vendor/display/src/source/";
 const RUN_ONLY = new Set([
   "abandoned",
   "canceled",
+  "deferred",
   "needs_input",
   "skipped",
   "started",
@@ -27,6 +28,10 @@ const RUN_ONLY = new Set([
 // only when the value tested is itself named like a status.
 function groupsRunStatuses(statuses: ReadonlySet<string>, statusNamed = false): boolean {
   if (statuses.size < 2) {
+    return false;
+  }
+  // The interaction reply carries only success or cancelled; that pair answers a prompt and says nothing of a sync.
+  if (statuses.size === 2 && statuses.has("success") && statuses.has("cancelled")) {
     return false;
   }
   if ([...statuses].some((status) => RUN_ONLY.has(status))) {
@@ -150,8 +155,35 @@ function bindingKey(subject: ts.Expression, parsed: ts.SourceFile): string {
       declaring = scope;
     }
   }
-  const text = unwrap(subject).getText(parsed).replace(/\s+/gu, "").replace(/\?\./gu, ".");
+  // `a["b"]`, `a?.b` and `a.b` read the same value.
+  const text = unwrap(subject)
+    .getText(parsed)
+    .replace(/\s+/gu, "")
+    .replace(/\?\./gu, ".")
+    .replace(/\[["'`](\w+)["'`]\]/gu, ".$1");
   return `${enclosingFunction.getStart(parsed)}:${declaring.getStart(parsed)}:${text}`;
+}
+
+// The name or type a literal is declared under: `const RUN_STATUSES = new Set([...])`, `: RunStatus[]`.
+function declaredStatusName(literal: ts.Node, parsed: ts.SourceFile): { runStatus: boolean; status: boolean } {
+  let outer: ts.Node = literal;
+  while (
+    outer.parent &&
+    (ts.isParenthesizedExpression(outer.parent) ||
+      ts.isAsExpression(outer.parent) ||
+      ts.isSatisfiesExpression(outer.parent) ||
+      ts.isNewExpression(outer.parent) ||
+      ts.isCallExpression(outer.parent) ||
+      ts.isArrayLiteralExpression(outer.parent))
+  ) {
+    outer = outer.parent;
+  }
+  const declaration = outer.parent;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || declaration.initializer !== outer) {
+    return { runStatus: false, status: false };
+  }
+  const text = `${declaration.name.getText(parsed)} ${declaration.type?.getText(parsed) ?? ""}`;
+  return { runStatus: /run[_-]?status/iu.test(text), status: /status/iu.test(text) };
 }
 
 const EQUALITY = new Set([
@@ -192,25 +224,48 @@ export const rule: ScanRule = {
       }
       group.statuses.add(status);
     }
-    // Is this array the receiver of `.includes(value)` / `.indexOf(value)` on a status-named value?
+    // Is this array the receiver of `.includes(value)` / `.indexOf(value)` (or `["includes"](value)`), or the
+    // argument of `new Set(array).has(value)`, on a value read?
     function membershipSubject(array: ts.Node): ts.Expression | undefined {
       let outer: ts.Node = array;
       while (outer.parent && (ts.isParenthesizedExpression(outer.parent) || ts.isAsExpression(outer.parent))) {
         outer = outer.parent;
       }
-      const access = outer.parent;
+      let methods: readonly string[] = ["includes", "indexOf"];
+      const wrapper = outer.parent;
       if (
-        access &&
-        ts.isPropertyAccessExpression(access) &&
-        access.expression === outer &&
-        (access.name.text === "includes" || access.name.text === "indexOf") &&
-        ts.isCallExpression(access.parent) &&
-        access.parent.expression === access
+        wrapper &&
+        ts.isNewExpression(wrapper) &&
+        wrapper.arguments?.[0] === outer &&
+        ts.isIdentifier(wrapper.expression) &&
+        wrapper.expression.text === "Set"
       ) {
-        const argument = access.parent.arguments[0];
-        return argument && isValueRead(argument) ? argument : undefined;
+        outer = wrapper;
+        methods = ["has"];
+        while (outer.parent && ts.isParenthesizedExpression(outer.parent)) {
+          outer = outer.parent;
+        }
       }
-      return undefined;
+      const access = outer.parent;
+      const call = access?.parent;
+      if (!call || !ts.isCallExpression(call) || call.expression !== access) {
+        return undefined;
+      }
+      let method: string | undefined;
+      if (ts.isPropertyAccessExpression(access) && access.expression === outer) {
+        method = access.name.text;
+      } else if (
+        ts.isElementAccessExpression(access) &&
+        access.expression === outer &&
+        ts.isStringLiteralLike(access.argumentExpression)
+      ) {
+        method = access.argumentExpression.text;
+      }
+      if (method === undefined || !methods.includes(method)) {
+        return undefined;
+      }
+      const argument = call.arguments[0];
+      return argument && isValueRead(argument) ? argument : undefined;
     }
     function visit(node: ts.Node): void {
       // A Set initializer's inner array is an array literal too. AST traversal
@@ -218,12 +273,27 @@ export const rule: ScanRule = {
       if (ts.isArrayLiteralExpression(node)) {
         const statuses = new Set(node.elements.map(statusLiteral).filter((value) => value !== undefined));
         const subject = membershipSubject(node);
-        // A list that is mostly other words (outbox counters, detail states) only borrows a status word or two.
+        const declared = declaredStatusName(node, parsed);
+        // A list that is mostly other words (outbox counters, detail states) only borrows a status word or two,
+        // unless the list is itself declared under a status name.
         if (
-          statuses.size * 2 >= node.elements.length &&
-          groupsRunStatuses(statuses, subject !== undefined && isStatusNamed(subject))
+          (declared.status || statuses.size * 2 >= node.elements.length) &&
+          groupsRunStatuses(statuses, declared.runStatus || (subject !== undefined && isStatusNamed(subject)))
         ) {
           record(node, "literal groups multiple run statuses");
+        }
+      }
+      // A lookup object keyed by run statuses repeats the vocabulary too (`{ completed: "succeeded", ... }`).
+      if (ts.isObjectLiteralExpression(node)) {
+        const keys = new Set<string>();
+        for (const property of node.properties) {
+          const name = property.name;
+          if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && known.has(name.text)) {
+            keys.add(name.text);
+          }
+        }
+        if (keys.size * 2 >= node.properties.length && groupsRunStatuses(keys)) {
+          record(node, "object keys group multiple run statuses");
         }
       }
       if (ts.isBinaryExpression(node) && EQUALITY.has(node.operatorToken.kind)) {
