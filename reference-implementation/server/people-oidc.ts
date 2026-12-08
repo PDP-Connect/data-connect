@@ -18,6 +18,35 @@ export interface OidcIdentity {
 	issuer: string;
 	subject: string;
 	email: string | null;
+	/** What the service calls this person: its `name`, else `preferred_username`, else `email`. Null when it gave none. */
+	name: string | null;
+	/** What shows under the name in People: the service's email, else its username. */
+	contact: string | null;
+}
+
+/** The longest name or contact kept from a service. Longer values are not used. */
+const MAX_CLAIM_LENGTH = 100;
+
+/** What DataConnect calls the install's first person until a name is known. A service claim never becomes it. */
+const PLACEHOLDER_NAME = "admin";
+
+function claimText(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const printable = Array.from(value, (character) => {
+		const code = character.codePointAt(0) ?? 0;
+		// C0 controls, DEL and the C1 range (U+0080 to U+009F, which includes U+0085).
+		return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : character;
+	}).join("");
+	const text = printable.replace(/\s+/gu, " ").trim();
+	return text.length >= 1 && text.length <= MAX_CLAIM_LENGTH ? text : null;
+}
+
+/** The name and contact a sign-in service gave for a person, from the claims of its ID token. */
+export function profileFromClaims(claims: Record<string, unknown>): Pick<OidcIdentity, "contact" | "email" | "name"> {
+	const email = claimText(claims.email);
+	const username = claimText(claims.preferred_username);
+	const name = [claimText(claims.name), username, email].find((candidate) => candidate !== null && candidate.toLowerCase() !== PLACEHOLDER_NAME);
+	return { email: typeof claims.email === "string" ? claims.email : null, name: name ?? null, contact: email ?? username };
 }
 
 /** A provider's subject: 1 to 255 characters, all ASCII and none a NUL. */
@@ -165,7 +194,7 @@ export async function startOidc(
 				payload.nonce !== nonce || !payload.sub || !isAsciiSubject(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
-			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" ? payload.email : null };
+			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload) };
 		},
 	};
 }
