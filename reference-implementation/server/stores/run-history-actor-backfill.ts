@@ -47,11 +47,14 @@
 // - No durable cursor. A pass re-reads from id 0 each boot; filled rows are
 //   skipped by the `actor_type IS NULL` filter.
 //
+// The walk is install-wide (every person's terminal rows), so each entry takes a SystemScope.
+//
 // PostgreSQL has a run-specific actor-provenance index over the same five
 // terminal types, including `run.browser_surface_failed`, so each run costs
 // one bounded probe there too.
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { requireStorageScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_BATCH_SIZE = 200;
@@ -97,7 +100,8 @@ function toFiniteId(value: unknown): number | null {
  * index by (run_id, event_type). Measured on 1M events over 50k runs:
  * 110 s without it, 0.4 s with it.
  */
-export const SQLITE_FILL_ACTOR_SQL = `UPDATE run_history
+export function sqliteFillActorSql(_system: SystemScope): string {
+  return `UPDATE run_history
      SET actor_type = found.actor_type
      FROM (
        SELECT rh.id AS id,
@@ -137,8 +141,9 @@ export const SQLITE_FILL_ACTOR_SQL = `UPDATE run_history
      WHERE run_history.id = found.id
        AND found.actor_type IS NOT NULL
        AND run_history.actor_type IS NULL`;
+}
 
-function sqliteRound(afterId: number, batchSize: number): RunHistoryActorBackfillRound {
+function sqliteRound(system: SystemScope, afterId: number, batchSize: number): RunHistoryActorBackfillRound {
   // REVIEWED-DYNAMIC: fixed SQL, placeholders only; bounded by LIMIT ? and an
   // id range. A registered query cannot express the one-shot range update.
   const [bounds] = [
@@ -160,11 +165,11 @@ function sqliteRound(afterId: number, batchSize: number): RunHistoryActorBackfil
   }
   // REVIEWED-DYNAMIC: fixed SQL, placeholders only; bounded by the id range
   // [lo, hi] the select above produced from at most `batchSize` candidates.
-  const result = execDynamicSqlAcknowledged(SQLITE_FILL_ACTOR_SQL, [lo, hi]);
+  const result = execDynamicSqlAcknowledged(sqliteFillActorSql(system), [lo, hi]);
   return { examined: Number(bounds.examined), filled: result.changes, lastId: hi };
 }
 
-async function postgresRound(afterId: number, batchSize: number): Promise<RunHistoryActorBackfillRound> {
+async function postgresRound(_system: SystemScope, afterId: number, batchSize: number): Promise<RunHistoryActorBackfillRound> {
   const bounds = await postgresQuery<{ examined: string; hi: string | null; lo: string | null }>(
     `SELECT COUNT(*)::text AS examined, MIN(id)::text AS lo, MAX(id)::text AS hi
      FROM (
@@ -235,14 +240,20 @@ async function postgresRound(afterId: number, batchSize: number): Promise<RunHis
  * have no actor_type, filled from their run's earliest terminal spine event, or
  * 'runtime' when the run has no spine event at all.
  */
-export function runRunHistoryActorBackfillRound(options: {
+export function runRunHistoryActorBackfillRound(
+  system: SystemScope,
+  options: {
   readonly afterId: number;
   readonly batchSize?: number;
-}): Promise<RunHistoryActorBackfillRound> {
+}
+): Promise<RunHistoryActorBackfillRound> {
+  if (requireStorageScope(system).kind !== "system") {
+    throw new TypeError("the actor backfill runs under an install-wide scope");
+  }
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   return isPostgresStorageBackend()
-    ? postgresRound(options.afterId, batchSize)
-    : Promise.resolve(sqliteRound(options.afterId, batchSize));
+    ? postgresRound(system, options.afterId, batchSize)
+    : Promise.resolve(sqliteRound(system, options.afterId, batchSize));
 }
 
 /**
@@ -251,6 +262,7 @@ export function runRunHistoryActorBackfillRound(options: {
  * next boot continues, because filled rows no longer match.
  */
 export async function runStartupRunHistoryActorBackfillToCompletion(
+  system: SystemScope,
   options: {
     readonly batchSize?: number;
     readonly maxRounds?: number;
@@ -266,7 +278,7 @@ export async function runStartupRunHistoryActorBackfillToCompletion(
   let complete = false;
   while (rounds < maxRounds) {
     // biome-ignore lint/performance/noAwaitInLoops: each round starts after the previous round's last id.
-    const round = await runRunHistoryActorBackfillRound({ afterId, batchSize });
+    const round = await runRunHistoryActorBackfillRound(system, { afterId, batchSize });
     rounds += 1;
     examined += round.examined;
     filled += round.filled;

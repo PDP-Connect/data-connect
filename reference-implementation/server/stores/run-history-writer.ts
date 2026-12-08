@@ -52,6 +52,7 @@
 
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
+import { requireStorageScope, type SystemScope } from "../person-scope.ts";
 import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
@@ -293,19 +294,31 @@ function terminalRecordsEmitted(data: Record<string, unknown>): number | null {
   return typeof data.records_emitted === "number" && Number.isFinite(data.records_emitted) ? data.records_emitted : null;
 }
 
+function requireSystemScope(system: SystemScope): void {
+  if (requireStorageScope(system).kind !== "system") {
+    throw new TypeError("run history is written under an install-wide scope");
+  }
+}
+
 type SqliteRunHistoryExecute = (
   query: Parameters<typeof exec>[0],
   params: Parameters<typeof exec>[1]
 ) => ReturnType<typeof exec>;
 
-export function writeSqliteRunHistoryForSpineEvent(event: RunHistorySpineEvent): void {
+// The writer projects a spine event the server itself made into that run's
+// run_history row, keyed by the event's run and connection, and returns no rows.
+// It is install-wide work, so each entry takes a SystemScope.
+export function writeSqliteRunHistoryForSpineEvent(system: SystemScope, event: RunHistorySpineEvent): void {
+  requireSystemScope(system);
   writeSqliteRunHistoryWith(event, exec);
 }
 
 export function writeSqliteRunHistoryForSpineEventOn(
+  system: SystemScope,
   event: RunHistorySpineEvent,
   dbHandle: SqliteRunHistoryDatabase
 ): void {
+  requireSystemScope(system);
   writeSqliteRunHistoryWith(event, (query, params) => execOn(dbHandle, query, params));
 }
 
@@ -411,9 +424,11 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
 }
 
 export async function writePostgresRunHistoryForSpineEvent(
+  system: SystemScope,
   client: PoolClient,
   event: RunHistorySpineEvent
 ): Promise<void> {
+  requireSystemScope(system);
   if (!(event.runId && event.connectorInstanceId && event.connectorId)) {
     return;
   }
