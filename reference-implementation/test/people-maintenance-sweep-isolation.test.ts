@@ -11,6 +11,7 @@ import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 import { createDeviceSilenceStage } from "../server/stores/device-silence-stage.ts";
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
@@ -171,13 +172,12 @@ test("attention expiry sweep changes only the connection with an expired notice"
 
 test("consent expiry sweep expires the due person's challenge without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const store = createConsentChallengeStore();
-  const add = (person: Person, id: string, expiresAt: string) => store.create({
+  const add = (person: Person, id: string, expiresAt: string) => store.create(scopeFor(person.subject), {
     authorizeParams: { client_id: "fixture", redirect_uri: "https://client.example.invalid/callback" },
     client: { client_id: "fixture" },
     createdAt: Date.parse(expiresAt) - 60_000,
     expiresAt: Date.parse(expiresAt),
     id,
-    ownerSubjectId: person.subject,
     renderModelInputs: {},
   });
   // Tick time should not expire the world's unrelated, ordinary grant fixture.
