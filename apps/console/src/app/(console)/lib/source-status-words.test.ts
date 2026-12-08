@@ -1431,20 +1431,23 @@ test("upstream_unblock says the source blocked the sync, then either the armed r
   for (const answer of [armed, manual, manualNoSchedule, noSchedule]) assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF) && answer.action !== null, false);
 });
 
-test("a history row promises the armed retry for a blocked manual run, and for no other stop", () => {
+test("a history row promises the armed retry for a blocked or busy manual run, and for no stop the scheduler does not resume", () => {
   const resolve = resolveSyncCause;
   const armed = { retryArmed: true, lastRunId: "run-1" };
   const blocked = resolve({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "upstream_unblock" } }, NAME).stop;
+  // DataConnect's own stops that the scheduler does not resume keep the trigger rule; one it resumes promises the retry whoever started it.
+  const closed = resolve({ reason: "controller_terminated_before_run_finished" }, NAME).stop;
   const busy = resolve({ reason: "ingest_endpoint_saturated" }, NAME).stop;
   assert.equal(retryPendingForRun(armed, "run-1", "manual", blocked), true);
-  assert.equal(retryPendingForRun(armed, "run-1", "manual", busy), false);
+  assert.equal(retryPendingForRun(armed, "run-1", "manual", busy), true);
+  assert.equal(retryPendingForRun(armed, "run-1", "manual", closed), false);
   assert.equal(retryPendingForRun(armed, "run-0", "manual", blocked), false);
   assert.equal(retryPendingForRun({ retryArmed: false, lastRunId: "run-1" }, "run-1", "manual", blocked), false);
 });
 
 test("other stops keep the trigger rule: a manual stop with a schedule armed still offers the button", () => {
-  const busy = { failure_reason: "ingest_endpoint_saturated", connector_error: null, trigger_kind: "manual" };
-  const answer = sourceAnswer(stoppedWithHint("retry_by_runtime", busy, { schedule: ARMED }), HINT_OPTIONS);
+  const closed = { failure_reason: "controller_terminated_before_run_finished", connector_error: null, trigger_kind: "manual" };
+  const answer = sourceAnswer(stoppedWithHint("retry_by_runtime", closed, { schedule: ARMED }), HINT_OPTIONS);
   assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF), false);
   assert.equal(answer.action?.label, "Sync again");
 });
