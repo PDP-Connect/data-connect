@@ -7,6 +7,7 @@ import {
   classifyForCohort,
   type CohortDefinition,
   escapesCohortRoot,
+  importsEscapingCohortRoot,
   type ExecutionInputs,
   freezeIntent,
   type LineRange,
@@ -672,6 +673,50 @@ describe("freezeIntent line-range scope", () => {
     })
     expect(verifyIntentDigest(narrow)).toBe(true)
     expect(narrow.intentDigest).not.toBe(wide.intentDigest)
+  })
+})
+
+describe("importsEscapingCohortRoot", () => {
+  const files = (tree: Record<string, string>) => (path: string) => tree[path]
+
+  it("finds the helper that reads the console above the reference root (PR #1342)", () => {
+    // Shapes taken from reference-implementation/test/people-access-replay.test.ts
+    // and test/helpers/people/console-harness.ts.
+    const read = files({
+      "test/people-access-replay.test.ts": `import { startConsoleHarness } from "./helpers/people/console-harness.ts";`,
+      "test/helpers/people/console-harness.ts": `import type { PeopleWorld } from "./world.ts";
+const CONSOLE_LIB = new URL("../../../../apps/console/src/app/(console)/lib/", import.meta.url);`,
+      "test/helpers/people/world.ts": `export interface PeopleWorld {}`,
+    })
+    expect(escapesCohortRoot("test/people-access-replay.test.ts", read("test/people-access-replay.test.ts") as string)).toBe(false)
+    expect(importsEscapingCohortRoot("test/people-access-replay.test.ts", read)).toBe(true)
+  })
+
+  it("follows imports more than one level deep", () => {
+    const read = files({
+      "test/a.test.ts": `import "./helpers/one.ts"`,
+      "test/helpers/one.ts": `export * from "./two.ts"`,
+      "test/helpers/two.ts": `const x = await import("../../../outside.ts")`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(true)
+  })
+
+  it("judges each helper by its own depth, so a climb that stays inside the root is fine", () => {
+    const read = files({
+      "test/a.test.ts": `import { x } from "./helpers/people/x.ts"`,
+      "test/helpers/people/x.ts": `export const root = new URL("../../../", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+  })
+
+  it("ignores package imports, missing files and import cycles", () => {
+    const read = files({
+      "test/a.test.ts": `import ts from "typescript"
+import { b } from "./b.ts"
+import { gone } from "./gone.ts"`,
+      "test/b.ts": `import { a } from "./a.test.ts"`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
   })
 })
 

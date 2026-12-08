@@ -22,6 +22,7 @@ import {
   exercisedCandidates,
   type ExecutionInputs,
   freezeIntent,
+  importsEscapingCohortRoot,
   isTestPath,
   type LineRange,
   NO_CONFIGURATION_READ,
@@ -269,7 +270,7 @@ if (selectedTestsPath !== undefined) {
     if (testSource === undefined) {
       return true
     }
-    if (escapesCohortRoot(test, testSource)) {
+    if (escapesCohortRoot(test, testSource) || importsEscapingCohortRoot(test, readModule)) {
       withheld.push(test)
       return false
     }
@@ -316,7 +317,11 @@ if (selectedTestsPath !== undefined) {
         const testSource = readModule(test)
         return (
           testSource === undefined ||
-          !(escapesCohortRoot(test, testSource) || ownedByNestedTestRunner(test, cohort.root, hasOwnTestScript))
+          !(
+            escapesCohortRoot(test, testSource) ||
+            importsEscapingCohortRoot(test, readModule) ||
+            ownedByNestedTestRunner(test, cohort.root, hasOwnTestScript)
+          )
         )
       })
       process.stdout.write(

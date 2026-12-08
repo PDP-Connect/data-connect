@@ -846,6 +846,70 @@ export function escapesCohortRoot(testPath: SelectedFile, testSource: string): b
 }
 
 /**
+ * Whether a test imports, through relative imports, a helper that escapes the
+ * cohort root.
+ *
+ * `escapesCohortRoot` reads one file. A test that only imports a helper which
+ * reads above the root looks sound from its own text and still fails in the
+ * sandbox: `test/people-access-replay.test.ts` imports
+ * `test/helpers/people/console-harness.ts`, which imports
+ * `../../../../apps/console/.../owner-token.ts`. The sandbox is rooted at the
+ * cohort, so that path resolves to `.stryker-tmp/reference-implementation/apps/...`,
+ * which no `ignorePatterns` entry can fill; the ERR_MODULE_NOT_FOUND failed the
+ * initial test run and rejected the baseline of PR #1342.
+ *
+ * Only relative imports into the test's own top-level directory are followed
+ * (`test/`), each helper is judged by its own path
+ * (the climb budget is its own depth), and `readSource` returns `undefined` for
+ * a path that is not a readable file, which ends that branch.
+ */
+export function importsEscapingCohortRoot(
+  testPath: SelectedFile,
+  readSource: (path: SelectedFile) => string | undefined
+): boolean {
+  const testHelperPrefix = `${testPath.split("/")[0]}/`
+  const seen = new Set<string>([testPath])
+  const queue: string[] = [testPath]
+  while (queue.length > 0) {
+    const current = queue.shift() as string
+    const source = readSource(current)
+    if (source === undefined) {
+      continue
+    }
+    const directory = current.split("/").slice(0, -1)
+    for (const [, specifier] of source.matchAll(
+      /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)["'`](\.{1,2}\/[^"'`\n]+)["'`]/gm
+    )) {
+      const resolved: string[] = []
+      for (const segment of [...directory, ...specifier.split("/")]) {
+        if (segment === "..") {
+          resolved.pop()
+        } else if (segment !== "." && segment !== "") {
+          resolved.push(segment)
+        }
+      }
+      const helper = resolved.join("/")
+      // Test helpers only. Production modules also climb with `import.meta.url`
+      // for paths they read on demand, so judging them here would withhold tests
+      // that run in the sandbox without trouble.
+      if (!helper.startsWith(testHelperPrefix) || seen.has(helper)) {
+        continue
+      }
+      seen.add(helper)
+      const helperSource = readSource(helper)
+      if (helperSource === undefined) {
+        continue
+      }
+      if (escapesCohortRoot(helper, helperSource)) {
+        return true
+      }
+      queue.push(helper)
+    }
+  }
+  return false
+}
+
+/**
  * Whether a test reads, as TEXT, a production source file this batch mutates.
  *
  * Some tests assert against the source of a production file rather than its
