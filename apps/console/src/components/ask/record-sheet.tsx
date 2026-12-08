@@ -13,6 +13,7 @@ import {
 	type RecordView,
 	readRecord,
 } from "../../lib/ask/records/read-record.ts";
+import { usePersonDate } from "../../app/(console)/history/person-date-context.tsx";
 import { recordRowText } from "./record-row-text.ts";
 
 /** Lets a record row in the thread ask the page to open it, remembering which element to hand focus back to. */
@@ -61,10 +62,11 @@ export function RecordSheet({
 		return () => controller.abort();
 	}, [harness, record]);
 
+	const { language } = usePersonDate();
 	const { line, title } = recordRowText(
 		record,
 		loaded.status === "ok" ? loaded.view.displayAt : null,
-		{ dateKnown: loaded.status !== "ok" || loaded.view.dateChecked },
+		{ dateKnown: loaded.status !== "ok" || loaded.view.dateChecked, language },
 	);
 
 	useEffect(() => {

@@ -30,14 +30,14 @@ test("round 5: current owner action leads history; recovered failures stay ordin
   assert.equal(answer.needsYou, true)
   sources[0]!.currentAnswer = answer
   const html = renderToStaticMarkup(
-    React.createElement(HistoryRuns, { rows: history.data, sources, offset: 0 })
+    React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })
   )
   assert.ok(html.indexOf("Needs you") < html.indexOf('data-row="sync"'))
   assert.match(html, /href="\/data-sources\/practice-source-0"/)
   assert.doesNotMatch(html, /<button|pdpp-btn|Your Venmo/)
   sources[0]!.currentAnswer = { ...answer, needsYou: false }
   const recovered = renderToStaticMarkup(
-    React.createElement(HistoryRuns, { rows: history.data, sources, offset: 0 })
+    React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })
   )
   assert.doesNotMatch(recovered, /Needs you|data-tone="attention"/)
   assert.equal((recovered.match(/data-row="sync"/g) ?? []).length, 3)
@@ -47,7 +47,7 @@ test("finished history sentences start with a capital", () => {
   const history = syncDayPractice("three", 0);
   if (history.mode !== "syncs") throw Error("mode");
   const row = {...history.data[0]!, outcome:"finished" as const, records:5};
-  const html = renderToStaticMarkup(React.createElement(HistoryRuns, {rows:[row],sources:historyPracticeSources(),offset:0}));
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US",rows:[row],sources:historyPracticeSources(),offset:0}));
   assert.match(html, /Copied 5 records/);
 });
 
@@ -59,7 +59,7 @@ for (const [at, offset, expectedDay, expectedClock] of [
   const history = syncDayPractice("three", 0);
   if (history.mode !== "syncs") throw Error("mode");
   const row = {...history.data[0]!, id:null, at, outcome:"finished" as const};
-  const html = renderToStaticMarkup(React.createElement(HistoryRuns, {rows:[row], sources:historyPracticeSources(), offset}));
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US",rows:[row], sources:historyPracticeSources(), offset}));
   assert.ok(html.includes(expectedClock), html);
   assert.ok(html.includes(`day=${expectedDay}`), html);
 });
@@ -77,7 +77,7 @@ test("the daily fold opens the source's separate syncs and identifies a partial 
     ...row,
     at: `${day}T08:00:00Z`,
   }))
-  const html = renderToStaticMarkup(React.createElement(HistoryRuns, {
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US",
     rows,
     sources: historyPracticeSources(),
     offset: 0,

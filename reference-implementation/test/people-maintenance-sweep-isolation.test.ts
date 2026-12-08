@@ -14,11 +14,15 @@ import { createConsentChallengeStore } from "../server/stores/consent-challenge-
 import { createDeviceSilenceStage } from "../server/stores/device-silence-stage.ts";
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2040-01-03T00:00:00.000Z";
 const OLD = "2040-01-01T00:00:00.000Z";
 const LATER = "2040-01-05T00:00:00.000Z";
 const nowIso = () => NOW;
+
+// The cases read and seed SQLite tables directly; the PostgreSQL rounds need a case of their own.
+const SQLITE_ONLY = configuredPostgresTestUrl ? "reads SQLite tables directly; PDPP_TEST_POSTGRES_URL is set" : false;
 
 type Row = Readonly<Record<string, unknown>>;
 type OwnedRow = Row & { readonly key: string; readonly subject: string | null };
@@ -76,7 +80,7 @@ function summaries(): OwnedRow[] {
     LEFT JOIN connector_instances ci USING(connector_instance_id) ORDER BY key`);
 }
 
-test("summary evidence sweep repairs one person's dirtied connection without touching the other", () => withPeople(async ({ people }) => {
+test("summary evidence sweep repairs one person's dirtied connection without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const sweep = () => runBoundedSummaryEvidenceSweep({ maxDurationMs: 30_000, pageSize: 25 });
   const warm = await sweep();
   assert.equal(warm.failed, 0);
@@ -109,7 +113,7 @@ function liveCounts(): OwnedRow[] {
     ORDER BY key`);
 }
 
-test("live-count sweep reseeds each person from only that connection's records", () => withPeople(async ({ people }) => {
+test("live-count sweep reseeds each person from only that connection's records", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const db = getDb();
   assert.equal((await runRecordLiveCountSeedRound({ limit: 100, nowIso: () => OLD })).incomplete, false);
   for (const person of [people.A, people.B]) {
@@ -135,7 +139,7 @@ function attentionRows(): OwnedRow[] {
     LEFT JOIN connector_instances ci USING(connector_instance_id) ORDER BY key`);
 }
 
-test("attention expiry sweep changes only the connection with an expired notice", () => withPeople(async ({ people }) => {
+test("attention expiry sweep changes only the connection with an expired notice", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const store = getDefaultConnectorAttentionStore();
   const add = (person: Person, id: string, expiresAt: string) => store.upsertAttention({
     connectorId: person.connectorId,
@@ -165,7 +169,7 @@ test("attention expiry sweep changes only the connection with an expired notice"
   assert.equal(after.find((row) => row.key === "att_fixture_due")?.lifecycle, "expired");
 }));
 
-test("consent expiry sweep expires the due person's challenge without touching the other", () => withPeople(async ({ people }) => {
+test("consent expiry sweep expires the due person's challenge without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const store = createConsentChallengeStore();
   const add = (person: Person, id: string, expiresAt: string) => store.create({
     authorizeParams: { client_id: "fixture", redirect_uri: "https://client.example.invalid/callback" },
@@ -189,7 +193,7 @@ test("consent expiry sweep expires the due person's challenge without touching t
   assert.equal(after.find((row) => row.key === "challenge_fixture_due")?.status, "expired");
 }));
 
-test("device-silence sweep writes and reports only the silent device's owner and connection", () => withPeople(async ({ people }) => {
+test("device-silence sweep writes and reports only the silent device's owner and connection", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const setHeartbeat = (person: Person, at: string) => getDb().prepare(
     "UPDATE device_source_instances SET last_heartbeat_at = ? WHERE source_instance_id = ? AND device_id = ?"
   ).run(at, person.collector.sourceInstanceId, person.collector.deviceId);
@@ -209,7 +213,7 @@ test("device-silence sweep writes and reports only the silent device's owner and
   assert.equal(after.find((row) => row.key === opened.attentionId)?.connector_instance_id, opened.connectionId);
 }));
 
-test("dirty-search index sweep leaves the other person's same-connector index and queue rows intact", () => withPeople(async ({ people }) => {
+test("dirty-search index sweep leaves the other person's same-connector index and queue rows intact", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const db = getDb();
   const { A, B } = people;
   assert.equal(A.connectorId, B.connectorId);
@@ -235,8 +239,9 @@ test("dirty-search index sweep leaves the other person's same-connector index an
 
 // These are not person-authorized entry points. Keep the missing or unproven
 // assertion visible rather than pretending that a no-op demonstrates separation.
-test.todo("search snapshot pruning has no person/connection column to attribute a TTL deletion (search-snapshot-maintenance.ts:8-13)");
-test.todo("browser shell maintenance deliberately passes null for a system-wide retirement (connector-maintenance-sweep.ts:488)");
-test.todo("run-history backfill selects a global event cursor, not a person-specific batch (stores/run-history-backfill-stage.ts:562-573)");
-test.todo("SQLite derived-record repair groups work by connector type, not person or connection (record-derived-repair.ts:350-356)");
-test.todo("expired People purge is a system-wide post-phase, not a connector round (server/index.ts:9634-9639)");
+// These rounds are system-wide by design, so they have no per-person case here:
+// - search snapshot pruning has no person/connection column to attribute a TTL deletion (search-snapshot-maintenance.ts:8-13)
+// - browser shell maintenance deliberately passes null for a system-wide retirement (connector-maintenance-sweep.ts:488)
+// - run-history backfill selects a global event cursor, not a person-specific batch (stores/run-history-backfill-stage.ts:562-573)
+// - SQLite derived-record repair groups work by connector type, not person or connection (record-derived-repair.ts:350-356)
+// - expired People purge is a system-wide post-phase, not a connector round (server/index.ts:9634-9639)

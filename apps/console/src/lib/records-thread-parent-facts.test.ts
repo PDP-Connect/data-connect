@@ -29,7 +29,7 @@ test("a nameless remark uses its declared topic title without overriding its own
   const title = async (own?: string) => {
     const [entry] = await presentTimelineRecords([remark(own)], [source], dataSource);
     assert.ok(entry);
-    return exploreRecordRow(entry, Date.parse(when), 0).title;
+    return exploreRecordRow(entry, Date.parse(when), 0, "en-US").title;
   };
   assert.equal(await title(), "Trip itinerary");
   assert.equal(await title("Train times"), "Train times");
