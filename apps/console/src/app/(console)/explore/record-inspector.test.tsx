@@ -142,5 +142,6 @@ test("withheld fields explain the missing content beside the readable record", (
 test("record errors offer a concrete next step without an absent retry control", () => {
   Object.assign(globalThis, { React: { createElement } });
   const html = renderToStaticMarkup(createElement(RecordInspector, { record: { ...RECORD, error: "offline" } }));
-  assert.match(html, /Reload this page to try again/);
+  assert.match(html, /This could not be loaded\.[\s\S]*<button[^>]*>Try again</);
+  assert.doesNotMatch(html, /Reload|Refresh/);
 });
