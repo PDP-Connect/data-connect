@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { humanRecordTitle, humanizeFieldLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
@@ -193,10 +194,12 @@ export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZo
 export function exploreCountLine(args: {
   exactTotal: number | null;
   pageCount: number;
+  language?: string;
 }): string {
+  const language = args.language ?? DEFAULT_LANGUAGE;
   return args.exactTotal === null
-    ? `Showing the newest ${args.pageCount.toLocaleString()}`
-    : `${args.exactTotal.toLocaleString()} records`;
+    ? `Showing the newest ${formatCount(args.pageCount, language)}`
+    : `${formatCount(args.exactTotal, language)} records`;
 }
 
 /**
@@ -225,18 +228,18 @@ export function exploreScopeWords(args: {
  * The one line under the search box: how many results. A set that may continue says so rather
  * than naming a total it does not have; a bounded sample says how many it kept of how many matched.
  */
-export function exploreResultsLine(descriptor: SetDescriptor, shown: number): string {
-  const noun = (count: number) => `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`;
+export function exploreResultsLine(descriptor: SetDescriptor, shown: number, language = DEFAULT_LANGUAGE): string {
+  const noun = (count: number) => countWords(count, { one: "result", other: "results" }, language);
   if (descriptor.kind === "filtered_exact") {
     return noun(descriptor.total);
   }
   if (descriptor.kind === "relevance_bounded") {
     if (typeof descriptor.total === "number" && descriptor.total > shown) {
-      return `Top ${shown.toLocaleString()} of ${noun(descriptor.total)}`;
+      return `Top ${formatCount(shown, language)} of ${noun(descriptor.total)}`;
     }
     return noun(typeof descriptor.total === "number" ? descriptor.total : shown);
   }
-  return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
+  return descriptorHasMore(descriptor) ? `${formatCount(shown, language)} or more results` : noun(shown);
 }
 
 /** Only structural feed roles are handled here. Content membership is decided before paging by the server. */
@@ -254,7 +257,7 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
-export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
+export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => "", language = DEFAULT_LANGUAGE): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
@@ -262,7 +265,7 @@ export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonl
     if (first && open.length > 1) {
       const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
       items.push({
-        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        label: `${formatCount(open.length, language)} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
         run: open,
       });
     } else {
