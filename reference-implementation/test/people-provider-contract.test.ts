@@ -24,6 +24,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildAsApp } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
 import { forgetProviderKeys, startOidc } from "../server/people-oidc.ts";
+import { parseResetArguments } from "../cli/commands/reset-owner-password.ts";
 import { main as pdppCli } from "../cli/main.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
@@ -32,7 +33,7 @@ import { createConsentChallengeStore } from "../server/stores/consent-challenge-
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
-import { createPeopleStore, type PeopleStore, setPersonAdmin } from "../server/stores/people-store.ts";
+import { createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -1249,7 +1250,7 @@ peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-
 	assert.equal(jo.hasVerifier, false);
 	assert.equal((await setPersonAdmin(ownerSubject, jo.personId, true)).kind, "changed");
 	const passwordStore = createOwnerPasswordVerifierStore();
-	const reset = (extra: { signInName?: string; personId?: string; newSignInName?: string }) =>
+	const reset = (extra: { signInName?: string; person?: PersonRecord; newSignInName?: string }) =>
 		resetAdminPassword({ installOwnerSubjectId: ownerSubject, newPassword: "jo's first password, set on the server", passwordStore, people, ...extra });
 	const signIn = (name: string, password: string) => fetch(new URL("/owner/login", world.origin), {
 		method: "POST", body: JSON.stringify({ signInName: name, password }),
@@ -1259,22 +1260,28 @@ peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-
 
 	// The provider is down, and there is no name to type: the person id finds them. Each refusal writes nothing.
 	await world.fixture.close();
-	await assert.rejects(reset({ personId: jo.personId }), refusedWith("sign_in_name_needed"));
-	await assert.rejects(reset({ personId: jo.personId, newSignInName: "Bad Name!" }), refusedWith("sign_in_name_invalid"));
-	await assert.rejects(reset({ personId: jo.personId, newSignInName: "sam" }), refusedWith("sign_in_name_taken"));
-	await assert.rejects(reset({ personId: "person_nobody", newSignInName: "jo" }), refusedWith("unknown_person"));
+	await assert.rejects(reset({ person: jo }), refusedWith("sign_in_name_needed"));
+	await assert.rejects(reset({ person: jo, newSignInName: "Bad Name!" }), refusedWith("sign_in_name_invalid"));
+	await assert.rejects(reset({ person: jo, newSignInName: "sam" }), refusedWith("sign_in_name_taken"));
+	await assert.rejects(reset({ person: { ...jo, subjectId: "person_nobody_subject" }, newSignInName: "jo" }), refusedWith("unknown_person"));
 	const kit = await people.createPerson({ isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_by_id", verifier: null });
-	await assert.rejects(reset({ personId: kit.personId, newSignInName: "kit2" }), refusedWith("not_admin"));
+	await assert.rejects(reset({ person: kit, newSignInName: "kit2" }), refusedWith("not_admin"));
 	const untouched = (await people.list()).find((person) => person.personId === jo.personId);
 	assert.equal(untouched?.hasVerifier, false);
 	assert.equal(untouched?.signInName, null);
 
-	await reset({ personId: jo.personId, newSignInName: "Jo" });
+	await reset({ person: jo, newSignInName: "Jo" });
 	assert.equal((await signIn("jo", "jo's first password, set on the server")).status, 302, "the admin signs in by name with the new password");
 	assert.equal((await signIn("jo", "jo has no other password")).status, 401);
 	assert.equal((await people.findBySignInName("kit"))?.hasVerifier, false, "nobody else was given a password");
 	// A name is only for someone who has none.
-	await assert.rejects(reset({ personId: jo.personId, newSignInName: "jo-again" }), refusedWith("already_named"));
+	await assert.rejects(reset({ person: jo, newSignInName: "jo-again" }), refusedWith("already_named"));
+	// The command line says the same thing: a name or --person, never both, and nothing it does not know.
+	assert.deepEqual(parseResetArguments(["--person", "person_x", "--new-sign-in-name", "jo"]), { newSignInName: "jo", personId: "person_x", signInName: undefined });
+	assert.deepEqual(parseResetArguments(["kit"]), { newSignInName: undefined, personId: undefined, signInName: "kit" });
+	assert.throws(() => parseResetArguments(["kit", "--person", "person_x"]), /not both/u);
+	assert.throws(() => parseResetArguments(["--person"]), /needs a value/u);
+	assert.throws(() => parseResetArguments(["--force"]), /Unknown option/u);
 })));
 
 peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {

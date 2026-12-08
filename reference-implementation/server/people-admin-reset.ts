@@ -51,14 +51,13 @@ export async function resetAdminPassword(input: {
 	readonly people: PeopleStore;
 	/** Omit both to reset the install's first admin (the single-person case). */
 	readonly signInName?: string | undefined;
-	/** The person's id, for an admin with no sign-in name. */
-	readonly personId?: string | undefined;
+	/** The admin the caller already found by person id, for an admin with no sign-in name. Wins over `signInName`. */
+	readonly person?: PersonRecord | undefined;
 	/** The sign-in name to give an admin who has none. Required then, refused otherwise. */
 	readonly newSignInName?: string | undefined;
 }): Promise<PersonRecord> {
-	const personId = input.personId?.trim();
-	const person = personId
-		? (await input.people.list()).find((candidate) => candidate.personId === personId) ?? null
+	const person = input.person
+		? (await input.people.findBySubject(input.person.subjectId))
 		: input.signInName
 			? await input.people.findBySignInName(input.signInName.trim().toLowerCase())
 			: await input.people.findBySubject(input.installOwnerSubjectId);

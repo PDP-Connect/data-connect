@@ -4,7 +4,7 @@
 import { StringDecoder } from "node:string_decoder";
 import { closeDb, initDb } from "../../server/db.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../server/owner-password-verifier.ts";
-import { resetAdminPassword } from "../../server/people-admin-reset.ts";
+import { AdminResetRefusedError, resetAdminPassword } from "../../server/people-admin-reset.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../../server/stores/owner-password-verifier-store.ts";
@@ -146,13 +146,16 @@ export async function resetOwnerPassword(args: readonly string[] = []): Promise<
     }
     if (!signInName && !personId && !(await passwordStore.read()))
       throw new Error("No app-managed owner password exists. Claim the install at /setup first.");
+    // An admin with no sign-in name is found by the person id People shows.
+    const selected = personId ? ((await people.list()).find((candidate) => candidate.personId === personId.trim()) ?? null) : undefined;
+    if (selected === null) throw new AdminResetRefusedError("unknown_person");
     await resetAdminPassword({
       installOwnerSubjectId: subjectId,
       newPassword: password,
       passwordStore,
       people,
       signInName,
-      personId,
+      person: selected,
       newSignInName,
     });
     process.stdout.write("Owner password reset. All browser sessions and owner tokens were signed out.\n");
