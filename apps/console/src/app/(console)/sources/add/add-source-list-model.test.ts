@@ -556,6 +556,7 @@ test("two shipped ways retain the service name, browser-first order, search, and
   assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.title, "From your signed-in browser");
   assert.equal(byWay.find(row => row.connectorKey === "oura")?.collisionWay?.title, "With an access token");
   assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.accessibleName, "Oura, from your signed-in browser");
+  assert.deepEqual(byWay.map(row => row.connectorKey), ["oura-browser", "oura"], "browser way comes first in the returned rows");
   const found = searchAddSourceList(model, "oura");
   assert.equal(found.kind, "rows");
   if (found.kind === "rows") assert.deepEqual([...found.rows, ...found.blocked].map(row => row.connectorKey).sort(), ["oura", "oura-browser"]);

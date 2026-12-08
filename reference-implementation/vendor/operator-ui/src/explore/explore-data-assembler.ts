@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -46,6 +46,7 @@ import {
   parseExplorerPeekParam,
   type RecordsExplorerData,
 } from "../components/views/records-explorer-view.tsx";
+import { hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type {
@@ -588,7 +589,7 @@ export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): 
     // Declared presentation ROLE (field_capabilities[].role), additive + optional.
     const rawRole = (cap as { role?: unknown } | null | undefined)?.role;
     const role = typeof rawRole === "string" && rawRole.length > 0 ? rawRole : undefined;
-    const granted = cap?.granted !== false && cap?.usable !== false;
+    const granted = isFieldGranted(cap);
     return {
       granted,
       name,
@@ -835,7 +836,8 @@ function timelineRecordToEntry(
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>
+  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
 ): ExplorerFeedEntry {
   const metaKey = searchTimestampMetadataKey(rec.connector_id, rec.stream);
   const data =
@@ -892,7 +894,7 @@ function timelineRecordToEntry(
   );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   const { preview, hasChildLine } = timelinePreviewWithChildLine(
-    buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey)) ?? undefined,
     rec.child_line,
   );
   return {
@@ -938,6 +940,7 @@ function mergedTimelinePageEntries(
   filterConnections: ReadonlySet<string>,
   allowedInstanceIds: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`). The PRIMARY mechanism is now
   // SERVER-SIDE (the endpoint excludes excluded partitions at enumeration, so counts
   // stay exact). This client-side drop is DEFENCE-IN-DEPTH — the same belt-and-braces
@@ -977,7 +980,8 @@ function mergedTimelinePageEntries(
         declaredFieldTypes,
         declaredFieldRoles,
         manifestFieldNames,
-        timestampMetadata
+        timestampMetadata,
+        attachments
       )
     );
 }
@@ -1102,6 +1106,7 @@ function mergedEntryKey(entry: ExplorerFeedEntry): string {
  */
 interface UpcomingPresentationCtx {
   allowedInstanceIds: ReadonlySet<string>;
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
   /** Declared presentation ROLES per connector::stream (parallel to declaredFieldTypes). */
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -1138,6 +1143,7 @@ function capturePage1Upcoming(
     ctx.filterConnections,
     ctx.allowedInstanceIds,
     ctx.timestampMetadata,
+    ctx.attachments,
     ctx.exclude
   );
   // The server's upcoming_total is EXACT and already excludes the excluded partitions
@@ -1183,6 +1189,7 @@ async function loadUpcomingTrailPages(
       ctx.filterConnections,
       ctx.allowedInstanceIds,
       ctx.timestampMetadata,
+      ctx.attachments,
       ctx.exclude
     );
     for (const entry of entries) {
@@ -1211,6 +1218,7 @@ async function loadMergedTimelineFeed(
   filterStreams: ReadonlySet<string>,
   filterConnections: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`): instance ids + streams to drop
   // from BOTH the past feed and the Upcoming projection, applied client-side over the
   // loaded window. Empty sets drop nothing.
@@ -1320,6 +1328,7 @@ async function loadMergedTimelineFeed(
         filterStreams,
         manifestFieldNames,
         timestampMetadata,
+        attachments,
       });
       upcomingEntries = head.entries;
       upcomingTotal = head.total;
@@ -1338,6 +1347,7 @@ async function loadMergedTimelineFeed(
         filterConnections,
         allowedInstanceIds,
         timestampMetadata,
+        attachments,
         exclude
       ),
       accumulated,
@@ -1360,6 +1370,7 @@ async function loadMergedTimelineFeed(
       filterStreams,
       manifestFieldNames,
       timestampMetadata,
+      attachments,
     });
     upcomingNextCursor = walked.nextCursor;
     upcomingHasMore = walked.hasMore;
@@ -2478,6 +2489,7 @@ async function dispatchFeed(args: {
   until: string;
   filteredSummaries: RefConnectorIdentitySummary[];
   filterStreamSet: ReadonlySet<string>;
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>;
   manifestFieldNames: ReadonlyMap<string, readonly string[]>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -2511,6 +2523,7 @@ async function dispatchFeed(args: {
     until,
     filteredSummaries,
     filterStreamSet,
+    attachments,
     timestampMetadata,
     manifestFieldNames,
     declaredFieldTypes,
@@ -2580,6 +2593,7 @@ async function dispatchFeed(args: {
     filterStreamSet,
     filterConnectionSet,
     timestampMetadata,
+    attachments,
     exclude,
     feedDirection,
     dataSource
@@ -2595,6 +2609,7 @@ interface ManifestMetadata {
    * readable children. No declarations means unknown.
    */
   contentFields: Map<string, readonly string[]>;
+  attachments: Map<string, readonly DeclaredAttachment[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
   childTitles: Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>;
   feedRoles: Map<string, FeedRole>;
@@ -2872,6 +2887,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   const maps = {
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
+    attachments: new Map<string, readonly DeclaredAttachment[]>(),
     childTitles: new Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2895,6 +2911,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, ownRecordContentFields(stream));
+      maps.attachments.set(key, attachmentFields(stream.schema?.properties));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
         // The bounded server projection reads only parent-declared has_many edges.
@@ -3007,7 +3024,7 @@ export async function presentTimelineRecords(
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
-    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => withManifestFacts(entry, meta));
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments)).map(entry => withManifestFacts(entry, meta));
   return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
@@ -3039,7 +3056,7 @@ function resolvePeekConnection(
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
-async function buildPeek(
+export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
@@ -3065,12 +3082,13 @@ async function buildPeek(
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
-    const data = recordData(record.data);
-    let fieldCapabilities: ExplorerFieldCapability[] = [];
+    const rawData = recordData(record.data);
+    // `null` means the field policy could not be read; the body is then never sent.
+    let fieldCapabilities: ExplorerFieldCapability[] | null = null;
     let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
     try {
       const metadata = await dataSource.getStreamMetadata(parsed.connectorId, parsed.stream, { connectorInstanceId });
-      fieldCapabilities = fieldCapabilitiesFromMetadata(metadata);
+      fieldCapabilities = hasFieldCapabilities(metadata) ? fieldCapabilitiesFromMetadata(metadata) : null;
       peekStreamMetadata = {
         consent_time_field:
           typeof (metadata as Record<string, unknown>).consent_time_field === "string"
@@ -3082,7 +3100,26 @@ async function buildPeek(
             : null,
       };
     } catch {
-      fieldCapabilities = [];
+      fieldCapabilities = null;
+    }
+    // Drop withheld fields before deriving anything from the body or serializing it to the client.
+    const data = omitWithheldFields(rawData, fieldCapabilities);
+    if (data === null || fieldCapabilities === null) {
+      return {
+        bodyJson: null,
+        connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+        // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
+        connectionId: connection?.connection_id ?? null,
+        connectorId: parsed.connectorId,
+        emittedAt: record.emitted_at,
+        // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
+        error: "field permissions could not be read",
+        fields: [],
+        readUrl,
+        recordId: parsed.recordId,
+        semanticTimestamp: null,
+        stream: parsed.stream,
+      };
     }
     const peekSemantic = pickSearchDisplayTimestamp({
       data,
@@ -3091,7 +3128,10 @@ async function buildPeek(
     });
     // Structural check, not value-equality: an authored time can legitimately
     // equal the ingest time, and we must still show it as the authored date.
-    const semanticTimestamp = peekSemantic.isSemantic ? { label: peekSemantic.label, value: peekSemantic.value } : null;
+    const semanticTimestamp =
+      peekSemantic.isSemantic && peekSemantic.field !== null
+        ? { field: peekSemantic.field, label: peekSemantic.label, value: peekSemantic.value }
+        : null;
     return {
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
@@ -3533,6 +3573,7 @@ export async function assembleExplorerData(
 
   const [feedDispatch, peek] = await Promise.all([
     dispatchFeed({
+      attachments: manifestMetadata.attachments,
       cursorTrail,
       dataSource,
       declaredFieldRoles,

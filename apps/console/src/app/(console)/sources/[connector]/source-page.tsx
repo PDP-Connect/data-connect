@@ -1,5 +1,4 @@
 import { selectNewestRecords } from "./newest-records.ts";
-import { listKindForDisplayName } from "../sources-view-model.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import type { PersonZone } from "../../history/day-cut.ts";
@@ -105,7 +104,8 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
@@ -130,6 +130,7 @@ import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
 import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
+import { sourceHeaderLines } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -137,6 +138,7 @@ import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
 
@@ -146,9 +148,11 @@ function addSourceHrefForConnector(connectorId: string): string {
 
 function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
   return {
+    confirmed: true,
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
+    targetDigest: `sha256:${"b".repeat(64)}`,
     targetVersion: "1.5.0",
   };
 }
@@ -893,14 +897,10 @@ export function ConnectorPageView({
   const statusOptions = { language, now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
-  // The open set-aside rows per stream, read with the source's collection report (one read for
-  // the page), so the line stays while an item is missing and goes when its row recovers.
-  const setAsideLine = setAsideItemsSentence(
-    (source.collection_report ?? []).flatMap((entry) =>
-      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
-    ),
-    { displayName: serviceName }
-  );
+  // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
+  // Each kind is worded once: Details leaves out a count the main line above already said.
+  const gapWords = { serviceName, streams: statusOptions.streams };
+  const gapDetails = gapDetailSentences(source, { ...gapWords, language, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
   const pageStatusAction = sourceStatus.action;
   const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
   const lastRun = source.last_run;
@@ -945,21 +945,23 @@ export function ConnectorPageView({
           />
   );
 
+  // The title is the source's name; the account goes under it only when two connections of this source exist.
+  const header = sourceHeaderLines({ displayName, serviceName, sameSourceConnections: sourceInstances.length });
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
+        intro={header.account}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
         state={
           <>
-            {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
+        technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
-        title={displayName}
-        trail={navTrail("/data-sources", { label: displayName })}
+        title={header.title}
+        trail={navTrail("/data-sources", { label: header.title })}
       >
       {!neverConnected ? otherAccounts : null}
 
@@ -974,11 +976,11 @@ export function ConnectorPageView({
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
-      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
-          {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings. Reload this page to try again.</StateMark></p> : null}
+          {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}

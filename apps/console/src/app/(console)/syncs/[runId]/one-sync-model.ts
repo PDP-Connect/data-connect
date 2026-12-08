@@ -6,6 +6,7 @@ import { historyKindName, type HistorySource } from "../../history/source-names.
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { copiedRecords } from "../../lib/sync-cause.ts";
+import { recordCountLabel } from "../../lib/record-count-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -19,6 +20,7 @@ export interface OneSyncModel {
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
+  updateSignInHref?: string | null;
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
   viewerIsRunOwner?: boolean;
 }
@@ -41,18 +43,10 @@ export function oneSyncKindNames(sources: HistorySource[], connection: string | 
   return Object.fromEntries(kinds.map(kind=>[kind,historyKindName(sources,connection,kind)]));
 }
 
-/**
- * What the source holds in total while it syncs: the sum of every kind's stored count, and only when every
- * kind's count is known (a count of zero is known). With any kind unknown there is no total to state, and the
- * page keeps its usual words. It is the source's stored total, never this run's count, so it says no "so far".
- */
-export function storedSourceKindSentence(model: OneSyncModel, language: string): string | null {
-  if (model.outcome !== "syncing" || !model.currentSource) return null;
-  const counts = Object.values(model.currentSource.currentKinds ?? {}).map(({ storedCount }) => storedCount);
-  if (counts.length === 0 || !counts.every((count): count is number => typeof count === "number" && Number.isSafeInteger(count) && count >= 0)) return null;
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  if (!Number.isSafeInteger(total)) return null;
-  return `${total.toLocaleString(language)} ${total === 1 ? "record" : "records"} in ${model.name}.`;
+/** The whole source's stored total while syncing, not progress in this run. */
+export function storedSourceCountSentence(model: OneSyncModel): string | null {
+  const total = model.currentSource?.storedTotal;
+  return model.outcome === "syncing" && total != null ? `${recordCountLabel(total)} in ${model.name}.` : null;
 }
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;

@@ -67,7 +67,7 @@ export function WaysList({ home, inventory, capabilities, blocks, pickedId, disa
       {featured.map(choice)}
       {more.length > 0 ? (
         <details open={expanded || pickedInMore} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-          <summary className="rr-g-text-body cursor-pointer py-3 text-muted-foreground">More ways</summary>
+          <summary className="rr-g-text-body cursor-pointer py-3 text-muted-foreground">{assistantReach === "internet" ? "Other ways" : "More ways"}</summary>
           {more.map(choice)}
         </details>
       ) : null}

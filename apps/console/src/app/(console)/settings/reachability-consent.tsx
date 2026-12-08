@@ -12,6 +12,7 @@ import { isKnownFalseCondition } from "./known-false-conditions.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { formatLocalTime, humanizeKey, plain, verbatimValue, type LocalTimeOptions } from "./plain-text.ts";
 import { Button } from "../components/button.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 type Fact = ReturnType<typeof projectFact>;
 type Action = ReturnType<typeof projectAction>;
@@ -331,7 +332,7 @@ export function RuntimeRouteConsentCard({
           </label>
         </>
       ) : (
-        <p>These details have expired. Reload to see the new ones.</p>
+        <p>These details have expired. <TryAgain /></p>
       )}
       <Button tone="filled"
         disabled={busy || !valid || approvedDigest !== review.consentFactsDigest}

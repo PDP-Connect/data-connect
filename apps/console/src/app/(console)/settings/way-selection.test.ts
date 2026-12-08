@@ -784,3 +784,62 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
     assert.equal(container.querySelector('[aria-label="Sign in to Tailscale"]'), null);
   }, /Tailscale · public address/);
 });
+
+// R19: an assistant on the internet keeps the address it was given, and the temporary address changes within minutes.
+const checkedWay = (container: Element) =>
+  [...container.querySelectorAll("label")].find((node) => node.querySelector<HTMLInputElement>("input")?.checked)?.textContent ?? null;
+
+test("for an assistant on the internet the page selects a ready way that keeps its address, never the temporary address", async () => {
+  await withScreen(host(() => tailscaleReady), async ({ calls, container, settle }) => {
+    await settle();
+    assert.match(checkedWay(container) ?? "", /Tailscale · public address/);
+    assert.ok(!calls.some((call) => call.url === "/drafts" && call.body?.providerId === "localhost-run"), "the temporary address is never prepared");
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same/);
+    // It is still offered, last, under the folded Other ways, with the line for an assistant.
+    const other = [...container.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Other ways");
+    assert.ok(other, "an Other ways fold");
+    const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
+    assert.match(rows.at(-1) ?? "", /Temporary address/);
+    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("for an assistant on the internet with no ready way that keeps its address, the page says so and selects nothing", async () => {
+  const catalog = { ...noTailscale, providers: noTailscale.providers.filter((item) => item.providerId === "localhost-run" || item.providerId === "tailscale-funnel") };
+  await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
+    await settle();
+    // No way's data says it needs a free account, so the sentence does not claim one.
+    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. One way to get one: Tailscale\./);
+    assert.doesNotMatch(container.textContent ?? "", /free account\./);
+    assert.equal(checkedWay(container), null);
+    assert.ok(!calls.some((call) => call.url === "/drafts"), "nothing is prepared until the person chooses");
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
+  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare\./);
+    assert.doesNotMatch(container.textContent ?? "", /Tailscale|One way to get one: ngrok/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("with no way in the list that keeps its address, only the first sentence shows", async () => {
+  const catalog = { ...noTailscale, providers: [way("localhost-run")] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\./);
+    assert.doesNotMatch(container.textContent ?? "", /One way to get one/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {
+  await withScreen(host(() => noTailscale), async ({ container, settle }) => {
+    await settle();
+    assert.match(checkedWay(container) ?? "", /Temporary address/);
+    assert.match(container.textContent ?? "", /Free\. No account\. For a quick test only: the address can stop working within minutes\./);
+    assert.doesNotMatch(container.textContent ?? "", /DataConnect restarts|needs an address that stays the same/);
+  });
+});

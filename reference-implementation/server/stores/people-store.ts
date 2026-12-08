@@ -11,6 +11,7 @@
  * and are read and written through `owner-password-verifier-store.ts`.
  */
 
+import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
@@ -212,14 +213,17 @@ export interface FenceTransaction {
 export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
+	/** Where the name came from. Default: the person chose it. */
+	readonly nameSource?: "invite" | "provider" | "typed";
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
 }
 
+// 'invite' is a name an admin typed on an invitation; 'typed' is a name the person chose.
 const INSERT_PERSON = `INSERT INTO people(
-	person_id, subject_id, name, sign_in_name, verifier_json, is_admin, created_at, recovery_code_hash
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`;
+	person_id, subject_id, name, name_source, sign_in_name, verifier_json, is_admin, created_at, recovery_code_hash
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 function personValues(
 	personId: string,
@@ -231,6 +235,7 @@ function personValues(
 		personId,
 		input.subjectId,
 		input.name,
+		input.nameSource ?? "typed",
 		input.signInName?.toLowerCase() ?? null,
 		input.verifier ? JSON.stringify(parseOwnerPasswordVerifier(input.verifier)) : null,
 		input.isAdmin ? 1 : 0,
@@ -362,6 +367,9 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 }
 
 async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: number): Promise<void> {
+	// Every writer of this person's refresh rows and tokens holds the person's key shared (`server/access-keys.ts`), so
+	// with it exclusive none runs while the person's access ends, and none can start one that is missed.
+	await lockPersonAccessExclusive((sql, params) => tx.query(sql, params), person.subjectId);
 	for (const [sql, params] of accessEndOperations(person, now)) await tx.exec(sql, params);
 }
 
@@ -579,6 +587,10 @@ interface ProviderInviteIdentity {
 	issuer: string;
 	subject: string;
 	revision: string;
+	/** The service's email for the person, else its username. */
+	contact?: string | null;
+	/** The name the service gave (see `profileFromClaims`). It replaces the invitation's name; with none, the invitation's stays. */
+	name?: string | null;
 }
 
 // Throw inside the transaction so a conflict never spends the invitation.
@@ -605,10 +617,18 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const tokenHash = hashInviteToken(input.token);
 	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
 	const provider = "provider" in input ? input.provider : null;
+	// Where a new person's name comes from. The service's verified name replaces the admin's invitation name.
+	// A name typed on the join form is the person's own only when it differs from the invitation's: the form
+	// arrives filled with the invitation's name, and sending it back untouched is not a choice.
+	const nameFor = (invitedName: string): { name: string; nameSource: "invite" | "typed" | "provider" } => {
+		if (provider?.name) return { name: provider.name, nameSource: "provider" };
+		if ("name" in input && input.name && input.name !== invitedName) return { name: input.name, nameSource: "typed" };
+		return { name: invitedName, nameSource: "invite" };
+	};
 	const values = (invitedName: string) =>
 		personValues(personId, {
 			isAdmin: false,
-			name: "name" in input ? input.name || invitedName : invitedName,
+			...nameFor(invitedName),
 			signInName: "signInName" in input ? input.signInName : null,
 			subjectId,
 			verifier: "verifier" in input ? input.verifier : null,
@@ -616,7 +636,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
-	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
+	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?)
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
 
 	try {
@@ -644,7 +664,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				if (!claimed) return undefined;
 				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
 				if (provider && !(await client.query(forPostgres(linkIdentity),
-					[provider.issuer, provider.subject, personId])).rowCount) throw new InviteProviderConflict("identity_taken");
+					[provider.issuer, provider.subject, personId, provider.contact ?? null])).rowCount) throw new InviteProviderConflict("identity_taken");
 				return person;
 			})
 			: getDb().transaction(() => {
@@ -658,7 +678,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
 				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
-				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId).changes) {
+				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.contact ?? null).changes) {
 					throw new InviteProviderConflict("identity_taken");
 				}
 				return person;

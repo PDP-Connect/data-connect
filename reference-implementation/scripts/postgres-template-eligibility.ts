@@ -49,13 +49,21 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/history-date-bounds.test.ts",
   // Reads seeded served events before and after the background index build; the build is not part of schema bootstrap.
   "test/home-reads-combination-index.test.ts",
+  // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
+  "test/records-list-order-index.test.ts",
   "test/ref-app-history.test.ts",
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
   // Run-outcome aggregates over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/run-record-outcomes-scoping.test.ts",
+  // Run-summary reads of seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/run-ingest-wait-fact.test.ts",
+  // Checks the limits a write sets on its connection; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/postgres-transaction-write-hold.test.ts",
   "test/web-push-key-config-postgres.test.ts",
+  // Approval request rows on a seeded database; the code collision and expiry sweeps do not need schema bootstrap.
+  "test/approval-user-code-collision.test.ts",
   "test/approval-review-seam.test.ts",
   "test/auth-consent-device-postgres-path.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of auth rows, not as the subject of schema bootstrap.
@@ -232,6 +240,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/retained-size-read-model.test.ts",
   // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/explore-browse-badge-query-cost.test.ts",
+  "test/explore-new-records-cap.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",
@@ -346,6 +355,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Drops the name_source column and re-runs the bootstrap migration over legacy names.
+  "test/people-oidc-profile.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   "test/retired-connector-id-migration-postgres.test.ts",
   "test/rs-opaque-cursors.test.ts",

@@ -55,15 +55,15 @@ test("a syncing page shows the source's stored total beneath Syncing now, but no
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("syncing");
   const source = { id: "fixture-source", connector: "northwind", name: "Northwind" };
-  const kind = { count: 12_400, line: "12,400 records", missing: false };
-  const rendered = (storedCount: number | null) => textOf(renderToStaticMarkup(React.createElement(OneSyncView, {
+  const kind = { copied: 0, count: 12_400, held: 12_400, line: "12,400 records", missing: false };
+  const rendered = (storedTotal: number | null) => textOf(renderToStaticMarkup(React.createElement(OneSyncView, {
     language: "en-US", model: { ...base, total: null, kindNames: { messages: "Messages" }, currentSource: {
-      ...source, currentKinds: { messages: { ...kind, storedCount } },
+      ...source, storedTotal, currentKinds: { messages: kind },
     } }, offset: 0, practice: true,
   })));
   const known = rendered(12_400);
   assert.match(known, /Syncing now\.[\s\S]*12,400 records in Northwind\./);
-  assert.doesNotMatch(known, /12,400 so far/);
+  assert.doesNotMatch(known, /so far/);
   const unknown = rendered(null);
   assert.match(unknown, /Syncing now\./);
   assert.doesNotMatch(unknown, /12,400 records in Northwind/);

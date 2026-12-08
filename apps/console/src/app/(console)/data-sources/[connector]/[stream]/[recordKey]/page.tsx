@@ -6,6 +6,7 @@ import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
+  declaredAttachmentsFromMetadata,
   classifyRecordKind,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
@@ -22,7 +23,7 @@ import { readPersonLanguage, readPersonZone } from "../../../../history/server-d
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
-import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { buildPeekFields, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate } from "../../../../explore/explore-presentation.ts";
@@ -189,6 +190,20 @@ export default async function RecordDetailPage({
     );
   }
 
+  // Withheld fields never leave the server: every value below (dates, titles, links) and every prop sent to the
+  // client inspector derive from the record with them removed.
+  const visibleData = omitWithheldFields(
+    record.data,
+    hasFieldCapabilities(recordMetadata)
+      ? Object.entries(recordMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({ granted: isFieldGranted(capability), name }))
+      : null,
+  );
+  if (visibleData === null) {
+    // Unknown field policy never falls back to the raw record: show the segment error page instead.
+    throw new Error("Field permissions could not be read, so this record is not shown.");
+  }
+  record = { ...record, data: visibleData };
+
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
   // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
   const readingStreams = connectorStreams as unknown as ReadingStream[];
@@ -286,7 +301,7 @@ export default async function RecordDetailPage({
     // Honest: the authored date is shown only when a semantic field is declared;
     // the inspector keeps its raw value under Details.
     semanticTimestamp: semanticTs
-      ? { label: semanticTs.field, value: semanticTs.value }
+      ? { field: semanticTs.field, label: semanticTs.field, value: semanticTs.value }
       : null,
     stream: streamName,
   };
@@ -415,7 +430,7 @@ export default async function RecordDetailPage({
           {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
-            const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
+            const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: isFieldGranted(field), role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
             const fieldTypes = deriveDeclaredFieldTypes(metadata);
             const kind = classifyRecordKind(part.stream, child.data, fieldTypes, undefined, roles).kind;
             const display = pickSearchDisplayTimestamp({
@@ -428,7 +443,7 @@ export default async function RecordDetailPage({
             });
             const childTime = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : child.emitted_at;
             const displayAt = recordEventTime(childTime, child.data, roles);
-            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
+            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata)) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}

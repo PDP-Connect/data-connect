@@ -79,8 +79,9 @@ const components = (async () => {
         uninstallCalls += 1;
         return uninstallResult;
       },
-      updateConnectorAction: async (connectorId: string) => {
+      updateConnectorAction: async (connectorId: string, digest: string) => {
         updateCalls += 1;
+        if (digest !== UPDATE_DIGEST) return { ok: false, reason: "no_target", message: "the update did not name the release the row shows" };
         attempts.push(connectorId);
         if (connectorId === "mail" && failMail) return { ok: false, reason: "registry", message: "raw details" };
         if (connectorId === "chatgpt") return { ok: false, reason: "source_identity", message: "raw details" };
@@ -114,6 +115,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
+const UPDATE_DIGEST = `sha256:${"a".repeat(64)}`;
 const row: PackageRow = {
   canUninstall: true,
   upToDate: false,
@@ -124,6 +126,7 @@ const row: PackageRow = {
   icon: null,
   uninstallBlock: null,
   updateBlock: null,
+  updateDigest: null,
   updateTo: null,
   version: "1.0.0",
 };
@@ -163,7 +166,7 @@ test("package table confirms uninstall and displays refusal or success without o
 test("package table offers Update only when a newer version exists, and it calls the update action", async () => {
   const { PackageTable } = await components;
   updateCalls = 0;
-  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateTo: "2.0.0" }] }), async (container) => {
+  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" }] }), async (container) => {
     const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
     assert.ok(detailsButton);
     assert.equal(detailsButton.getAttribute("aria-expanded"), "false");
@@ -195,7 +198,7 @@ test("Update all retains success and retries only the failed service", async () 
   const { PackageTable } = await components;
   attempts.length = 0;
   failMail = true;
-  const updating = { ...row, canUninstall: false, canUpdate: true, updateTo: "2.0.0" };
+  const updating = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" };
   const mail = { ...updating, connectorId: "mail", connectorKey: "mail", displayName: "Mail" };
   await mounted(createElement(PackageTable, { rows: [updating, mail] }), async (container) => {
     await act(async () => button(container, "Update all").click());
@@ -232,7 +235,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
   test(`an update the source's identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
     const { PackageTable } = await components;
     attempts.length = 0;
-    const target = { ...row, canUninstall: false, canUpdate: true, connectorKey: refused.connectorId, ...refused };
+    const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorKey: refused.connectorId, ...refused };
     await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
       await act(async () => button(container, "Update").click());
       const refusedRow = container.querySelector<HTMLElement>(`[data-testid="package-row-${refused.connectorId}"]`);
@@ -250,7 +253,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
 test("an update refused for an unrecognised reason claims nothing changed and keeps Retry", async () => {
   const { PackageTable } = await components;
   attempts.length = 0;
-  const target = { ...row, canUninstall: false, canUpdate: true, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
+  const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
   await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
     await act(async () => button(container, "Update").click());
     const gmail = container.querySelector<HTMLElement>('[data-testid="package-row-gmail"]');

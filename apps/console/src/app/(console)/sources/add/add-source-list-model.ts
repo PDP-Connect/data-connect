@@ -21,9 +21,14 @@ export interface AddSourceRow {
   readonly accountCount: number;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
+  /** The name as supplied by the selected catalog entry. */
+  readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
-  readonly collisionWay?: { readonly title: string; readonly accessibleName: string };
+  readonly collisionWay?: {
+    readonly title: string;
+    readonly accessibleName: string;
+  };
   readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
@@ -309,6 +314,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
+      catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
       displayName,
       ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
@@ -386,7 +392,8 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
+  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
