@@ -12,6 +12,8 @@
  *   - a 1 s tick, run only while a subscriber is connected, that catches
  *     writes from other processes (the Tauri watchers write `autostart.json`
  *     and `remote-access.json` directly).
+ *   - `bumpAppReads(ownerSubjectId)`: a grant's app read advances only
+ *     that person's revision.
  */
 
 import { createHash, randomUUID } from "node:crypto"
@@ -19,13 +21,16 @@ import { readFile } from "node:fs/promises"
 import type { LiveTopic } from "./live-topics.ts"
 
 export type LiveListener = (topic: LiveTopic, revision: string) => void
+type SharedLiveTopic = Exclude<LiveTopic, "app-reads">
 
 export interface LiveRevisions {
   /** Omit the reader for a topic whose revision advances only on bump. */
-  register: (topic: LiveTopic, revision?: () => Promise<string>) => void
-  bump: (topic: LiveTopic) => void
-  snapshot: () => Promise<Record<string, string>>
-  subscribe: (listener: LiveListener) => () => void
+  register: (topic: SharedLiveTopic, revision?: () => Promise<string>) => void
+  bump: (topic: SharedLiveTopic) => void
+  bumpAppReads: (ownerSubjectId: string) => void
+  /** A subject adds that person's app-read revision to the shared topics. */
+  snapshot: (ownerSubjectId?: string) => Promise<Record<string, string>>
+  subscribe: (listener: LiveListener, ownerSubjectId?: string) => () => void
 }
 
 export interface LiveRevisionsOptions {
@@ -51,26 +56,27 @@ export async function fileRevision(path: string): Promise<string> {
 }
 
 export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}): LiveRevisions {
-  const sources = new Map<LiveTopic, string | (() => Promise<string>)>()
-  const lastSeen = new Map<LiveTopic, string>()
-  const listeners = new Set<LiveListener>()
+  const sources = new Map<SharedLiveTopic, string | (() => Promise<string>)>()
+  const lastSeen = new Map<SharedLiveTopic, string>()
+  const appReadRevisions = new Map<string, string>()
+  const listeners = new Map<LiveListener, string | undefined>()
   let timer: ReturnType<typeof setInterval> | null = null
   let subscriberEpoch = 0
   let tickingEpoch: number | null = null
-  const latestRead = new Map<LiveTopic, symbol>()
-  const pendingBumps = new Set<LiveTopic>()
+  const latestRead = new Map<SharedLiveTopic, symbol>()
+  const pendingBumps = new Set<SharedLiveTopic>()
 
-  function beginRead(topic: LiveTopic): symbol {
+  function beginRead(topic: SharedLiveTopic): symbol {
     const ticket = Symbol()
     latestRead.set(topic, ticket)
     return ticket
   }
 
-  function canCommit(topic: LiveTopic, epoch: number, ticket: symbol): boolean {
+  function canCommit(topic: SharedLiveTopic, epoch: number, ticket: symbol): boolean {
     return listeners.size > 0 && epoch === subscriberEpoch && latestRead.get(topic) === ticket
   }
 
-  async function read(topic: LiveTopic): Promise<string | null> {
+  async function read(topic: SharedLiveTopic): Promise<string | null> {
     const source = sources.get(topic)
     if (typeof source === "string") {
       return source
@@ -83,8 +89,9 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
     }
   }
 
-  function emit(topic: LiveTopic, revision: string): void {
-    for (const listener of listeners) {
+  function emit(topic: LiveTopic, revision: string, ownerSubjectId?: string): void {
+    for (const [listener, subscriberSubjectId] of listeners) {
+      if (ownerSubjectId !== undefined && subscriberSubjectId !== ownerSubjectId) continue
       try {
         listener(topic, revision)
       } catch {
@@ -119,7 +126,7 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
   // Seeds the tick's baseline only where it has none. Overwriting it would
   // hide a pending change from subscribers already attached: they would miss
   // a write that happened just before a new tab connected.
-  async function snapshot(): Promise<Record<string, string>> {
+  async function snapshot(ownerSubjectId?: string): Promise<Record<string, string>> {
     const revisions: Record<string, string> = {}
     const epoch = subscriberEpoch
     for (const topic of sources.keys()) {
@@ -131,6 +138,9 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
       if (epoch === subscriberEpoch && latestRead.get(topic) === ticket && !lastSeen.has(topic)) {
         lastSeen.set(topic, revision)
       }
+    }
+    if (ownerSubjectId !== undefined) {
+      revisions["app-reads"] = appReadRevisions.get(ownerSubjectId) ?? ABSENT_REVISION
     }
     return revisions
   }
@@ -157,9 +167,14 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
     register(topic, revision) {
       sources.set(topic, revision ?? ABSENT_REVISION)
     },
+    bumpAppReads(ownerSubjectId) {
+      const revision = randomUUID()
+      appReadRevisions.set(ownerSubjectId, revision)
+      emit("app-reads", revision, ownerSubjectId)
+    },
     snapshot,
-    subscribe(listener) {
-      listeners.add(listener)
+    subscribe(listener, ownerSubjectId) {
+      listeners.set(listener, ownerSubjectId)
       if (!timer) {
         timer = setInterval(() => void tick(), tickMs)
         timer.unref?.()
@@ -186,7 +201,6 @@ export interface DefaultLiveTopicPaths {
 }
 
 export function registerDefaultLiveTopics(live: LiveRevisions, paths: DefaultLiveTopicPaths): void {
-  live.register("app-reads")
   live.register("desktop.app-config", () => fileRevision(paths.appConfigPath))
   live.register("desktop.autostart", () => fileRevision(paths.autostartPath))
   live.register("remote-access", () => fileRevision(paths.remoteAccessPath))

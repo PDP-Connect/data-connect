@@ -9,6 +9,7 @@ mock.module(new URL("../../../(console)/lib/owner-token.ts", import.meta.url).hr
   namedExports: {
     readDashboardOwnerSession: async () => signedIn,
     getRsInternalUrl: () => "http://fixture.invalid",
+    getOwnerSessionCookieHeader: async () => null,
     getOwnerToken: async () => {
       bearerReads++;
       return "fixture-owner-credential";

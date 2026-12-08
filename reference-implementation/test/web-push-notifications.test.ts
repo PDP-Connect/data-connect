@@ -12,9 +12,10 @@ import { join } from "node:path";
 import test from "node:test";
 import tls from "node:tls";
 
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { createPinnedHttpsAgent, resolveAllowedAddresses } from "../server/ssrf-guard.ts";
 import {
   buildAssistancePushPayload,
@@ -80,6 +81,8 @@ interface SendNotificationResult {
 }
 interface SendNotificationDeps {
   guardWebPushEndpointImpl?: (endpoint: string) => Promise<GuardResult>;
+  isStillEligible?: () => Promise<boolean>;
+  markDispatchStarted?: () => void;
   webPushModuleImpl?: unknown;
 }
 type DefaultSendNotificationFn = (
@@ -90,8 +93,9 @@ type DefaultSendNotificationFn = (
 ) => Promise<SendNotificationResult>;
 const defaultSendNotification = defaultSendNotificationUntyped as DefaultSendNotificationFn;
 
-type FanoutSender = (subscription: unknown, payload: unknown, config: unknown) => Promise<unknown> | unknown;
+type FanoutSender = (subscription: unknown, payload: unknown, config: unknown, guard?: { isStillEligible: () => Promise<boolean>; markDispatchStarted: () => void }) => Promise<unknown> | unknown;
 interface FanoutResult {
+  failureReasons?: string[];
   [key: string]: unknown;
 }
 type FanoutFn = (args: Record<string, unknown> & { store: unknown; sender?: FanoutSender }) => Promise<FanoutResult>;
@@ -134,9 +138,8 @@ const CONNECTOR_DISPLAY_NAME_PATTERN = /connector_display_name: connectorDisplay
 const RUN_ID_PATTERN = /run_id:\s*runId/;
 const PENDING_INTERACTION_FANOUT_PATTERN = /fanoutPendingInteractionWebPush/;
 const WEB_PUSH_STORE_PATTERN = /webPushSubscriptionStore: webPushStore/;
-const OWNER_SUBJECT_PATTERN = /ownerSubjectId: ownerAuthSubjectId/;
 const STORE_PATTERN = /store: webPushSubscriptionStore/;
-const ROUTE_TO_RUN_PATTERN = /routeTo: "run"/;
+const ROUTE_TO_RUN_PATTERN = /routeTo: instanceOwner \? "run" : "connector"/;
 const TRANSPORT_PATTERN = /transport:/;
 const GONE_PATTERN = /410 gone/;
 
@@ -514,6 +517,128 @@ test("defaultSendNotification blocks before ever calling into the web-push libra
     WEB_PUSH_BLOCKED_PATTERN
   );
   assert.equal(sendNotificationCalled, false, "web-push.sendNotification must never be called when the guard blocks");
+});
+
+test("defaultSendNotification checks dispatch eligibility after guarded lookup and module preparation", async () => {
+  const events: string[] = [];
+  let dispatches = 0;
+  const agent = createPinnedHttpsAgent(["127.0.0.1"]);
+  const result = await defaultSendNotification(
+    sampleSubscription("https://push.example.invalid/sub/gated", generateRealSubscriptionKeys()),
+    { hello: "world" },
+    {
+      privateKey: VAPID_PRIVATE_REAL,
+      publicKey: VAPID_PUBLIC_REAL,
+      subject: "mailto:test@example.invalid",
+    },
+    {
+      guardWebPushEndpointImpl: async () => {
+        events.push("lookup");
+        return { agent, ok: true };
+      },
+      webPushModuleImpl: {
+        sendNotification: async () => { dispatches += 1; return {}; },
+        setVapidDetails: () => { events.push("module-ready"); },
+      },
+      isStillEligible: async () => { events.push("eligibility-check"); return false; },
+    }
+  );
+  assert.equal(result, false, "a registration revoked during lookup is not dispatched");
+  assert.deepEqual(events, ["lookup", "module-ready", "eligibility-check"]);
+  assert.equal(dispatches, 0);
+});
+
+test("overlapping distinct notifications preserve one live registration snapshot", async () => {
+  const store = createMemoryWebPushSubscriptionStore();
+  const endpoint = "https://push.example.invalid/sub/overlapping-notifications";
+  await store.upsert("owner_local", sampleSubscription(endpoint), {}, "session-hash");
+  const [registration] = await store.listActiveRaw("owner_local");
+  assert.ok(registration);
+  const snapshot = {
+    id: registration.id,
+    owner_subject_id: registration.owner_subject_id,
+    owner_session_hash: registration.owner_session_hash ?? null,
+    registration_revision: registration.registration_revision ?? "",
+  };
+  const started = new Map<string, () => void>();
+  const releases = new Map<string, () => void>();
+  const gates = new Map<string, Promise<void>>();
+  for (const runId of ["run-one", "run-two"]) {
+    gates.set(runId, new Promise<void>((resolve) => { releases.set(runId, resolve); }));
+  }
+  let startedCount = 0;
+  const sender: FanoutSender = async (_subscription, payload, _config, guard) => {
+    const runId = (payload as { run_id: string }).run_id;
+    if (!(await guard!.isStillEligible())) return false;
+    guard!.markDispatchStarted();
+    startedCount += 1;
+    started.get(runId)?.();
+    await gates.get(runId);
+    return true;
+  };
+  const waiting = (runId: string) => new Promise<void>((resolve) => { started.set(runId, resolve); });
+  const runOneStarted = waiting("run-one");
+  const runOne = fanoutAssistanceWebPush({ config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" }, assistance: null, connectorDisplayName: "Connector", ownerSubjectId: "owner_local", runId: "run-one", sender, store });
+  await runOneStarted;
+  const runTwoStarted = waiting("run-two");
+  const runTwo = fanoutAssistanceWebPush({ config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" }, assistance: null, connectorDisplayName: "Connector", ownerSubjectId: "owner_local", runId: "run-two", sender, store });
+  await runTwoStarted;
+  releases.get("run-one")?.();
+  const first = await runOne;
+  assert.equal(first.attempted, 1);
+  assert.equal(first.sent, 1);
+  assert.equal(await store.isEligibleForDispatch(snapshot), true, "delivery timestamps do not invalidate the shared registration revision");
+  releases.get("run-two")?.();
+  const second = await runTwo;
+  assert.equal(second.attempted, 1);
+  assert.equal(second.sent, 1);
+  assert.equal(startedCount, 2);
+});
+
+test("fanout excludes a pre-dispatch registration guard suppression from attempted count", async () => {
+  const baseStore = createMemoryWebPushSubscriptionStore();
+  await baseStore.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/precheck-suppressed"), {}, "session-hash");
+  const store = { ...baseStore, isEligibleForDispatch: () => false };
+  let senderCalled = false;
+  const result = await fanoutTestWebPush({
+    config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" },
+    ownerSubjectId: "owner_local",
+    sender: async () => { senderCalled = true; return true; },
+    store,
+  });
+  assert.equal(senderCalled, false);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.sent, 0);
+  assert.deepEqual(result.failureReasons, []);
+  assert.equal(classifyPushFanoutOutcome(result).state, "suppressed");
+});
+
+test("pre-dispatch preparation failure with an active registration remains a visible failure", async () => {
+  const store = createMemoryWebPushSubscriptionStore();
+  await store.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/prep-failed"), {}, "session-hash");
+  let networkCalls = 0;
+  const sender: FanoutSender = async (subscription, payload, config) => await defaultSendNotification(
+    subscription as { endpoint: string; keys: SubscriptionKeys },
+    payload,
+    config as { privateKey: string; publicKey: string; subject: string },
+    {
+      guardWebPushEndpointImpl: async () => { throw new Error("DNS preparation failed"); },
+      webPushModuleImpl: {
+        sendNotification: async () => { networkCalls += 1; return {}; },
+        setVapidDetails: () => undefined,
+      },
+    },
+  );
+  const result = await fanoutTestWebPush({
+    config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" },
+    ownerSubjectId: "owner_local",
+    sender,
+    store,
+  });
+  assert.equal(networkCalls, 0);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.failureReasons?.length, 1);
+  assert.equal(classifyPushFanoutOutcome(result).state, "failed");
 });
 
 test("defaultSendNotification forwards the pinned agent and the exact send timeout to the real web-push call, and preserves SNI/VAPID (production seam, real socket + real crypto)", async () => {
@@ -954,8 +1079,8 @@ interface WebPushSubscriptionStore {
     opts?: { activeOnly?: boolean; includeEndpoint?: boolean }
   ) => Promise<WebPushSubscriptionRecord[]> | WebPushSubscriptionRecord[];
   listActiveRaw: (ownerSubjectId: string) => Promise<WebPushSubscriptionRawRecord[]> | WebPushSubscriptionRawRecord[];
-  markFailure: (endpoint: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
-  markSuccess: (endpoint: string) => Promise<void> | void;
+  markFailure: (id: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
+  markSuccess: (id: string) => Promise<void> | void;
   revoke: (
     ownerSubjectId: string,
     endpoint: string
@@ -1006,30 +1131,41 @@ async function runWebPushSubscriptionStoreConformance(
     p256dh: "public-key-material",
   });
 
-  await store.markFailure(localEndpoint, "temporary upstream error");
+  await store.markFailure(created.id, "temporary upstream error");
   let [visible]: Array<WebPushSubscriptionRecord | undefined> = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, "temporary upstream error");
   assert.equal(visible.revoked_at, null);
 
-  await store.markSuccess(localEndpoint);
+  const shared = await store.upsert("owner_other", sampleSubscription(localEndpoint), { platform: "shared" });
+  assert.notEqual(shared.id, created.id);
+  assert.equal(shared.last_failure_at, null);
+  assert.deepEqual((await store.list("owner_local"))[0], visible);
+  assert.equal((await store.list("owner_other")).length, 2);
+
+  await store.markSuccess(created.id);
+  assert.equal((await store.list("owner_other")).find((row) => row.id === shared.id)?.last_success_at, null);
   [visible] = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, null);
   assert.equal(visible.last_success_at !== null, true);
 
-  await store.markFailure(localEndpoint, "Gone", { revoke: true });
+  await store.markFailure(created.id, "Gone", { revoke: true });
   assert.equal((await store.list("owner_local")).length, 0);
   [visible] = await store.list("owner_local", { activeOnly: false });
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, "Gone");
   assert.equal(visible.revoked_at !== null, true);
+  assert.equal((await store.list("owner_other")).find((row) => row.id === shared.id)?.revoked_at, null);
+  const sharedAgain = await store.upsert("owner_other", sampleSubscription(localEndpoint), { platform: "shared" });
+  assert.equal(sharedAgain.id, shared.id);
+  assert.deepEqual((await store.list("owner_local", { activeOnly: false }))[0], visible);
 
   const revived = await store.upsert("owner_local", sampleSubscription(localEndpoint), { platform: "updated" });
   assert.equal(revived.revoked_at, null);
   assert.equal(revived.platform, "updated");
 
-  assert.equal(await store.revoke("owner_other", localEndpoint), null);
+  assert.ok(await store.revoke("owner_other", localEndpoint));
   assert.equal((await store.list("owner_local")).length, 1);
   const revokedLocal = await store.revoke("owner_local", localEndpoint);
   assert.ok(revokedLocal);
@@ -1214,6 +1350,10 @@ test("web push fanout is scoped to the interaction owner subject", async () => {
   assert.equal(other0.last_success_at, null);
 });
 
+test("memory WebPushSubscriptionStore preserves person-scoped subscription state", async () => {
+  await runWebPushSubscriptionStoreConformance(() => toWebPushSubscriptionStore(createMemoryWebPushSubscriptionStore()), "memory");
+});
+
 test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state", async () => {
   initDb();
   try {
@@ -1223,6 +1363,43 @@ test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state",
     );
   } finally {
     closeDb();
+  }
+});
+
+test("SQLite upgrades endpoint-only subscriptions without losing history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-web-push-upgrade-"));
+  const path = join(dir, "push.sqlite");
+  try {
+    initDb(path);
+    getDb().exec(`
+      DROP TABLE web_push_subscriptions;
+      CREATE TABLE web_push_subscriptions (
+        id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+      );
+      INSERT INTO web_push_subscriptions VALUES ('legacy-id', 'A', 'https://push.example.invalid/shared',
+        'key', 'auth', 'created', 'updated', NULL, 'success', NULL, NULL, 'used', NULL, NULL, NULL);
+    `);
+    closeDb();
+    initDb(path);
+    const store = createSqliteWebPushSubscriptionStore();
+    const [before] = await store.list("A");
+    assert.ok(before);
+    assert.equal(before.id, "legacy-id");
+    assert.equal(before.last_success_at, "success");
+    const b = await store.upsert("B", sampleSubscription("https://push.example.invalid/shared"));
+    assert.ok(b);
+    assert.notEqual(b.id, before.id);
+    assert.deepEqual((await store.list("A"))[0], before);
+    closeDb();
+    initDb(path);
+    assert.equal((await createSqliteWebPushSubscriptionStore().list("A"))[0]?.id, "legacy-id");
+    assert.equal((await createSqliteWebPushSubscriptionStore().list("B"))[0]?.id, b.id);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
   }
 });
 
@@ -1243,6 +1420,43 @@ test("Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is 
     await postgresQuery("DELETE FROM web_push_subscriptions WHERE endpoint LIKE $1", [endpointPattern]);
     await closePostgresStorage();
   }
+});
+
+test("Postgres upgrades endpoint-only subscriptions without losing history", {
+  skip: !configuredPostgresTestUrl,
+}, async () => {
+  const connectionString = configuredPostgresTestUrl;
+  assert.ok(connectionString);
+  await withTemporaryPostgresDatabase({
+    connectionString,
+    databaseName: `pdpp_test_push_upgrade_${randomBytes(4).toString("hex")}_1`,
+  }, async (databaseUrl) => {
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await postgresQuery("DROP INDEX idx_pg_web_push_subscriptions_owner_endpoint");
+      await postgresQuery("ALTER TABLE web_push_subscriptions ADD CONSTRAINT web_push_subscriptions_endpoint_key UNIQUE(endpoint)");
+      await postgresQuery(`INSERT INTO web_push_subscriptions
+        (id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, last_success_at)
+        VALUES ('legacy-id', 'A', 'https://push.example.invalid/shared', 'key', 'auth', 'created', 'updated', 'success')`);
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const store = createPostgresWebPushSubscriptionStore();
+      const [before] = await store.list("A");
+      assert.ok(before);
+      assert.equal(before.id, "legacy-id");
+      assert.equal(before.last_success_at, "success");
+      const b = await store.upsert("B", sampleSubscription("https://push.example.invalid/shared"));
+      assert.ok(b);
+      assert.notEqual(b.id, before.id);
+      assert.deepEqual((await store.list("A"))[0], before);
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      assert.equal((await createPostgresWebPushSubscriptionStore().list("A"))[0]?.id, "legacy-id");
+      assert.equal((await createPostgresWebPushSubscriptionStore().list("B"))[0]?.id, b.id);
+    } finally {
+      await closePostgresStorage();
+    }
+  });
 });
 
 test("web push subscriptions persist across reference server restarts", async () => {
@@ -1441,7 +1655,9 @@ test("assistance Web Push fanout targets the owner and surfaces failures as mark
     log: { warn: () => undefined },
     ownerSubjectId: "owner_local",
     runId: "run_assist",
-    sender: (subscriptionArg: unknown, payloadArg: unknown) => {
+    sender: (subscriptionArg: unknown, payloadArg: unknown, _config, dispatch) => {
+      assert.ok(dispatch);
+      dispatch.markDispatchStarted();
       const subscription = subscriptionArg as { endpoint: string };
       const payload = payloadArg as { type: unknown };
       sent.push({ endpoint: subscription.endpoint, type: payload.type });
@@ -1549,7 +1765,7 @@ test("reference scheduler Web Push fanout uses the server subscription store and
   const src = await readFile(new URL("../server/index.ts", import.meta.url), "utf8");
   assert.match(src, PENDING_INTERACTION_FANOUT_PATTERN);
   assert.match(src, WEB_PUSH_STORE_PATTERN);
-  assert.match(src, OWNER_SUBJECT_PATTERN);
+  assert.match(src, /const \{ ownerSubjectId: instanceOwner, recipients \} = await resolvePushRecipients\(\{ connectorId, instanceId: typeof instanceId === "string" \? instanceId : null, store: createRequestConnectorInstanceStore\(\), log: logger \}\);[\s\S]*?recipients\.map\(\(ownerSubjectId\) => fanoutPendingInteractionWebPush\(\{[\s\S]*?ownerSubjectId,[\s\S]*?store: webPushSubscriptionStore,/);
   assert.match(src, STORE_PATTERN);
   assert.match(src, ROUTE_TO_RUN_PATTERN);
 });
@@ -1788,7 +2004,9 @@ test("failed push delivery updates subscription metadata without changing higher
     log: { warn: () => undefined },
     ownerSubjectId: "owner_local",
     runId: "run_state_test",
-    sender: () => {
+    sender: (_subscription, _payload, _config, dispatch) => {
+      assert.ok(dispatch);
+      dispatch.markDispatchStarted();
       const err: Error & { statusCode?: number } = new Error("upstream temporarily unavailable");
       err.statusCode = 500;
       throw err;
@@ -1998,4 +2216,92 @@ test("fanoutPendingInteractionWebPush: recordOutcome callback fires with suppres
     store: createMemoryWebPushSubscriptionStore(),
   });
   assert.deepEqual(outcomes, [{ reason: "channel_unavailable", state: "suppressed" }]);
+});
+
+test("connector-wide interaction push contains no run or account details", () => {
+  const payload = buildPendingInteractionPushPayload({
+    connectorDisplayName: "Example",
+    interaction: { kind: "manual_action", request_id: "private-request", message: "private-account" },
+    routeTo: "connector",
+    runId: "private-run",
+  });
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes("private-"), false);
+  assert.equal(payload.url, "/deployment");
+  assert.equal(payload.body, "A source needs attention.");
+});
+
+test("shared source alerts disclose no cause or private run details", () => {
+  const expected = JSON.stringify({
+    body: "A source needs attention.",
+    connector_display_name: "Example",
+    title: "PDPP Example: action needed",
+    type: "pdpp.escalation",
+    url: "/deployment",
+  });
+  for (const kind of ["manual_action", "secret", "informational", "external"]) {
+    assert.equal(JSON.stringify(buildPendingInteractionPushPayload({
+      connectorDisplayName: "Example",
+      interaction: { kind, request_id: "private-request", message: "private-message" },
+      routeTo: "connector",
+      runId: "private-run",
+    })), expected);
+  }
+  for (const reason of ["blocked", "needs_attention"] as const) {
+    assert.equal(JSON.stringify(buildEscalationPushPayload({
+      connectorDisplayName: "Example", reason, connectionUrl: "/private-connection", shared: true,
+    })), expected);
+  }
+});
+
+// The same fixed text must leave the sender, not just the payload builders: a
+// source shared by several people never carries a cause, run or interaction
+// detail, while the one-person alert keeps the detail already approved for it.
+test("shared source alerts reach the sender with fixed text for every cause, one-person alerts keep their detail", async () => {
+  const config = { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" };
+  const log = { warn: () => undefined };
+  const store = createMemoryWebPushSubscriptionStore();
+  await store.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/shared-fixed"), {});
+  const sent: unknown[] = [];
+  const sender = (_subscription: unknown, payload: unknown) => {
+    sent.push(payload);
+  };
+  const fixed = {
+    body: "A source needs attention.",
+    connector_display_name: "Example",
+    title: "PDPP Example: action needed",
+    type: "pdpp.escalation",
+    url: "/deployment",
+  };
+
+  for (const reason of ["blocked", "needs_attention"] as const) {
+    await fanoutEscalationWebPush({
+      config, connectionUrl: "/sources/private-connection", connectorDisplayName: "Example", log,
+      ownerSubjectId: "owner_local", reason, sender, shared: true, store,
+    });
+  }
+  for (const kind of ["manual_action", "secret", "informational", "external"]) {
+    await fanoutPendingInteractionWebPush({
+      config, connectorDisplayName: "Example", interaction: { kind, message: "private-message", request_id: "private-request" },
+      log, ownerSubjectId: "owner_local", routeTo: "connector", runId: "private-run", sender, store,
+    });
+  }
+  assert.equal(sent.length, 6);
+  for (const payload of sent) assert.deepEqual(payload, fixed);
+
+  sent.length = 0;
+  await fanoutEscalationWebPush({
+    config, connectionUrl: "/sources/cin_one", connectorDisplayName: "Example", log,
+    ownerSubjectId: "owner_local", reason: "blocked", sender, store,
+  });
+  await fanoutPendingInteractionWebPush({
+    config, connectorDisplayName: "Example", interaction: { kind: "manual_action", request_id: "req_one" },
+    log, ownerSubjectId: "owner_local", routeTo: "interaction", runId: "run_one", sender, store,
+  });
+  const [escalation, interaction] = sent as Array<Record<string, unknown>>;
+  assert.equal(escalation?.url, "/sources/cin_one");
+  assert.equal(escalation?.escalation_reason, "blocked");
+  assert.equal(interaction?.url, "/syncs/run_one/stream?interaction_id=req_one");
+  assert.equal(interaction?.run_id, "run_one");
+  assert.equal(interaction?.interaction_kind, "manual_action");
 });

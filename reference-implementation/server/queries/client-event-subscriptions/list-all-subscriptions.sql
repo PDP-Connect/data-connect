@@ -19,4 +19,5 @@ WHERE status != 'deleted'
   AND (? IS NULL OR client_id = ?)
   AND (? IS NULL OR grant_id = ?)
   AND (? IS NULL OR status = ?)
+  AND (? IS NULL OR subject_id = ?)
 ORDER BY created_at DESC, subscription_id ASC

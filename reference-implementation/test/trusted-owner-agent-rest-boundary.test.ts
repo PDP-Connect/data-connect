@@ -223,8 +223,10 @@ async function seedNorthstar(nativeManifest: NorthstarManifest, ownerSubjectId: 
 }
 
 test("trusted owner-agent bearer reaches owner-visible REST discovery and read surfaces", async () => {
+  const ownerSubjectId = "employee_1";
   const nativeManifest = loadNorthstarManifest();
   const server = await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     nativeManifest,
@@ -235,7 +237,6 @@ test("trusted owner-agent bearer reaches owner-visible REST discovery and read s
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
-    const ownerSubjectId = "employee_1";
     await seedNorthstar(nativeManifest, ownerSubjectId);
     const ownerToken = await issueOwnerToken(asUrl, ownerSubjectId);
     const authHeaders = { Authorization: `Bearer ${ownerToken}` };
