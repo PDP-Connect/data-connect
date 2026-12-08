@@ -1,0 +1,61 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { SIGN_OUT_ALL_DEVICES_CONFIRM } from "../(console)/settings/sign-out-words.ts";
+import { defineScanRule } from "../../lib/source-scan.ts";
+import { rule } from "./dup-sentences.rule.ts";
+
+defineScanRule(rule);
+
+const NEW_FILE = "apps/console/src/app/(console)/settings/new-screen.tsx";
+
+test("a sentence another production file already shows is reported, with where else it sits", () => {
+  const found = rule.violations(`const ask = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`, NEW_FILE);
+  assert.equal(found.length, 1);
+  assert.match(found[0] as string, /Sign out all devices, including this one\?/);
+  assert.match(found[0] as string, /owner-sessions-setting\.tsx/);
+});
+
+test("a template literal that repeats a known sentence is reported too", () => {
+  assert.equal(rule.violations(`const ask = \`${SIGN_OUT_ALL_DEVICES_CONFIRM}\`;`, NEW_FILE).length, 1);
+});
+
+test("a screen that imports the sentence from its home is clean", () => {
+  const clean = `import { SIGN_OUT_ALL_DEVICES_CONFIRM } from "./sign-out-words.ts";\nconst ask = SIGN_OUT_ALL_DEVICES_CONFIRM;`;
+  assert.deepEqual(rule.violations(clean, NEW_FILE), []);
+});
+
+test("a sentence that no other file shows is clean", () => {
+  assert.deepEqual(rule.violations(`const note = "This sentence is written nowhere else in the app.";`, NEW_FILE), []);
+});
+
+test("a sentence in a comment is not read", () => {
+  assert.deepEqual(rule.violations(`// ${SIGN_OUT_ALL_DEVICES_CONFIRM}\n/* ${SIGN_OUT_ALL_DEVICES_CONFIRM} */`, NEW_FILE), []);
+});
+
+test("text that is not a sentence is not reported: under four words, no capital, no closing mark", () => {
+  const source = [
+    `const a = "Sign out the device.";`,
+    `const b = "sign out the other devices? They will need to sign in again.";`,
+    `const c = "Sign out the other devices? They will need to sign in again";`,
+  ].join("\n");
+  assert.deepEqual(rule.violations(source, NEW_FILE), []);
+});
+
+test("a demo, practice, fixture, story or scene file may repeat any sentence", () => {
+  for (const name of ["sources-demo-data.ts", "app-practice-sources.ts", "real-gozar-shapes.fixture.ts", "intro.story.tsx", "empty-scene.tsx"]) {
+    assert.deepEqual(rule.violations(`const ask = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`, `apps/console/src/app/(console)/settings/${name}`), [], name);
+  }
+});
+
+test("a sentence repeated inside one file is not reported: the rule is about two files", () => {
+  const source = `const a = "This sentence sits twice in only this one file.";\nconst b = "This sentence sits twice in only this one file.";`;
+  assert.deepEqual(rule.violations(source, NEW_FILE), []);
+});
+
+test("each home is exempt, so the home may hold a sentence another file also writes", () => {
+  assert.ok(Object.keys(rule.exempt ?? {}).length >= 4);
+  assert.ok("apps/console/src/app/(console)/settings/sign-out-words.ts" in (rule.exempt ?? {}));
+});

@@ -1,0 +1,5 @@
+# Files in sources that still break "dup-sentences". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/actions.ts
+apps/console/src/app/(console)/sources/[connector]/config-actions.ts
+apps/console/src/app/(console)/sources/[connector]/connection-config-view-model.ts
+apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx

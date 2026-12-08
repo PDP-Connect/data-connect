@@ -1,0 +1,11 @@
+# Files in settings-deployment that still break "dup-sentences". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/settings/desktop-pairing-actions.ts
+apps/console/src/app/(console)/settings/desktop-pairing-setting.tsx
+apps/console/src/app/(console)/settings/desktop-settings-setting.tsx
+apps/console/src/app/(console)/settings/owner-password-setting.tsx
+apps/console/src/app/(console)/settings/owner-sessions-setting.tsx
+apps/console/src/app/(console)/settings/password-gate.ts
+apps/console/src/app/(console)/settings/recovery-key-actions.ts
+apps/console/src/app/(console)/settings/recovery-key-setting.tsx
+apps/console/src/app/(console)/settings/server-remote-access.tsx
+apps/console/src/app/(console)/settings/signed-in-sessions.tsx
