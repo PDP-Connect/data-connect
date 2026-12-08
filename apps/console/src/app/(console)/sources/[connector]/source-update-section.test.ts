@@ -23,6 +23,9 @@ mock.module(new URL("../add/connector-install-actions.ts", import.meta.url).href
   namedExports: { updateConnectorAction: async () => ({ ok: true }) },
 });
 
+mock.module(new URL("../add/approve-offered-connector-update.ts", import.meta.url).href, {
+  namedExports: { approveOfferedConnectorUpdate: async () => ({ ok: true }) },
+});
 const sourceUpdateSection = import("./source-update-section.tsx").then(({ SourceUpdateSlot }) => SourceUpdateSlot);
 
 const SNAPSHOT: ConnectorInstallSnapshot = {
@@ -72,6 +75,7 @@ test("the update read uses connector identity and names only other data sources"
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     held: null,
+    targetDigest: SNAPSHOT.catalog[0]?.digest,
     otherSources: ["Claude Code personal", "Claude Code work"],
     targetVersion: "1.5.0",
   });
@@ -102,6 +106,36 @@ test("with automatic updates on, only a hold on the current target is shown as n
   const current = SNAPSHOT.status[0];
   assert.ok(current);
   assert.equal(await buildWithHold(current.digest), null);
+});
+
+test("a blocked automatic update keeps the Update section visible", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({
+    autoUpdate: parseConnectorAutoUpdate({
+      object: "connector_auto_update",
+      data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
+    }),
+  }));
+  assert.ok(model && model !== "unavailable" && model.blocked);
+  assert.equal(model.targetDigest, SNAPSHOT.catalog[0]?.digest);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" }));
+  assert.match(html, /Review it before updating/);
+  assert.match(html, /aria-label="Update Northwind"/);
+});
+
+test("a blocked source with no newer release shows the notice without an unbound Update button", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({
+    autoUpdate: parseConnectorAutoUpdate({
+      object: "connector_auto_update",
+      data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
+    }),
+    snapshot: null,
+  }));
+  assert.ok(model && model !== "unavailable" && model.reviewOnly);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" }));
+  assert.match(html, /Review it before updating/);
+  assert.doesNotMatch(html, /aria-label="Update Northwind"/);
 });
 
 test("a failed, truncated, ambiguous, or current update read produces no update", async () => {

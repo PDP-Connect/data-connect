@@ -6,7 +6,7 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
-import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
 import { newestSkipped } from "../connector-install/auto-update-state.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
@@ -71,6 +71,7 @@ async function projectAutoUpdate(service: ConnectorInstallService): Promise<Reco
   for (const [connectorId, state] of Object.entries(states)) {
     const newest = newestSkipped(state);
     connectors[connectorId] = {
+      blocked: state.blocked ? { at: state.blocked.at } : null,
       install_failed: state.failedAttempt
         ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
         : null,
@@ -254,10 +255,21 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      const updated = await options.service.update(connectorId);
+      const digest = req.body?.digest;
+      if (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest))) {
+        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
+        return;
+      }
+      const updated = digest === undefined
+        ? await options.service.update(connectorId)
+        : await options.service.update(connectorId, { expectDigest: digest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (error instanceof ConnectorUpdateReleaseChangedError) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
       if (isRegistryUnreachable(error)) {
         options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
         return;

@@ -18,7 +18,16 @@ export async function buildSourceUpdateModel(
   const result = await readServerData(Promise.resolve().then(read));
   if (!result.available) return "unavailable";
   const { autoUpdate = null, existingSources, snapshot } = result.data;
-  if (!snapshot || existingSources.truncated) return null;
+  const blockedNotice = (key: string, currentVersion: string | null = null): SourceUpdateModel => ({
+    blocked: true,
+    connectorKey: key,
+    currentVersion,
+    otherSources: [],
+    reviewOnly: true,
+    targetVersion: null,
+  });
+  const blockedById = autoUpdateFor(autoUpdate, connectorId)?.blocked;
+  if (!snapshot || existingSources.truncated) return blockedById ? blockedNotice(connectorId) : null;
 
   const identity = connectorLookupKey(connectorId);
   const matches = (candidate: string | undefined) => Boolean(candidate && connectorLookupKey(candidate) === identity);
@@ -26,18 +35,17 @@ export async function buildSourceUpdateModel(
     entry.latest && [entry.connector_id, entry.connector_key, entry.catalog_connector_id].some(matches)
   );
   const installed = snapshot.status.filter((entry) => matches(entry.connector_id));
-  if (targets.length === 0 || installed.length !== 1) return null;
-  if (new Set(targets.map((entry) => entry.digest)).size !== 1) return null;
-
   const target = targets[0];
-  const current = installed[0];
-  if (!target || !current || target.digest === current.digest) return null;
+  const current = installed.length === 1 ? installed[0] : undefined;
+  const auto = autoUpdateFor(autoUpdate, connectorId, target?.connector_key, current?.connector_id);
+  // Keep the warning visible even without a verified new release. Never render an unbound Update button.
+  const noOffer = auto?.blocked ? blockedNotice(target?.connector_key ?? connectorId, current?.version ?? null) : null;
+  if (!target || !current || target.digest === current.digest ||
+      new Set(targets.map((entry) => entry.digest)).size !== 1 || auto?.skippedDigests.includes(target.digest)) return noOffer;
 
-  // A release that stopped a sync is never offered again. With updates on their own, only a held update needs the person.
-  const auto = autoUpdateFor(autoUpdate, connectorId, target.connector_key, current.connector_id);
-  if (auto?.skippedDigests.includes(target.digest)) return null;
+  // A held release or a blocked automatic update needs the person's review.
   const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;
-  if (autoUpdate?.enabled === true && !held) return null;
+  if (autoUpdate?.enabled === true && !held && !auto?.blocked) return null;
 
   const otherSources = Object.entries(existingSources.byConnector)
     .filter(([key]) => matches(key))
@@ -48,6 +56,8 @@ export async function buildSourceUpdateModel(
     connectorKey: target.connector_key,
     currentVersion: current.version,
     held,
+    ...(auto?.blocked ? { blocked: true } : {}),
+    targetDigest: target.digest,
     otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
     targetVersion: target.version,
   };

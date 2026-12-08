@@ -1095,7 +1095,7 @@ export interface ConnectorInstallService {
    * Settles a swap a stopped process left half done (intent with no phase) and fails closed on state it cannot place.
    * Run before the updater's first round and at the start of every round.
    */
-  reconcileAutoUpdate?: () => Promise<void>;
+  reconcileAutoUpdate?: () => Promise<void | ReadonlySet<string>>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1108,6 +1108,15 @@ export interface UnattendedSwap {
 }
 
 /** Why an unattended swap was not started. The updater tries again in a later round (or, for `blocked`, never). */
+export class ConnectorUpdateReleaseChangedError extends Error {
+  readonly code = "connector_update_release_changed";
+
+  constructor() {
+    super("A newer update arrived. Review it before updating.");
+    this.name = "ConnectorUpdateReleaseChangedError";
+  }
+}
+
 export class UnattendedSwapRefusedError extends Error {
   readonly code = "auto_update_swap_refused";
   readonly why: "attempt_limit" | "blocked" | "pending" | "skipped" | "stale" | "switch_off" | "sync_running";
@@ -1685,9 +1694,14 @@ export function createConnectorInstallService(options: {
    *  - an intent or phase that matches neither: the connector is blocked from unattended swaps until the owner installs by hand.
    *  - state that cannot be read: nothing is touched (the updater fails closed on it).
    */
-  const reconcileAutoUpdate = async (): Promise<void> => {
+  const reconcileAutoUpdate = async (): Promise<ReadonlySet<string>> => {
     const all = await autoUpdateState.all();
+    const failed = new Set<string>();
     for (const [connectorId, seen] of Object.entries(all)) {
+      if (seen.blocked) {
+        failed.add(connectorId);
+        continue;
+      }
       if (!(seen.intent || seen.phase)) continue;
       // biome-ignore lint/performance/noAwaitInLoops: One connector's lifecycle lock at a time.
       await withConnectorLifecycleLock(dataDir, connectorId, async () => {
@@ -1726,8 +1740,16 @@ export function createConnectorInstallService(options: {
           return;
         }
         if (state.phase && (!current || state.phase.digest !== current.digest)) await block("phase matches no installed digest");
+      }).catch(async () => {
+        failed.add(connectorId);
+        // Keep the incomplete operation for diagnosis; an unpersistable block still stops this connector this round.
+        await autoUpdateState.mutate(connectorId, (fresh) => ({
+          ...fresh,
+          blocked: { at: new Date().toISOString(), reason: "could not recover the interrupted update" },
+        })).catch(() => undefined);
       });
     }
+    return failed;
   };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
@@ -2070,10 +2092,13 @@ export function createConnectorInstallService(options: {
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
-      await refuseSkippedDigest(connectorId, candidate.digest);
       if (updateOptions?.expectDigest !== undefined && updateOptions.expectDigest !== candidate.digest) {
-        throw new Error("The latest release changed since this update was checked.");
+        throw new ConnectorUpdateReleaseChangedError();
       }
+      if (updateOptions?.expectDigest === undefined && (await autoUpdateState.connector(connectorId)).held) {
+        throw new ConnectorUpdateReleaseChangedError();
+      }
+      await refuseSkippedDigest(connectorId, candidate.digest);
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate, false, undefined, updateOptions?.unattended);
     },

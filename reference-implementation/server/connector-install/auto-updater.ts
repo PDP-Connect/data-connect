@@ -30,7 +30,7 @@
  * cannot read.
  */
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
-import { UnattendedSwapRefusedError } from "./index.ts";
+import { ConnectorUpdateReleaseChangedError, UnattendedSwapRefusedError } from "./index.ts";
 import {
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
@@ -57,11 +57,14 @@ export interface AutoUpdaterDeps {
   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
-  /** Settles what a stopped process left behind. A failure ends the round. */
-  readonly reconcile: () => Promise<void>;
+  /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
+  readonly reconcile: () => Promise<void | ReadonlySet<string>>;
   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
   /** Settled runs of the connector that started at or after `sinceIso` (all of them when null), oldest first. */
-  readonly settledRuns: (connectorId: string, sinceIso: string | null) => Promise<readonly SettledRun[]>;
+  readonly settledRuns: (connectorId: string, sinceIso: string | null, selection?: {
+    readonly before?: string;
+    readonly latestSuccess?: boolean;
+  }) => Promise<readonly SettledRun[]>;
   readonly state: AutoUpdateStateStore;
   readonly update: (connectorId: string, expectDigest: string, plan: UnattendedSwap) => Promise<ConnectorInstallRecord>;
 }
@@ -195,7 +198,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
   async function releaseRetryGates(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<void> {
     const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since);
     if (!waiting.length) return;
-    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null);
+    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null, { latestSuccess: true });
     await deps.state.mutate(record.connectorId, (fresh) => {
       const attempts = { ...fresh.attempts };
       let touched = false;
@@ -247,7 +250,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       changed(connectorId);
       return { connectorId, outcome: "held" };
     }
-    const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null));
+    const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null, { before: now() }));
     try {
       const installed = await deps.update(connectorId, candidate.digest, { fromDigest: record.digest, previousSucceeded });
       changed(connectorId);
@@ -264,6 +267,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       return { connectorId, outcome: "installed" };
     } catch (error) {
       if (error instanceof UnattendedSwapRefusedError) return { connectorId, outcome: "skipped", why: error.why };
+      if (error instanceof ConnectorUpdateReleaseChangedError) return { connectorId, outcome: "skipped", why: "release changed" };
       // A held install lock only postpones this round. Any other failure is remembered by digest: the same release is
       // not retried by a later round, so a release that cannot install does not loop.
       if (error instanceof Error && INSTALL_BUSY.test(error.message)) {
@@ -280,11 +284,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
 
   /** One round over every installed connector. Idle when the owner turned the switch off. */
   async function runOnce(): Promise<readonly AutoUpdateRound[]> {
-    try {
-      await deps.reconcile();
-    } catch {
-      return [];
-    }
+    const reconciliation = await deps.reconcile().then(
+      (failed) => ({ failed: failed ?? new Set<string>() }),
+      () => null
+    );
+    if (!reconciliation) return [];
     const records = await deps.installed();
     const rounds: AutoUpdateRound[] = [];
     // A connector that was being verified this round is not offered a release in the same round.
@@ -302,6 +306,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       // biome-ignore lint/performance/noAwaitInLoops: One connector at a time.
       const state = await safely(record, async () => {
         const read = await deps.state.connector(record.connectorId);
+        if (reconciliation.failed.has(record.connectorId) || read.blocked) {
+          verified.add(record.connectorId);
+          return { connectorId: record.connectorId, outcome: "skipped", why: "blocked" } as const;
+        }
         if (read.phase) {
           verified.add(record.connectorId);
           return await verify(record);

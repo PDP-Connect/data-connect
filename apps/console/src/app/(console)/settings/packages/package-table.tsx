@@ -13,8 +13,9 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
 import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
+import { approveOfferedConnectorUpdate } from "../../sources/add/approve-offered-connector-update.ts";
 import { runUpdatesSequentially } from "../../sources/updates-ready-action.ts";
-import { type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
+import { canUpdateInBulk, type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
 
 function PackageRowView({
   row,
@@ -115,18 +116,31 @@ function PackageRowView({
   );
 }
 
+const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.targetDigest ?? ""}`;
+
 export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
+  const router = useRouter();
   const [results, setResults] = useState(() => new Map<string, ConnectorUpdateResult>());
   const [pending, startAction] = useTransition();
   const targets = rows.filter((row) => {
-    const result = results.get(row.connectorKey);
-    return row.canUpdate && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
+    const result = results.get(updateResultKey(row));
+    return canUpdateInBulk(row) && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
   });
 
   function update(selected: readonly PackageRow[]) {
     startAction(async () => {
-      const outcomes = await runUpdatesSequentially(selected, updateConnectorAction);
-      setResults((previous) => new Map([...previous, ...outcomes]));
+      const outcomes = await runUpdatesSequentially(selected, (connectorId, digest) =>
+        digest ? approveOfferedConnectorUpdate(connectorId, digest) : updateConnectorAction(connectorId)
+      );
+      setResults((previous) => {
+        const next = new Map(previous);
+        for (const row of selected) {
+          const outcome = outcomes.get(row.connectorKey);
+          if (outcome) next.set(updateResultKey(row), outcome);
+        }
+        return next;
+      });
+      if ([...outcomes.values()].some((result) => !result.ok && result.reason === "release_changed")) router.refresh();
     });
   }
 
@@ -146,7 +160,7 @@ export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
               key={row.connectorKey}
               onUpdate={(selected) => update([selected])}
               pending={pending}
-              result={results.get(row.connectorKey)}
+              result={results.get(updateResultKey(row))}
               row={row}
               startAction={startAction}
             />

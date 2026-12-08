@@ -13,10 +13,13 @@ import test from "node:test";
 
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
+import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
   createFileConnectorInstallStore,
+  ConnectorUpdateReleaseChangedError,
   UnattendedSwapRefusedError,
 } from "../server/connector-install/index.ts";
 
@@ -82,6 +85,8 @@ interface World {
   manifests: Map<string, Manifest>;
   repaired: string[];
   running: boolean;
+  readDbRuns?: boolean;
+  failReadFor?: string;
   syncs: SettledRun[];
   clock: number;
 }
@@ -103,6 +108,7 @@ function world(): World {
 }
 
 function build(w: World, failRollback = false) {
+  const store = createFileConnectorInstallStore(w.dataDir);
   const service = createConnectorInstallService({
     catalogLoader: async () => w.catalog,
     dataDir: w.dataDir,
@@ -121,7 +127,10 @@ function build(w: World, failRollback = false) {
       w.repaired.push(String(manifest.version));
       return Promise.resolve();
     },
-    store: createFileConnectorInstallStore(w.dataDir),
+    store: {
+      ...store,
+      getActive: (id) => id === w.failReadFor ? Promise.reject(new Error("unreadable synthetic connector")) : store.getActive(id),
+    },
   });
   const now = () => new Date(w.clock);
   const deps: AutoUpdaterDeps = {
@@ -139,8 +148,8 @@ function build(w: World, failRollback = false) {
       if (failRollback) return Promise.reject(new Error("rollback failed"));
       return service.rollbackToPrevious!(connectorId, fromDigest);
     },
-    settledRuns: (_connectorId, sinceIso) =>
-      Promise.resolve(
+    settledRuns: (connectorId, sinceIso, selection) =>
+      w.readDbRuns ? settledRunsOfConnector(connectorId, sinceIso, selection) : Promise.resolve(
         [...w.syncs]
           .filter((run) => sinceIso === null || Date.parse(run.startedAt) >= Date.parse(sinceIso))
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
@@ -238,7 +247,8 @@ test("a manual install of a held update clears the hold", () =>
     });
     await updater.runOnce();
     assert.equal((await state.connector(ID)).held?.reason, "sign_in");
-    await service.update(ID);
+    await assert.rejects(service.update(ID), ConnectorUpdateReleaseChangedError);
+    await service.update(ID, { expectDigest: digestOf(2) });
     assert.equal((await state.connector(ID)).held, undefined);
   }));
 
@@ -289,6 +299,43 @@ test("a release that fails to install is not tried again by a later round", () =
     const calls = w.calls.update;
     await updater.runOnce();
     assert.equal(w.calls.update, calls, "no retry loop");
+  }));
+
+test("rollback uses the first eligible sync even after more than 500 newer sibling-source runs", () =>
+  withWorld(async (w) => {
+    initDb(join(w.dataDir, "run-history.sqlite"));
+    try {
+      w.readDbRuns = true;
+      const { service, state, updater } = await installedV1ThenPublish(w);
+      const db = getDb();
+      const putInstance = db.prepare(`INSERT INTO connector_instances
+        (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+         source_binding_key, source_binding_json, created_at, updated_at)
+        VALUES (?, 'owner_local', ?, ?, 'active', 'account', ?, '{}', ?, ?)`);
+      const putRun = db.prepare(`INSERT INTO run_history
+        (run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at, failure_reason)
+        VALUES (?, ?, ?, '{}', ?, ?, ?, ?)`);
+      const previous = new Date(w.clock - 1000).toISOString();
+      db.prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+        .run(ID, JSON.stringify(manifestV("1.0.0")), previous);
+      for (const source of ["main", "busy-sibling"]) putInstance.run(source, ID, source, source, previous, previous);
+      putRun.run("known-working", "main", ID, "succeeded", previous, previous, null);
+      assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["installed"]);
+      const phase = (await state.connector(ID)).phase;
+      assert.ok(phase);
+      const at = (offset: number) => new Date(Date.parse(phase.since) + offset).toISOString();
+      db.transaction(() => {
+        putRun.run("pre-launch", "main", ID, "failed", at(1), at(1), "run_cancelled_before_launch");
+        putRun.run("decisive", "main", ID, "failed", at(2), at(2), "provider_failed");
+        for (let i = 0; i < 501; i += 1) {
+          putRun.run(`noise-${i}`, "busy-sibling", ID, "failed", at(i + 3), at(i + 3), "provider_failed");
+        }
+      })();
+      assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["rolled-back"]);
+      assert.equal((await service.status())[0]?.digest, digestOf(1));
+    } finally {
+      closeDb();
+    }
   }));
 
 test("rollback: the first sync after an update fails where the one before worked: go back once and hold the update", () =>
@@ -446,6 +493,37 @@ test("rollbackToPrevious reuses the kept install root: no download, same digest 
     await assert.rejects(service.rollbackToPrevious!(ID, digestOf(2)), /no earlier version/);
   }));
 
+test("a changed offer is refused before a swap and does not poison its digest", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    const original = service.update;
+    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    service.update = async (connectorId, options) => {
+      // The registry published another release between classification and the actual swap.
+      w.catalog = [entryFor(3, "3.0.0")];
+      return original(connectorId, options);
+    };
+    assert.deepEqual(whys(await updater.runOnce()), ["release changed"]);
+    assert.equal((await state.connector(ID)).failedAttempt, undefined);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));
+
+test("one interrupted connector with a failing reconcile does not stop another rollback", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    sync(w, "failed");
+    const broken = "synthetic-broken";
+    w.failReadFor = broken;
+    await state.mutate(broken, () => ({
+      phase: { digest: digestOf(2), evidence: {}, fromDigest: digestOf(1), name: "verifying-first-sync",
+        previousSucceeded: {}, since: new Date(w.clock).toISOString(), updatedAt: new Date(w.clock).toISOString(), version: null },
+    }));
+    assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["rolled-back"]);
+    assert.ok((await state.connector(broken)).blocked);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));
+
 test("owner routes: the switch is read and set, and the history row never leaves the server", () =>
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w, (m) => {
@@ -485,6 +563,13 @@ test("owner routes: the switch is read and set, and the history row never leaves
     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: "no" } }, res);
     assert.deepEqual(failures, [{ code: "invalid_request", status: 400 }]);
     assert.equal(await state.enabled(), false);
+    const update = routes.get("POST /v1/owner/connector-install/update")!;
+    await update({ body: { connector_id: ID, digest: digestOf(1) } }, res);
+    assert.equal(failures.at(-1)?.code, "connector_update_release_changed");
+    assert.equal(failures.at(-1)?.status, 409);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    await update({ body: { connector_id: ID, digest: digestOf(2) } }, res);
+    assert.equal((await service.status())[0]?.digest, digestOf(2));
   }));
 
 async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<ProjectedConnector> {

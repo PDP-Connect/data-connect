@@ -45,6 +45,7 @@ import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
 export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
+export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError {}
 /** The server refused the update: the source still retains its older identity. A retry gets the same answer. */
 export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
 /** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
@@ -87,6 +88,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
     // Only these two codes carry the documented rollback. Any other 409 stays an ordinary failure.
     if (path === UPDATE_PATH && response.status === 409) {
       const code = refErrorCode(body);
+      if (code === "connector_update_release_changed") throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
     }
@@ -252,9 +254,9 @@ export async function installConnectorForAdd(input: InstallConnectorInput): Prom
   return parseConnectorInstallResponse(payload);
 }
 
-export async function updateConnector(connectorId: string): Promise<ConnectorInstallStatus> {
+export async function updateConnector(connectorId: string, digest?: string): Promise<ConnectorInstallStatus> {
   const payload = await connectorInstallFetch(UPDATE_PATH, {
-    body: JSON.stringify({ connector_id: connectorId }),
+    body: JSON.stringify({ connector_id: connectorId, digest }),
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);

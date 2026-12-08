@@ -61,6 +61,20 @@ test("closed package rows show update and version while uninstall stays in the d
 });
 
 // Design "Data source packages": the same server actions as today move here.
+test("Update all excludes held and blocked rows without removing their individual Update buttons", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const held = { ...base, connectorKey: "held", displayName: "Held", held: {
+    at: "2026-12-08T00:00:00Z", digest: "sha256:held", version: "1.3.0", kinds: [], reason: "sign_in" as const,
+  } };
+  const blocked = { ...base, connectorKey: "blocked", displayName: "Blocked", blocked: true };
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [base, held, blocked] }));
+  assert.doesNotMatch(html, />Update all</);
+  assert.match(html, /aria-label="Update Held"/);
+  assert.match(html, /aria-label="Update Blocked"/);
+});
+
 test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {
   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
   assert.match(table, /updateConnectorAction/);

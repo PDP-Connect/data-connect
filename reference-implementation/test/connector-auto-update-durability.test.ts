@@ -158,10 +158,17 @@ test("run tables: settled runs per source from a time, minus refusals before lau
     run("r4", "cin_b", "cancelled", "2026-12-01T03:00:00.000Z");
     run("r5", "cin_b", "abandoned", "2026-12-01T03:30:00.000Z");
     run("r6", "cin_b", "succeeded", "2026-12-01T04:00:00.000Z");
-    const all = await settledRunsOfConnector(CID, null);
-    assert.deepEqual(all.map((r) => `${r.runId}:${r.sourceId}:${r.status}`), ["r1:cin_a:succeeded", "r3:cin_a:failed", "r6:cin_b:succeeded"]);
-    const since = await settledRunsOfConnector(CID, "2026-12-01T02:00:00.000Z");
-    assert.deepEqual(since.map((r) => r.runId), ["r3", "r6"]);
+    const latest = await settledRunsOfConnector(CID, null);
+    assert.deepEqual(latest.map((r) => `${r.runId}:${r.sourceId}:${r.status}`), ["r3:cin_a:failed", "r6:cin_b:succeeded"]);
+    // The upper bound is exclusive and the invalid launch cannot become the latest earlier run.
+    const before = await settledRunsOfConnector(CID, null, { before: "2026-12-01T02:00:00.000Z" });
+    assert.deepEqual(before.map((r) => r.runId), ["r1"]);
+    const since = await settledRunsOfConnector(CID, "2026-12-01T00:00:00.000Z");
+    assert.deepEqual(since.map((r) => r.runId), ["r1", "r6"]);
+    const atBoundary = await settledRunsOfConnector(CID, "2026-12-01T02:00:00.000Z");
+    assert.deepEqual(atBoundary.map((r) => r.runId), ["r3", "r6"]);
+    const successes = await settledRunsOfConnector(CID, "2026-12-01T02:00:00.000Z", { latestSuccess: true });
+    assert.deepEqual(successes.map((r) => r.runId), ["r6"]);
     assert.equal(await connectorHasActiveRun(CID), false);
     db.prepare(
       `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at) VALUES('cin_a', '${CID}', 'run_live', 't', 's', ?)`

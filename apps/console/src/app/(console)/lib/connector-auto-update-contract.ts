@@ -15,6 +15,7 @@ export interface HeldUpdateView {
 
 export interface SourceAutoUpdateView {
   readonly held: HeldUpdateView | null;
+  readonly blocked?: { readonly at: string } | null;
   /** The automatic install of this release failed. The server clears it when that version or a newer one installs. */
   readonly installFailed: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
   /** When a failed first sync could not be undone: that update may be the cause. */
@@ -77,8 +78,10 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
     const failedAt = text(failed?.at);
     const failedDigest = text(failed?.digest);
     const cause = text(record(row.may_be_cause)?.at);
+    const blockedAt = text(record(row.blocked)?.at);
     connectors.set(autoUpdateKey(connectorId), {
       held: readHeld(row.held),
+      ...(blockedAt ? { blocked: { at: blockedAt } } : {}),
       installFailed: failedAt && failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
       mayBeCause: cause ? { at: cause } : null,
       skipped: skippedAt && skippedDigest ? { at: skippedAt, cause: skipped?.cause === "two_tries" ? "two_tries" : "stopped_sync", digest: skippedDigest, version: text(skipped?.version) } : null,

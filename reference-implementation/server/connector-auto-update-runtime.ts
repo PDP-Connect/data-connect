@@ -12,7 +12,7 @@ import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
  * settles pending first-sync checks; it fetches a manifest only for a release it has not classified. */
 const FIRST_ROUND_DELAY_MS = 5 * 60_000;
 const ROUND_INTERVAL_MS = 30 * 60_000;
-const SETTLED_RUNS_LIMIT = 500;
+
 
 /** Whether any source of the connector has a sync admitted or running (an active-run row). The uninstall guard asks the same. */
 export async function connectorHasActiveRun(connectorId: string): Promise<boolean> {
@@ -35,39 +35,48 @@ interface RunRow {
  * Failures that say nothing about the code that ran: the launch was refused or cancelled before the connector
  * started. They are not evidence for or against a version.
  */
-const NOT_EVIDENCE = /connector_install_invalid|connector_not_installed|run_cancelled_before_launch|owner_cancelled|implementation changed before launch/i;
 
-/** `succeeded` (gaps included) and `failed` runs of the connector from `sinceIso`, oldest first, minus refusals before launch. Cancelled, skipped and abandoned runs say nothing about a version. */
-export async function settledRunsOfConnector(connectorId: string, sinceIso: string | null): Promise<readonly SettledRun[]> {
-  const toRuns = (rows: readonly RunRow[]): SettledRun[] =>
-    rows.flatMap((row) => {
-      if (row.status !== "succeeded" && row.status !== "failed") return [];
-      if (row.status === "failed" && NOT_EVIDENCE.test(`${row.failure_reason ?? ""} ${row.terminal_reason ?? ""} ${row.error ?? ""}`)) return [];
-      const startedAt = new Date(row.started_at);
-      if (Number.isNaN(startedAt.getTime())) return [];
-      return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
-    });
-  if (isPostgresStorageBackend()) {
-    const rows = await postgresQuery<RunRow>(
-      `SELECT rh.connector_instance_id, rh.run_id, rh.started_at::text AS started_at, rh.status, rh.failure_reason, rh.terminal_reason, rh.error, ci.owner_subject_id
-         FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
-        WHERE rh.connector_id=$1 AND rh.status IN ('succeeded','failed') AND ($2::timestamptz IS NULL OR rh.started_at::timestamptz >= $2::timestamptz)
-        ORDER BY rh.started_at DESC LIMIT ${SETTLED_RUNS_LIMIT}`,
-      [connectorId, sinceIso]
-    );
-    return toRuns(rows.rows).reverse();
-  }
-  const rows = getDb()
-    .prepare(
-      `SELECT rh.connector_instance_id, rh.run_id, rh.started_at, rh.status, rh.failure_reason, rh.terminal_reason, rh.error, ci.owner_subject_id
-         FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
-        WHERE rh.connector_id=? AND rh.status IN ('succeeded','failed') ORDER BY rh.started_at DESC LIMIT ${SETTLED_RUNS_LIMIT}`
-    )
-    .all<RunRow>(connectorId);
-  const sinceMs = sinceIso === null ? Number.NEGATIVE_INFINITY : Date.parse(sinceIso);
-  return toRuns(rows)
-    .filter((run) => Date.parse(run.startedAt) >= sinceMs)
-    .reverse();
+
+/** Earliest eligible post-swap run, latest pre-swap run, or latest success per source. */
+export async function settledRunsOfConnector(
+  connectorId: string,
+  sinceIso: string | null,
+  selection?: { readonly before?: string; readonly latestSuccess?: boolean }
+): Promise<readonly SettledRun[]> {
+  const pg = isPostgresStorageBackend();
+  const timestamp = pg ? "rh.started_at::timestamptz" : "julianday(rh.started_at)";
+  const before = selection?.before ?? null;
+  const direction = sinceIso === null || selection?.latestSuccess ? "DESC" : "ASC";
+  // Filter non-evidence before ranking so an aborted launch cannot hide a first real sync.
+  const reason = "LOWER(COALESCE(rh.failure_reason,'') || ' ' || COALESCE(rh.terminal_reason,'') || ' ' || COALESCE(rh.error,''))";
+  const excluded = [
+    "connector_install_invalid", "connector_not_installed", "run_cancelled_before_launch",
+    "owner_cancelled", "implementation changed before launch",
+  ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
+  // Node SQLite's statement API binds anonymous ? arguments positionally. Use each exactly once
+  // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.
+  const input = pg ? "$1::text, $2::timestamptz, $3::timestamptz" : "?, julianday(?), julianday(?)";
+  const sql = `WITH bounds(connector_id, from_time, before_time) AS (SELECT ${input}), ranked AS (
+    SELECT rh.connector_instance_id, rh.run_id, ${pg ? "rh.started_at::text" : "rh.started_at"} AS started_at, rh.status,
+           ${timestamp} AS sort_time, rh.id AS history_id,
+           ROW_NUMBER() OVER (PARTITION BY rh.connector_instance_id ORDER BY ${timestamp} ${direction}, rh.id ${direction}) AS rank
+    FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
+    CROSS JOIN bounds b
+    WHERE rh.connector_id = b.connector_id AND ${timestamp} IS NOT NULL
+      AND (b.from_time IS NULL OR ${timestamp} >= b.from_time)
+      AND (b.before_time IS NULL OR ${timestamp} < b.before_time)
+      AND (rh.status = 'succeeded' ${selection?.latestSuccess ? "" : `OR (rh.status = 'failed' AND ${excluded})`})
+  )
+  SELECT connector_instance_id, run_id, started_at, status FROM ranked WHERE rank = 1
+  ORDER BY sort_time ASC, history_id ASC`;
+  const rows = pg
+    ? (await postgresQuery<RunRow>(sql, [connectorId, sinceIso, before])).rows
+    : getDb().prepare(sql).all<RunRow>(connectorId, sinceIso, before);
+  return rows.flatMap((row) => {
+    const startedAt = new Date(row.started_at);
+    if (Number.isNaN(startedAt.getTime()) || (row.status !== "succeeded" && row.status !== "failed")) return [];
+    return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
+  });
 }
 
 export function startConnectorAutoUpdates(

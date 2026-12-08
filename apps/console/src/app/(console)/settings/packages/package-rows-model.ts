@@ -5,7 +5,7 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
-import { couldntInstallUpdate, skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
+import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW, UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
@@ -22,6 +22,8 @@ export interface PackageRow {
   readonly canUninstall: boolean;
   readonly uninstallBlock: string | null;
   readonly canUpdate: boolean;
+  readonly targetDigest?: string;
+  readonly blocked?: boolean;
   /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
   readonly needsYou: boolean;
   /** The held update's reason and kinds, for its sentence. */
@@ -91,12 +93,14 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       canUninstall: uninstallBlock === null,
       uninstallBlock,
       canUpdate: offered,
-      needsYou: offered && (input.autoUpdate?.enabled !== true || held !== null),
+      ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
+      ...(auto?.blocked ? { blocked: true } : {}),
+      needsYou: Boolean(auto?.blocked) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
       held,
       failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
       skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
-      updateBlock,
+      updateBlock: auto?.blocked ? UPDATE_NEEDS_REVIEW : updateBlock,
       connectorId: model.connectorId,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,
@@ -107,6 +111,10 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     });
   }
   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked">): boolean {
+  return row.canUpdate && !row.held && !row.blocked;
 }
 
 export function countPackageUpdates(input: PackageRowsInput): number {
@@ -156,5 +164,6 @@ export const updateFailureDetails = {
     retry: false,
     checks: true,
   },
+  release_changed: { note: UPDATE_RELEASE_CHANGED, retry: false, checks: false },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
