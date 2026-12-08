@@ -3,8 +3,8 @@
 
 /**
  * The owner API, called the way the console calls it: an owner bearer minted
- * through the device flow with the signed-in owner's session cookie
- * (`dataconnect-console` client), then plain HTTP to the resource server.
+ * with `POST /oauth/owner_bearer` and the signed-in owner's session cookie,
+ * then plain HTTP to the resource server.
  * Shared by the seed (to install through the real install routes) and facts.
  */
 
@@ -39,9 +39,9 @@ export async function mintOwnerToken(request: APIRequestContext, asUrl: string):
     if (!response.ok()) throw new OwnerApiError(response.status(), path, body)
     return body as Record<string, string>
   }
-  const device = await post("/oauth/device_authorization", { client_id: CLIENT_ID })
-  await post("/device/approve", { user_code: device.user_code })
-  const token = await post("/oauth/token", { client_id: CLIENT_ID, device_code: device.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" })
+  const token = await post("/oauth/owner_bearer", {
+    client_id: CLIENT_ID,
+  })
   return token.access_token as string
 }
 

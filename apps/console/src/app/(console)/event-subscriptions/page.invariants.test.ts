@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 const read = (file: string) => readFile(new URL(file, import.meta.url), "utf8");
 test("webhook pages render no secret material or technical folds", async () => {
-  for (const file of ["page.tsx", "webhook-view.tsx", "[subscriptionId]/page.tsx"]) {
+  for (const file of ["../webhooks/page.tsx", "webhook-view.tsx", "../webhooks/[subscriptionId]/page.tsx"]) {
     const src = await read(file);
     assert.doesNotMatch(src, /\.secret\b|secret_hash|secret_text|<details/);
   }
@@ -22,7 +22,7 @@ test("webhook stopping uses the existing action with explicit confirmation", asy
   assert.doesNotMatch(action, /raw.slice\(0,/);
 });
 test("list and detail preserve the shared action return routes", async () => {
-  const [view, detail, action] = await Promise.all([read("webhook-view.tsx"), read("[subscriptionId]/page.tsx"), read("disable-action.ts")]);
+  const [view, detail, action] = await Promise.all([read("webhook-view.tsx"), read("../webhooks/[subscriptionId]/page.tsx"), read("disable-action.ts")]);
   assert.match(detail, /<WebhookDetail/);
   assert.match(view, /returnTo = "detail"/);
   assert.match(view, /name="return_to" type="hidden" value=\{returnTo\}/);
@@ -38,7 +38,7 @@ test("webhooks retain distinct recovery instructions for stopped, failed, remove
   assert.match(src, /The app can turn them back on/);
 });
 test("webhook page names the app with the Apps naming functions and keeps status filtering", async () => {
-  const [page, view] = await Promise.all([read("page.tsx"), read("webhook-view.tsx")]);
+  const [page, view] = await Promise.all([read("../webhooks/page.tsx"), read("webhook-view.tsx")]);
   assert.match(page, /appNamesByClientId/);
   assert.match(view, /pendingApprovalAppName/);
   assert.match(page, /name="status"/);
@@ -47,7 +47,7 @@ test("webhook page names the app with the Apps naming functions and keeps status
 
 
 test("status filtering has exactly one empty option", async () => {
-  const src = await readFile(new URL("./page.tsx", import.meta.url), "utf8");
+  const src = await readFile(new URL("../webhooks/page.tsx", import.meta.url), "utf8");
   const select = src.match(/<select[\s\S]*?name="status"[\s\S]*?<\/select>/)?.[0];
   assert.ok(select);
   assert.equal(select.match(/<option\s+value=""/g)?.length, 1);
@@ -55,5 +55,5 @@ test("status filtering has exactly one empty option", async () => {
 });
 
 test("status filters do not claim a failed attempt proves non-receipt", async () => {
-  assert.doesNotMatch(await read("page.tsx"), /did not arrive/);
+  assert.doesNotMatch(await read("../webhooks/page.tsx"), /did not arrive/);
 });

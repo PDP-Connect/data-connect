@@ -57,7 +57,7 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<{ o
       granularity: req.defaultRange ? "day" : "auto",
       since: req.since || undefined,
       streams: req.streams,
-      timeZone: BUCKET_TIME_ZONE,
+      timeZone: req.timeZone || BUCKET_TIME_ZONE,
       until: req.until || undefined,
     });
     // The single call either counts the requested range exactly or fails

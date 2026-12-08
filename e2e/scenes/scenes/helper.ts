@@ -22,7 +22,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-waiting-for-password",
     journey: "sign-in-helper",
-    pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 1,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [signInInBrowser, done(0)] })],
     title: "Venmo: the sign-in helper waits for the password, over a remote browser",
@@ -30,7 +30,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-waiting-for-security-code",
     journey: "sign-in-helper",
-    pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 2,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "code" } as unknown as SceneMessage, signInRequest("Enter the code Venmo sent to your phone, in the browser"), done(0)] })],
     title: "Venmo: the sign-in helper waits for a security code typed in the browser",
@@ -38,7 +38,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-browser-lost",
     journey: "sign-in-helper",
-    pages: [{ expectedConsole: [{ match: "status of 500", why: "The scene's browser is lost on purpose, so the action that opens it fails; the page turns that into \"Couldn't reach the browser.\"", requireText: "Couldn't reach the browser" }], expect: "Try again", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    pages: [{ expectedConsole: [{ match: "status of 500", why: "The scene's browser is lost on purpose, so the action that opens it fails; the page turns that into \"Couldn't reach the browser.\"", requireText: "Couldn't reach the browser" }], expect: "Try again", name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 3,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "lost" } as unknown as SceneMessage, signInInBrowser, done(0)] })],
     title: "Venmo: the remote browser was lost while the helper was open",

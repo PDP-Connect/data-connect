@@ -181,9 +181,11 @@ function createManagerWithReadySurface(
 }
 
 function createDynamicManagerWithReadySurface({
+  hostSurfaceId,
   initialActiveLease = false,
   runId = "run_dynamic_1",
 }: {
+  hostSurfaceId?: string;
   initialActiveLease?: boolean;
   runId?: string;
 } = {}) {
@@ -211,6 +213,7 @@ function createDynamicManagerWithReadySurface({
         profile_key: "managed-profile",
         stream_base_url: "http://stale:8080",
         surface_id: "surface_stale",
+        ...(hostSurfaceId ? { allocator_metadata: { host_surface_id: hostSurfaceId } } : {}),
         ...(initialActiveLease ? { active_lease_id: "lease_dynamic_1" } : {}),
       },
     ],
@@ -787,6 +790,11 @@ test("readiness probe failure on a stale dynamic surface reacquires once and lau
   assert.equal(stopRequests.length, 1);
   assert.equal(at(stopRequests, 0).surfaceId, "surface_stale");
   assert.equal(at(stopRequests, 0).reason, "surface_failed");
+  assert.equal(
+    (at(stopRequests, 0) as StopBrowserSurfaceRequest & { runId?: string }).runId,
+    "run_dynamic_reacquire",
+    "a stop after a leased probe failure names the run, so a surface handed to another run is not stopped"
+  );
   assert.equal(runConnectorCalls.length, 1);
   const surfaceEnv = at(runConnectorCalls, 0).browserSurfaceEnv;
   assert.ok(surfaceEnv);
@@ -842,6 +850,27 @@ test("boot reconciliation retires an idle stale-capability surface and recreates
   assert.equal(ensureRequests[0]?.profileKey, "managed-profile", "replacement preserves the original profile key");
 });
 
+test("an idle surface retired after a failed probe is stopped only while the host lease it was read with still holds it", async (t) => {
+  const leaseManager = createDynamicManagerWithReadySurface({ hostSurfaceId: "host-lease-1" });
+  const staleSurface = leaseManager.getSurface("surface_stale");
+  assert.ok(staleSurface);
+  const { allocator, stopRequests } = createReadyDynamicAllocator([staleSurface]);
+  const probe: BrowserSurfaceReadinessProbe = {
+    probe: async () => ({
+      code: "browser_surface_window_settle_unavailable",
+      detail: "GET http://stale:9223/pdpp/window-settle returned HTTP 404",
+      ok: false as const,
+    }),
+  };
+  const { controller } = setup(t, { browserSurfaceAllocator: allocator, leaseManager, probe });
+
+  await controller.reconcileBrowserSurfaceLeasesAfterBoot();
+
+  assert.deepEqual(stopRequests, [
+    { expectedHostSurfaceId: "host-lease-1", reason: "surface_failed", surfaceId: "surface_stale" },
+  ]);
+});
+
 test("boot reconciliation defers stale-capability retirement until the active run releases its lease", async (t) => {
   // Use the manager directly to exercise the same terminal release path the
   // controller uses after a connector completes. The run remains leased while
@@ -884,7 +913,7 @@ test("boot reconciliation defers stale-capability retirement until the active ru
 
   await manager.releaseLease(activeLease, "managed", runId, createTraceContext());
 
-  assert.deepEqual(stopRequests, [{ reason: "surface_failed", surfaceId: "surface_stale" }]);
+  assert.deepEqual(stopRequests, [{ reason: "surface_failed", runId, surfaceId: "surface_stale" }]);
   assert.equal(leaseManager.getSurface("surface_stale"), undefined, "terminal release retires the deferred surface");
 });
 

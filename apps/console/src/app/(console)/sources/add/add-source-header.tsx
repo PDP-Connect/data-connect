@@ -12,7 +12,7 @@ export function AddSourceTask({ children }: { children?: ReactNode }) {
     <TaskPage
       intro={ADD_SOURCE_COPY.lead}
       title={ADD_SOURCE_COPY.heading}
-      trail={navTrail("/sources", { label: ADD_SOURCE_COPY.heading })}
+      trail={navTrail("/data-sources", { label: ADD_SOURCE_COPY.heading })}
     >
       {children}
     </TaskPage>

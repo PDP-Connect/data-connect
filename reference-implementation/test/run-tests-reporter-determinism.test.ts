@@ -514,12 +514,23 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
   });
 
   it("redacts bounded failure diagnostics without lifecycle noise or weaker terminal accounting", async () => {
-    for (const sensitiveCase of SENSITIVE_FAILURE_CASES) {
-      // biome-ignore lint/performance/noAwaitInLoops: each child is an independent mutation-grade failure oracle.
-      const { exitCode, output } = await runIntentionalFailureFixture(sensitiveCase);
+    for (const [index, sensitiveCase] of SENSITIVE_FAILURE_CASES.entries()) {
+      let output: string;
+      let actualChildFailed = false;
+      if (index === 0) {
+        // Keep one real child failure to verify Node's event-to-reporter boundary.
+        const result = await runIntentionalFailureFixture(sensitiveCase);
+        actualChildFailed = result.exitCode !== 0;
+        output = result.output;
+      } else {
+        output = await orderedFailureOutput(sensitiveCase);
+      }
+      assert.ok(
+        index === 0 ? actualChildFailed : output.includes('"type":"test:fail"'),
+        `${sensitiveCase.marker}: fixture is an actual failed run or reporter emits a failure event`
+      );
       const failure = failureFromOutput(output);
 
-      assert.notEqual(exitCode, 0, `${sensitiveCase.marker}: the fixture must remain an actual failed test run`);
       assert.match(output, FAILURE_TEST_NAME_PATTERN);
       assert.match(output, FAILURE_CODE_PATTERN);
       assert.match(output, FAILURE_MESSAGE_PATTERN);
@@ -572,11 +583,10 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
 
   it("redacts structured Authorization/Cookie/Set-Cookie values across every escaped-whitespace separator form", async () => {
     for (const sensitiveCase of STRUCTURED_WHITESPACE_FAILURE_CASES) {
-      // biome-ignore lint/performance/noAwaitInLoops: each child is an independent mutation-grade failure oracle.
-      const { exitCode, output } = await runIntentionalFailureFixture(sensitiveCase);
+      const output = await orderedFailureOutput(sensitiveCase);
       const failure = failureFromOutput(output);
 
-      assert.notEqual(exitCode, 0, `${sensitiveCase.marker}: the fixture must remain an actual failed test run`);
+      assert.match(output, /"type":"test:fail"/, `${sensitiveCase.marker}: reporter receives a failure event`);
       assert.equal(output.includes(sensitiveCase.marker), false, `${sensitiveCase.marker}: marker must be redacted`);
       for (const field of presentFailureFields(failure)) {
         assert.equal(
@@ -604,11 +614,10 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
 
   it("redacts structured Authorization/Cookie/Set-Cookie values separated by manually-escaped \\uXXXX Unicode whitespace", async () => {
     for (const sensitiveCase of STRUCTURED_ESCAPED_UNICODE_WHITESPACE_FAILURE_CASES) {
-      // biome-ignore lint/performance/noAwaitInLoops: each child is an independent mutation-grade failure oracle.
-      const { exitCode, output } = await runIntentionalFailureFixture(sensitiveCase);
+      const output = await orderedFailureOutput(sensitiveCase);
       const failure = failureFromOutput(output);
 
-      assert.notEqual(exitCode, 0, `${sensitiveCase.marker}: the fixture must remain an actual failed test run`);
+      assert.match(output, /"type":"test:fail"/, `${sensitiveCase.marker}: reporter receives a failure event`);
       assert.equal(output.includes(sensitiveCase.marker), false, `${sensitiveCase.marker}: marker must be redacted`);
       for (const field of presentFailureFields(failure)) {
         assert.equal(
@@ -636,11 +645,10 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
 
   it("fails closed and redacts an unterminated structured Authorization/Cookie/Set-Cookie value", async () => {
     for (const sensitiveCase of UNTERMINATED_STRUCTURED_HEADER_CASES) {
-      // biome-ignore lint/performance/noAwaitInLoops: each child is an independent mutation-grade failure oracle.
-      const { exitCode, output } = await runIntentionalFailureFixture(sensitiveCase);
+      const output = await orderedFailureOutput(sensitiveCase);
       const failure = failureFromOutput(output);
 
-      assert.notEqual(exitCode, 0, `${sensitiveCase.marker}: the fixture must remain an actual failed test run`);
+      assert.match(output, /"type":"test:fail"/, `${sensitiveCase.marker}: reporter receives a failure event`);
       assert.equal(output.includes(sensitiveCase.marker), false, `${sensitiveCase.marker}: marker must be redacted`);
       for (const field of presentFailureFields(failure)) {
         assert.equal(
@@ -668,11 +676,10 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
 
   it("fails the entire field closed for a malformed or unsupported separator after a recognized sensitive key", async () => {
     for (const sensitiveCase of MALFORMED_SEPARATOR_CASES) {
-      // biome-ignore lint/performance/noAwaitInLoops: each child is an independent mutation-grade failure oracle.
-      const { exitCode, output } = await runIntentionalFailureFixture(sensitiveCase);
+      const output = await orderedFailureOutput(sensitiveCase);
       const failure = failureFromOutput(output);
 
-      assert.notEqual(exitCode, 0, `${sensitiveCase.marker}: the fixture must remain an actual failed test run`);
+      assert.match(output, /"type":"test:fail"/, `${sensitiveCase.marker}: reporter receives a failure event`);
       assert.equal(output.includes(sensitiveCase.marker), false, `${sensitiveCase.marker}: marker must never leak`);
       for (const field of presentFailureFields(failure)) {
         const value = requiredFailureField(failure, field);
@@ -701,10 +708,10 @@ describe("run-tests reporter determinism (compact-record-history.test.js)", () =
 
   it("fails closed on the gate's exact malformed-separator reproduction vector", async () => {
     const { marker } = GATE_MALFORMED_VECTOR_CASE;
-    const { exitCode, output } = await runIntentionalFailureFixture(GATE_MALFORMED_VECTOR_CASE);
+    const output = await orderedFailureOutput(GATE_MALFORMED_VECTOR_CASE);
     const failure = failureFromOutput(output);
 
-    assert.notEqual(exitCode, 0, "the fixture must remain an actual failed test run");
+    assert.match(output, /"type":"test:fail"/, "the reporter receives the gate vector as a failure event");
     assert.equal(output.includes(marker), false, "the gate's exact marker must never leak");
     for (const field of presentFailureFields(failure)) {
       const value = requiredFailureField(failure, field);

@@ -19,7 +19,11 @@ test("manual upload has two plain steps and no dead error query", async () => {
     readFile(COPY_FILE, "utf8"),
   ]);
   assert.match(page, /title=\{targetConnectionId \? `Import another \$\{name\} file` : undefined\}/);
-  assert.match(page, /description=\{fileCopy\.lead\(name\)\}/);
+  assert.match(page, /description=\{fileCopy\.lead\(words\)\}/);
+  // The label ("WhatsApp (chat export)") is the title's; every sentence names the service from the manifest once.
+  assert.match(page, /const words = service\.serviceName \?\? name;/);
+  assert.match(page, /const serviceName = setup\.service_name\?\.trim\(\) \|\| name;/);
+  assert.match(page, /name=\{serviceName\}\s+note=\{<NewServiceNote name=\{serviceName\}/);
   assert.match(copy, /DataConnect does not sign in to \$\{name\}\. You download an export from \$\{name\} and give the file to DataConnect\./);
   assert.match(copy, /exportStep: "Export your data"/);
   assert.match(copy, /chooseStep: "Choose the file"/);

@@ -29,7 +29,6 @@ test("PostgreSQL live history pruning retains the anchor for a cold current reco
 				databaseName: `pdpp_test_record_anchor_prune_${Date.now().toString(36)}_${Math.random()
 					.toString(16)
 					.slice(2, 10)}`,
-				templateName: null,
 			},
 			async (databaseUrl) => {
 				initDb(":memory:");

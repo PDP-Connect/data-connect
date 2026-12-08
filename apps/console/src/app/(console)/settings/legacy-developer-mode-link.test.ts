@@ -11,5 +11,5 @@ test("only the old Developer mode fragment replaces the Settings address", () =>
   for (const hash of ["", "#about", "#developer-mode-other", "#developer-mode"]) {
     followLegacyDeveloperModeLink({ hash, replace });
   }
-  assert.deepEqual(destinations, ["/settings/developers#developer-mode"]);
+  assert.deepEqual(destinations, ["/settings/for-developers#developer-mode"]);
 });

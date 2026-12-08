@@ -17,6 +17,7 @@
 // come from `server/auth.js` directly; the controller does not re-export
 // them.
 
+import { installHasSeveralPeople, isPersonDisabled } from "../server/stores/people-store.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,7 +34,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
-import { createTraceContext, emitSpineEvent, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
+import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
   connectorDeclarationDigest,
@@ -43,6 +44,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -580,6 +582,12 @@ export interface RunTargetNonceHooks {
 export type RunBlobUploadCredentialHooks = import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks;
 
 export interface ControllerOptions {
+  /** Observe a controller-confirmed pending interaction after it enters run-scoped state. */
+  onInteractionPending?: (pending: PendingInteractionProjection) => void;
+  /** Test-visible signal after a run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: Parameters<RunConnectorFn>[0]["onAssistanceRequestRecordedForTest"];
+  /** Timer seam for runtime interaction deadlines; production uses global timers. */
+  interactionTimeoutTimers?: Parameters<RunConnectorFn>[0]["interactionTimeoutTimers"];
   /**
    * Resolves an exact configured connection before runtime can emit a new
    * run fact. Production installs this against the connector-instance store.
@@ -916,6 +924,7 @@ export interface Controller {
     requestingOwnerSubjectId: string,
     options?: CancelRunOptions
   ) => Promise<CancelRunResult>;
+  cancelRunsForPerson: (subjectId: string) => void;
   /**
    * Admission for a launch that bypasses `runNow` (the scheduler's direct
    * path): the implementation installed now, and the guard that holds the
@@ -1944,7 +1953,7 @@ function getRuntimeProjection(
  * polyfill connectors use). The brief explicitly accepted a small
  * duplication here over a workspace dependency.
  */
-function resolveWebBaseUrl(): string {
+export function configuredWebBaseUrl(): string | null {
   const explicit = process.env.PDPP_WEB_BASE_URL?.trim();
   if (explicit) {
     return explicit;
@@ -1953,7 +1962,11 @@ function resolveWebBaseUrl(): string {
   if (referenceOrigin) {
     return referenceOrigin;
   }
-  return "http://localhost:3000";
+  return null;
+}
+
+function resolveWebBaseUrl(): string {
+  return configuredWebBaseUrl() ?? "http://localhost:3000";
 }
 
 /**
@@ -2115,7 +2128,8 @@ function brokerInteraction(
   runId: string,
   connectorId: string,
   interaction: RuntimeInteraction,
-  notifyArgs?: { connectorDisplayName: string; log: ControllerLogger; ownerSubjectId: string }
+  notifyArgs?: { connectorDisplayName: string; log: ControllerLogger; ownerSubjectId: string },
+  onInteractionPending?: ControllerOptions["onInteractionPending"]
 ): Promise<InteractionResponse> {
   return new Promise((resolve) => {
     const entry = activeRunInteractions.get(runId) ?? { connector_id: connectorId, pending: null };
@@ -2136,6 +2150,17 @@ function brokerInteraction(
       stream: interaction.stream || null,
     };
     activeRunInteractions.set(runId, entry);
+    try {
+      onInteractionPending?.({
+        connector_id: connectorId,
+        interaction_id: interaction.request_id,
+        kind: interaction.kind,
+        run_id: runId,
+        stream: interaction.stream || null,
+      });
+    } catch {
+      // An observer cannot change the connector's interaction result.
+    }
 
     // Fire-and-forget ntfy push. Keyed off NEW pending interactions only —
     // the early-return above handles the "already pending" case before this
@@ -2767,10 +2792,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return Boolean(row);
   }
 
-  async function runIdHasTerminalEvent(runId: string): Promise<boolean> {
-    return (await getRunTerminalStatus(runId)) !== null;
-  }
-
   /**
    * Release the `controller_active_runs` flight rows a dead incarnation left
    * behind, so a connection is not refused a new run by a claim nobody holds.
@@ -2920,7 +2941,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function mintRuntimeOwnerToken(subjectId: string): Promise<string> {
     const baseUrl = opts.asPublicUrl || process.env.AS_PUBLIC_URL;
     const device = await initiateOwnerDeviceAuthorization(ownerClientId, baseUrl ? { baseUrl } : {});
-    const approved = await approveOwnerDeviceAuthorization(device.user_code, subjectId);
+    // The run's own person: this service holds no session, so the subject comes from the run record.
+    const approved = await approveOwnerDeviceAuthorization(
+      device.user_code,
+      personScopeFromCheckedSubject(subjectId, "owner_token")
+    );
     if (typeof approved.access_token !== "string") {
       throw new TypeError("owner device approval did not return an access token");
     }
@@ -4471,13 +4496,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly generation: number;
     readonly key: string;
     readonly manifest: ConnectorManifest;
+    readonly ownerSubjectId: string;
     readonly runId: string;
     readonly traceContext: SpineTraceContext;
   }): void {
     if (!Number.isFinite(maxRunWallClockMs) || maxRunWallClockMs <= 0) {
       return;
     }
-    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, runId, traceContext } =
+    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, ownerSubjectId: runOwnerSubjectId, runId, traceContext } =
       input;
     let resolveSettlement!: () => void;
     const settlementPromise = new Promise<void>((resolve) => {
@@ -4533,7 +4559,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // Capture terminal evidence while the lease is still held, under the
         // run's actual terminal status (a run that already completed must not
         // record failure evidence).
-        const terminalStatus = await getRunTerminalStatus(runId).catch(() => null);
+        const terminalStatus = await getRunTerminalStatus(runId, runOwnerSubjectId).catch(() => null);
         await recordSignInProofForRun({
           browserSurfaceLease,
           connectorId,
@@ -4594,6 +4620,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function runNowUnlocked(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
+    // The controller's own owner stands in only on a one-person install. With several people a run that does
+    // not say whose it is would start, and alert, as the install owner.
+    if (options.ownerSubjectId === undefined && (await installHasSeveralPeople())) {
+      throw new Error("A run on an install with several people must say whose it is.");
+    }
     const runOwnerSubjectId = options.ownerSubjectId ?? ownerSubjectId;
     const admittedConnection = await resolveAdmittedRunConnection(
       opts,
@@ -4755,6 +4786,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // connector child. Cleared in finalizeRunCleanup when the run settles.
     const cancellation = new AbortController();
     activeRunCancellations.set(runId, { abort: cancellation, ownerSubjectId: runOwnerSubjectId });
+    try {
+      if (await isPersonDisabled(runOwnerSubjectId)) cancellation.abort();
+    } catch (err) {
+      log.error?.(`could not verify the sync owner's access: ${String(err)}`);
+      cancellation.abort();
+    }
 
     const connectorDisplayName = readManifestDisplayName(manifest) ?? connectorId;
     const baseInteractionHandler = (interaction: unknown) =>
@@ -4762,7 +4799,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         connectorDisplayName,
         log,
         ownerSubjectId: runOwnerSubjectId,
-      });
+      }, opts.onInteractionPending);
     const interactionHandler = browserSurface.wrapInteractionHandlerWithSurfaceLossDetection(
       runId,
       connectorId,
@@ -4830,6 +4867,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
             };
           },
           connectorId: admittedConnectorId,
+          ...(opts.interactionTimeoutTimers
+            ? { interactionTimeoutTimers: opts.interactionTimeoutTimers }
+            : {}),
           ...(opts.approvedEnvironmentBindings
             ? { approvedEnvironmentBindings: opts.approvedEnvironmentBindings }
             : {}),
@@ -4857,6 +4897,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(options.manualImport ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
+          ...(opts.onAssistanceRequestRecordedForTest
+            ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+            : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
           referenceBaseUrl: currentReferenceBaseUrl(),
@@ -5104,6 +5147,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       generation: myRunGeneration,
       key,
       manifest,
+      ownerSubjectId: runOwnerSubjectId,
       runId,
       traceContext,
     });
@@ -5147,7 +5191,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       const watchdog = runWatchdogSettlements.get(runId)?.promise;
       await (watchdog ? Promise.race([settled, watchdog]) : settled);
     }
-    const terminalStatus = await getRunTerminalStatus(runId);
+    const terminalStatus = await getInstanceRunTerminalStatusForMaintenance(runId);
     return terminalStatus === "completed" ? "succeeded" : "failed";
   }
 
@@ -5284,6 +5328,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { accepted: true, status: response.status };
   }
 
+  function cancelRunsForPerson(subjectId: string): void {
+    for (const run of activeRunCancellations.values()) {
+      if (run.ownerSubjectId === subjectId) run.abort.abort();
+    }
+  }
+
   async function cancelRun(
     runId: string,
     requestingOwnerSubjectId: string,
@@ -5294,7 +5344,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       // No in-memory active run for this id. Distinguish a run that already
       // reached a terminal state (nothing to cancel) from one we never knew
       // about, so the owner gets an honest typed result either way.
-      if (await runIdHasTerminalEvent(runId)) {
+      if (await getRunTerminalStatus(runId, requestingOwnerSubjectId)) {
         return { run_id: runId, status: "already_terminal" };
       }
       return { run_id: runId, status: "no_active_run" };
@@ -5325,13 +5375,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { run_id: runId, status: "cancel_requested" };
   }
 
-  // Trusted internal lookup for system-initiated cancellation (e.g. tearing
-  // down a run after a failed presentation-surface restore): the run's own
-  // admitted owner, sourced from the SAME bookkeeping `cancelRun` checks a
-  // requester's claimed owner against. Never derived from an external,
-  // spoofable input — safe for a caller that already has the run in hand
-  // from its own trusted controller-side context, not for gating an
-  // owner-facing HTTP request.
+  // The run's admitted owner, from the same bookkeeping `cancelRun` checks.
+  // Owner-facing callers must compare it with the authenticated active person
+  // resolved through the people store; a run id alone grants no authority.
+  // This lookup also covers the interval before `run.started` reaches the spine.
   function getActiveRunOwnerSubjectId(runId: string): string | null {
     return activeRunCancellations.get(runId)?.ownerSubjectId ?? null;
   }
@@ -5372,6 +5419,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     blobUploadCredentialHooks: opts.blobUploadCredentialHooks,
     cancelBrowserSurfaceRun: (runId: string) => browserSurface.cancelBrowserSurfaceRun(runId),
     cancelRun,
+    cancelRunsForPerson,
     cleanupIdleBrowserSurfaces: () => browserSurface.cleanupIdleBrowserSurfaces(),
     clearNeedsHuman,
     deleteSchedule,

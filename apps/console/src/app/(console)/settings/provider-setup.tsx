@@ -500,13 +500,17 @@ export function ProviderSetup({
   useEffect(() => {
     if (!waitingForOwner) return
     const onReturn = () => void readNow()
+    // A first load also fires pageshow; only a history restore is a return.
+    const onRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) onReturn()
+    }
     window.addEventListener("focus", onReturn)
-    window.addEventListener("pageshow", onReturn)
+    window.addEventListener("pageshow", onRestore)
     return () => {
       ++readEpoch.current
       trailingRead.current = false
       window.removeEventListener("focus", onReturn)
-      window.removeEventListener("pageshow", onReturn)
+      window.removeEventListener("pageshow", onRestore)
     }
   }, [waitingForOwner])
 

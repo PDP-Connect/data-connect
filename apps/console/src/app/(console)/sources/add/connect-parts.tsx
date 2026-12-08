@@ -54,7 +54,7 @@ export function ConnectTask({
       technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
-      trail={navTrail("/sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
+      trail={navTrail("/data-sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/data-sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
     >
       {children}
     </TaskPage>
@@ -109,7 +109,7 @@ export function ExistingAccountsNote({ accounts, connectorKey }: { accounts: rea
       {accounts.map((account, index) => (
         <span key={account.connectionId}>
           {index > 0 ? (index === accounts.length - 1 ? " and " : ", ") : ""}
-          <Link className="text-foreground underline underline-offset-2" href={`/sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(account.connectionId)}`}>
+          <Link className="text-foreground underline underline-offset-2" href={`/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(account.connectionId)}`}>
             {account.displayName}
           </Link>
         </span>

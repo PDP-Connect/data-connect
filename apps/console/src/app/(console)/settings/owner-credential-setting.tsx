@@ -9,6 +9,9 @@ import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
 import { Button } from "../components/button.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 
+/** Said wherever a password is shown or changed once two or more people share the install. */
+export const PER_PERSON_SIGN_IN = "Each person signs in with their own password."
+
 /**
  * Reveals the owner's own auto-generated login password
  * (src-tauri/src/owner_credential.rs) so it can be typed into a second
@@ -27,10 +30,13 @@ import { StateMark } from "../components/state-mark.tsx";
 export function OwnerCredentialSetting({
   reveal: suppliedReveal,
   practice = false,
+  revealPeopleAllowed = true,
 }: {
   reveal?: typeof revealOwnerCredentialAction
   practice?: boolean
-} = {}) {
+  /** The server's `credential_reveal_people_allowed`: false once the install has several people. */
+  revealPeopleAllowed?: boolean
+}) {
   const reveal = suppliedReveal ?? revealOwnerCredentialAction
   const [password, setPassword] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,6 +72,14 @@ export function OwnerCredentialSetting({
       .writeText(password)
       .then(() => setCopyState("copied"))
       .catch(() => setCopyState("failed"))
+  }
+
+  if (!revealPeopleAllowed) {
+    return (
+      <p className="rr-g-second">
+        {PER_PERSON_SIGN_IN} To change yours, choose Change password.
+      </p>
+    )
   }
 
   return (

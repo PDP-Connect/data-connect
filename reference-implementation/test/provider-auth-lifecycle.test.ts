@@ -417,7 +417,7 @@ test("provider-auth initiation returns open_provider_auth with authorization URL
     // Audit event emitted.
     const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId?.startsWith("trc_"), "must carry a trace id");
-    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { limit: 20 });
+    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { subjectId: OWNER_SUBJECT_ID, limit: 20 });
     const event = page.events.find((e) => e.event_type === "owner.connection.provider_auth.initiate");
     assert.ok(event, "must emit initiate audit event");
     assert.equal(event.status, "succeeded");
@@ -776,7 +776,7 @@ test("callback with valid code + successful inventory activates exactly one conn
     // Audit event emitted with no secret leak.
     const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId?.startsWith("trc_"), "must carry a trace id");
-    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { limit: 20 });
+    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { subjectId: OWNER_SUBJECT_ID, limit: 20 });
     const event = page.events.find((e) => e.event_type === "owner.connection.provider_auth.callback");
     assert.ok(event, "must emit callback audit event");
     assert.equal(event.status, "succeeded");

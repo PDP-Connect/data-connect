@@ -92,11 +92,11 @@ test("someMeasured is false when no source reported a byte total", () => {
 
 // ─── invariant 2: total_records_state gates authority ───────────────────────
 
-test("a stale record count is labeled as unverified, never rendered bare", () => {
+test("a stale record count is labeled as being recounted, never rendered bare", () => {
   const model = buildSourceStorageModel([source({ total_records: 12, total_records_state: "stale" })]);
   const [row] = model.rows;
   assert.ok(row);
-  assert.equal(row.recordsLabel, "12 records (unverified)");
+  assert.equal(row.recordsLabel, "12 records (being recounted)");
   assert.equal(row.recordsMeasured, false);
   assert.notEqual(row.recordsLabel, "12 records");
 });
@@ -130,9 +130,9 @@ test("an omitted state (reference predating the field) keeps the prior numeric r
   assert.equal(model.rows[0]?.recordsMeasured, true);
 });
 
-test("a stale ZERO is still labeled unverified rather than shown as an empty source", () => {
+test("a stale ZERO is still labeled being recounted rather than shown as an empty source", () => {
   const model = buildSourceStorageModel([source({ total_records: 0, total_records_state: "stale" })]);
-  assert.equal(model.rows[0]?.recordsLabel, "0 records (unverified)");
+  assert.equal(model.rows[0]?.recordsLabel, "0 records (being recounted)");
 });
 
 // ─── invariant 3: logical bytes are never summed with physical ─────────────

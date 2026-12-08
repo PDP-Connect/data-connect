@@ -36,13 +36,13 @@ test("Schedules and Search loading screens draw the title the finished page ends
 test("pages with a title never load behind an untitled skeleton", () => {
   const untitled = /\b(ListLoadingSkeleton|TableLoadingSkeleton|DetailLoadingSkeleton)\b/;
   for (const rel of [
-    "audit/loading.tsx",
+    "activity/loading.tsx",
     "explore/loading.tsx",
     "schedules/loading.tsx",
     "search/loading.tsx",
-    "sources/[connector]/[stream]/loading.tsx",
-    "sources/[connector]/[stream]/[recordKey]/loading.tsx",
-    "grants/[grantId]/loading.tsx",
+    "data-sources/[connector]/[stream]/loading.tsx",
+    "data-sources/[connector]/[stream]/[recordKey]/loading.tsx",
+    "apps/[grantId]/loading.tsx",
   ]) {
     assert.doesNotMatch(readFileSync(join(ROOT, rel), "utf8"), untitled, rel);
   }
@@ -55,7 +55,7 @@ test("Explore's loading message sits under the title, so the title does not move
 
 // Round 7 (F16, F17): a loading screen has the shape and trail of the page it stands in for.
 test("the sign-in helper route has its own loading screen: a full-screen helper shell, not page chrome", () => {
-  const file = join(ROOT, "syncs/[runId]/stream/loading.tsx");
+  const file = join(ROOT, "sync-history/[runId]/stream/loading.tsx");
   assert.ok(existsSync(file), "syncs/[runId]/stream/loading.tsx exists");
   const src = readFileSync(file, "utf8");
   assert.doesNotMatch(src, /Sync history/);
@@ -66,7 +66,7 @@ test("the sign-in helper route has its own loading screen: a full-screen helper 
 });
 
 test("the Apps loading screen draws rows without right-hand buttons, as the loaded rows have none", async () => {
-  const src = readFileSync(join(ROOT, "grants/loading.tsx"), "utf8");
+  const src = readFileSync(join(ROOT, "apps/loading.tsx"), "utf8");
   assert.match(src, /rowAction=\{false\}/);
   const { renderToStaticMarkup } = await import("react-dom/server");
   const React = await import("react");
@@ -80,7 +80,7 @@ test("the Apps loading screen draws rows without right-hand buttons, as the load
 
 // Round 9 (F19): the record list loads as the card list it becomes, not a three-column table.
 test("the record list loading screen draws list rows with a time on the right, not table columns", () => {
-  const src = readFileSync(join(ROOT, "sources/[connector]/[stream]/loading.tsx"), "utf8");
+  const src = readFileSync(join(ROOT, "data-sources/[connector]/[stream]/loading.tsx"), "utf8");
   assert.doesNotMatch(src, /w-28/);
   assert.match(src, /justify-between/);
 });
@@ -88,14 +88,14 @@ test("the record list loading screen draws list rows with a time on the right, n
 // Round 11 (F5): the helper's loading screen takes theme tokens; a fixed black is dark in the light theme.
 test("the helper's loading screen has no fixed black or white", async () => {
   const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("../syncs/[runId]/stream/loading.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../sync-history/[runId]/stream/loading.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /\bbg-(black|white)\b/);
 });
 
 // Round 11 (F4): the loading trail under Add a data source is the loaded trail without its data-named last crumb.
 test("Connect <service> loading draws the loaded trail minus the service's own crumb", () => {
-  const loading = readFileSync(new URL("../sources/add/[connector]/loading.tsx", import.meta.url), "utf8");
-  assert.match(loading, /navTrail\("\/sources", \{ href: "\/sources\/add", label: "Add a data source" \}\)/);
+  const loading = readFileSync(new URL("../data-sources/add/[connector]/loading.tsx", import.meta.url), "utf8");
+  assert.match(loading, /navTrail\("\/data-sources", \{ href: "\/data-sources\/add", label: "Add a data source" \}\)/);
   const header = readFileSync(new URL("../sources/add/connect-parts.tsx", import.meta.url), "utf8");
   assert.match(header, /Add a data source/);
 });

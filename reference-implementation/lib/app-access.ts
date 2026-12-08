@@ -39,6 +39,10 @@ export interface AppAccess {
   client_name: string;
   client_name_source?: "registration" | "stored" | "client_id" | null;
   return_host: string | null;
+  /** Where `return_host` came from; absent means unknown. Only a registered web redirect can vouch for an app. */
+  return_host_from?: ReturnHostFrom | null;
+  /** A shared pathname of registered loopback web callbacks only; not an app identity. */
+  loopback_return_path?: string | null;
   returns_to_this_computer: boolean;
   domain_control_verified: boolean;
   sources: AppAccessSource[];
@@ -85,7 +89,8 @@ export interface AppAccessInstanceRow {
 
 /**
  * The host an app sends the owner back to: the first redirect address's host
- * and nothing else (no path, query, code or state).
+ * and nothing else (no path, query, code or state). It is display text: a custom-scheme or native-app redirect
+ * (`myapp://label/...`) also has one, which is the app's own label, not a machine. `returnHostFrom` says which.
  */
 export function redirectHost(redirectUris: unknown): string | null {
   const redirect = Array.isArray(redirectUris) ? redirectUris[0] : null;
@@ -99,12 +104,57 @@ export function redirectHost(redirectUris: unknown): string | null {
   }
 }
 
+/**
+ * Where an app's return host came from, which decides whether it is evidence of anything:
+ * - `web_redirect`: EVERY redirect the app registered is an http(s) address, and they all name one host, so that host
+ *   is the place its sign-in is sent. The order the redirects are stored in changes nothing;
+ * - `other_redirect`: redirects are registered but they are not all web addresses on one host: a custom scheme or
+ *   native-app form (names no machine), or web addresses at different hosts (the sign-in may go to any of them);
+ * - `client_id`: no redirect is on file and the host is only the one written in the client id, an address nobody
+ *   observed the sign-in go to (anyone can write any client id).
+ * Only `web_redirect` can vouch for an app; the other two are shown and never trusted.
+ */
+export type ReturnHostFrom = "client_id" | "other_redirect" | "web_redirect";
+
+export function returnHostFrom(redirectUris: unknown, clientIdHost: string | null): ReturnHostFrom | null {
+  const redirects = Array.isArray(redirectUris) ? redirectUris : [];
+  if (redirects.length === 0) {
+    return clientIdHost ? "client_id" : null;
+  }
+  const hosts = redirects.map((redirect) => {
+    const url = typeof redirect === "string" ? URL.parse(redirect) : null;
+    return url && (url.protocol === "https:" || url.protocol === "http:") && url.hostname ? url.hostname.toLowerCase() : null;
+  });
+  return hosts.every((host) => host !== null && host === hosts[0]) ? "web_redirect" : "other_redirect";
+}
+
 /** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
 export function isLoopbackHost(host: string | null): boolean {
   if (host === null) {
     return false;
   }
   return host === "localhost" || host === "localhost." || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/** Discard the entire address except the callback pathname, and do not group ambiguous registrations. */
+function loopbackRedirectPath(redirect: unknown): string | null {
+  const url = typeof redirect === "string" ? URL.parse(redirect) : null;
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
+    !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, "").toLowerCase())) {
+    return null;
+  }
+  return url.pathname;
+}
+
+/** True only when every registered redirect is an http(s) loopback address: one public or custom-scheme callback makes it false. */
+export function allRedirectsLoopback(redirectUris: unknown): boolean {
+  return Array.isArray(redirectUris) && redirectUris.length > 0 && redirectUris.every((redirect) => loopbackRedirectPath(redirect) !== null);
+}
+
+export function loopbackReturnPath(redirectUris: unknown): string | null {
+  if (!allRedirectsLoopback(redirectUris)) return null;
+  const paths = new Set((redirectUris as unknown[]).map(loopbackRedirectPath));
+  return paths.size === 1 ? [...paths][0]! : null;
 }
 
 export function jsonObject(value: unknown): Record<string, unknown> {
@@ -125,6 +175,44 @@ function text(value: unknown): string | null {
 }
 
 const LEADING_WWW = /^www\./;
+
+/** Clients the server re-validated after the fact (scripts/repair/verify-client-domains.ts). One small table, read whole. */
+export const CLIENT_DOMAIN_VERIFICATIONS_SQL =
+  "SELECT client_id FROM client_domain_verifications WHERE status = 'domain_control_verified'";
+
+/**
+ * The one predicate for "the server verified this client's domain", used by Apps and by Activity.
+ * It says yes only on positive stored evidence, from either of two places:
+ *  - the trust signal the server recorded on a grant when it fetched and validated the client's metadata
+ *    document at issuance, naming this exact client (grants issued before d67e6587c2, 2026-09-25, have none);
+ *  - a client_domain_verifications row, written when the same validation was re-run for that client later.
+ * A client ID that merely looks like an https address, a missing registration row, missing metadata or an
+ * unrecognised signal is not evidence.
+ */
+export function hasDomainControlEvidence(
+  clientId: string,
+  trustSignalJson: unknown,
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
+): boolean {
+  if (recordedClientIds.has(clientId)) {
+    return true;
+  }
+  const signal = jsonObject(trustSignalJson);
+  return signal.status === "domain_control_verified" && signal.subject === clientId;
+}
+const NO_CLIENTS: ReadonlySet<string> = new Set();
+
+/** The host of a client ID that is a non-root https address, for naming an app that gave no name. Not evidence of anything. */
+export function httpsIdentityHost(clientId: string): string | null {
+  try {
+    const url = new URL(clientId);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/"
+      ? url.hostname.toLowerCase()
+      : null;
+  } catch {
+    return null; // not a web-address identity
+  }
+}
 
 /** Keep provider-native identities opaque unless their binding names a connector. */
 export function appAccessConnectorKey(source: {
@@ -180,6 +268,7 @@ export function projectAppAccess(
   instances: AppAccessInstanceRow[],
   now: string,
   connections: { connector_id: string; connector_instance_id: string }[] = [],
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
 ): AppAccess[] {
   const apps = new Map<string, AppAccess>();
   const byGrant = new Map<string, AppAccessEventRow[]>();
@@ -218,17 +307,7 @@ export function projectAppAccess(
       const metadata = jsonObject(row.metadata_json);
       const registeredName = text(metadata.client_name)?.trim();
       const storedName = storedNames.get(row.client_id)?.name;
-      let clientHost: string | null = null;
-      if (row.metadata_json === null) {
-        try {
-          const url = new URL(row.client_id);
-          if (url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/") {
-            clientHost = url.hostname.toLowerCase();
-          }
-        } catch {
-          /* not a web-address identity */
-        }
-      }
+      const clientHost = row.metadata_json === null ? httpsIdentityHost(row.client_id) : null;
       const host = redirectHost(metadata.redirect_uris) ?? clientHost;
       let nameSource: AppAccess["client_name_source"] = null;
       if (registeredName) {
@@ -243,16 +322,20 @@ export function projectAppAccess(
         client_name: registeredName || storedName || clientHost?.replace(LEADING_WWW, "") || "",
         client_name_source: nameSource,
         return_host: host,
-        returns_to_this_computer: isLoopbackHost(host),
-        // Unregistered HTTPS identities passed CIMD resolution before issuance:
-        // exact-URL HTTPS fetch (no redirects), or issuer-owned same-origin storage.
-        domain_control_verified: clientHost !== null,
+        return_host_from: returnHostFrom(metadata.redirect_uris, clientHost),
+        loopback_return_path: loopbackReturnPath(metadata.redirect_uris),
+        // Every registered redirect must be loopback, in any order; a registration with no redirects falls back to its host.
+        returns_to_this_computer: Array.isArray(metadata.redirect_uris) && metadata.redirect_uris.length > 0
+          ? allRedirectsLoopback(metadata.redirect_uris)
+          : isLoopbackHost(host),
+        // Set below, from a stored trust signal only: never from the shape of the client ID.
+        domain_control_verified: false,
         sources: [],
         reads_last_7_days: 0,
       };
       apps.set(row.client_id, app);
     }
-    app.domain_control_verified ||= jsonObject(row.trust_signal_json).status === "domain_control_verified";
+    app.domain_control_verified ||= hasDomainControlEvidence(row.client_id, row.trust_signal_json, recordedClientIds);
     const grantEvents = byGrant.get(row.grant_id) ?? [];
     const revokedAt = grantEvents.reduce<string | null>(
       (value, event) => later(value, event.revoked_at),

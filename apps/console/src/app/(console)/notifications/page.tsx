@@ -10,12 +10,18 @@ import { getWebPushConfig, listWebPushSubscriptions } from "../lib/ref-client.ts
 import type { ReactNode } from "react";
 import { ListPage } from "../components/page-kinds.tsx";
 import { settingsTrail } from "../settings/settings-trail.ts";
+import { readPersonZone } from "../history/server-day.ts";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Notifications",
 };
+
+// The moment this request reads the devices, so their dates say "today" against the same clock.
+async function readDeviceClock() {
+  return { deviceZone: await readPersonZone(), deviceNow: Date.now() };
+}
 
 async function loadNotificationState() {
   const [config, subscriptions] = await Promise.all([getWebPushConfig(), listWebPushSubscriptions()]);
@@ -24,8 +30,9 @@ async function loadNotificationState() {
 
 export default async function NotificationsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const params = await searchParams;
+  const { deviceZone, deviceNow } = await readDeviceClock();
   const practice = process.env.NODE_ENV !== "production" && ["off", "on", "blocked", "unsupported", "insecure", "devices"].includes(params?.demo ?? "") ? params!.demo : undefined;
-  if (practice) return <RecordroomShellWithPalette><NotificationsFrame><WebPushSettings plain practice={practice} config={{ object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null }} subscriptions={[]} /></NotificationsFrame></RecordroomShellWithPalette>;
+  if (practice) return <RecordroomShellWithPalette><NotificationsFrame><WebPushSettings plain practice={practice} deviceZone={deviceZone} deviceNow={deviceNow} config={{ object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null }} subscriptions={[]} /></NotificationsFrame></RecordroomShellWithPalette>;
   let state: Awaited<ReturnType<typeof loadNotificationState>> | null = null;
   let unreachable = false;
   let loadError = "Notifications could not be loaded";
@@ -57,7 +64,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   return (
     <RecordroomShellWithPalette>
       <NotificationsFrame>
-        <WebPushSettings plain config={state.config} subscriptions={state.subscriptions} />
+        <WebPushSettings plain deviceZone={deviceZone} deviceNow={deviceNow} config={state.config} subscriptions={state.subscriptions} />
       </NotificationsFrame>
     </RecordroomShellWithPalette>
   );

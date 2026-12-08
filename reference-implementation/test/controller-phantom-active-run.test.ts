@@ -60,6 +60,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import {
   createPostgresSchedulerStore,
@@ -224,9 +225,10 @@ function fakeAdmitRunConnection(): (input: {
   };
 }
 
-function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-phantom-run-"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   __resetControllerInteractionStateForTests();
   // Keep the event loop alive for this test's duration. This whole file
   // exercises the watchdog's own unref'd timer racing against a
@@ -249,7 +251,7 @@ function freshDb(t: TestContext) {
 }
 
 function countTerminalEvents(runId: string) {
-  const page = listSpineEventsPage("run", runId, { limit: 100 });
+  const page = listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 100 });
   return page.events.filter((event) => TERMINAL_EVENT_TYPES.has(event.event_type)).length;
 }
 
@@ -272,7 +274,7 @@ function makeHangingImpl() {
 // ─── (a) Hung run self-heals via watchdog ────────────────────────────────────
 
 test("watchdog force-finalizes a hung run and allows a subsequent run-now to succeed", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
 
@@ -333,7 +335,7 @@ test("watchdog force-finalizes a hung run and allows a subsequent run-now to suc
 // ─── (d) Watchdog emits a typed run_timed_out terminal spine event ───────────
 
 test("watchdog emits a typed run_timed_out terminal spine event for hung run", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
   const controller = createController({
@@ -356,7 +358,7 @@ test("watchdog emits a typed run_timed_out terminal spine event for hung run", a
   await new Promise((resolve) => setTimeout(resolve, 300).unref());
 
   // Terminal event must exist.
-  const terminal = await getRunTerminalEvent("run_timeout_event");
+  const terminal = await getRunTerminalEvent("run_timeout_event", "owner_local");
   assert.equal(terminal?.status, "failed", "timed-out run must have a failed terminal event");
   assert.equal(terminal?.data?.reason, "run_timed_out", "reason must be run_timed_out");
   assert.equal(terminal?.data?.failure_reason, "run_timed_out");
@@ -412,7 +414,7 @@ test("watchdog tags its abort as run_timed_out and records no owner cancellation
 // ─── (e) Watchdog does NOT fire for runs that complete within budget ──────────
 
 test("watchdog does not fire for a run that completes within budget", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const warnLines: string[] = [];
   const controller = createController({
@@ -442,7 +444,7 @@ test("watchdog does not fire for a run that completes within budget", async (t) 
   assert.equal(watchdogWarn, undefined, "watchdog must not fire for a run that completes within budget");
 
   // No run_timed_out terminal event.
-  const terminal = await getRunTerminalEvent("run_fast");
+  const terminal = await getRunTerminalEvent("run_fast", "owner_local");
   // run_fast completes normally (no terminal emitted by fake impl) → terminal may be null
   if (terminal) {
     assert.notEqual(terminal.data?.reason, "run_timed_out", "run_timed_out must not appear for a fast run");
@@ -467,7 +469,7 @@ test("watchdog does not fire for a run that completes within budget", async (t) 
 // succeed" above, which actually forces the watchdog path.
 
 test("a run that has fully settled (drained) does not block a subsequent run-now with a false 409", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const controller = createController({
     admitRunConnection: fakeAdmitRunConnection(),
@@ -501,7 +503,7 @@ test("a run that has fully settled (drained) does not block a subsequent run-now
 });
 
 test("durable active-run row blocks manual and recovery admission after restart", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const durableRow = {
     connector_id: CONNECTOR_ID,
@@ -581,7 +583,7 @@ test("durable active-run row blocks manual and recovery admission after restart"
 // after boot has already happened once — exactly what this models.
 
 test("a stuck durable row with a dead session (terminal spine event, no live process) self-heals and Try Again succeeds", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createMutableDurableRowSchedulerStore({
     connector_id: CONNECTOR_ID,
@@ -663,7 +665,7 @@ test("a stuck durable row with a dead session (terminal spine event, no live pro
 });
 
 test("a durable row with NO terminal spine event (genuinely live or unproven) still returns 409", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createMutableDurableRowSchedulerStore({
     connector_id: CONNECTOR_ID,
@@ -721,7 +723,7 @@ test("a durable row with NO terminal spine event (genuinely live or unproven) st
 });
 
 test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live durable row, while a matching terminal event can", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const connectorInstanceId = "cin_sqlite_live";
   const foreignConnectorInstanceId = "cin_sqlite_terminal_elsewhere";
@@ -822,7 +824,7 @@ test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live du
 // ─── (c) REGRESSION: genuinely live in-flight run still returns 409 ──────────
 
 test("a genuinely live in-flight run still returns 409 run_already_active", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
   // Disable watchdog so the run stays live for the duration of the test.
@@ -869,7 +871,7 @@ test("a genuinely live in-flight run still returns 409 run_already_active", asyn
 // ─── (f) finalizeRunCleanup is idempotent ─────────────────────────────────────
 
 test("a run that completes normally then has its entry reclaimed is not double-finalized", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   // Scenario: watchdog disabled; run completes normally (finalizeRunCleanup
   // called once via .finally); then we attempt a second run-now — this must
@@ -922,7 +924,7 @@ test("a run that completes normally then has its entry reclaimed is not double-f
 // leak without a second timer.
 
 test("awaitRun returns once the watchdog force-finalizes a run whose impl never settles", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
   const controller = createController({
@@ -962,7 +964,7 @@ test("awaitRun returns once the watchdog force-finalizes a run whose impl never 
 });
 
 test("awaitRun returns the true status for a run that completes normally, watchdog never fires", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const warnLines: string[] = [];
   const controller = createController({
@@ -1016,7 +1018,7 @@ test("awaitRun returns the true status for a run that completes normally, watchd
 });
 
 test("awaitRun on a run the watchdog force-finalizes reads the watchdog's own terminalization, not a duplicate", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
   const controller = createController({
@@ -1037,7 +1039,7 @@ test("awaitRun on a run the watchdog force-finalizes reads the watchdog's own te
 
   await controller.awaitRun(handle.run_id);
 
-  const terminal = await getRunTerminalEvent(handle.run_id);
+  const terminal = await getRunTerminalEvent(handle.run_id, "owner_local");
   assert.equal(terminal?.data?.reason, "run_timed_out");
   assert.equal(countTerminalEvents(handle.run_id), 1, "exactly one terminal event — no double-terminalization");
 
@@ -1061,7 +1063,7 @@ test("awaitRun on a run the watchdog force-finalizes reads the watchdog's own te
 // so a resumed stale call for the old run would treat the new run's entry as
 // "not yet finalized" and delete it out from under it.
 test("a suspended finalize for run A must not evict a live run B admitted on the same key", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hangA = makeHangingImpl();
   const hangB = makeHangingImpl();
@@ -1153,7 +1155,7 @@ test("a suspended finalize for run A must not evict a live run B admitted on the
 });
 
 test("next tick after a watchdog-forced settle: scheduler can dispatch the instance again", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const hang = makeHangingImpl();
   const controller = createController({
@@ -1230,7 +1232,7 @@ function cancellableRun(): {
 }
 
 test("runWatchdogSettlements drains after a run completes normally (watchdog armed, never fires)", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   assert.equal(__getRunWatchdogSettlementsSizeForTests(), 0, "no leftover settlements from a prior test");
 
@@ -1261,7 +1263,7 @@ test("runWatchdogSettlements drains after a run completes normally (watchdog arm
 });
 
 test("runWatchdogSettlements drains after the watchdog force-finalizes a timed-out run", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   assert.equal(__getRunWatchdogSettlementsSizeForTests(), 0, "no leftover settlements from a prior test");
 
@@ -1297,7 +1299,7 @@ test("runWatchdogSettlements drains after the watchdog force-finalizes a timed-o
 });
 
 test("runWatchdogSettlements drains after an owner cancels a run", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   assert.equal(__getRunWatchdogSettlementsSizeForTests(), 0, "no leftover settlements from a prior test");
 

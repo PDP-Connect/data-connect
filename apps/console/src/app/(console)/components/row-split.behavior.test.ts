@@ -10,7 +10,7 @@ import { Row } from "./row.tsx";
 Object.assign(globalThis, { React });
 
 const variants = {
-  link: { href: "/sources/account-1" },
+  link: { href: "/data-sources/account-1" },
   button: { onClick: () => undefined },
 };
 

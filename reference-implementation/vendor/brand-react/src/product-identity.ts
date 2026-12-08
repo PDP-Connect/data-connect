@@ -11,7 +11,7 @@ export interface ProductIdentity {
 
 export const DATACONNECT_PRODUCT_IDENTITY: ProductIdentity = Object.freeze({
   build: "operator console",
-  description: "The DataConnect desktop console for your personal data.",
+  description: "Your personal data and the apps that can use it, in one place you control.",
   name: "DataConnect",
   protocolName: "PDPP",
   version: "0.7.63",

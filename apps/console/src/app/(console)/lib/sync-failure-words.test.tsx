@@ -117,16 +117,22 @@ test("an interruption and the person's Stop are not drawn as problems", () => {
   assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
 });
 
-test("the connector's own error text stays out of the sentence for a failure it reports without a reason", () => {
+test("the connector's own error stays in Technical details, not the headline", () => {
   const secret = "the upstream said: boom-7731";
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
-    assert.equal(answer.words, `${DOESNT_KNOW_WHY} ${ON_ITS_OWN}`, code);
+    const headline = code === "connector_reported_failed"
+      ? "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details."
+      : DOESNT_KNOW_WHY;
+    assert.equal(answer.words, code === "connector_reported_failed" ? headline : `${headline} ${ON_ITS_OWN}`, code);
+    if (code === "connector_reported_failed") assert.equal(answer.action?.label, "Try again");
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
-  // A cause the connector does name still gets its own authored words.
-  const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired" } });
-  assert.match(signIn.words, /sign-in/);
+  for (const message of [undefined, "The session needs renewing."]) {
+    const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired", message } });
+    assert.match(signIn.words, /sign-in/);
+    assert.equal(signIn.action?.label, "Sign in again");
+  }
 });
 
 test("a run with no recorded trigger promises no retry, and keeps Sync again", () => {
@@ -226,7 +232,7 @@ const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): Sy
 const NEWEST_RUN = "run-newest";
 const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed, viewerIsRunOwner: true });
 const listHtml = (row: SyncEntry, retryArmed = true) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 
 const dayRow = (code: string): SyncDay => ({
   cause: code,
@@ -247,7 +253,7 @@ const dayRow = (code: string): SyncDay => ({
   stopped: 0,
 });
 const listFor = (row: SyncEntry, source: HistorySource) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [source] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [source] }));
 const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["controller_terminated_before_run_finished", "interrupted", "Interrupted: DataConnect closed."],
   ["ingest_envelope_contract_violation", "failed", "Stopped: a fault in DataConnect."],
@@ -443,7 +449,7 @@ test("a refused access promises a retry only for a scheduled sync with a schedul
 test("with no viewer context the words are neutral: nobody is told they stopped or started a sync", () => {
   const neutral = sourceAnswer(endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 5 }), NOW);
   assert.equal(neutral.words, `${WAS_STOPPED} Copied at least 5 records.`);
-  const html = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
+  const html = renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
   assert.doesNotMatch(html, /by you|you stopped|you started/i);
   assert.equal(startedByHandWords(undefined), "Started by hand");
   assert.equal(startedByHandWords(false), "Started by hand");

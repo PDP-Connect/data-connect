@@ -1126,7 +1126,6 @@ for (const entry of SCENARIOS) {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_srcid_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-        templateName: null,
       },
       async (databaseUrl) => {
         initDb(":memory:");

@@ -15,6 +15,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
+import { ciScenes, ciScope, ciScopeProblems } from "./ci-scope.ts"
 import { coverage, routesWithoutScene } from "./coverage.ts"
 import { writeJudgeSet } from "./judge-set.ts"
 import type { Finding } from "./checks.ts"
@@ -126,6 +127,12 @@ function faultScenes(root: string): Scene[] {
 
 function pickScenes(): Scene[] {
   const wanted = flags.get("scene")
+  if (flags.has("ci") && !wanted) {
+    const problems = ciScopeProblems(scenes)
+    if (problems.length) fail("usage", problems.join("; "), "Fix e2e/scenes/ci-scope.ts")
+    for (const [id, why] of Object.entries(ciScope.skip)) process.stderr.write(`skipped ${id}: ${why}\n`)
+    return ciScenes(scenes)
+  }
   if (flags.has("faults") && !wanted) return [...scenes, ...faultScenes(codeRoot())]
   if (!wanted) return [...scenes]
   // With --faults, a variant id (`scene~dependency-dial~page`) names one generated fault variant.

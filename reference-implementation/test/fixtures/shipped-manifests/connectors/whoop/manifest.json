@@ -9,7 +9,7 @@
 	},
 	"connector_key": "whoop",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/whoop",
-	"version": "0.1.30",
+	"version": "0.1.37",
 	"display_name": "WHOOP",
 	"brand": {
 		"icon": "icon.svg",

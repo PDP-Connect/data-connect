@@ -44,7 +44,7 @@ export function PeekPane({
         {children}
         {cliCommand && (
           <div className="mt-3">
-            <div className="pdpp-eyebrow mb-1">Reference CLI</div>
+            <div className="pdpp-eyebrow mb-1">Command line</div>
             <pre className="pdpp-caption overflow-x-auto rounded bg-muted p-2 font-mono">{cliCommand}</pre>
             {(() => {
               const noInstall = pdppCliNoInstallCommand(cliCommand);
@@ -58,10 +58,8 @@ export function PeekPane({
               ) : null;
             })()}
             <p className="pdpp-caption mt-1 text-muted-foreground">
-              Top form requires <code className="font-mono">@pdpp/cli</code> installed (or{" "}
-              <code className="font-mono">pnpm exec</code> in this monorepo). Bottom form runs without an install via{" "}
-              <code className="font-mono">npx</code>. Set <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code>{" "}
-              when owner auth is enabled.
+              The first command needs <code className="font-mono">@pdpp/cli</code> installed. The second runs without
+              installing it. If sign-in is on, set <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code>.
             </p>
           </div>
         )}
