@@ -62,6 +62,11 @@ export interface ReachabilityResponseDecision {
 export interface ReachabilityRequestContext {
   readonly hosted: boolean
   readonly referenceOrigin: string | null
+  /**
+   * The published origin of a route this server holds, when this request
+   * arrived for it and no reference origin is configured. Null otherwise.
+   */
+  readonly publishedOrigin: string | null
 }
 
 export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
@@ -636,6 +641,39 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
   }
 }
 
+/**
+ * Which of the published origins of the routes this server holds the request
+ * arrived for: the request host (or the forwarded host from a trusted proxy)
+ * must equal that origin's host and port exactly. Only https origins count.
+ * A configured reference origin outranks every held route, so this answers
+ * null whenever one is set.
+ */
+export function publishedOriginForRequest(
+  req: ReachabilityRequest,
+  contract: ReachabilityContract,
+  publishedOrigins: readonly string[]
+): string | null {
+  if (contract.referenceOrigin || publishedOrigins.length === 0) {
+    return null
+  }
+  const fromTrustedProxy = isTrustedProxyPeer(req, contract.trustedProxies)
+  const request = parseRequestHost(trustedForwardedHost(req, contract, fromTrustedProxy) ?? headerValue(req, "host"))
+  if (!request) {
+    return null
+  }
+  for (const value of publishedOrigins) {
+    const origin = URL.parse(value)
+    if (
+      origin?.protocol === "https:" &&
+      normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
+      (origin.port || null) === request.port
+    ) {
+      return origin.origin
+    }
+  }
+  return null
+}
+
 export function isAllowedMcpOrigin(
   req: ReachabilityRequest,
   contract: ReachabilityContract
@@ -662,6 +700,10 @@ export function isAllowedMcpOrigin(
   if (contract.referenceOrigin) {
     return origin.origin === contract.referenceOrigin
   }
+  const publishedOrigin = getReachabilityRequestContext(req)?.publishedOrigin
+  if (publishedOrigin && origin.origin === publishedOrigin) {
+    return true
+  }
   return isPrivateOrLoopbackOriginHost(origin.hostname)
 }
 
@@ -687,14 +729,22 @@ export function evaluateReachabilityRequest(
   {
     hosted,
     mcpSurface = false,
-  }: { readonly hosted: boolean; readonly mcpSurface?: boolean }
+    publishedOrigins,
+  }: {
+    readonly hosted: boolean
+    readonly mcpSurface?: boolean
+    /** The published origins of the routes this server holds right now. */
+    readonly publishedOrigins?: () => readonly string[]
+  }
 ): ReachabilityResponseDecision | null {
   discardUntrustedForwardedHeaders(req, contract)
+  const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
     hosted,
     referenceOrigin: contract.referenceOrigin,
+    publishedOrigin,
   })
-  if (hosted && !isAllowedRequestHost(req, contract)) {
+  if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {
       code: "invalid_host",
       message:
