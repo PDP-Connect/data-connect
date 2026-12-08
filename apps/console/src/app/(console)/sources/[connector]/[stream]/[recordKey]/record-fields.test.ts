@@ -26,24 +26,24 @@ test("declared dates and event times use the record's human time, not raw ISO", 
   const { recordDateText } = await import("./record-fields.ts");
   const value = "2026-11-28T12:00:00Z";
   const now = Date.parse("2026-11-28T13:00:00Z");
-  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now, 0), "1 hour ago");
-  assert.equal(recordDateText(value, undefined, "event-time", now, 0), "1 hour ago");
-  assert.equal(recordDateText(value, {}, undefined, now, 0), null);
-  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now, 0), null);
+  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now, 0, "en-US"), "1 hour ago");
+  assert.equal(recordDateText(value, undefined, "event-time", now, 0, "en-US"), "1 hour ago");
+  assert.equal(recordDateText(value, {}, undefined, now, 0, "en-US"), null);
+  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now, 0, "en-US"), null);
 });
 
 test("the time already shown in the heading is not repeated among fields", () => {
   assert.deepEqual(recordFieldEntries({subject: "Hi", sent_at: "2026-11-28T12:00:00Z", received_at: "2026-11-29T12:00:00Z"}, [], undefined, "Hi", "sent_at"), [["received_at", "2026-11-29T12:00:00Z"]]);
 });
 test("date-only schema values use the console date formatter", () => {
-  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0), "Jan 15, 2026");
+  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0, "en-US"), "Jan 15");
 });
 
 test("zoned and zoneless event fields show the same day as Explore", () => {
   const now = Date.UTC(2026, 11, 12);
   const schema = { format: "date-time" };
-  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago"), "Nov 25, 2026");
-  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago"), "Nov 24, 2026");
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25");
+  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago", "en-US"), "Nov 24, 6:30 PM");
 });
 
 test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {

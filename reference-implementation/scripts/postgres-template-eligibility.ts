@@ -86,6 +86,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Install-to-registry journey over a fresh database: Postgres is a fixture for registration and reuse, not schema bootstrap.
   "test/connector-install-registry-integration.test.ts",
   "test/connector-install-sql-persistence.test.ts",
+  "test/connector-instance-config-store-postgres-race.test.ts",
   "test/connector-instance-credential-revoke-postgres.test.ts",
   "test/connector-instance-delete-upsert-two-process-race.test.ts",
   "test/connector-instance-delete-vs-queued-write-fence.test.ts",
@@ -191,9 +192,12 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
   "test/people-server-isolation.test.ts",
+  // Consent visibility and refusals over fresh seeded people; does not observe schema bootstrap.
+  "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
   "test/record-field-window-substrate.test.ts",
+  "test/record-live-counts.test.ts",
   "test/record-rejection-store.test.ts",
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",

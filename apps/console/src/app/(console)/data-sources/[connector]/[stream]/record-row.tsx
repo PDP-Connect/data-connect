@@ -19,6 +19,7 @@ export function StreamRecordRow({
   connectionDisplayName,
   displayAt,
   href,
+  language = "en-GB",
   lead,
   now,
   preview,
@@ -28,6 +29,7 @@ export function StreamRecordRow({
   connectionDisplayName: string;
   displayAt: string;
   href: string;
+  language?: string;
   /** What a record with no text of its own leads with, in place of the second line. */
   lead?: RecordLead | undefined;
   now: number;
@@ -35,8 +37,8 @@ export function StreamRecordRow({
   stream: string;
   zone: PersonZone;
 }) {
-  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone);
-  const eventTime = declaredRecordDateTime(preview?.eventAt, zone);
+  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
+  const eventTime = declaredRecordDateTime(preview?.eventAt, zone, language);
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row

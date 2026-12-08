@@ -38,31 +38,31 @@ const entry = (displayAt: string): ExplorerFeedEntry =>
 
 test("a record with no name is dated on the person's own day, not the server's", () => {
   const base = { displayAt: SAVED, stream: "threads" };
-  assert.equal(exploreRecordTitle({ ...base, zone: LOS_ANGELES }), "Thread from Dec 4, 2026");
-  assert.equal(exploreRecordTitle({ ...base, zone: NEW_YORK_OFFSET }), "Thread from Dec 4, 2026");
-  assert.equal(exploreRecordTitle({ ...base, zone: "UTC" }), "Thread from Dec 5, 2026");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), ...base, zone: LOS_ANGELES }), "Thread from Dec 4");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), ...base, zone: NEW_YORK_OFFSET }), "Thread from Dec 4");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), ...base, zone: "UTC" }), "Thread from Dec 5");
 });
 
 test("an older record's date is on the person's own day", () => {
   const old = "2026-11-20T04:00:00Z";
-  assert.equal(exploreRecordTime(old, NOW, LOS_ANGELES), "Nov 19, 2026");
-  assert.equal(exploreRecordRow(entry(old), NOW, LOS_ANGELES).time, "Nov 19, 2026");
-  assert.equal(exploreRecordRow(entry(SAVED), NOW, LOS_ANGELES).title, "Thread from Dec 4, 2026");
+  assert.equal(exploreRecordTime(old, NOW, LOS_ANGELES, "en-US"), "Nov 19");
+  assert.equal(exploreRecordRow(entry(old), NOW, LOS_ANGELES, "en-US").time, "Nov 19");
+  assert.equal(exploreRecordRow(entry(SAVED), NOW, LOS_ANGELES, "en-US").title, "Thread from Dec 4");
 });
 
 test("a record row on Home, Explore and a source page names the record on the person's day", () => {
   const html = renderToStaticMarkup(
-    React.createElement(RecordRow, { entry: entry(SAVED), now: NOW, underDayHeading: true, zone: LOS_ANGELES })
+    React.createElement(RecordRow, { language: "en-US", entry: entry(SAVED), now: NOW, underDayHeading: true, zone: LOS_ANGELES })
   );
-  assert.match(html, />Thread from Dec 4, 2026</);
-  assert.doesNotMatch(html, /Dec 5, 2026/);
+  assert.match(html, />Thread from Dec 4</);
+  assert.doesNotMatch(html, /Dec 5/);
 });
 
 test("one day function: a named zone, a fixed offset and the day text all agree", () => {
   assert.equal(personDay(SAVED, LOS_ANGELES), "2026-12-04");
   assert.equal(personDay(SAVED, NEW_YORK_OFFSET), "2026-12-04");
   assert.equal(personDay(SAVED, "UTC"), "2026-12-05");
-  assert.equal(personDate(SAVED, LOS_ANGELES), "4 Dec 2026");
+  assert.equal(personDate(SAVED, LOS_ANGELES, "en-US", NOW), "Dec 4");
   // A named zone follows the season: the same wall time is one hour apart in summer and winter.
   assert.equal(personDay("2026-07-05T06:30:00Z", LOS_ANGELES), "2026-07-04");
   assert.equal(personDay("2026-12-05T07:30:00Z", LOS_ANGELES), "2026-12-04");
@@ -70,21 +70,21 @@ test("one day function: a named zone, a fixed offset and the day text all agree"
 });
 
 test("a key's made-on date is the person's day", () => {
-  assert.equal(madeDate(SAVED, LOS_ANGELES), "Made 4 Dec");
-  assert.equal(madeDate("not a date", LOS_ANGELES), "Date not known");
+  assert.equal(madeDate(SAVED, LOS_ANGELES, "en-US", NOW), "Made Dec 4");
+  assert.equal(madeDate("not a date", LOS_ANGELES, "en-US"), "Date not known");
 });
 
 test("a data source's newest record is 'today' on the person's day, not UTC's", () => {
   const now = Date.parse("2026-12-05T02:00:00Z"); // 18:00 Dec 4 in Los Angeles; Dec 5 in UTC
   const earlierThatDay = "2026-12-04T09:00:00Z"; // 01:00 Dec 4 in Los Angeles
-  assert.equal(recordDateLabel(earlierThatDay, LOS_ANGELES, now), "today");
-  assert.equal(recordDateLabel(earlierThatDay, "UTC", now), "yesterday");
-  assert.equal(recordDateLabel("2026-12-03T20:00:00Z", LOS_ANGELES, now), "yesterday");
+  assert.equal(recordDateLabel(earlierThatDay, LOS_ANGELES, "en-US", now), "today");
+  assert.equal(recordDateLabel(earlierThatDay, "UTC", "en-US", now), "yesterday");
+  assert.equal(recordDateLabel("2026-12-03T20:00:00Z", LOS_ANGELES, "en-US", now), "yesterday");
 });
 
 test("a confirmed-on date in the technical details is the person's day", () => {
   const html = renderToStaticMarkup(
-    React.createElement(ConnectionConfirmation, {
+    React.createElement(ConnectionConfirmation, { language: "en-US",
       acknowledgeConnectionLossAction: () => undefined,
       acknowledgedLoss: null,
       confirmCoverageHorizonAction: () => undefined,
@@ -108,31 +108,31 @@ test("a confirmed-on date in the technical details is the person's day", () => {
       zone: LOS_ANGELES,
     } as never)
   );
-  assert.match(html, /19 Aug 2026/);
-  assert.doesNotMatch(html, /20 Aug 2026/);
+  assert.match(html, /Aug 19(?:, 2026)?\b/);
+  assert.doesNotMatch(html, /Aug 20\b/);
   // A date written without a time is a day already: it never moves.
-  assert.match(html, /3 Apr 2021/);
-  assert.equal(personDate("2021-04-03", LOS_ANGELES), "3 Apr 2021");
+  assert.match(html, /Apr 3, 2021/);
+  assert.equal(personDate("2021-04-03", LOS_ANGELES, "en-US", NOW), "Apr 3, 2021");
 });
 
 test("'Yesterday' is the calendar day before today, also just after a clock change", () => {
   // 00:30 on Monday 9 Mar 2026 in Los Angeles, the morning after the spring change (a 23-hour Sunday).
   const justAfterMidnight = Date.parse("2026-03-09T07:30:00Z");
   assert.equal(personDay(justAfterMidnight, LOS_ANGELES), "2026-03-09");
-  assert.equal(dayLabel("2026-03-09", LOS_ANGELES, justAfterMidnight), "Today");
-  assert.equal(dayLabel("2026-03-08", LOS_ANGELES, justAfterMidnight), "Yesterday");
-  assert.notEqual(dayLabel("2026-03-07", LOS_ANGELES, justAfterMidnight), "Yesterday");
+  assert.equal(dayLabel("2026-03-09", LOS_ANGELES, "en-US", justAfterMidnight), "Today");
+  assert.equal(dayLabel("2026-03-08", LOS_ANGELES, "en-US", justAfterMidnight), "Yesterday");
+  assert.notEqual(dayLabel("2026-03-07", LOS_ANGELES, "en-US", justAfterMidnight), "Yesterday");
   // The same on the autumn change (a 25-hour Sunday): 00:30 on Monday 2 Nov 2026.
   const autumn = Date.parse("2026-11-02T08:30:00Z");
-  assert.equal(dayLabel("2026-11-01", LOS_ANGELES, autumn), "Yesterday");
-  assert.equal(dayLabel("2026-10-31", LOS_ANGELES, autumn), "Sat 31 Oct");
+  assert.equal(dayLabel("2026-11-01", LOS_ANGELES, "en-US", autumn), "Yesterday");
+  assert.equal(dayLabel("2026-10-31", LOS_ANGELES, "en-US", autumn), "Saturday, October 31");
 });
 
 test("the first paint of the read-record rows is on the day the server used, not UTC", () => {
   // A render on the server has no browser: it shows the zone it was handed.
   const rows = (zone: string | number) =>
     renderToStaticMarkup(React.createElement(ViewerZoneRecordRows, { now: NOW, records: [entry(SAVED)], zone }));
-  assert.match(rows(LOS_ANGELES), />Thread from Dec 4, 2026</);
-  assert.doesNotMatch(rows(LOS_ANGELES), /Dec 5, 2026/);
-  assert.match(rows("UTC"), />Thread from Dec 5, 2026</);
+  assert.match(rows(LOS_ANGELES), />Thread from Dec 4</);
+  assert.doesNotMatch(rows(LOS_ANGELES), /Dec 5/);
+  assert.match(rows("UTC"), />Thread from Dec 5</);
 });

@@ -6,7 +6,8 @@
 // may show codes and flags; nothing outside it may.
 import { createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
-import { formatLocalTime } from "./plain-text.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import { formatLocalTime, type LocalTimeOptions } from "./plain-text.ts";
 import { type ButtonKind, recoveryFor } from "./failure-recovery.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import {
@@ -64,10 +65,10 @@ export function toDisplayError(
   return { ...base, message, at: Date.now(), source, ...(service ? { service } : {}) };
 }
 
-export function diagnosticsText(error: DisplayError, appVersion?: string): string {
+export function diagnosticsText(error: DisplayError, appVersion: string | undefined, dates: LocalTimeOptions): string {
   return [
     `Code: ${error.code}`,
-    `Time: ${formatLocalTime(error.at)}`,
+    `Time: ${formatLocalTime(error.at, dates)}`,
     `Service: ${error.service ?? "not chosen"}`,
     `App version: ${appVersion ?? "unknown"}`,
     ...(error.serverMessage ? [`Server message: ${error.serverMessage}`] : []),
@@ -193,7 +194,8 @@ const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
   const { appVersion, technical } = useContext(DiagnosticsContext);
   const recover = useContext(RecoveryContext);
-  const text = diagnosticsText(error, appVersion);
+  const dates = usePersonDate();
+  const text = diagnosticsText(error, appVersion, dates);
   const recovery = recoveryFor(error.code, action);
   const actions = recovery.buttons.filter((button) => button.kind !== "copy-diagnostics");
   const nextAction = actions.find((button) => recover && handlerFor(button.kind, recover));

@@ -3,14 +3,11 @@
 
 import "server-only";
 import { cookies } from "next/headers";
-import { cache } from "react";
 import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
 
 export interface DashboardOwnerAccountScope {
   kind: "open" | "signed";
   preferencesScope: string;
-  /** Who runs this server, when this person joined it by invitation; null for the person who runs it. */
-  serverOwner?: string | null;
 }
 const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 
@@ -24,7 +21,7 @@ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
  * Without the cookie, a signed-in answer still names the scope but is not handed to the browser as its
  * starting state (`browserHoldsToken: false`): it holds a token the browser does not have.
  */
-const readOwnerAccountPayload = cache(async (): Promise<{ answer: unknown; browserHoldsToken: boolean }> => {
+async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHoldsToken: boolean }> {
   try {
     const csrf = (await cookies()).get("pdpp_owner_csrf")?.value;
     const init = await withOwnerSessionCookie({
@@ -42,7 +39,7 @@ const readOwnerAccountPayload = cache(async (): Promise<{ answer: unknown; brows
   } catch {
     return { answer: null, browserHoldsToken: false };
   }
-});
+}
 
 function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
   if (typeof account !== "object" || account === null) {
@@ -57,7 +54,7 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
     return null;
   }
   if (value.csrfToken === null && value.name === null) {
-    return { preferencesScope: value.preferencesScope, kind: "open", serverOwner: null };
+    return { preferencesScope: value.preferencesScope, kind: "open" };
   }
   if (
     typeof value.csrfToken === "string" &&
@@ -65,8 +62,7 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
     typeof value.name === "string" &&
     value.name.trim().length > 0
   ) {
-    const serverOwner = typeof value.serverOwner === "string" && value.serverOwner.trim() ? value.serverOwner : null;
-    return { preferencesScope: value.preferencesScope, kind: "signed", serverOwner };
+    return { preferencesScope: value.preferencesScope, kind: "signed" };
   }
   return null;
 }

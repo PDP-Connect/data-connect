@@ -5,7 +5,7 @@
 
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
+import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import styles from "./shell-account.module.css";
 
@@ -326,7 +326,9 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
       return;
     }
     try {
-      window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+      const storage = window.localStorage;
+      clearLegacySavedViewsAfterSignOut(response.status, storage);
+      storage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
     } catch {
       // Storage can be unavailable. Sign-out has already completed.
     }

@@ -23,11 +23,12 @@ const configSchema = z.object({
   canConfirmWithProvider: z.boolean().optional(),
 });
 const revisionSchema = z.object({ revision: z.string().min(1) });
-const errorSchema = z.object({ error: z.object({ code: z.string() }) });
+const errorSchema = z.object({ error: z.object({ code: z.string(), configured_origin: z.unknown().optional() }) });
 
 type Config = z.infer<typeof configSchema>;
 type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
-type Load = { config: Config } | { problem: string } | null;
+export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
+type Load = { config: Config } | { problem: ProviderProblemMessage } | null;
 const base = "/owner/provider";
 
 const testProblems: ReadonlyMap<string, string> = new Map([
@@ -90,12 +91,48 @@ function request(path: string, payload?: object, signal?: AbortSignal) {
   });
 }
 
-async function problem(response: Response, fallback: string): Promise<Error> {
+function safeConfiguredOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.href !== `${url.origin}/`) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+class ProviderSettingsError extends Error {
+  readonly code: string;
+  readonly configuredOrigin: string | null;
+
+  constructor(message: string, code: string, configuredOrigin: string | null) {
+    super(message);
+    this.code = code;
+    this.configuredOrigin = configuredOrigin;
+  }
+}
+
+function toProblemMessage(error: unknown, fallback: string): ProviderProblemMessage {
+  return {
+    message: error instanceof Error ? error.message : fallback,
+    configuredOrigin: error instanceof ProviderSettingsError ? error.configuredOrigin : null,
+  };
+}
+
+async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
   const parsed = errorSchema.safeParse(await response.json().catch(() => null));
-  const message = parsed.success
-    ? (saveProblems.get(parsed.data.error.code) ?? testProblems.get(parsed.data.error.code))
-    : undefined;
-  return new Error(message ?? fallback);
+  const code = parsed.success ? parsed.data.error.code : "";
+  const message = saveProblems.get(code) ?? testProblems.get(code) ?? fallback;
+  const configuredOrigin =
+    code === "provider_origin_mismatch" && parsed.success
+      ? safeConfiguredOrigin(parsed.data.error.configured_origin)
+      : null;
+  return new ProviderSettingsError(message, code, configuredOrigin);
 }
 
 async function readConfig(signal?: AbortSignal): Promise<Config> {
@@ -146,7 +183,7 @@ export function useProviderSettings(testResult?: string) {
   const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "Pocket ID" }));
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(() => initialFeedback(testResult));
+  const [feedback, setFeedback] = useState<string | ProviderProblemMessage | null>(() => initialFeedback(testResult));
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
@@ -159,7 +196,7 @@ export function useProviderSettings(testResult?: string) {
   }
 
   function loadFailed(error: unknown) {
-    setLoad({ problem: error instanceof Error ? error.message : "Couldn’t load the sign-in settings. Try again." });
+    setLoad({ problem: toProblemMessage(error, "Couldn’t load the sign-in settings. Try again.") });
   }
 
   useEffect(() => {
@@ -229,7 +266,7 @@ export function useProviderSettings(testResult?: string) {
       }
       setProof(true);
     } catch (error) {
-      setFeedback(error instanceof Error ? error.message : "Couldn’t prepare the test sign-in. Try again.");
+      setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
     } finally {
       setBusy(false);
     }
@@ -244,12 +281,11 @@ export function useProviderSettings(testResult?: string) {
     try {
       const saved = await request("/enable", { revision: config.draft.revision });
       if (!saved.ok) {
-        const parsed = errorSchema.safeParse(await saved.json().catch(() => null));
-        const { code = "" } = parsed.success ? parsed.data.error : {};
-        if (code === "stale") {
+        const issue = await problem(saved, "Couldn’t turn on the sign-in service. Try again.");
+        if (issue.code === "stale") {
           setNeedsTest(true);
         }
-        setFeedback(saveProblems.get(code) ?? "Couldn’t turn on the sign-in service. Try again.");
+        setFeedback(toProblemMessage(issue, "Couldn’t turn on the sign-in service. Try again."));
         return;
       }
       await retry();

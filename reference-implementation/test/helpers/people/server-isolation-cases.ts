@@ -267,6 +267,9 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     ids.publicId = selected.id;
   }
   if (template.includes("approvals") || template === "/consent/deny") {
+    // A request naming a connection joins its owner's waiting list only once the owner reviews it from the link.
+    const claimed = await getPendingConsent(p.pendingConsent.deviceCode, { finalizeReview: true, subjectId: p.subject });
+    assert.ok(claimed, "the owner reviews their pending request so it is in their waiting list");
     const listing = await client.as("/_ref/approvals");
     assert.equal(listing.status, 200);
     const { data } = listing.body as { data: Record<string, unknown>[] };
