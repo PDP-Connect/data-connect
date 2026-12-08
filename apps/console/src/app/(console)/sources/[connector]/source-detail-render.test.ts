@@ -381,7 +381,8 @@ async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>)
 }
 
 // A scheduler back-off with a real value: the schedule is armed and cooling off, so DataConnect is retrying by itself.
-test("a source cooling off on a real scheduler back-off says it retries on its own and shows no Sync now", async () => {
+test("a source cooling off on a real scheduler back-off says it retries on its own and shows no Sync now", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const cooling = (backoff: boolean) => {
     const base = buildRecoveryDemoModel(16, true);
     const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error: { code: "upstream_unavailable", message: "x", retryable: true } } as never;
@@ -418,7 +419,8 @@ test("a paused schedule keeps Resume, and adds a run-now only when the newest st
 });
 
 // A finished sync never says "trying again on its own", so the retry decision of a back-off does not follow it onto the page.
-test("a sync that finished while the schedule is cooling off carries no stop decision: the page offers a manual start again", async () => {
+test("a sync that finished while the schedule is cooling off carries no stop decision: the page offers a manual start again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const cooling = (status: string) => {
     const base = buildRecoveryDemoModel(16, true);
     const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
@@ -436,7 +438,8 @@ test("a sync that finished while the schedule is cooling off carries no stop dec
 });
 
 // A completed run never inherits a stop's policy, even when its own recognised gap says a retry is coming.
-test("a sync that finished with a recognised gap while cooling off still offers the base Sync now on the page", async () => {
+test("a sync that finished with a recognised gap while cooling off still offers the base Sync now on the page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const base = buildRecoveryDemoModel(16, true);
   const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
   const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
