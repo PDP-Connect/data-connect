@@ -6,7 +6,7 @@ import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 import type { QueryResultRow } from "pg";
-import { canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
+import { canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 
 type Slot = "active" | "draft";
 
@@ -211,7 +211,7 @@ export async function enableOidc(people: PeopleStore, input: {
 export async function disableOidc(people: PeopleStore, input: {
 	revision: string;
 	/** The admin who asked, and the session they asked with: both are checked again inside the fence. */
-	subjectId: string;
+	admin: PersonRecord;
 	sessionHash: string;
 	passwordBackedInstallOwner: string | null;
 }): Promise<"disabled" | "stale" | "admin_required" | "provider_only_people"> {
@@ -219,13 +219,13 @@ export async function disableOidc(people: PeopleStore, input: {
 	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
 		// An admin demoted, paused, removed or signed out while the request waited cannot turn sign-in off for everyone.
 		const [admin] = await tx.query<{ person_id: string }>(
-			`SELECT person_id FROM people WHERE subject_id = ? AND ${activeAdmin}`, [input.subjectId],
+			`SELECT person_id FROM people WHERE person_id = ? AND ${activeAdmin}`, [input.admin.personId],
 		);
 		if (!admin) return "admin_required";
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
 		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
 			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
-			[input.sessionHash, input.subjectId],
+			[input.sessionHash, input.admin.subjectId],
 		);
 		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
 			return "admin_required";

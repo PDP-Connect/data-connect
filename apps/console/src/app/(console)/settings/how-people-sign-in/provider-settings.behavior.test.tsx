@@ -307,7 +307,7 @@ test("turns on a verified draft and reloads the invite-only status", async () =>
   );
 });
 
-test("an enabled service shows its settings in a closed, named fold with no Check button", async () => {
+test("an enabled service keeps its settings behind a named button, with no Check button", async () => {
   await withSettings(
     (path, init) => {
       assert.equal(path, configPath);
@@ -317,11 +317,13 @@ test("an enabled service shows its settings in a closed, named fold with no Chec
     async (container) => {
       assert.match(container.textContent ?? "", /Pocket ID is on\./);
       assert.match(container.textContent ?? "", inviteOnly);
-      const fold = container.querySelector("details");
-      assert.ok(fold);
-      assert.equal(fold.open, false);
-      assert.equal(fold.querySelector("summary")?.textContent, "Change Pocket ID settings");
-      assert.ok(fold.querySelector("#provider-issuer"));
+      const change = button(container, "Change Pocket ID settings");
+      assert.equal(change.getAttribute("aria-expanded"), "false");
+      const settings = container.querySelector("#provider-issuer")?.closest("[hidden]");
+      assert.ok(settings, "the settings are in the page but hidden");
+      await act(async () => change.click());
+      assert.equal(change.getAttribute("aria-expanded"), "true");
+      assert.equal(settings.hasAttribute("hidden"), false);
       const labels = Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent);
       assert.ok(!labels.includes("Check"));
       assert.doesNotMatch(container.textContent ?? "", /Reload/);

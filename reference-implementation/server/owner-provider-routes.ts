@@ -386,7 +386,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const session = await deps.readSession(req);
 		if (!session) return error(res, 401, "provider_admin_required");
 		const admin = await deps.people.findBySubject(session.sub);
-		if (!isLiveAdmin(admin)) return error(res, 403, "provider_admin_required");
+		if (!admin || !isLiveAdmin(admin)) return error(res, 403, "provider_admin_required");
 		const password = await deps.verifyCurrentPassword(req, admin, field(req.body, "currentPassword"));
 		if (password.status === "rate_limited") {
 			res.setHeader("Retry-After", String(password.retryAfterSeconds));
@@ -394,7 +394,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
 		const result = await disableOidc(deps.people, {
-			revision: field(req.body, "revision"), subjectId: session.sub, sessionHash: session.idHash,
+			revision: field(req.body, "revision"), admin, sessionHash: session.idHash,
 			passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
 		if (result === "admin_required") return error(res, 403, "provider_admin_required");

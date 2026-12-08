@@ -148,6 +148,7 @@ async function twoPeopleOneProvider() {
 		const dee = await people.createPerson({
 			isAdmin: false,
 			name: "Dee",
+			signInName: null,
 			subjectId: "turn-off-dee",
 			verifier: await createOwnerPasswordVerifier("turn-off-dee-password"),
 		});
