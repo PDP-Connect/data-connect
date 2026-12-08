@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { load } from "js-yaml"
 import { describe, expect, it } from "vitest"
-import { expectedWorkflows, findOwnRun, mergeGateVerdict } from "./merge-gate.mjs"
+import { expectedWorkflows, findOwnRun, mergeGateVerdict, workflowStarts } from "./merge-gate.mjs"
+import { buildMergeGateTriggers, formatMergeGateTriggers } from "./write-merge-gate-triggers.mjs"
 
 const SELF = 1
 
@@ -104,32 +104,61 @@ describe("findOwnRun", () => {
   })
 })
 
-describe("expected workflows", () => {
-  const dir = join(process.cwd(), ".github", "workflows")
-  const workflows = readdirSync(dir)
-    .filter((file) => file.endsWith(".yml"))
-    .map((file) => load(readFileSync(join(dir, file), "utf8")))
-  const gate = workflows.find((workflow) => workflow.name === "merge gate")
-  const env = gate.jobs["merge-gate"].steps.find((step) => step.env?.MERGE_GATE_EXPECT).env
-  const others = workflows.filter((workflow) => workflow !== gate)
-  const sorted = (names) => [...names].sort()
+describe("which workflows start", () => {
+  const pr = (files, action = "synchronize") => ({ event: "pull_request", baseRef: "integration", action, files })
+  const always = { name: "always", pullRequest: {}, mergeGroup: {} }
+  const server = { name: "server", pullRequest: { paths: ["personal-server/**"] }, mergeGroup: null }
+  const notDocs = { name: "not-docs", pullRequest: { "paths-ignore": ["docs/**"] }, mergeGroup: null }
+  const toMain = { name: "to-main", pullRequest: { branches: ["main"] }, mergeGroup: null }
+  const labelled = { name: "labelled", pullRequest: { types: ["labeled"] }, mergeGroup: null }
+  const pushOnly = { name: "push-only", pullRequest: null, mergeGroup: null }
+  const all = [always, server, notDocs, toMain, labelled, pushOnly]
 
-  // A merge_group trigger takes no paths filter, so each of these runs on every
-  // merge-queue build. A missing name could let the gate pass before it starts.
-  it("waits in a merge queue for every workflow with a merge_group trigger", () => {
-    const names = others.filter((workflow) => "merge_group" in workflow.on).map((workflow) => workflow.name)
-    expect(names.length).toBeGreaterThan(0)
-    expect(sorted(expectedWorkflows("merge_group", env))).toEqual(sorted(names))
+  it("applies paths, paths-ignore, branches and types as GitHub does", () => {
+    expect(expectedWorkflows(all, pr(["personal-server/src/a.ts"]))).toEqual(["always", "not-docs", "server"])
+    expect(expectedWorkflows(all, pr(["docs/a.md"]))).toEqual(["always"])
+    expect(expectedWorkflows(all, pr(["docs/a.md", "src/b.ts"]))).toEqual(["always", "not-docs"])
+    expect(workflowStarts(labelled, pr([], "labeled"))).toBe(true)
+    expect(workflowStarts(toMain, { ...pr([]), baseRef: "main" })).toBe(true)
   })
 
-  it("waits on a pull request for every merge-queue workflow that runs on all of them", () => {
-    const names = others
-      .filter((workflow) => {
-        const trigger = workflow.on.pull_request
-        return trigger !== undefined && !trigger?.paths && !trigger?.["paths-ignore"] && "merge_group" in workflow.on
-      })
-      .map((workflow) => workflow.name)
-    expect(names.length).toBeGreaterThan(0)
-    expect(sorted(expectedWorkflows("pull_request", env))).toEqual(sorted(names))
+  it("expects every merge_group workflow in a merge queue, whatever the files", () => {
+    expect(expectedWorkflows(all, { event: "merge_group", baseRef: "integration" })).toEqual(["always"])
+  })
+
+  it("does not wait for path-filtered workflows past GitHub's 300-file limit", () => {
+    const files = Array.from({ length: 301 }, (_, i) => `personal-server/${i}.ts`)
+    expect(expectedWorkflows(all, pr(files))).toEqual(["always"])
+  })
+
+  it("expects personal-server-tests on a pull request that changes the personal server", () => {
+    const workflows = JSON.parse(readFileSync(join(process.cwd(), "scripts", "merge-gate-triggers.json"), "utf8"))
+    const names = workflows.map((workflow) => workflow.name)
+    const serverTests = workflows.find((workflow) => /personal-server/i.test(workflow.name))
+    expect(serverTests, names.join(", ")).toBeDefined()
+    expect(expectedWorkflows(workflows, pr(["personal-server/package.json"]))).toContain(serverTests.name)
+    expect(expectedWorkflows(workflows, { event: "merge_group", baseRef: "integration" })).toContain("rust-unit-tests")
+  })
+})
+
+describe("merge-gate-triggers.json", () => {
+  const workflows = buildMergeGateTriggers(process.cwd())
+
+  it("matches the workflow files (regenerate: node scripts/write-merge-gate-triggers.mjs)", () => {
+    const committed = readFileSync(join(process.cwd(), "scripts", "merge-gate-triggers.json"), "utf8")
+    expect(committed).toBe(formatMergeGateTriggers(workflows))
+  })
+
+  // Node's matchesGlob and GitHub's filter patterns agree on "*", "**" as a whole
+  // segment and literal paths. They differ on forms such as "**.js", "!", "?",
+  // "+" and "[]", so a pattern using one must be handled before it is allowed.
+  it("uses only path and branch patterns the gate matches the way GitHub does", () => {
+    const patterns = workflows.flatMap((workflow) =>
+      [workflow.pullRequest, workflow.mergeGroup]
+        .filter(Boolean)
+        .flatMap((filter) => ["paths", "paths-ignore", "branches", "branches-ignore"].flatMap((key) => filter[key] ?? []))
+    )
+    expect(patterns.length).toBeGreaterThan(0)
+    expect(patterns.filter((pattern) => /\*\*[^/]|^!|[?+[\]]/.test(pattern))).toEqual([])
   })
 })

@@ -11,12 +11,14 @@
 // Runs of the same workflow for the same commit (a reopened pull request, a
 // re-run) are reduced to the newest one. Runs of this workflow are ignored.
 //
-// MERGE_GATE_EXPECT names workflows that run on every pull request, and
-// MERGE_GATE_EXPECT_MERGE_QUEUE every workflow that runs on a merge-queue
-// build. The gate keeps waiting until each of them has a run, so a run that
-// GitHub creates late cannot be missed. A renamed workflow makes the gate time
-// out, not pass.
+// The gate also works out which workflows GitHub starts for this event, from
+// each workflow's triggers (scripts/merge-gate-triggers.json, generated from
+// .github/workflows by scripts/write-merge-gate-triggers.mjs) and, on a pull
+// request, the files it changes. It waits until each of them has a run, so a
+// run that GitHub lists late cannot be missed.
 
+import { readFileSync } from "node:fs"
+import { matchesGlob } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const PASSING = new Set(["success", "skipped", "neutral"])
@@ -94,12 +96,61 @@ async function listRuns({ repo, headSha, event, token }) {
   }
 }
 
-export function expectedWorkflows(event, env) {
-  const list = event === "merge_group" ? env.MERGE_GATE_EXPECT_MERGE_QUEUE : env.MERGE_GATE_EXPECT
-  return (list ?? "")
-    .split("\n")
-    .map((name) => name.trim())
-    .filter(Boolean)
+// GitHub's default pull_request activity types.
+const DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
+// GitHub decides path filters from the first 300 changed files only.
+export const PATH_FILTER_FILE_LIMIT = 300
+
+const anyMatch = (value, patterns) => patterns.some((pattern) => matchesGlob(value, pattern))
+
+function branchMatches(filter, baseRef) {
+  if (filter.branches && !anyMatch(baseRef, filter.branches)) return false
+  if (filter["branches-ignore"] && anyMatch(baseRef, filter["branches-ignore"])) return false
+  return true
+}
+
+/**
+ * Whether GitHub starts a workflow with these triggers for this event.
+ * @param {{name: string, pullRequest: object | null, mergeGroup: object | null}} workflow
+ * @param {{event: string, baseRef: string, action?: string, files?: string[]}} context
+ */
+export function workflowStarts(workflow, { event, baseRef, action, files = [] }) {
+  if (event === "merge_group") return workflow.mergeGroup !== null && branchMatches(workflow.mergeGroup, baseRef)
+  const filter = workflow.pullRequest
+  if (event !== "pull_request" || filter === null) return false
+  if (!(filter.types ?? DEFAULT_PULL_REQUEST_TYPES).includes(action)) return false
+  if (!branchMatches(filter, baseRef)) return false
+  if (filter.paths && !files.some((file) => anyMatch(file, filter.paths))) return false
+  if (filter["paths-ignore"] && files.length > 0 && files.every((file) => anyMatch(file, filter["paths-ignore"]))) {
+    return false
+  }
+  return true
+}
+
+// Names of the workflows the gate must see a run of. Past the file limit GitHub's
+// path decision cannot be reproduced, so path-filtered workflows are not waited
+// for; a run of one that GitHub does start still counts once it is listed.
+export function expectedWorkflows(workflows, context) {
+  const pathsKnown = context.event !== "pull_request" || (context.files ?? []).length <= PATH_FILTER_FILE_LIMIT
+  return workflows
+    .filter((workflow) => {
+      const filter = workflow.pullRequest
+      if (!pathsKnown && filter && (filter.paths || filter["paths-ignore"])) return false
+      return workflowStarts(workflow, context)
+    })
+    .map((workflow) => workflow.name)
+    .sort()
+}
+
+async function listChangedFiles({ repo, pullRequest, token }) {
+  const files = []
+  for (let page = 1; page <= 30; page += 1) {
+    const url = `https://api.github.com/repos/${repo}/pulls/${pullRequest}/files?per_page=100&page=${page}`
+    const body = await getJson(url, token)
+    files.push(...body.map((file) => file.filename))
+    if (body.length < 100) break
+  }
+  return files
 }
 
 // The runs list can lag behind a run that just started, so the gate's own run
@@ -120,10 +171,19 @@ async function main() {
     process.env
   const runId = Number(GITHUB_RUN_ID)
   const intervalMs = Number(process.env.MERGE_GATE_INTERVAL_MS ?? 30_000)
-  const expected = expectedWorkflows(event, process.env)
-  if (!repo || !headSha || !event || !runId || !token) {
-    throw new Error("Needs GITHUB_REPOSITORY, HEAD_SHA, GITHUB_EVENT_NAME, GITHUB_RUN_ID and GH_TOKEN.")
+  if (!repo || !headSha || !event || !runId || !token || !process.env.BASE_REF) {
+    throw new Error("Needs GITHUB_REPOSITORY, HEAD_SHA, GITHUB_EVENT_NAME, GITHUB_RUN_ID, GH_TOKEN and BASE_REF.")
   }
+  const workflows = JSON.parse(readFileSync(new URL("./merge-gate-triggers.json", import.meta.url), "utf8"))
+  const files =
+    event === "pull_request" ? await listChangedFiles({ repo, pullRequest: process.env.PR_NUMBER, token }) : []
+  const expected = expectedWorkflows(workflows, {
+    event,
+    baseRef: process.env.BASE_REF.replace(/^refs\/heads\//, ""),
+    action: process.env.EVENT_ACTION,
+    files,
+  })
+  console.log(`Waiting for: ${expected.join(", ") || "no named workflows"}`)
   let lastReport = ""
   let passedOnce = false
   for (;;) {
