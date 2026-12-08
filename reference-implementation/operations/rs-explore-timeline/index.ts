@@ -591,13 +591,21 @@ function decodePlacementMode(value: unknown, kind: string): PlacementMode {
   return value;
 }
 
-/** The typed error for a cursor whose ordering differs from the one this operation reads in. */
-function placementModeMismatch(): Error & { code: string } {
+/**
+ * The one check of a cursor's `placementMode` field against the mode this operation reads in. Both cursors call it
+ * (main on a resume that keeps its positions, Upcoming on every resume). A mismatch is the typed `invalid_cursor`
+ * error. Anything else that must also bind a cursor to the state it was cut in (a repair generation) extends this
+ * function and the payload field beside `placementMode`, not a second mechanism.
+ */
+export function requireCursorPlacement(cursor: { readonly placementMode: PlacementMode }, current: PlacementMode): void {
+  if (cursor.placementMode === current) {
+    return;
+  }
   const typed = new Error(
-    "Explore finished preparing its date index since this page was opened, so its position no longer applies. Reload the page to continue."
+    "Explore was just updated, so this page's position no longer applies. Open Explore again to continue."
   ) as Error & { code: string };
   typed.code = "invalid_cursor";
-  return typed;
+  throw typed;
 }
 
 /** Resolve the placement mode once and pin it into every read the operation makes. */
@@ -1038,8 +1046,8 @@ export async function executeExploreTimeline(
       throw err;
     }
     // A rewind discards the positions, so only a resume that keeps them needs the same ordering.
-    if (!rewindToFirstPage && decoded.placementMode !== placementMode) {
-      throw placementModeMismatch();
+    if (!rewindToFirstPage) {
+      requireCursorPlacement(decoded, placementMode);
     }
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     snapshotSeq = decoded.snapshotSeq;
@@ -1392,9 +1400,7 @@ export async function executeExploreUpcoming(
     upcomingBlob = loaded;
   }
   const cursor = decodeUpcomingCursor(upcomingBlob);
-  if (cursor.placementMode !== placementMode) {
-    throw placementModeMismatch();
-  }
+  requireCursorPlacement(cursor, placementMode);
   const limit = normalizeLimit(input.limit);
   // Resume only the partitions the cursor still carries (the rest were exhausted on
   // an earlier page). Each partition seeks strictly after its own carried position.

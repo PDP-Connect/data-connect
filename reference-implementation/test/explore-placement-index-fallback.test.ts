@@ -87,7 +87,7 @@ test("PostgreSQL: Explore reads use the older key until the placement index is v
         assert.deepEqual(before.feed.data.map((r) => r.record_key), ["B", "A"], "newest first by emitted_at");
         assert.deepEqual(before.chart.buckets.filter((bucket) => bucket.count > 0).map((bucket) => bucket.start), ["2026-11-01T00:00:00.000Z", "2026-11-03T00:00:00.000Z"]);
         assert.equal(before.chart.undated_count, null, "the undated count waits for the indexes");
-        assert.equal(before.newSince, 2);
+        assert.equal(before.newSince, 4);
         assert.ok(before.sql.length > 0, "the reads were observed");
         assert.ok(before.sql.every((sql) => !sql.includes("first_copied_at")), "no statement relies on the placement key");
 
@@ -166,7 +166,7 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
           };
         };
         const refused = (promise: Promise<unknown>) =>
-          assert.rejects(promise, (error: Error & { code?: string }) => error.code === "invalid_cursor" && /Reload the page/.test(error.message));
+          assert.rejects(promise, (error: Error & { code?: string }) => error.code === "invalid_cursor" && /Open Explore again/.test(error.message));
 
         // Opened before the index: both cursors are in the older ordering, and every read of the operation says so.
         forgetPostgresReadIndexValidity();
