@@ -82,13 +82,10 @@ const PAIRS: readonly Pair[] = [
   pair("destructive-foreground", "destructive"),
   pair("human-foreground", "human"),
   pair("muted-foreground", "muted"),
-  pair("on-primary-emphasis", "primary-emphasis"),
-  pair("on-primary-emphasis-soft", "primary-emphasis"),
-  pair("on-primary-emphasis-label", "primary-emphasis"),
   // Secondary text on every opaque surface.
   ...["background", "card", "popover", "secondary", "sidebar"].flatMap((surface) => [pair("muted-foreground", surface), pair("foreground-faint", surface)]),
   // Status, callout and authorship chips: text over its own see-through fill.
-  ...["success", "progress", "warning", "danger", "neutral", "disabled"].map((kind) => pair(`status-${kind}-fg`, `status-${kind}-bg`, PAGE_SURFACES)),
+  ...["success", "progress", "warning", "danger", "neutral"].map((kind) => pair(`status-${kind}-fg`, `status-${kind}-bg`, PAGE_SURFACES)),
   pair("callout-info-fg", "callout-info-bg", PAGE_SURFACES),
   pair("callout-warning-fg", "callout-warning-bg", PAGE_SURFACES),
   ...["protocol", "manifest", "client"].map((kind) => pair(`authorship-${kind}-fg`, `authorship-${kind}-wash`, PAGE_SURFACES)),
@@ -121,20 +118,12 @@ function measure(theme: Theme, pairs: readonly Pair[] = PAIRS): PairResult[] {
 }
 
 /**
- * The pairs below AA 4.5:1 today, none recoloured by the step that added this
- * test. A new failure fails the test, and so does a fix: when a colour is
- * moved, delete its line here in the same change.
+ * The pairs below AA 4.5:1 today. No pair fails now; a new failure fails the
+ * test. The strong-accent fill (primary-emphasis) with its three label colours
+ * and the disabled chip colours were removed instead of recoloured: no
+ * stylesheet or component drew any of them.
  */
-const FAILING_TODAY: readonly string[] = [
-  "dark: on-primary-emphasis on primary-emphasis",
-  "dark: on-primary-emphasis-label on primary-emphasis",
-  "dark: on-primary-emphasis-soft on primary-emphasis",
-  "dark: status-disabled-fg on status-disabled-bg over background",
-  "dark: status-disabled-fg on status-disabled-bg over card",
-  "light: on-primary-emphasis-label on primary-emphasis",
-  "light: status-disabled-fg on status-disabled-bg over background",
-  "light: status-disabled-fg on status-disabled-bg over card",
-];
+const FAILING_TODAY: readonly string[] = [];
 
 test("oklch ratio: black on white is 21:1 and #777 on white is 4.48:1 (the known WCAG values)", () => {
   assert.equal(contrastRatio(parseColor("oklch(0 0 0)"), parseColor("oklch(1 0 0)")), 21);
