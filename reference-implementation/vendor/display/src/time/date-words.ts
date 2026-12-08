@@ -25,6 +25,17 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   return formatter;
 }
 
+/** Ordering key only. A written clock sorts by its written parts. */
+export function storedTimeSortKey(value: PersonTimeValue): number | null {
+  const time = readStoredTime(value);
+  switch (time.kind) {
+    case "unreadable": return null;
+    case "calendar-day": return time.dayMs;
+    case "wall-time": return time.wallMs;
+    case "instant": return time.ms;
+  }
+}
+
 /** A date with no time of day, e.g. "2026-12-01". */
 export function isCalendarDay(at: PersonTimeValue): at is string {
   return readStoredTime(at).kind === "calendar-day";

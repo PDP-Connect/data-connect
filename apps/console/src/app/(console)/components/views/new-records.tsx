@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { formatRelative } from "@pdpp/display";
+import { formatReadDate, formatReadDateTime, readStoredTime, storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
-import { exploreRecordCalendarDate, groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
+import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
-import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
+import { recordClockLabel, recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { readSourceName, type HistorySource } from "../../history/source-names.ts";
@@ -24,7 +25,7 @@ type HiddenKinds = readonly { connectionId: string; stream: string }[];
 /** The records Home may lead with: feed rows with a time, minus the kinds the person hid from Today. One rule for the rows and for the subtitle's count. */
 function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKinds): ExplorerFeedEntry[] {
   const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])))
-  return entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(recordTimeValue(entry))) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+  return entries.filter(entry => isMixedFeedRow(entry) && storedTimeSortKey(recordTimeValue(entry)) !== null && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
 }
 
 /**
@@ -47,7 +48,7 @@ export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZon
 export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | null, hiddenKinds: HiddenKinds = [], timeZone?: string) {
   const eligible = eligibleHomeEntries(entries, hiddenKinds)
   const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
-    .sort((left, right) => Date.parse(recordTimeValue(right)) - Date.parse(recordTimeValue(left)));
+    .sort((left, right) => (storedTimeSortKey(recordTimeValue(right)) ?? 0) - (storedTimeSortKey(recordTimeValue(left)) ?? 0));
   const groups = new Map<string, { total: number; shownRecords: number; shownRows: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string | null; entry: ExplorerFeedEntry; key: string; run?: { label: string; run: readonly ExplorerFeedEntry[] } }[] = [];
 
@@ -76,7 +77,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   // The response is ordered by record time. A page-level has_more flag cannot
   // say which source or day is missing a record. One extra eligible row can.
   const next = eligible[HOME_RECORD_SAMPLE];
-  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(recordTimeValue(next)))
+  const incompleteKey = next
     ? sourceDayKey(next, offset === null ? null : entryDay(next, timeZone ?? offset)) : null;
 
   return visible.map(({ day, entry, key, run }) => {
@@ -97,8 +98,13 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice:
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
   if (offset !== null) return recordClockLabel(value, { offset, timeZone });
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0, language, now); // a written day has no instant to move
-  return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
+  const time = readStoredTime(value);
+  switch (time.kind) {
+    case "calendar-day": return formatReadDate(time, "UTC", language, now);
+    case "wall-time": return formatReadDateTime(time, "UTC", language, now);
+    case "instant": return formatRelative(new Date(time.ms), now);
+    case "unreadable": return null;
+  }
 }
 
 export function NewRecords({ entries, failed, hiddenKinds = [], language, now, sources = [], timezoneOffset, timeZone }: {

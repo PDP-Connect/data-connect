@@ -40,13 +40,15 @@ test("accepts a calendar-date prefix only when explicitly requested", () => {
   assert.equal(parsed.dateTime, "2024-03-15");
 });
 
-test("normalizes offset-less SQL and ISO date-times as UTC instants", () => {
+test("keeps offset-less SQL and ISO date-times as written wall times", () => {
   const sql = parseTimestampValue("2024-01-02 03:04:05");
   const iso = parseTimestampValue("2024-01-02T03:04:05");
   assert.ok(sql);
   assert.ok(iso);
-  assert.equal(sql.date.toISOString(), "2024-01-02T03:04:05.000Z");
-  assert.equal(iso.date.toISOString(), "2024-01-02T03:04:05.000Z");
+  assert.equal(sql.kind, "wall-time");
+  assert.equal(iso.kind, "wall-time");
+  assert.equal(sql.dateTime, "2024-01-02T03:04:05");
+  assert.equal(iso.dateTime, sql.dateTime);
 });
 
 test("uses UTC output before mount for SSR-stable absolute labels and titles", () => {

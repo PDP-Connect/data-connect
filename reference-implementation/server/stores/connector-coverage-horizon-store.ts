@@ -152,8 +152,8 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
       );
       execDynamicSqlAcknowledged(
         `INSERT INTO connector_coverage_horizons
-           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           horizonId,
           connectorInstanceId,
@@ -164,6 +164,7 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
           input.reason,
           confirmedBy,
           note,
+          nowIso(),
         ]
       );
       return {
@@ -247,8 +248,8 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
       );
       await postgresQuery(
         `INSERT INTO connector_coverage_horizons
-           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           horizonId,
           connectorInstanceId,
@@ -259,6 +260,7 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
           input.reason,
           confirmedBy,
           note,
+          nowIso(),
         ]
       );
       return {

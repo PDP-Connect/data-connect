@@ -8,6 +8,7 @@ import {
   formatInstantAbsolute,
   formatRelative,
   formatTimestampTitle,
+  formatWallTimestamp,
   MINUTE,
   parseTimestampValue,
   RELATIVE_CUTOFF,
@@ -29,7 +30,7 @@ import {
  *
  * Prefixed `Ic` to avoid collision with operator-ui imports during migration.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import "./components.css";
 
 export type TimestampMode = "auto" | "relative" | "absolute";
@@ -83,11 +84,9 @@ function useNowTick(enabled: boolean): number | null {
   return now;
 }
 
-function useHasMounted(): boolean {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  return mounted;
-}
+const subscribeNever = () => () => {};
+const clientYear = () => new Date().getUTCFullYear();
+const serverYear = () => null;
 
 function joinClass(...parts: (string | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -104,8 +103,9 @@ export function IcTimestamp({
   className,
 }: IcTimestampProps) {
   const parsed = parseTimestampValue(value, valueKind);
-  const mounted = useHasMounted();
-  const now = useNowTick(mounted && mode !== "absolute");
+  const year = useSyncExternalStore(subscribeNever, clientYear, serverYear);
+  const mounted = year !== null;
+  const now = useNowTick(mounted && parsed?.kind === "instant" && mode !== "absolute");
 
   if (!parsed) {
     const raw = typeof value === "string" ? value : "";
@@ -120,6 +120,15 @@ export function IcTimestamp({
     return (
       <time className={joinClass("pdpp-timestamp", className)} dateTime={parsed.dateTime} title={parsed.raw}>
         {formatCalendarDate(parsed.date)}
+      </time>
+    );
+  }
+
+  if (parsed.kind === "wall-time") {
+    const { label, title } = formatWallTimestamp(parsed, precision, "en-US", year === null ? NaN : Date.UTC(year, 0, 1));
+    return (
+      <time className={joinClass("pdpp-timestamp", className)} dateTime={parsed.dateTime} title={title}>
+        {label}
       </time>
     );
   }
