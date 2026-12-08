@@ -17,6 +17,7 @@ import {
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
 import {
   type PersonScope,
+  personScopeForConnectionOwner,
   personScopeFromBearer,
   personScopeFromOwnerSession,
   personScopeFromOwnerToken,
@@ -47,6 +48,23 @@ test("an install-wide scope is not a person scope", () => {
   assert.equal(requireStorageScope(sweep).kind, "system");
   assert.throws(() => requirePersonScope(sweep), /not an install-wide scope \(nightly sweep\)/);
   assert.throws(() => systemScope("  "), /must name its purpose/);
+});
+
+test("a connection owner's scope is made only during install-wide work", () => {
+  const sweep = systemScope("scheduled syncs");
+  const owner = personScopeForConnectionOwner(sweep, "alice");
+  assert.equal(requirePersonScope(owner).personId, "alice");
+  assert.equal(owner.source, "connection_owner");
+  const alice = personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } });
+  assert.throws(
+    () => personScopeForConnectionOwner(alice as never, "bob"),
+    /only during install-wide work/
+  );
+  assert.throws(
+    () => personScopeForConnectionOwner({ kind: "system", purpose: "forged" } as never, "bob"),
+    /only during install-wide work/
+  );
+  assert.throws(() => personScopeForConnectionOwner(sweep, ""), /no default owner/);
 });
 
 test("a made scope cannot be changed", () => {

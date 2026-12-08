@@ -32,7 +32,7 @@ interface PersonScopeFields {
   /** The person whose rows the call may read or change (the `owner_subject_id`). */
   readonly personId: string;
   /** Which checked credential the person came from. */
-  readonly source: "owner_session" | "bearer" | "owner_token" | "read_authority";
+  readonly source: "owner_session" | "bearer" | "owner_token" | "read_authority" | "connection_owner";
 }
 
 interface SystemScopeFields {
@@ -160,6 +160,24 @@ export function personScopeFromCheckedSubject(
     throw new TypeError("a checked subject is required: this maker has no default owner");
   }
   return personScope(subjectId, source);
+}
+
+/**
+ * The owner of a connection, for work the server starts on its own behalf: a
+ * scheduled sync, a queued repair, a sweep that acts on one connection at a
+ * time. The caller found the connection while doing install-wide work, so it
+ * must hold the `SystemScope` it read the connection under, and it passes the
+ * owner that the connection's own row names (`connector_instances.owner_subject_id`).
+ * Request paths never use this: they take the person from the request.
+ */
+export function personScopeForConnectionOwner(system: SystemScope, ownerSubjectId: string): PersonScope {
+  if (!isStorageScope(system) || system.kind !== "system") {
+    throw new TypeError("a connection owner's scope is made only during install-wide work");
+  }
+  if (typeof ownerSubjectId !== "string" || ownerSubjectId.length === 0) {
+    throw new TypeError("a connection owner is required: this maker has no default owner");
+  }
+  return personScope(ownerSubjectId, "connection_owner");
 }
 
 /**
