@@ -24,6 +24,12 @@ export type Entry = {
 	adminGate?: "bearer" | "session";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
+	/**
+	 * A console page, handler or action that forwards the caller's own session cookie to authorization-server
+	 * routes. console-session-forward-map.json lists the routes; each has its own entry, and the entry's result
+	 * follows from theirs and from the cookie check in console-reach.ts.
+	 */
+	forwardsSession?: true;
 	kind?: string;
 	evidence?: string;
 } & (

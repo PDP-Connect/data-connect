@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The console_session_forward map: for each console page, route handler or server action the manifest marks
- * `console_session_forward`, the authorization-server routes it forwards to. Computed by `console-forward.ts`,
+ * The console session-forward map: for each console page, route handler or server action the manifest marks
+ * `forwardsSession`, the authorization-server routes it forwards to. Computed by `console-forward.ts`,
  * stored in `fixtures/people/console-session-forward-map.json` so a reviewer reads it, and checked by
  * `people-console-forward-map.test.ts`.
  *
@@ -21,13 +21,19 @@ export const MAP_PATH = new URL("../../fixtures/people/console-session-forward-m
 
 export type ForwardMap = Record<string, string[]>;
 
-export function loadManifestEntries(): Record<string, { result: string; code?: string }> {
-	return (JSON.parse(readFileSync(MANIFEST, "utf8")) as { entries: Record<string, { result: string; code?: string }> }).entries;
+export interface ManifestRow {
+	result: string;
+	code?: string;
+	forwardsSession?: true;
+}
+
+export function loadManifestEntries(): Record<string, ManifestRow> {
+	return (JSON.parse(readFileSync(MANIFEST, "utf8")) as { entries: Record<string, ManifestRow> }).entries;
 }
 
 export function sessionForwardKeys(entries = loadManifestEntries()): string[] {
 	return Object.entries(entries)
-		.filter(([, entry]) => entry.code === "console_session_forward")
+		.filter(([, entry]) => entry.forwardsSession === true)
 		.map(([key]) => key)
 		.sort();
 }
@@ -77,7 +83,7 @@ export function loadMap(): StoredMap {
 }
 
 const DOC =
-	"For each console page, route handler or server action the access manifest marks console_session_forward: the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is not in `reviewed` with a reason. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write";
+	"For each console page, route handler or server action the access manifest marks forwardsSession: the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is not in `reviewed` with a reason. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write";
 
 if (process.argv.includes("--write") && process.argv[1]?.endsWith("console-forward-map.ts")) {
 	const computed = computeMap();

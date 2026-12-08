@@ -3,11 +3,11 @@
 
 /**
  * A console page, route handler or server action that forwards the owner's session cookie to the authorization
- * server cannot be replayed without the Next.js runtime, so the access manifest marks it `console_session_forward`.
+ * server cannot be replayed without the Next.js runtime, so the access manifest marks it `forwardsSession`.
  * That mark is only safe when the routes it forwards to are known and each has its own entry. This test keeps
  * `fixtures/people/console-session-forward-map.json` true:
  *
- *   - every `console_session_forward` entry has a map row, and every map row has an entry;
+ *   - every `forwardsSession` entry has a map row, and every map row has an entry;
  *   - the map equals what the call graph reads from the console source today, so an action that starts calling a
  *     route not in the map fails here and names the route;
  *   - every route in the map has its own manifest entry, and none is itself a console entry;
@@ -64,7 +64,7 @@ function entryProblems(routes: StoredMap["routes"], entries: Entries): string[] 
 		for (const route of list) {
 			const entry = entries[route];
 			if (!entry) problems.push(`${key} forwards to ${route}, which has no manifest entry`);
-			else if (entry.code === "console_session_forward") problems.push(`${key} forwards to ${route}, which is itself a console entry`);
+			else if (route.startsWith("console ")) problems.push(`${key} forwards to ${route}, which is itself a console entry`);
 		}
 	}
 	return problems;
@@ -97,7 +97,7 @@ before(async () => {
 	}
 });
 
-test("the forward map has a row for every console_session_forward entry and no other", () => {
+test("the forward map has a row for every forwardsSession entry and no other", () => {
 	const wanted = sessionForwardKeys();
 	const have = Object.keys(loadMap().routes).sort();
 	assert.deepEqual(
