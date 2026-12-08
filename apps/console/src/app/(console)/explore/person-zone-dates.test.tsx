@@ -11,7 +11,7 @@ import { madeDate } from "../deployment/tokens/token-model.ts";
 import { dayLabel, personDate, personDay } from "../history/day-cut.ts";
 import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { ConnectionConfirmation } from "../sources/[connector]/connection-confirmation.tsx";
-import { recordDateLabel } from "../sources/[connector]/source-dates.ts";
+import { recordDateLabel, sourceDateLabel } from "../sources/[connector]/source-dates.ts";
 
 Object.assign(globalThis, { React });
 
@@ -80,6 +80,24 @@ test("a data source's newest record is 'today' on the person's day, not UTC's", 
   assert.equal(recordDateLabel(earlierThatDay, LOS_ANGELES, "en-US", now), "today");
   assert.equal(recordDateLabel(earlierThatDay, "UTC", "en-US", now), "yesterday");
   assert.equal(recordDateLabel("2026-12-03T20:00:00Z", LOS_ANGELES, "en-US", now), "yesterday");
+});
+
+test("a record dated today stays today for a viewer west of UTC, however late in UTC it is", () => {
+  const now = Date.parse("2026-12-08T18:00:00Z"); // 10:00 on Dec 8 in Los Angeles
+  assert.equal(recordDateLabel("2026-12-08", LOS_ANGELES, "en-US", now), "today");
+  assert.equal(recordDateLabel("2026-12-07", LOS_ANGELES, "en-US", now), "yesterday");
+});
+
+test("a padded stored day still reads as its day", () => {
+  const now = Date.parse("2026-12-08T18:00:00Z");
+  assert.equal(sourceDateLabel(" 2026-12-08 ", LOS_ANGELES, "en-US", now), "today");
+  assert.equal(sourceDateLabel("not a date", LOS_ANGELES, "en-US", now), "Time not available");
+});
+
+test("a record row's relative time follows the person's language, not the server's", () => {
+  const now = Date.parse("2026-12-08T18:00:00Z");
+  const html = renderToStaticMarkup(React.createElement(RecordRow, { entry: entry("2026-12-05T18:00:00Z"), language: "de-DE", now, zone: "UTC" }));
+  assert.match(html, /vor 3 Tagen/);
 });
 
 test("a confirmed-on date in the technical details is the person's day", () => {
