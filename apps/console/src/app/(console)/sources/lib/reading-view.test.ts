@@ -160,10 +160,25 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("with no declared kinds no author is named and nothing is a step", () => {
-  const items = readingEntries(mixed, noKindsEdge);
-  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
-  assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
+test("without declared author values, safe sender words are tidied and tool and system rows stay unfolded", () => {
+  const values = ["  assistant  ", "user", "system", "tool", "other Sender", "a1b2c3d4e5f6", "a1b2 c3d4 e5f6", "Actor <name@example.test>", "42", "A\u200Bctor", null];
+  const names = ["Assistant", "User", "System", "Tool", "Other Sender", null, null, null, null, null, null];
+  const items = readingEntries(values.map((role, index) => record(String(index), { content: "Sample message", role })), noKindsEdge);
+  assert.deepEqual(items.map((item) => item.kind), values.map(() => "message"));
+  assert.deepEqual(items.map((item) => item.kind === "message" ? item.by : null),
+    names.map((name) => name === null ? null : { name, who: "other" }));
+});
+
+test("an ineffective author declaration does not expose an unclassified value", () => {
+  const streams = chatgptStreams();
+  const role = streams.find((stream) => stream.name === "messages")?.schema?.properties.role;
+  assert.ok(role);
+  role.x_pdpp_actor_values = { self: ["example"], other: ["example"] };
+  const edge = readingViewEdge(streams as never, "conversations");
+  assert.ok(edge);
+  assert.deepEqual(readingEntries([record("r1", { content: "Sample message", role: "example" })], edge), [
+    { by: null, id: "r1", kind: "message", text: "Sample message" },
+  ]);
 });
 
 test("text in the declared safe-escape encoding is decoded; other text is left alone", () => {

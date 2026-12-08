@@ -202,15 +202,15 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.indexOf("Technical details") > fold);
 });
 
-test("a manifest that declares no actor values names no author and hides no step", async () => {
+test("a manifest that declares no actor values tidies safe sender words and hides no step", async () => {
   manifestStreams = chatgptStreams({ actorValues: false });
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    // The declared event time still shows above each message, with no author beside it.
+    // Nothing is called You or the service, and no row is folded as a step.
     assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
-    assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
-    assert.ok(!html.includes("User") && !html.includes("Assistant"));
+    // The safe sender words are tidied and shown.
+    assert.ok(html.includes("User") && html.includes("Assistant"));
   } finally {
     manifestStreams = manifest.streams;
   }

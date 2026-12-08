@@ -351,9 +351,11 @@ export default async function RecordDetailPage({
   // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
   const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
     if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
-    const classes = declaredActorValues((fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined)?.x_pdpp_actor_values);
-    const by = classes ? readingAuthorOf(classes, value) : null;
-    return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
+    const property = fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined;
+    const classes = declaredActorValues(property?.x_pdpp_actor_values);
+    const declared = property !== undefined && Object.hasOwn(property, "x_pdpp_actor_values");
+    const by = readingAuthorOf(classes, value, declared);
+    return by ? readingAuthorLabel(by, serviceName) : undefined;
   };
   const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { parseTimestampValue } from "@pdpp/display";
+import { undeclaredActorDisplayName } from "../../../../../../../reference-implementation/vendor/display/src/record/record-preview.ts";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -12,7 +13,7 @@ import { parseTimestampValue } from "@pdpp/display";
  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
  *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
  *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
- *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
+ *     and `step` (system or tool rows, not shown by themselves). Without it a safe, tidied sender name may be shown;
  *   - when it was written: the child field declaring `x_pdpp_role: event-time`;
  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
@@ -76,6 +77,8 @@ export interface ReadingEdge {
   bodyMarkdown?: true;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
+  /** A present but unusable declaration must not fall back to exposing actor values. */
+  actorValuesDeclared?: true;
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
@@ -99,7 +102,9 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     return null;
   }
   const pathField = fieldWithRole(child, "reading-path");
-  const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
+  const actorProperty = child.schema?.properties?.[actorField];
+  const actorValues = declaredActorValues(actorProperty?.x_pdpp_actor_values);
+  const actorValuesDeclared = actorProperty !== undefined && Object.hasOwn(actorProperty, "x_pdpp_actor_values");
   const properties = child.schema?.properties ?? {};
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
   const eventTimeField = isEventTime(child.cursor_field) ? child.cursor_field : Object.keys(properties).find(isEventTime);
@@ -108,7 +113,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
-    ...(actorValues ? { actorValues } : {}),
+    ...(actorValues ? { actorValues } : actorValuesDeclared ? { actorValuesDeclared: true as const } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
     ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
@@ -194,8 +199,12 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
 /** The owner, the data source, or another actor whose declared value is shown as written. */
 export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
 
-/** Who an actor value is, by the classes the manifest declares. Null when it names nobody: not listed, or a step. */
-export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown): ReadingAuthor | null {
+/** Use a declared class when available; only an absent declaration permits a plain sender name. */
+export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown, actorValuesDeclared = false): ReadingAuthor | null {
+  if (!actorValues && !actorValuesDeclared) {
+    const name = undeclaredActorDisplayName(actor);
+    return name === undefined ? null : { name, who: "other" };
+  }
   const actorClass = typeof actor === "string" ? actorValues?.[actor] : undefined;
   if (actorClass === "other" && typeof actor === "string") {
     return { name: actor, who: "other" };
@@ -215,8 +224,7 @@ export type ReadingItem =
 
 /**
  * The records with something to read. A record with no text is not a row. A record whose actor the
- * manifest declares a `step` joins the run of steps around it; messages name their author only when
- * the manifest declares what the actor value is.
+ * manifest declares a `step` joins the run of steps around it. An undeclared sender is never a step.
  */
 export function readingEntries(
   records: readonly { id: string; data: Record<string, unknown> }[],
@@ -239,7 +247,7 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      const by = readingAuthorOf(edge.actorValues, actor);
+      const by = readingAuthorOf(edge.actorValues, actor, edge.actorValuesDeclared);
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
       items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
