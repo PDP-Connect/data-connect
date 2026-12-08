@@ -135,7 +135,8 @@ the read. The CLI does not guess a connection or retry an ambiguous read;
 errors preserve the server's `available_connections` choices.
 Unknown flags fail before a request and list the valid flags for that command.
 
-Reads write returned rows to stdout even when results are incomplete.
+A read writes rows to stdout only when it is complete or `--allow-partial` was
+given; a refused read writes nothing to stdout.
 A read is incomplete when the server returns a `partial_results` warning, or
 `has_more: true` without a usable `next_cursor`. An incomplete read returns
 `incomplete_results` and exits 7 in JSON, JSONL, and table formats, even when

@@ -6,12 +6,8 @@
 //
 //   POST /v1/owner/recovery-key/export   -> { data: { code: string } }
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the SAME guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`, `owner-control.ts`). No new auth scheme, and no
-// new secret-exposure surface: the owner is already authenticated by the time
-// they reach Settings, over the same HTTPS-to-loopback channel every other
-// owner route already carries session material on.
+// Auth: the shared recovery-export guard requires an active admin, a current
+// password, and CSRF proof when cookies are present.
 //
 // Why this route exists at all (see local/HOST-BRIDGE-DESIGN-0918.md): the
 // console window is `WebviewUrl::External` and never gets Tauri's `invoke()`
@@ -55,19 +51,17 @@ interface AppLike {
 
 export interface MountOwnerRecoveryKeyContext {
   handleError: (res: unknown, err: unknown) => void
-  /** Re-asks for the owner password before every export, the same check as the recovery kit. */
+  /** Re-asks for the password before every export, the same check as the recovery kit. Runs after `requireAdmin`. */
   ownerPassword: OwnerPasswordCheck
-  requireOwner: MiddlewareHandler
-  requireToken: MiddlewareHandler
+  /** Admin-only gate: an admin's own sign-in, no password (the re-ask above is the second gate). */
+  requireAdmin: MiddlewareHandler
   store: RecoveryKeyStore
 }
 
 export function mountOwnerRecoveryKey(app: AppLike, ctx: MountOwnerRecoveryKeyContext): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
-
   app.post(
     "/v1/owner/recovery-key/export",
-    ...guarded,
+    ctx.requireAdmin,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         if (!(await passOwnerPasswordGate(ctx.ownerPassword, req, res))) return

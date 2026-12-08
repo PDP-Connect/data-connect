@@ -9,7 +9,7 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.27",
+	"version": "0.1.35",
 	"display_name": "Apple Photos",
 	"brand": {
 		"icon": "icon.svg",
@@ -146,6 +146,7 @@
 			}
 		],
 	"reason_display_messages": {
-		"export_not_found": "We couldn't find an export to import"
+		"export_not_found": "We couldn't find an export to import",
+		"source_incomplete": "Some files weren't imported because their file type isn't supported"
 	}
 }

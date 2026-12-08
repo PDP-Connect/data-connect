@@ -279,6 +279,7 @@ test(
           database: string;
           file: string;
           path: string;
+          startupSchema: "cold" | "prebootstrapped";
         });
       for (const provision of provisionLines) {
         if (isDedicatedPostgresTestDatabaseName(provision.database)) {
@@ -299,6 +300,11 @@ test(
         "cold-bootstrap",
         `a cold-required file must be bootstrapped from scratch even though a template exists for this run; the runner reported ${JSON.stringify(record.path)}`
       );
+      assert.equal(
+        record.startupSchema,
+        "cold",
+        "a cold-required file must not receive the prebootstrapped-schema startup option"
+      );
       const eligibleRecord = provisionLines.find((entry) => entry.file === ELIGIBLE_TARGET);
       assert.ok(
         eligibleRecord,
@@ -308,6 +314,11 @@ test(
         eligibleRecord.path,
         "template-clone",
         `a template-eligible file must be cloned from the run's template; the runner reported ${JSON.stringify(eligibleRecord.path)}`
+      );
+      assert.equal(
+        eligibleRecord.startupSchema,
+        "prebootstrapped",
+        "only the template clone may opt out of repeating schema bootstrap"
       );
       assert.doesNotMatch(
         output,

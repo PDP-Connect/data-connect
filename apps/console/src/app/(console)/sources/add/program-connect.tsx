@@ -88,7 +88,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
           {view.kind === "synced" ? (
             <>
               {programCopy.synced(name)}{" "}
-              <Link className="underline underline-offset-2" href={`/sources/${encodeURIComponent(view.connectionId)}`}>{programCopy.seeData}</Link>
+              <Link className="underline underline-offset-2" href={`/data-sources/${encodeURIComponent(view.connectionId)}`}>{programCopy.seeData}</Link>
             </>
           ) : null}
         </p>

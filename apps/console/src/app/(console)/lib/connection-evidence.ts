@@ -18,6 +18,7 @@
  * without a browser harness.
  */
 
+import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
 import type {
@@ -142,9 +143,9 @@ export function summarizeAxisChips(
     if (axes.outbox === "unknown") {
       out.push({
         ...outbox,
-        label: "Outbox · evidence unavailable",
+        label: "Saved uploads · evidence unavailable",
         title:
-          "This local collector's outbox evidence could not be read right now. It is not a current data-loss signal; retry, or open the connection's diagnostics for the device state.",
+          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source's technical details to see the computer's state.",
         value: "evidence unavailable",
       });
     } else {
@@ -182,7 +183,7 @@ export function withCoverageAsOf(
   return {
     ...chip,
     label: `${chip.label} as of ${committedAt}`,
-    title: `${chip.title} This is a fact about run ${asOf.run_id} (release ${asOf.artifact_digest}), committed at ${committedAt} as collection revision ${asOf.collection_revision}. A later run the reference has not heard about is not reflected.`,
+    title: `${chip.title} This comes from sync ${asOf.run_id} (version ${asOf.artifact_digest}), saved at ${committedAt} as revision ${asOf.collection_revision}. A newer sync that DataConnect has not heard about is not included.`,
     value: `${chip.value} as of ${committedAt}`,
   };
 }
@@ -225,7 +226,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "blocked on you",
     ownerActionNeeded: true,
     title:
-      "A coverage gap is blocked on open owner attention (such as re-auth or a prompt). A run cannot make progress until you act; open the connection's attention to resolve it.",
+      "Some data cannot be copied until you act, for example by signing in again. Open this source's alert to fix it.",
     tone: "warning",
     value: "awaiting_owner",
   },
@@ -233,7 +234,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "checking coverage",
     ownerActionNeeded: false,
     title:
-      "Active work is expected to produce coverage evidence. This is a checking state, not an owner-action prompt.",
+      "DataConnect is checking what it has. You do not need to do anything.",
     tone: "neutral",
     value: "checking",
   },
@@ -249,7 +250,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "refresh due",
     ownerActionNeeded: true,
     title:
-      "Coverage is complete but the retained data has gone stale, and this connection needs an owner-initiated run to refresh — either because it refreshes only when you run it, or because it refreshes on schedule but may need your bounded help to catch up. Start a run on your instance to bring it current. This is aged data, not missing data.",
+      "Everything was copied, but it is out of date. Start a sync to bring it up to date. This data is old, not missing.",
     tone: "warning",
     value: "owner_refresh_due",
   },
@@ -257,7 +258,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "resumes collection",
     ownerActionNeeded: false,
     title:
-      "There is outstanding work an ordinary future run is expected to pick up — an open boundary or retryable gap. Records already collected stay valid; no owner action is needed.",
+      "Some data is still to be copied. The next sync should pick it up. Records already copied stay valid. You do not need to do anything.",
     tone: "warning",
     value: "resumable",
   },
@@ -265,7 +266,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "won't backfill",
     ownerActionNeeded: false,
     title:
-      "An outstanding gap will not backfill on its own — the source or connector cannot recover it without a change. Records already collected stay valid and usable; open the latest run to see which streams are affected.",
+      "Some data will not be copied on its own. The source or connector needs a change first. Records already copied stay valid. Open the latest sync to see which types of data are affected.",
     tone: "danger",
     value: "terminal",
   },
@@ -273,7 +274,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "not measured",
     ownerActionNeeded: false,
     title:
-      "Coverage evidence is not available in the latest report. This is not an owner-action prompt and not an active checking state.",
+      "DataConnect cannot tell yet whether it copied everything. You do not need to do anything.",
     tone: "neutral",
     value: "unmeasured",
   },
@@ -290,7 +291,7 @@ export function formatForwardDisposition(
   disposition: RefForwardDisposition | null | string | undefined,
   options: { coverageReportedCollected?: boolean } = {}
 ): ForwardDispositionSummary | null {
-  if (disposition === null || disposition === undefined) {
+  if (disposition === null || disposition === undefined || disposition.trim().length === 0) {
     return null;
   }
   if (disposition === "complete" && options.coverageReportedCollected === true) {
@@ -298,17 +299,17 @@ export function formatForwardDisposition(
       ...FORWARD_DISPOSITION_LABELS.complete,
       label: "nothing owed (reported)",
       title:
-        "The connector reports it collected everything and nothing in the run contradicts that. PDP Connect has not independently checked coverage; a future run re-checks the source.",
+        "The connector says it copied everything, and nothing in the sync contradicts that. DataConnect has not checked this itself. A later sync checks the source again.",
       tone: "neutral",
     };
   }
-  if (disposition !== undefined && Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
+  if (Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
     return FORWARD_DISPOSITION_LABELS[disposition as RefForwardDisposition];
   }
   return {
     label: "unknown",
     ownerActionNeeded: false,
-    title: `The reference reported a forward disposition "${disposition}" this console does not recognize.`,
+    title: `Code: ${disposition.trim()}`,
     tone: "neutral",
     value: disposition as RefForwardDisposition,
   };
@@ -538,19 +539,19 @@ function formatOutboxCountScale(counts: RefLocalDeviceProgress["outbox_counts"] 
   const deadLetter = counts.dead_letter ?? 0;
   const backlog = counts.backlog_open ?? 0;
   if (pending > 0) {
-    parts.push(`${pending.toLocaleString()} pending`);
+    parts.push(`${pending.toLocaleString()} waiting`);
   }
   if (retrying > 0) {
-    parts.push(`${retrying.toLocaleString()} retrying`);
+    parts.push(`${retrying.toLocaleString()} trying again`);
   }
   if (staleLeases > 0) {
-    parts.push(`${staleLeases.toLocaleString()} stale lease${staleLeases === 1 ? "" : "s"}`);
+    parts.push(`${staleLeases.toLocaleString()} upload${staleLeases === 1 ? "" : "s"} started and not finished`);
   }
   if (deadLetter > 0) {
     parts.push(`${deadLetter.toLocaleString()} failed upload${deadLetter === 1 ? "" : "s"}`);
   }
   if (backlog > 0) {
-    parts.push(`${backlog.toLocaleString()} backlog`);
+    parts.push(`${backlog.toLocaleString()} detail${backlog === 1 ? "" : "s"} still to copy`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -571,7 +572,7 @@ export function summarizeOutboxStallRemediation(
 
   // Render recovery only from the server-owned control action. A raw stalled
   // axis can lag terminal reconciliation and should not create a recovery loop.
-  const label = backlogCondition.remediation?.label ?? "Inspect the local collector backlog";
+  const label = backlogCondition.remediation?.label ?? "Look at what DataConnect on that computer has saved";
   return {
     label,
     reason: humanizeReason(backlogCondition.reason),
@@ -599,29 +600,31 @@ export function formatSourceHeartbeat(
   const observed = source.last_heartbeat_status ?? null;
   if (health === "stale") {
     return {
-      dimension: "Heartbeat",
-      label: "Heartbeat · stale",
+      dimension: "Check-in",
+      label: "Check-in · stale",
+      // A status with no name is not written into the sentence; the page keeps it as a labelled code.
       title: observed
-        ? `Last reported "${observed}", but that check-in is older than the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease, so it no longer describes the collector's current state.`
-        : `No check-in within the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease.`,
+        ? `DataConnect there last said ${enumLabel(observed) === null ? "something" : `“${enumLabel(observed)}”`}, but that was more than ${formatLeaseWindow(source.heartbeat_lease_ms)} ago, so it may be out of date.`
+        : `No check-in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
       tone: "warning",
       value: "stale",
     };
   }
   if (health === "unknown") {
     return {
-      dimension: "Heartbeat",
-      label: "Heartbeat · unknown",
-      title: "No usable heartbeat has been recorded for this source.",
+      dimension: "Check-in",
+      label: "Check-in · unknown",
+      title: "No usable check-in has been recorded for this source.",
       tone: "neutral",
       value: "unknown",
     };
   }
   return {
-    dimension: "Heartbeat",
-    label: `Heartbeat · ${health}`,
-    title: `Reported within the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease.`,
-    tone: health === "blocked" ? "danger" : "neutral",
+    dimension: "Check-in",
+    label: `Check-in · ${enumLabel(health) ?? "Reported"}`,
+    title: `Checked in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
+    // A health DataConnect has no name for could be a bad one a newer collector reports: warn, and the page shows its code.
+    tone: health === "blocked" ? "danger" : enumLabel(health) === null ? "warning" : "neutral",
     value: health,
   };
 }
@@ -633,9 +636,10 @@ function formatLeaseWindow(leaseMs: number | undefined): string {
   }
   const minutes = Math.round(leaseMs / 60_000);
   if (minutes < 60) {
-    return `${minutes}-minute`;
+    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
   }
-  return `${Math.round(minutes / 60)}-hour`;
+  const hours = Math.round(minutes / 60);
+  return hours === 1 ? "1 hour" : `${hours} hours`;
 }
 
 export function formatSourceOutboxState(
@@ -643,54 +647,55 @@ export function formatSourceOutboxState(
 ): AxisChip {
   const state = source.outbox_state ?? "unknown";
   const diagnostics = source.outbox_diagnostics ?? null;
+  const unreported = "not reported";
   const counts = diagnostics
     ? [
-        `pending ${diagnostics.pending ?? 0}`,
-        `retrying ${diagnostics.retrying ?? 0}`,
-        `stale ${diagnostics.stale_leases ?? 0}`,
-        `failed upload ${diagnostics.dead_letter ?? 0}`,
-        `backlog ${diagnostics.backlog_open ?? 0}`,
+        `waiting ${diagnostics.pending ?? unreported}`,
+        `trying again ${diagnostics.retrying ?? unreported}`,
+        `not finished ${diagnostics.stale_leases ?? unreported}`,
+        `failed ${diagnostics.dead_letter ?? unreported}`,
+        `details to copy ${diagnostics.backlog_open ?? unreported}`,
       ].join(" · ")
-    : "no granular outbox diagnostics reported";
+    : "No detailed count of saved uploads was reported.";
 
   switch (state) {
     case "dead_letter":
       return {
-        dimension: "Outbox",
-        label: "Outbox · failed uploads",
+        dimension: "Saved uploads",
+        label: "Saved uploads · failed",
         title: counts,
         tone: "danger",
         value: "failed uploads",
       };
     case "stale":
       return {
-        dimension: "Outbox",
-        label: "Outbox · stale lease",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not finished",
         title: counts,
         tone: "danger",
-        value: "stale lease",
+        value: "not finished",
       };
     case "retrying":
-      return { dimension: "Outbox", label: "Outbox · retrying", title: counts, tone: "warning", value: "retrying" };
+      return { dimension: "Saved uploads", label: "Saved uploads · trying again", title: counts, tone: "warning", value: "retrying" };
     case "pending":
-      return { dimension: "Outbox", label: "Outbox · pending", title: counts, tone: "neutral", value: "pending" };
+      return { dimension: "Saved uploads", label: "Saved uploads · waiting", title: counts, tone: "neutral", value: "pending" };
     case "backlog":
-      return { dimension: "Outbox", label: "Outbox · backlog", title: counts, tone: "warning", value: "backlog" };
+      return { dimension: "Saved uploads", label: "Saved uploads · details to copy", title: counts, tone: "warning", value: "backlog" };
     case "drained":
-      return { dimension: "Outbox", label: "Outbox · drained", title: counts, tone: "success", value: "drained" };
+      return { dimension: "Saved uploads", label: "Saved uploads · all sent", title: counts, tone: "success", value: "drained" };
     // B2: "no evidence taken" uses ONE owner-facing word everywhere.
     case "unknown":
       return {
-        dimension: "Outbox",
-        label: "Outbox · not measured",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not measured",
         title: counts,
         tone: "neutral",
         value: "not measured",
       };
     default:
       return {
-        dimension: "Outbox",
-        label: "Outbox · not measured",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not measured",
         title: counts,
         tone: "neutral",
         value: "not measured",
@@ -773,7 +778,7 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
     return {
       label: formatTotalRecordsLabel(overview.totalRecords, overview.totalRecordsState, "records"),
       reliable: false,
-      title: `Records count unverified: the latest snapshot is ${overview.totalRecordsState}`,
+      title: `Records are being recounted, so this figure may be behind (the latest snapshot is ${overview.totalRecordsState})`,
     };
   }
   return {
@@ -1059,6 +1064,8 @@ export interface AutoPausedBanner {
 export function deriveAutoPausedBanner(
   schedule:
     | {
+        effective_mode: RefSchedule["effective_mode"];
+        enabled: boolean;
         scheduler_backoff: {
           backoff_applied: boolean;
           consecutive_failures: number;
@@ -1070,6 +1077,9 @@ export function deriveAutoPausedBanner(
     | null
     | undefined
 ): AutoPausedBanner | null {
+  if (!schedule?.enabled || schedule.effective_mode !== "automatic") {
+    return null;
+  }
   const backoff = schedule?.scheduler_backoff;
   if (!backoff?.backoff_applied) {
     return null;
@@ -1124,8 +1134,10 @@ export function derivePrimaryRowAction(input: {
 }
 
 export interface CollectionRateReadout {
-  /** "last backed off to Xms (reason)" or null when no back-off has fired. */
+  /** Plain sentence, or null when the request rate was never lowered. */
   backoffLabel: string | null;
+  /** The source's own reason for the slowdown: shown as a labelled code beside the sentence, never inside it. */
+  backoffCode: string | null;
   /** "ceiling N/min" sub-line. */
   ceilingLabel: string;
   /** "current N/min" headline. */
@@ -1160,9 +1172,13 @@ export function formatCollectionRateReadout(
     typeof backoff.at_interval_ms === "number" &&
     Number.isFinite(backoff.at_interval_ms) &&
     typeof backoff.reason === "string"
-      ? `last backed off to ${backoff.at_interval_ms.toLocaleString()}ms (${backoff.reason})`
+      ? [
+          "DataConnect slowed down its requests to this source after it pushed back.",
+          `Interval at slowdown: ${backoff.at_interval_ms.toLocaleString()}ms.`,
+        ].join(" ")
       : null;
   return {
+    backoffCode: backoffLabel === null ? null : backoff?.reason?.trim() || null,
     backoffLabel,
     ceilingLabel: `ceiling ${rate.ceiling_rate_per_min.toLocaleString()}/min · interval ${rate.ceiling_interval_ms.toLocaleString()}ms`,
     currentLabel: `${rate.effective_rate_per_min.toLocaleString()}/min · interval ${rate.current_interval_ms.toLocaleString()}ms`,

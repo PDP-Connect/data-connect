@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ import {
   initiateGrant,
   listActiveTokensForOwnerClient,
   parsePendingConsentRequestUri,
+  registerDynamicClient as registerOwnedClient,
   revokeOwnerClientTokenByPublicId,
 } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -32,6 +34,8 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
+const TEST_OWNER = "u1";
+
 // Real ingest resolves the acting owner subject from the request's bearer
 // token (`getOwnerTokenSubjectId` in server/index.ts), independent of
 // `runConnector`'s own `ownerSubjectId` option (always null in this suite).
@@ -40,7 +44,7 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 // via the real store — mirrors the exact production wiring in
 // server/index.ts's `createController({ admitRunConnection: ... })`.
 function fakeAdmitRunConnection(
-  ownerSubjectIdDefault = "u1"
+  ownerSubjectIdDefault = TEST_OWNER
 ): (input: {
   connectorId: string;
   connectorInstanceId: string | null;
@@ -71,7 +75,7 @@ function fakeEchoAdmitRunConnection(): (input: {
   ownerSubjectId: string | null;
 }) => Promise<{ connectorId: string; connectorInstanceId: string; ownerSubjectId: string }> {
   return ({ connectorId, connectorInstanceId, ownerSubjectId: requestedOwnerSubjectId }) => {
-    const ownerSubjectId = requestedOwnerSubjectId || "u1";
+    const ownerSubjectId = requestedOwnerSubjectId || TEST_OWNER;
     const exactId = connectorInstanceId ?? `cin_${ownerSubjectId}_${connectorId.replace(/[^a-z0-9]+/gi, "_")}`;
     return Promise.resolve({ connectorId, connectorInstanceId: exactId, ownerSubjectId });
   };
@@ -218,11 +222,13 @@ interface StartServerOptions {
   asPort?: number;
   dbPath?: string;
   dynamicClientRegistrationInitialAccessTokens?: string[];
+  ownerAuthSubjectId?: string;
   preRegisteredPublicClients?: unknown;
   quiet?: boolean;
   rsPort?: number;
 }
-const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
+const startServer = (opts: StartServerOptions) =>
+  startServerUntyped({ ownerAuthSubjectId: TEST_OWNER, ...opts }) as unknown as Promise<ClosableServer>;
 
 interface PreparedStatement {
   all: <T = Record<string, unknown>>(...params: unknown[]) => T[];
@@ -433,6 +439,7 @@ interface NativeHarnessContext {
 async function withNativeHarness(fn: (ctx: NativeHarnessContext) => Promise<void>): Promise<void> {
   const nativeManifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8"));
   const server = await startServer({
+    ownerAuthSubjectId: "employee_1",
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -458,7 +465,7 @@ async function seedSpotify(
   options: { connectorInstanceId?: string; ownerSubjectId?: string } = {}
 ) {
   return runConnector({
-    admitRunConnection: fakeAdmitRunConnection(options.ownerSubjectId ?? "u1"),
+    admitRunConnection: fakeAdmitRunConnection(options.ownerSubjectId ?? TEST_OWNER),
     connectorId: manifest.connector_id as string,
     connectorPath: join(REFERENCE_IMPL_DIR, "connectors/seed/index.ts"),
     ...(options.connectorInstanceId ? { connectorInstanceId: options.connectorInstanceId } : {}),
@@ -913,7 +920,7 @@ test("event spine", async (t) => {
   for (const batch of [false, true]) {
     await t.test(`persists credential-free ${batch ? "batch" : "grant"} device lifecycle events`, async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
         const details = (batch ? ["top_artists", "recently_played"] : ["top_artists"]).map((name) => ({
           access_mode: "single_use",
@@ -934,10 +941,10 @@ test("event spine", async (t) => {
         const review = await getPendingConsent(deviceCode, {
           confirmedApproveAll: true,
           finalizeReview: true,
-          subjectId: "u1",
+          subjectId: TEST_OWNER,
         });
         assert.ok(review?.reviewRevision);
-        await approveGrant(deviceCode, "u1", { approval_review_revision: review.reviewRevision });
+        await approveGrant(deviceCode, TEST_OWNER, { approval_review_revision: review.reviewRevision });
         const exchange = await exchangeGrantScopedDeviceCode({
           clientId: "concert_recommendation_app",
           deviceCode,
@@ -949,7 +956,7 @@ test("event spine", async (t) => {
         const denied = await begin();
         const deniedCode = parsePendingConsentRequestUri(denied.request_uri);
         assert.ok(deniedCode);
-        await denyGrant(deniedCode);
+        await denyGrant(deniedCode, { scope: scopeFor("owner_local") });
         await assert.rejects(exchangeGrantScopedDeviceCode({
           clientId: "concert_recommendation_app",
           deviceCode: deniedCode,
@@ -978,14 +985,17 @@ test("event spine", async (t) => {
 
   await t.test("persists stable token audit fingerprints across public issuance and revocation", async () => {
     await withHarness(async ({ asUrl }) => {
-      const registration = await registerDynamicClient(asUrl, {
-        client_name: "Token audit regression",
-        redirect_uris: ["https://audit.example/callback"],
-        token_endpoint_auth_method: "none",
-      });
-      assert.equal(registration.status, 201);
-      const clientId = requirePathSegment(registration.body.client_id, "client_id");
-      const bearer = await issueOwnerToken(asUrl, "u1", clientId);
+      const registration = await registerOwnedClient(
+        {
+          client_name: "Token audit regression",
+          redirect_uris: ["https://audit.example/callback"],
+          token_endpoint_auth_method: "none",
+        },
+        { issuer_subject_id: TEST_OWNER }
+      );
+      assert.ok(typeof registration.client_id === "string");
+      const clientId = requirePathSegment(registration.client_id, "client_id");
+      const bearer = await issueOwnerToken(asUrl, TEST_OWNER, clientId);
       assert.ok(bearer);
       const fingerprint = `tokfp_${createHash("sha256").update(bearer).digest("base64url")}`;
       const readRows = () => getDb().prepare("SELECT * FROM spine_events").all();
@@ -996,9 +1006,9 @@ test("event spine", async (t) => {
       assert.equal(issued.object_id, fingerprint);
       assert.equal(issued.token_id, fingerprint);
 
-      const tokens = await listActiveTokensForOwnerClient(clientId, "u1");
+      const tokens = await listActiveTokensForOwnerClient(clientId, TEST_OWNER);
       assert.equal(tokens.length, 1);
-      const revoked = await revokeOwnerClientTokenByPublicId(clientId, tokens[0]?.token_id_public, "u1");
+      const revoked = await revokeOwnerClientTokenByPublicId(clientId, tokens[0]?.token_id_public, TEST_OWNER);
       assert.equal(revoked.revoked, true);
 
       const rows = readRows();
@@ -1012,7 +1022,7 @@ test("event spine", async (t) => {
 
   await t.test("captures a grant trace through disclosure and revocation", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const initiateResp = await fetch(`${asUrl}/oauth/par`, {
@@ -1039,7 +1049,7 @@ test("event spine", async (t) => {
       assert.ok(initiateTraceId?.startsWith("trc_"));
       const initiate = (await initiateResp.json()) as ParInitiateBody;
 
-      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, "u1");
+      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, TEST_OWNER);
       assert.equal(approveResp.status, 200);
       const approval = (await approveResp.json()) as ConsentApprovalBody;
       const persistedEvents = getDb().prepare("SELECT * FROM spine_events").all();
@@ -1239,7 +1249,7 @@ test("event spine", async (t) => {
 
       const approveResp = await fetch(`${asUrl}/device/approve`, {
         body: new URLSearchParams({
-          subject_id: "u1",
+          subject_id: TEST_OWNER,
           user_code: deviceBody.user_code,
         }).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1322,7 +1332,7 @@ test("event spine", async (t) => {
 
       const denyResp = await fetch(`${asUrl}/device/deny`, {
         body: new URLSearchParams({
-          subject_id: "u1",
+          subject_id: TEST_OWNER,
           user_code: deviceBody.user_code,
         }).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1379,7 +1389,7 @@ test("event spine", async (t) => {
 
   await t.test("captures rejected connector grant reads on the grant trace and timeline", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const { body: initiate } = await fetchJson<ParInitiateBody>(`${asUrl}/oauth/par`, {
@@ -1400,7 +1410,7 @@ test("event spine", async (t) => {
         method: "POST",
       });
 
-      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, "u1");
+      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, TEST_OWNER);
       assert.equal(approveResp.status, 200);
       const approval = (await approveResp.json()) as ConsentApprovalBody;
 
@@ -1446,7 +1456,7 @@ test("event spine", async (t) => {
 
   await t.test("captures unknown-field connector grant reads on the grant trace and timeline", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const { body: initiate } = await fetchJson<ParInitiateBody>(`${asUrl}/oauth/par`, {
@@ -1467,7 +1477,7 @@ test("event spine", async (t) => {
         method: "POST",
       });
 
-      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, "u1");
+      const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, TEST_OWNER);
       assert.equal(approveResp.status, 200);
       const approval = (await approveResp.json()) as ConsentApprovalBody;
 
@@ -1587,8 +1597,8 @@ test("event spine", async (t) => {
 
   await t.test("stores connector and native source identities in queryable spine columns", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "employee_1");
-      await seedSpotify(rsUrl, spotifyManifest, ownerToken, { ownerSubjectId: "employee_1" });
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const nativeProviderId = "provider_native_spine_column_test";
       await emitSpineEvent({
@@ -1704,7 +1714,7 @@ test("event spine", async (t) => {
 
   await t.test("captures successful owner ingest and delete artifacts on owner traces", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const ingestResp = await fetch(
@@ -1805,7 +1815,7 @@ test("event spine", async (t) => {
 
   await t.test("captures rejected owner mutation artifacts on owner traces", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
       const rejectedResp = await fetch(
         `${rsUrl}/v1/streams/top_artists/records?connector_id=${encodeURIComponent("missing_spotify_connector")}`,
@@ -1843,7 +1853,7 @@ test("event spine", async (t) => {
 
   await t.test("captures owner state artifacts on owner traces", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
       const updateResp = await fetch(
         `${rsUrl}/v1/state/${encodeURIComponent(requirePathSegment(spotifyManifest.connector_id, "spotifyManifest_connector_id"))}`,
@@ -1929,8 +1939,8 @@ test("event spine", async (t) => {
 
   await t.test("captures grant-scoped state artifacts on grant timelines", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
-      await seedSpotify(rsUrl, spotifyManifest, ownerToken, { ownerSubjectId: "u1" });
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      await seedSpotify(rsUrl, spotifyManifest, ownerToken, { ownerSubjectId: TEST_OWNER });
       const parResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
           authorization_details: [
@@ -1951,7 +1961,7 @@ test("event spine", async (t) => {
       assert.equal(parResp.status, 201);
       const initiate = (await parResp.json()) as ParInitiateBody;
 
-      const consentResp = await approveReviewedConsent(asUrl, initiate.request_uri, "u1");
+      const consentResp = await approveReviewedConsent(asUrl, initiate.request_uri, TEST_OWNER);
       assert.equal(consentResp.status, 200);
       const approval = (await consentResp.json()) as ConsentApprovalBody;
 
@@ -2046,7 +2056,7 @@ test("event spine", async (t) => {
 
   await t.test("captures run lifecycle events for a seeded connector run", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const result = await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       assert.ok(result.run_id, "expected run_id in runConnector result");
@@ -2120,7 +2130,7 @@ test("event spine", async (t) => {
 
   await t.test("captures connection identity on runtime-authored run events", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const dir = mkdtempSync(join(tmpdir(), "pdpp-runtime-connection-id-"));
       const connectorPath = join(dir, "connector.mjs");
       writeFileSync(
@@ -2282,7 +2292,7 @@ rl.on('line', (line) => {
       });
       assert.equal(registerResp.status, 201);
 
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const result = await runConnector({
         admitRunConnection: fakeAdmitRunConnection(),
         collectionMode: "incremental",
@@ -2455,7 +2465,7 @@ rl.on('line', (line) => {
       });
       assert.equal(registerResp.status, 201);
 
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       let rejected: RunConnectorError | undefined;
       await assert.rejects(
         async () => {
@@ -2958,7 +2968,7 @@ rl.on('line', (line) => {
 
   await t.test("captures terminal counter mismatch failures after DONE(succeeded)", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-terminal-counter-mismatch-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3061,7 +3071,7 @@ rl.on('line', (line) => {
 
   await t.test("captures connector-declared terminal error details on failed runs", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-terminal-error-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3137,7 +3147,7 @@ rl.on('line', (line) => {
 
   await t.test("captures connector-declared terminal error details on cancelled runs", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-terminal-cancelled-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3215,7 +3225,7 @@ rl.on('line', (line) => {
     "captures contradictory DONE(succeeded)+error protocol violations without recording success artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-done-succeeded-error-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3289,7 +3299,7 @@ rl.on('line', (line) => {
     "captures post-DONE protocol violations as failed run timelines without completed artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-violation-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3382,7 +3392,7 @@ rl.on('line', (line) => {
 
   await t.test("captures post-DONE progress protocol violations without recording progress artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-progress-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3459,7 +3469,7 @@ rl.on('line', (line) => {
     "captures undeclared-stream progress protocol violations without recording progress artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-undeclared-progress-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3532,7 +3542,7 @@ rl.on('line', (line) => {
     "captures post-DONE interaction protocol violations without recording interaction artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-interaction-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3614,7 +3624,7 @@ rl.on('line', (line) => {
 
   await t.test("captures post-DONE skip-result protocol violations without recording skip artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-skip-result-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3692,7 +3702,7 @@ rl.on('line', (line) => {
     "captures undeclared-stream skip-result protocol violations without recording skip artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-undeclared-skip-result-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3764,7 +3774,7 @@ rl.on('line', (line) => {
 
   await t.test("captures post-DONE state protocol violations without recording checkpoint artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-state-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -3844,7 +3854,7 @@ rl.on('line', (line) => {
     "captures post-DONE invalid JSONL protocol violations without recording completion artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-post-done-invalid-jsonl-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3918,7 +3928,7 @@ rl.on('line', (line) => {
     "captures undeclared-stream interaction protocol violations without recording interaction artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-undeclared-interaction-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -3996,7 +4006,7 @@ rl.on('line', (line) => {
 
   await t.test("captures interaction lifecycle events with source descriptors", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4165,7 +4175,7 @@ rl.on('line', (line) => {
 
   await t.test("captures interaction timeout lifecycle events", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-timeout-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4248,7 +4258,7 @@ rl.on('line', (line) => {
 
   await t.test("captures interaction cancelled lifecycle events", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-cancelled-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4331,7 +4341,7 @@ rl.on('line', (line) => {
 
   await t.test("captures blocked interaction protocol violations without recording completion", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-blocked-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4434,7 +4444,7 @@ rl.on('line', (line) => {
 
   await t.test("captures blocked interaction state violations without recording checkpoint artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-state-blocked-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4547,7 +4557,7 @@ rl.on('line', (line) => {
 
   await t.test("captures blocked interaction progress violations without recording progress artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-progress-blocked-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4649,7 +4659,7 @@ rl.on('line', (line) => {
 
   await t.test("captures blocked interaction skip-result violations without recording skip artifacts", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-skip-blocked-"));
       const connectorPath = join(tmpDir, "connector.mjs");
       writeFileSync(
@@ -4756,7 +4766,7 @@ rl.on('line', (line) => {
 
   await t.test("OTP page advance resolves the interaction before a following DONE", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-otp-page-advance-"));
       try {
         for (const withLeadingProgress of [false, true]) {
@@ -4829,7 +4839,7 @@ rl.on('line', (line) => {
     "captures blocked interaction terminal violations without recording completion or terminal success artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-done-blocked-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(
@@ -4942,7 +4952,7 @@ rl.on('line', (line) => {
     "captures blocked interaction invalid JSONL violations without recording completion artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-invalid-jsonl-blocked-"));
         const connectorPath = join(tmpDir, "connector.mjs");
         writeFileSync(

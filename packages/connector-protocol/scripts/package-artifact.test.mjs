@@ -7,13 +7,13 @@ import { join, resolve } from "node:path";
 import test, { after, before } from "node:test";
 import { createArtifactTestFixture } from "./package-artifact-fixture.mjs";
 
-const COMMIT_FIRST_ERROR = /commit first/i;
-const HEX_256 = /^[0-9a-f]{64}$/;
-const HEX_512 = /^[0-9a-f]{128}$/;
-const HEX_160 = /^[0-9a-f]{40}$/;
-const SOURCE_INPUTS_ERROR = /source_inputs_sha256/;
-const ARTIFACT_SOURCE_INPUTS_ERROR = /artifact metadata drift in source_inputs_sha256/;
-const ARTIFACT_DECLARATIONS_ERROR = /artifact metadata drift in declarations_sha256/;
+const COMMIT_FIRST_ERROR = /commit first/iu;
+const HEX_256 = /^[0-9a-f]{64}$/u;
+const HEX_512 = /^[0-9a-f]{128}$/u;
+const HEX_160 = /^[0-9a-f]{40}$/u;
+const SOURCE_INPUTS_ERROR = /source_inputs_sha256/u;
+const ARTIFACT_SOURCE_INPUTS_ERROR = /artifact metadata drift in source_inputs_sha256/u;
+const ARTIFACT_DECLARATIONS_ERROR = /artifact metadata drift in declarations_sha256/u;
 
 // Source, manifest and dist mutations belong to this suite's disposable checkout.
 const fixture = await createArtifactTestFixture("connector-protocol");
@@ -100,7 +100,7 @@ test("artifact metadata rejects every mismatched identity or digest field", asyn
           declarationsSha256,
           artifact
         ),
-      new RegExp(`artifact metadata drift in ${field}`)
+      new RegExp(`artifact metadata drift in ${field}`, "u")
     );
   }
   assert.throws(

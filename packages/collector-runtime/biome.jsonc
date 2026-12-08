@@ -30,6 +30,18 @@
         // is installed and fails loudly the moment Biome stops reproducing
         // it — that is the re-enable signal.
         "noUnnecessaryConditions": "off"
+      },
+      "style": {
+        // Typed error classes live beside the code that throws them
+        // (collector-runner.ts, local-device-client.ts, ...). Ultracite 8.3
+        // turned the default limit of one class per file on; splitting a
+        // two-line error subclass into its own file adds indirection, not
+        // clarity. The cap is the current maximum, so a new class-heavy file
+        // still fails.
+        "noExcessiveClassesPerFile": {
+          "level": "error",
+          "options": { "maxClasses": 4 }
+        }
       }
     }
   },
@@ -37,6 +49,21 @@
     "lineWidth": 120
   },
   "overrides": [
+    {
+      // Byte-for-byte mirror of the canonical source in the vendored
+      // `@pdpp/reference-contract` tarball (pinned by the "byte-identical"
+      // test in local-device-envelope.test.ts), so it cannot take a
+      // lint-driven edit here. Its one default-order `.sort()` is over a
+      // `Set` of status strings, where code-unit order is the intent.
+      "includes": ["src/terminal-run-commit.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "useArraySortCompare": "off"
+          }
+        }
+      }
+    },
     {
       // Public barrel. `src/index.ts` is the load-bearing entry for this
       // package — it exists specifically to give consumers a single import

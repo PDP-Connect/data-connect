@@ -297,8 +297,12 @@ test("network stream fixtures preserve independently observed chunks and their r
   const gate = http.createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(frames[0]);
-    setTimeout(() => response.write(frames[1]), 120);
-    setTimeout(() => response.end(frames[2]), 240);
+    // Chained, not two absolute timers: on a loaded runner two timers 120 ms apart can fire back to back, and the
+    // arrival gap the test asserts would then be a property of the machine, not of the fixture.
+    setTimeout(() => {
+      response.write(frames[1]);
+      setTimeout(() => response.end(frames[2]), 120);
+    }, 120);
   });
   gate.listen(0, "127.0.0.1");
   await once(gate, "listening");

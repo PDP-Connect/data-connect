@@ -14,7 +14,7 @@ import type { NewFinding } from "../ledger/ledger.ts"
 import type { ShotRecord } from "../shoot.ts"
 
 /** Pages for ids, raw answers and logs (the same rule as the Jev battery's), and the developer showcase. */
-const TECHNICAL = /\/technical(\/|$)|^\/audit\/|^\/design-system/
+const TECHNICAL = /\/technical(\/|$)|^\/activity\/|^\/design-system/
 /** Developer pages no owner is sent to: nothing on them is an owner's fault. */
 const DEVELOPER = /^\/(design-system|stream-playground)(\/|$)/
 

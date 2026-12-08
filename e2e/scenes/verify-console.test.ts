@@ -9,7 +9,7 @@ import { missingSceneCaptures, selectViews, verdict } from "./verify-console.ts"
 
 const consoleApp = "apps/console/src/app"
 const app = `${consoleApp}/(console)`
-const routes = ["/", "/settings", "/settings/sign-in", "/sources/[connector]", "/sources/add", "/sources/add/[connector]"]
+const routes = ["/", "/settings", "/settings/password-and-sign-in", "/data-sources/[connector]", "/data-sources/add", "/data-sources/add/[connector]"]
 
 test("a route page selects its views and leaves nested pages out", () => {
   const result = selectViews([`${app}/settings/page.tsx`], routes)
@@ -22,30 +22,30 @@ test("a route-local component selects its route and descendants", () => {
   const result = selectViews([`${app}/settings/settings-trail.ts`], routes)
   assert.equal(result.scope, "mapped")
   assert.ok(result.views.some(view => view.path === "/settings"))
-  assert.ok(result.views.some(view => view.path === "/settings/sign-in"))
+  assert.ok(result.views.some(view => view.path === "/settings/password-and-sign-in"))
   assert.ok(result.views.every(view => view.path.startsWith("/settings")))
 })
 
 test("dynamic routes match scene parameters and literal example values", () => {
-  const detail = selectViews([`${app}/sources/[connector]/page.tsx`], routes)
+  const detail = selectViews([`${app}/data-sources/[connector]/page.tsx`], routes)
   assert.equal(detail.scope, "mapped")
   assert.ok(detail.views.some(view => view.scene === "row-16-first-sync-503"))
   assert.ok(detail.views.some(view => view.view === "Remove a source and keep saved records"))
-  assert.ok(!detail.views.some(view => view.path === "/sources/add"))
+  assert.ok(!detail.views.some(view => view.path === "/data-sources/add"))
 
-  const setup = selectViews([`${app}/sources/add/[connector]/page.tsx`], routes)
+  const setup = selectViews([`${app}/data-sources/add/[connector]/page.tsx`], routes)
   assert.equal(setup.scope, "mapped")
   assert.ok(setup.views.some(view => view.scene === "add-signin-form"))
   assert.ok(setup.views.some(view => view.scene === "add-key-form"))
-  assert.ok(setup.views.every(view => view.path.startsWith("/sources/add/")))
+  assert.ok(setup.views.every(view => view.path.startsWith("/data-sources/add/")))
 })
 
 test("multiple pages select a union without duplicating views", () => {
-  const result = selectViews([`${app}/page.tsx`, `${app}/settings/sign-in/page.tsx`, `${app}/page.tsx`, "README.md"], routes)
+  const result = selectViews([`${app}/page.tsx`, `${app}/settings/password-and-sign-in/page.tsx`, `${app}/page.tsx`, "README.md"], routes)
   assert.equal(result.scope, "mapped")
   assert.ok(result.views.some(view => view.path === "/"))
-  assert.ok(result.views.some(view => view.path === "/settings/sign-in"))
-  assert.ok(result.views.every(view => ["/", "/settings/sign-in"].includes(view.path)))
+  assert.ok(result.views.some(view => view.path === "/settings/password-and-sign-in"))
+  assert.ok(result.views.every(view => ["/", "/settings/password-and-sign-in"].includes(view.path)))
   assert.equal(new Set(result.views.map(view => view.number)).size, result.views.length)
 })
 
@@ -84,19 +84,19 @@ test("the checker requires each state at a route, including intentional prolonge
   const scenes = [{
     id: "source-removal",
     pages: [
-      { path: "/sources/123", expect: "Keep its saved records" },
-      { path: "/sources/123", expect: "Delete the records and remove" },
+      { path: "/data-sources/123", expect: "Keep its saved records" },
+      { path: "/data-sources/123", expect: "Delete the records and remove" },
     ],
   }, {
     id: "slow-explore",
     pages: [{ path: "/explore", expect: "Loading records.", captureFault: "loading-after-eight-seconds" }],
   }] as const
-  const keep = { scene: "source-removal", page: "/sources/123", loading: false, expect: { text: "Keep its saved records", found: true } }
+  const keep = { scene: "source-removal", page: "/data-sources/123", loading: false, expect: { text: "Keep its saved records", found: true } }
   const remove = { ...keep, expect: { text: "Delete the records and remove", found: true } }
   const slow = { scene: "slow-explore", page: "/explore", loading: true, expect: { text: "Loading records.", found: true } }
   assert.deepEqual(missingSceneCaptures(scenes, [keep, remove, slow]), [])
   assert.deepEqual(missingSceneCaptures(scenes, [keep, { ...remove, loading: true }, { ...slow, expect: { ...slow.expect, found: false } }]), [
-    'source-removal: missing settled shot for /sources/123 showing "Delete the records and remove"',
+    'source-removal: missing settled shot for /data-sources/123 showing "Delete the records and remove"',
     'slow-explore: missing prolonged loading shot for /explore showing "Loading records."',
   ])
 })
@@ -124,7 +124,7 @@ test("known findings pass, new findings fail, and fixed entries can be removed",
   }
   const known = { detail: "right edge at 866px, window is 390px", finding, locator: 'main > [data-testid="old-row"]', shot }
   const fixed = { ...known, locator: "main > footer" }
-  const elsewhere = { ...known, shot: { ...shot, page: "/settings/sign-in" } }
+  const elsewhere = { ...known, shot: { ...shot, page: "/settings/password-and-sign-in" } }
   const baseline = [baselineEntry(known), baselineEntry(fixed), baselineEntry(elsewhere)]
   const checked = [captureKey(shot)]
 

@@ -31,6 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
+import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
   EMPTY_DECLARED_FIELD_ROLES,
@@ -38,6 +39,7 @@ import {
   fieldForRole,
   hasDeclaredRoles,
 } from "./declared-field-roles.ts";
+import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts";
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
@@ -72,10 +74,16 @@ export interface RecordPreview {
   amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
+  /** Names or count of files, only from manifest-declared attachment fields. */
+  attachments?: string | undefined;
+  /** Whether this attachment-bearing record also has text in a declared title or body field. */
+  hasDeclaredText?: boolean;
   /** Secondary body text: message content, memo, location, description. */
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
   coordinates?: string;
+  /** A declared event instant preserved for local date/time presentation. */
+  eventAt?: string;
   /** Pre-formatted time-of-day or range for event rows, e.g. "2:00 PM". */
   eventTime?: string | undefined;
   /**
@@ -87,6 +95,8 @@ export interface RecordPreview {
    */
   fields?: readonly GenericField[] | undefined;
   kind: PreviewKind;
+  /** Optional title fallback facts projected only from declared roles. */
+  titleFallback?: { readonly actor?: string; readonly bodyFirstLine?: string; readonly titleRoleDeclared: boolean };
   /**
    * Labelled stat chips for activity rows, e.g. `[{value:"5.2 km",label:"distance"}]`.
    * Already formatted for display; the renderer lays them out as a stat strip.
@@ -440,7 +450,26 @@ export function buildRecordPreview(
   kind: PreviewKind,
   data: RecordData | null,
   fieldTypes?: DeclaredFieldTypes | null,
-  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES
+  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
+  attachments: readonly DeclaredAttachment[] = [],
+): RecordPreview | null {
+  const preview = buildDeclaredPreview(kind, data, fieldTypes, roles);
+  if (!data) return preview;
+  const files = attachmentsText(data, attachments);
+  if (!files) return preview;
+  // Inspect the whole declared value, before first-line truncation or title screening.
+  const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
+    const field = fieldForRole(roles, role);
+    const value = field === undefined ? undefined : data[field];
+    return typeof value === "string" && value.trim() !== "";
+  });
+  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };
+}
+function buildDeclaredPreview(
+  kind: PreviewKind,
+  data: RecordData | null,
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  roles: DeclaredFieldRoles,
 ): RecordPreview | null {
   if (!data) {
     return null;
@@ -462,8 +491,54 @@ export function buildRecordPreview(
   // render the honest generic card rather than guessing stats/coordinates/body. If a
   // role-backed builder can form no meaningful slot, fall to the generic card (never
   // drop the record).
-  const typed = buildRoleBackedPreview(kind, data, fieldTypes, roles);
-  return typed ?? buildGenericPreview(data, roles);
+  const preview = buildRoleBackedPreview(kind, data, fieldTypes, roles) ?? buildGenericPreview(data, roles);
+  // Leave the title decision to the display surface; preserve a safe fallback from declared roles.
+  if (!preview) return preview;
+
+  const eventField = fieldForRole(roles, "event-time");
+  const rawEvent = eventField ? data[eventField] : undefined;
+  const event = typeof rawEvent === "string" ? parseTimestampValue(rawEvent) : null;
+  const withTime = event?.kind === "instant" ? { ...preview, eventAt: event.dateTime } : preview;
+  const actorField = fieldForRole(roles, "actor");
+  const bodyField = fieldForRole(roles, "secondary");
+  const actor = actorDisplayName(actorField ? data[actorField] : undefined);
+  const rawBody = bodyField ? data[bodyField] : undefined;
+  const firstLine = typeof rawBody === "string" ? str(rawBody.split(/\r?\n/u, 1)[0], 120) : undefined;
+  if (!actor && typeof rawBody !== "string") return withTime;
+  return {
+    ...withTime,
+    titleFallback: {
+      ...(actor ? { actor } : {}),
+      ...(typeof rawBody === "string" ? { bodyFirstLine: firstLine ?? "" } : {}),
+      titleRoleDeclared: Boolean(fieldForRole(roles, "primary-title")),
+    },
+  };
+}
+
+const NAMED_MAILBOX = /^([^<>@]+)\s*<[^<>@\s]+@[^<>@\s]+>$/u;
+const ADDRESS_MARK = /[@<>]/u;
+// Controls and invisible format marks (bidi overrides, zero-width, BOM) can disguise a name.
+const HIDDEN_MARK = /[\p{Cc}\p{Cf}]/u;
+// An id split by spaces ("550e8400 e29b 41d4 a716") is all hex, has a digit and is id-length;
+// short mixed labels such as "B2B B2C" or "Team 42" stay names.
+const ID_PART_RE = /^[0-9a-f]+$/iu;
+const SPACED_ID_MIN_HEX = 12;
+
+function isNotADisplayName(name: string): boolean {
+  if (ADDRESS_MARK.test(name) || HIDDEN_MARK.test(name)) return true;
+  if (!/\p{L}/u.test(name)) return true;
+  const parts = name.split(/\s+/u);
+  const hex = parts.join("");
+  return parts.length > 1 && parts.every((part) => ID_PART_RE.test(part)) && /\d/u.test(hex) && hex.length >= SPACED_ID_MIN_HEX;
+}
+
+function actorDisplayName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const input = value.trim();
+  const mailbox = NAMED_MAILBOX.exec(input);
+  const name = (mailbox?.[1] ?? input).trim().replace(/^"|"$/gu, "").trim();
+  if (!name || isNotADisplayName(name)) return undefined;
+  return str(name, 80);
 }
 
 function buildRoleBackedPreview(

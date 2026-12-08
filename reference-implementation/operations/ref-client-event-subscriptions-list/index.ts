@@ -74,7 +74,7 @@ export interface RefClientEventSubscriptionsListDependencies {
     subscriptionId: string
   ) => Promise<SubscriptionSummaryRow | null> | SubscriptionSummaryRow | null;
   listAllSubscriptions: (
-    filters: ListAllSubscriptionsFilters
+    filters: Omit<ListAllSubscriptionsFilters, "subjectId">
   ) => Promise<readonly SubscriptionRow[]> | readonly SubscriptionRow[];
 }
 

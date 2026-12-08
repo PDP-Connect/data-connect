@@ -21,10 +21,11 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
+import { groupAddSourceWays } from "./add-source-service-rows.ts";
 
-function ServiceRow({ row }: { row: AddSourceRow }) {
+function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string }) {
   const { action, block } = row;
-  const blockLinks = block?.links.filter((link) => link.href !== "/sources/add") ?? [];
+  const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
@@ -34,9 +35,10 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={row.displayName}
         prefetch={false}
-        second={row.method || row.accountCount > 0 ? (
+        second={row.method || wayTitle || row.accountCount > 0 ? (
           <>
             {row.method ? <span className="block">{row.method}</span> : null}
+            {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
             {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
           </>
         ) : undefined}
@@ -53,6 +55,54 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
           </div>
         ) : null}
       </Row>
+    </li>
+  );
+}
+
+function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddSourceRow[]; search: string }) {
+  const first = ways[0];
+  if (!first) return null;
+  if (ways.length === 1) {
+    const title = first.way?.title;
+    return <ServiceRow row={first} wayTitle={search && title?.toLowerCase().includes(search) ? title : undefined} />;
+  }
+  const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
+  const pick = supported.length === 1 ? supported[0] : undefined;
+  const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
+  // The connector counts cannot determine the number of distinct service
+  // accounts. Keep counts on single-way rows; don't guess a grouped total.
+  return (
+    <li className="break-inside-avoid">
+      <Row name={name} />
+      {ways.some((way) => way.action && !way.block) ? <p className="rr-g-second">How do you want to copy your {name} data?</p> : null}
+      <ul>
+        {ordered.map((way) => {
+          const title = way.way?.title ?? way.displayName;
+          const blockLinks = way.block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
+          const second = [
+            way === pick ? "Recommended" : null,
+            way.block ? way.block.message : !way.action ? ADD_SOURCE_COPY.unavailable : way.way?.summary,
+          ].filter(Boolean).join(" · ") || undefined;
+          return (
+            <li key={way.connectorKey}>
+              <Row
+                action={way.block && way.action ? <SourceSetupLink link={way.action} tone="plain" /> : undefined}
+                href={way.action && !way.block ? way.action.href : undefined}
+                name={title}
+                prefetch={false}
+                second={second}
+              >
+                {blockLinks.length || way.block?.checkAgain ? (
+                  <div className="rr-g-stack">
+                    {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+                    {way.block?.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+                  </div>
+                ) : null}
+              </Row>
+            </li>
+          );
+        })}
+      </ul>
     </li>
   );
 }
@@ -104,9 +154,16 @@ export function AddSourceList({
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
+  const searchNeedle = searchText.trim().toLowerCase();
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
-  const computerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "computer") : [];
-  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "computer") : [];
+  const shownRows = result.kind === "rows" ? result.rows : [];
+  const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
+  const shownBlocked = result.kind === "rows" ? result.blocked : [];
+  const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
+  const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);
+  const separateBlocked = groupAddSourceWays(shownBlocked.filter((row) => !joinsService(row)));
+  const computerRows = groups.filter((group) => group.ways.every((row) => row.group === "computer"));
+  const mainRows = groups.filter((group) => group.ways.some((row) => row.group !== "computer"));
   const allServicesBlocked =
     !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
@@ -123,7 +180,7 @@ export function AddSourceList({
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
-      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
+      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/data-sources">View Sources</Link></p> : null}
       {nothingToSearch ? null : (
         <>
           <label className="sr-only" htmlFor="source_q">
@@ -152,21 +209,21 @@ export function AddSourceList({
         <>
           {mainRows.length ? (
             <ul className={LIST_COLUMNS} data-testid="add-source-list">
-              {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              {mainRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
             </ul>
           ) : null}
           {computerRows.length && !mainRows.length ? (
             <>
               <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
               <ul className={LIST_COLUMNS} data-testid="add-source-list">
-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </>
           ) : null}
           {computerRows.length && mainRows.length ? (
             <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
               <ul className={LIST_COLUMNS} data-testid="add-source-computer">
-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </RowGroup>
           ) : null}
@@ -176,14 +233,14 @@ export function AddSourceList({
               <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
-          {result.blocked.length && !model.catalogLoading ? (
+          {separateBlocked.length && !model.catalogLoading && (searchNeedle || allServicesBlocked) ? (
             <RowGroup
               action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
               label={ADD_SOURCE_COPY.unavailable}
               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
             >
               <ul className={LIST_COLUMNS}>
-                {result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {separateBlocked.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </RowGroup>
           ) : null}

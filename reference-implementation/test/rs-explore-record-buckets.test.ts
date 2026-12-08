@@ -19,6 +19,12 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+// The visibility cases below register their connections to the subject "owner".
+const FIXTURE_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner" } });
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -110,7 +116,7 @@ async function assertBucketBehavior(label: string, deps: ExploreRecordBucketsDep
 test("rs.explore.record_buckets: SQLite returns dense extent-aware exact buckets", async () => {
   initDb(":memory:");
   try {
-    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps());
+    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps(INSTALL_OWNER));
   } finally {
     closeDb();
   }
@@ -148,13 +154,13 @@ test("bucket visibility matches the original predicate for every source case", a
     )`).get() as { n: number };
     assert.equal(old.n, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
     for (const [instance, stream, visible] of cases) {
-      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildSqliteExploreRecordBucketsDeps());
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
       assert.equal(one.extent.count, visible, `${instance}/${stream}`);
     }
     const actual = await executeExploreRecordBuckets({
       connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"],
       since: "2026-01-01", until: "2026-01-03", granularity: "day",
-    }, buildSqliteExploreRecordBucketsDeps());
+    }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
     assert.equal(actual.extent.count, old.n);
     assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [old.n - 1, 1]);
   } finally {
@@ -189,10 +195,10 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
     const expected = Number(old.rows[0]?.n);
     assert.equal(expected, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
     for (const [instance, stream, visible] of cases) {
-      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildPostgresExploreRecordBucketsDeps());
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
       assert.equal(one.extent.count, visible, `${instance}/${stream}`);
     }
-    const actual = await executeExploreRecordBuckets({ connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"], since: "2026-01-01", until: "2026-01-03", granularity: "day" }, buildPostgresExploreRecordBucketsDeps());
+    const actual = await executeExploreRecordBuckets({ connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"], since: "2026-01-01", until: "2026-01-03", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
     assert.equal(actual.extent.count, expected);
     assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [expected - 1, 1]);
   });
@@ -228,7 +234,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     await cleanupPostgres();
     try {
-      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps());
+      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps(INSTALL_OWNER));
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();

@@ -9,7 +9,7 @@
  * what a user would see and no second cascade lives here.
  *
  * The browser is the Google Chrome installed on the machine (GitHub's hosted
- * runners include it, so the `test client and console` CI job runs these tests
+ * runners include it, so the `test console part N` CI jobs run these tests
  * without an install step; elsewhere install it, or run
  * `npx playwright-core install chrome`). It is not the Chromium the e2e tier
  * downloads: that would need an install step in the console CI job. When no
@@ -82,6 +82,8 @@ export interface PageOptions {
 	theme?: "light" | "dark";
 	/** Width of the container the markup is mounted in, in CSS pixels. */
 	width?: number;
+	/** Browser viewport width, independently of the mount width. */
+	viewportWidth?: number;
 }
 
 /**
@@ -92,10 +94,10 @@ export interface PageOptions {
 export async function openShippedPage(
 	browser: Browser,
 	html: string,
-	{ extraCss = "", theme = "light", width = 800 }: PageOptions = {},
+	{ extraCss = "", theme = "light", width = 800, viewportWidth = 1000 }: PageOptions = {},
 ): Promise<Page> {
 	const page = await browser.newPage({
-		viewport: { height: 600, width: 1000 },
+		viewport: { height: 600, width: viewportWidth },
 	});
 	await page.route("**/*", (route) => route.abort());
 	await page.setContent(

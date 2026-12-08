@@ -9,7 +9,7 @@
 	},
 	"connector_key": "slack",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/slack",
-	"version": "0.7.2",
+	"version": "0.7.5",
 	"display_name": "Slack",
 	"brand": {
 		"icon": "icon.svg",
@@ -1408,8 +1408,7 @@
 						"format": "date-time"
 					},
 					"unread_count": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"unread_count_display": {
 						"type": ["integer", "null"]

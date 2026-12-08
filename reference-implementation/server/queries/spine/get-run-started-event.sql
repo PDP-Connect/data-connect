@@ -5,9 +5,14 @@
 -- the started timestamp and connector identity without scanning the
 -- run's full event list. Bounded by `LIMIT 1`; ordering is on
 -- `event_seq` (stable logical sequence), never SQLite `rowid`.
+-- Parameters: run id, then the owning connection id twice (NULL, NULL for an
+-- unscoped read). `run_id` alone is not a unique identity: with a connection
+-- the read sees only that connection's events (its `connector_instance_id`
+-- column, else the same id in `data_json`).
 SELECT event_type, status, data_json, occurred_at, trace_id, actor_id
 FROM spine_events
 WHERE run_id = ?
+  AND (? IS NULL OR COALESCE(connector_instance_id, json_extract(data_json, '$.connector_instance_id'), json_extract(data_json, '$.connection_id')) = ?)
   AND event_type = 'run.started'
 ORDER BY event_seq ASC
 LIMIT 1

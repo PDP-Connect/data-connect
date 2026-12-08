@@ -25,22 +25,17 @@ name: reference-implementation
 # itself. Re-derive the full job list against pdpp's then-current workflow when Move B
 # lands, since pdpp's own reference-implementation.yml will keep evolving until then.
 
-env:
-  # onnxruntime-node's install script downloads the CUDA 12 provider binaries
-  # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
-  # provider and the CPU binding ships in the package tarball, so skip it.
-  # scripts/ci-onnxruntime-install.test.ts guards this setting.
-  ONNXRUNTIME_NODE_INSTALL: "skip"
-
 on:
   pull_request:
+    types: [opened, synchronize, reopened]
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    branches: [main, integration/unified-stack]
+    # integration is the full backstop for PRs that ran only affected tests;
+    # a newer integration push cancels an older one, and its run covers both.
+    branches: [main, integration, integration/unified-stack]
   workflow_dispatch: {}
 
 concurrency:
@@ -60,11 +55,15 @@ concurrency:
 jobs:
   classify:
     name: classify reference-impacting changes
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       reference_impacting: ${{ steps.changes.outputs.reference_impacting }}
       has_content: ${{ steps.has-content.outputs.has_content }}
+      affected_files: ${{ steps.affected.outputs.files }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,10 +82,39 @@ jobs:
             echo "reference-implementation/package.json not found -- Move B hasn't landed real content yet, suite jobs will skip regardless of reference_impacting."
           fi
 
+      - name: Setup Node.js for the classifier
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Read full-ci override for opted-in PRs
+        id: full-ci
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
+        env:
+          EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          full="$EVENT_FULL_CI"
+          # A rerun keeps the original event payload; refresh the PR's current labels.
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] &&
+               labels=$(gh api --hostname github.com "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name | ascii_downcase] | index("full-ci") != null'); then
+              full="$labels"
+            else
+              full=true
+            fi
+          fi
+          [[ "$full" == false ]] || full=true
+          printf 'full=%s\n' "$full" >> "$GITHUB_OUTPUT"
+
       - name: Classify reference-impacting changes
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ steps.full-ci.outputs.full }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
@@ -99,9 +127,9 @@ jobs:
           # which files the merge happened to touch. Path-filtering pushes would let
           # main go unjudged after any unrelated merge, which is the blind spot this
           # trigger exists to close.
-          if [[ "${EVENT_NAME}" == "push" ]]; then
+          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI:-}" == "true" ]]; then
             echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "push to ${GITHUB_REF}: running full reference suite unconditionally."
+            echo "Running full reference suite unconditionally."
             exit 0
           fi
 
@@ -111,33 +139,39 @@ jobs:
             exit 0
           fi
 
-          git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > "$RUNNER_TEMP/reference-changed-files.txt"
-
-          reference_impacting=false
-          while IFS= read -r path; do
-            # Inputs and outputs of reference-implementation/scripts/generate-hosted-ui-tokens.ts
-            # outside reference-implementation/ must also select its token tests.
-            case "$path" in
-              .github/workflows/reference-implementation.yml|\
-              package.json|\
-              package-lock.json|\
-              apps/console/src/styles/ink-carbon.css|\
-              apps/console/src/styles/grammar-tokens.css|\
-              public/desktop-ui-tokens.generated.css|\
-              scripts/test-sandbox/*|\
-              scripts/test-scratch/*|\
-              reference-implementation/*|reference-implementation/**)
-                reference_impacting=true
-                break
-                ;;
-            esac
-          done < "$RUNNER_TEMP/reference-changed-files.txt"
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$RUNNER_TEMP/reference-changed-files" ||
+             ! reference_impacting=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts < "$RUNNER_TEMP/reference-changed-files"); then
+            reference_impacting=true
+          fi
+          [[ "$reference_impacting" == true || "$reference_impacting" == false ]] || reference_impacting=true
 
           echo "reference_impacting=${reference_impacting}" >> "$GITHUB_OUTPUT"
           if [[ "${reference_impacting}" == "true" ]]; then
-            echo "Reference-impacting changes detected; running full reference suite."
+            echo "Reference-impacting changes detected."
           else
             echo "No reference-impacting changes detected (or reference-implementation/ does not exist in this repo yet); required context will pass without heavy reference tests."
+          fi
+
+      - name: Select affected PR files
+        id: affected
+        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]] || ! plan=$(node --experimental-strip-types reference-implementation/scripts/run-tests-affected.ts --print-pr-plan --base "$BASE_SHA"); then
+            echo "Full suite: affected selection unavailable" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if jq -e '.mode == "affected" and (.files | type == "array" and length > 0)' <<< "$plan" >/dev/null; then
+            jq -cr '"files=" + ({files, consoleFiles} | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
+            jq -r '"Affected feedback: \(.files | length) of \(.total) files"' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              printf '\x60\x60\x60\n'
+              jq -r '"Full suite: " + ((.reason // "unproven selection") | @json)' <<< "$plan"
+              printf '\x60\x60\x60\n'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # Patchright needs supported Ubuntu; keep native modules/browser caches on the same pinned ABI.
@@ -160,56 +194,22 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      # npm's download cache is already restored above, yet `npm ci` still takes
-      # about 70 s to rebuild node_modules. Restore the installed tree itself,
-      # keyed on the lockfile, and install only on a miss.
-      #
-      # The jobs that use this cache run on ubuntu-24.04, not ubuntu-latest:
-      # Patchright ships no Chromium for Ubuntu 26.04, so an install there
-      # leaves no browser in this tree. The image name is in the key so a tree
-      # saved from a 26.04 run is never restored here.
-      - name: Restore installed node_modules
-        id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install reference dependencies
+        id: reference-dependencies
+        uses: ./.github/actions/reference-dependencies
         with:
-          path: |
-            node_modules
-            .connector-release-cache
-            reference-implementation/node_modules
-            packages/local-collector/node_modules
-            apps/console/node_modules
-            ~/.cache/ms-playwright
-          key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
+          save: ${{ github.event_name == 'push' }}
 
-      - name: Install dependencies
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
-
-      # A restored tree skips npm's lifecycle scripts, so run what `npm ci`
-      # would: the root postinstall and each workspace's `prepare` build, in
-      # dependency order.
-      - name: Run install lifecycle scripts on a restored tree
-        if: steps.node-modules-cache.outputs.cache-hit == 'true'
+      - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
-          npm run postinstall
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
           npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
-          npm --prefix reference-implementation/vendor/cli run build
-
-      - name: Build workspace packages
-        # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
-        # touches packages/connector-protocol, packages/collector-runtime,
-        # or the vendored reference-implementation/vendor/cli+mcp-server,
-        # all of which reference-implementation depends on as `dist/`-built
-        # workspace packages (not source-resolved). Build each directly.
-        run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Typecheck reference implementation
@@ -217,8 +217,8 @@ jobs:
 
   test-reference-shard:
     name: test reference implementation shard ${{ matrix.shard }}
-    needs: classify
-    if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true'
+    needs: [classify]
+    if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true' && needs.classify.outputs.affected_files == ''
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
@@ -231,6 +231,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # MCP provenance tests create a worktree at a pinned historical commit.
           fetch-depth: 0
           persist-credentials: false
 
@@ -238,40 +239,11 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      # npm's download cache is already restored above, yet `npm ci` still takes
-      # about 70 s to rebuild node_modules. Restore the installed tree itself,
-      # keyed on the lockfile, and install only on a miss.
-      - name: Restore installed node_modules
-        id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            .connector-release-cache
-            reference-implementation/node_modules
-            packages/local-collector/node_modules
-            apps/console/node_modules
-            ~/.cache/ms-playwright
-          key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
-
-      - name: Install dependencies
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
-
-      # A restored tree skips npm's lifecycle scripts, so run what `npm ci`
-      # would: the root postinstall and each workspace's `prepare` build, in
-      # dependency order.
-      - name: Run install lifecycle scripts on a restored tree
-        if: steps.node-modules-cache.outputs.cache-hit == 'true'
-        run: |
-          npm run postinstall
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
-          npm --prefix reference-implementation/vendor/cli run build
+      - name: Install reference dependencies
+        id: reference-dependencies
+        uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       # A restored tree skips the install hook that downloads it, and a tree
@@ -281,22 +253,32 @@ jobs:
         run: npx --no-install patchright install chromium
 
       - name: Build workspace packages
-        # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
-        # touches packages/connector-protocol, packages/collector-runtime,
-        # or the vendored reference-implementation/vendor/cli+mcp-server,
-        # all of which reference-implementation depends on as `dist/`-built
-        # workspace packages (not source-resolved). Build each directly.
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
-      - name: Build console
-        # Otherwise composed-origin.test.ts builds it silently mid-gate and
-        # trips the no-output watchdog; see scripts/ci-console-prebuild.test.ts.
+      - name: Remove stale console build output
+        run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        if: matrix.shard == 0 || matrix.shard == 3
+        uses: ./.github/actions/console-build-cache
+
+      # Only shards 0 and 3 contain tests that start the console's standalone
+      # server. Their assignment is checked against test timings and setup cost.
+      - name: Build console for dependent tests
+        id: build-console
+        if: matrix.shard == 0 || matrix.shard == 3
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+          PDPP_WEB_BUILD_WORKERS: "1"
+          NEXT_PUBLIC_ASK_E2E: ""
         run: npm --prefix apps/console run build
 
       - name: Report runner CPU admission
@@ -310,10 +292,37 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "5"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
+          PDPP_TEST_TIMING: "1"
           # The hosted runner is a disposable VM, which is the isolation
           # boundary here; test-sandbox runs the command directly.
           TEST_SANDBOX_DISABLE: "1"
-        run: npm --prefix reference-implementation run test
+        run: node scripts/ci-test-resource-sampler.mjs -- npm --prefix reference-implementation run test
+
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts). It runs here, once, on SQLite. The hosted
+      # runner's AppArmor policy blocks the unprivileged namespace the vendored sandbox needs, so sudo creates
+      # an empty network namespace and raises loopback in it; setpriv then returns to the runner user with no
+      # capabilities before node starts. sudo is the only reason this step needs it, and the test code never
+      # runs as root. If the namespace has any other interface, this step and the fixture's own guard fail.
+      - name: Test the files that need a private network
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          PDPP_TEST_PROFILE: "memory-default"
+          PDPP_TEST_TIMING: "1"
+          TEST_SANDBOX_DISABLE: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            # `unshare --net` does not remount sysfs, so /sys/class/net would still describe the host
+            # network. Ask the kernel through netlink, as `ip` does, from inside this namespace.
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:private-network
+          '
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -323,10 +332,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # These fixtures require Node flags that the ordinary shard runs omit.
+      # Run once beside the shards. The 1.9 GiB upload exceeds their idle limit.
+      - name: Test staged uploads and run recovery
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+        run: |
+          npm run test:run-generation-fencing-terminal-write-failure
+          npm run test:manual-upload-no-whole-file-read
+
+      - name: Check the existing MCP client contract
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+          AS_PORT: "0"
+          RS_PORT: "0"
+        run: node --import tsx ../scripts/test-scratch/run-command.ts -- npm run test:mcp-existing-client-gate
+
+
+  affected-feedback:
+    name: reference tests (affected)
+    needs: [classify]
+    if: github.event_name == 'pull_request' && needs.classify.outputs.affected_files != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reference-affected-feedback.yml
+    with:
+      files: ${{ needs.classify.outputs.affected_files }}
+      profile: memory-default
+
   test-reference-implementation:
     name: test reference implementation
     needs: [classify, test-reference-shard]
-    if: always()
+    if: always() && needs.classify.outputs.affected_files == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -353,6 +397,11 @@ jobs:
       - name: Verify complete file and skip coverage
         if: needs.test-reference-shard.result == 'success'
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
+
+      # The shards run under this sampler, and the usage report reads its output.
+      - name: Test the CI resource sampler and usage report
+        if: needs.test-reference-shard.result == 'success'
+        run: timeout 120 node --test scripts/ci-test-resource-sampler.test.mjs scripts/ci-usage-report.test.mjs
 
       - name: Require every selected shard to pass
         env:
@@ -390,6 +439,10 @@ jobs:
         with:
           node-version: "24.22.1"
 
+      # --freshness loads the installer core that verifies the published catalog.
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
       - name: Check vendored connector-manifests tarball matches its pin
         run: node scripts/check-polyfill-connectors-tarball-freshness.mjs
 
@@ -426,7 +479,7 @@ jobs:
       - test-reference-implementation
       - check-vendor-freshness
       - check-patchright-version
-    if: always()
+    if: always() && needs.classify.outputs.affected_files == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -435,8 +488,20 @@ jobs:
           set -euo pipefail
 
           fail=0
+          TYPECHECK_RESULT="${{ needs.typecheck-reference.result }}"
+          REFERENCE_IMPACTING="${{ needs.classify.outputs.reference_impacting }}"
+          HAS_CONTENT="${{ needs.classify.outputs.has_content }}"
+          if [[ "${TYPECHECK_RESULT}" == "skipped" ]]; then
+            if [[ "${REFERENCE_IMPACTING}" != "false" && "${HAS_CONTENT}" != "false" ]]; then
+              echo "::error::typecheck-reference was skipped although the classifier selected the lane"
+              fail=1
+            fi
+          elif [[ "${TYPECHECK_RESULT}" != "success" ]]; then
+            echo "::error::typecheck-reference reported ${TYPECHECK_RESULT}"
+            fail=1
+          fi
+
           for job_result in \
-            "typecheck-reference:${{ needs.typecheck-reference.result }}" \
             "test-reference-implementation:${{ needs.test-reference-implementation.result }}" \
             "check-vendor-freshness:${{ needs.check-vendor-freshness.result }}" \
             "check-patchright-version:${{ needs.check-patchright-version.result }}"

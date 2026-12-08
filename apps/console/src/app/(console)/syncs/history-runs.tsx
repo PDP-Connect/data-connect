@@ -11,23 +11,37 @@ import {
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
-import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts"
+import { copiedRecords, resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
+import { runStatusWithGaps } from "../lib/run-gaps.ts"
 type FoldedSyncs = {
   first: SyncEntry
   checked: number
   couldNotStart: number
 }
 
+/**
+ * What an unfinished sync's row says. A cause with its own worded entry says it in one line, and for a retry that
+ * depends on the schedule, whether it comes back by itself. Any other failure gives its cause sentence, and any
+ * other outcome its plain label.
+ */
+function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
+  const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false })
+  if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger))
+  return row.outcome === "failed" ? cause.sentence : (label ?? "")
+}
+
 export function HistoryRuns({
   rows,
   sources,
   offset,
+  language,
   demo,
   more = [],
 }: {
   rows: SyncEntry[]
   sources: HistorySource[]
   offset: number
+  language: string
   demo?: string
   more?: { day: string; connection_id: string }[]
 }) {
@@ -47,7 +61,7 @@ export function HistoryRuns({
     .sort()
     .reverse()
   const dayHref = (day: string, connection_id: string) =>
-    historyHref("/syncs/day", {}, {
+    historyHref("/sync-history/day", {}, {
       day,
       connection_id,
       ...(demo ? { demo: "history-day", fixture: demo } : {}),
@@ -55,29 +69,27 @@ export function HistoryRuns({
   const render = (row: SyncEntry, urgent = false) => {
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
+    const withGaps = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
     const outcome =
       row.outcome === "finished"
-        ? copiedRecords(row.records).replace(/^c/, "C")
-        : row.outcome === "failed"
-          ? resolveSyncCause(
-              row.evidence ?? { reason: row.cause },
-              source?.serviceName ?? name
-            ).sentence
-          : {
+        ? `${withGaps ? "Finished with gaps · " : ""}${copiedRecords(row.records).replace(/^c/, "C")}`
+        : row.outcome === "syncing"
+          ? "Syncing now"
+          : unfinishedRunLine(row, source, name, {
+              failed: null,
               stopped: "Stopped",
               interrupted: "Interrupted",
               could_not_start: "Could not start",
-              syncing: "Syncing now",
-            }[row.outcome]
+            }[row.outcome])
     return (
       <Row
         key={`${row.connection_id}:${row.history_id}`}
         href={
           urgent
-            ? `/sources/${encodeURIComponent(row.connection_id)}`
+            ? `/data-sources/${encodeURIComponent(row.connection_id)}`
             : row.id
               ? historyHref(
-                  `/syncs/${encodeURIComponent(row.id)}`,
+                  `/sync-history/${encodeURIComponent(row.id)}`,
                   {},
                   demo
                     ? {
@@ -132,7 +144,7 @@ export function HistoryRuns({
           })
         const partial = new Set(more.filter(row => row.day === day).map(row => row.connection_id))
         return (
-          <RowGroup key={day} label={dayLabel(day, offset)}>
+          <RowGroup key={day} label={dayLabel(day, offset, language)}>
             {visible.map(row => {
               const summary = folded.get(row.connection_id)
               if (summary?.first !== row) return render(row)

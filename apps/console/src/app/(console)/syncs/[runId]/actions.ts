@@ -29,7 +29,7 @@ export async function submitRunInteractionAction(
   if (!runId) {
     return { error: "Missing run_id", status: null };
   }
-  await requireDashboardAccess(`/syncs/${encodeURIComponent(runId)}`);
+  await requireDashboardAccess(`/sync-history/${encodeURIComponent(runId)}`);
 
   const interactionId = asString(formData.get("interaction_id"));
   const rawStatus = asString(formData.get("status"));
@@ -65,7 +65,7 @@ export async function submitRunInteractionAction(
     return { error: errorMessage(err), status: null };
   }
 
-  revalidatePath(`/syncs/${runId}`);
+  revalidatePath(`/sync-history/${runId}`);
   return { error: null, status };
 }
 
@@ -94,7 +94,7 @@ export async function cancelRunAction(runId: string): Promise<CancelRunActionRes
   if (!trimmed) {
     return { kind: "error", message: "Missing run_id", ok: false };
   }
-  await requireDashboardAccess(`/syncs/${encodeURIComponent(trimmed)}`);
+  await requireDashboardAccess(`/sync-history/${encodeURIComponent(trimmed)}`);
 
   let result: { status: CancelRunOutcome };
   try {
@@ -109,7 +109,7 @@ export async function cancelRunAction(runId: string): Promise<CancelRunActionRes
   // Always revalidate: on success the timeline gains a terminal event; on a
   // raced terminal the detail refreshes so the now-terminal status and the
   // absence of the cancel control are shown.
-  revalidatePath(`/syncs/${trimmed}`);
+  revalidatePath(`/sync-history/${trimmed}`);
 
   if (result.status === "run_already_terminal") {
     return { kind: "already_terminal", message: "This run already reached a terminal state.", ok: false };

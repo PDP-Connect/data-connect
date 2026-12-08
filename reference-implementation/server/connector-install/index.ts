@@ -1025,6 +1025,15 @@ async function installStagedEntry(options: {
   }
 }
 
+/**
+ * `currentVersionOnly` limits an install to the catalog's current approved target, the one `update` picks.
+ * An install without it may choose any version the verified catalog still lists, which is also the
+ * deliberate rollback path, so the caller must be an admin.
+ */
+export interface ConnectorInstallOptions {
+  readonly currentVersionOnly?: boolean;
+}
+
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
@@ -1054,7 +1063,12 @@ export interface ConnectorInstallService {
     signal?: AbortSignal,
     onPendingChange?: () => void
   ) => Promise<void>;
-  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
+  install: (
+    connectorId: string,
+    digest: string,
+    mode?: "add" | "pinned",
+    options?: ConnectorInstallOptions
+  ) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1065,7 +1079,7 @@ export interface ConnectorInstallService {
   removeLocalSource?: (sourceId: string) => Promise<void>;
   selectLocalSource?: (connectorKey: string, sourceId: string | null) => Promise<void>;
   status: () => Promise<readonly ConnectorInstallRecord[]>;
-  update: (connectorId: string) => Promise<ConnectorInstallRecord>;
+  update: (connectorId: string, options?: ConnectorInstallOptions) => Promise<ConnectorInstallRecord>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1094,8 +1108,20 @@ export function createConnectorInstallService(options: {
    * O(records), so it runs after the install locks are released and the
    * install has returned. A failure is reported, not rolled back.
    */
-  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>) => Promise<unknown>;
-  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => void;
+  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+  /** May be sync or async; either way a throw or a rejection is logged and never escapes (see {@link callRepairReporter}). */
+  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => unknown;
+  /**
+   * Wall-clock bound for one connector's repair. At the bound the repair is stopped (its signal aborts, so it
+   * issues no further write) and the next connector's repair starts; the repair's durable rows stay queued and
+   * the maintenance sweep retries them.
+   */
+  readonly derivedRepairTimeoutMs?: number;
+  /**
+   * After a repair is told to stop, how long to wait for it to settle before reporting it as an operator fault
+   * (`connector_derived_repair_stuck`). The next connector's repair keeps waiting until it really settles.
+   */
+  readonly derivedRepairSettleBoundMs?: number;
   /** Wall-clock bound for one install or update, lock waits included. */
   readonly installTimeoutMs?: number;
   readonly assertUninstallAllowed?: (connectorId: string) => Promise<void>;
@@ -1386,36 +1412,47 @@ export function createConnectorInstallService(options: {
       });
   };
   const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
-  const derivedRepairs = new Map<string, Promise<void>>();
+  // One repair at a time across all connectors, in the order installs finished
+  // (so a newer install of a connector also queues behind its older one). Each
+  // repair reads the connector's whole record set. "Update all" finishes its
+  // installs back to back; letting their repairs overlap would put up to one
+  // repair per connector on the shared write slots next to the owner's syncs.
+  const derivedRepairTimeoutMs = options.derivedRepairTimeoutMs ?? DERIVED_REPAIR_TIMEOUT_MS;
+  const derivedRepairSettleBoundMs = options.derivedRepairSettleBoundMs ?? DERIVED_REPAIR_SETTLE_BOUND_MS;
+  let derivedRepairTail: Promise<void> = Promise.resolve();
   const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
     const repair = options.repairManifestDerivedState;
     if (!repair) {
       return;
     }
-    // One repair per connector at a time; a newer install queues behind the older one.
-    const previous = derivedRepairs.get(record.connectorId) ?? Promise.resolve();
-    const next = previous
-      .then(() => repair(record.manifest))
+    const report = options.onDerivedRepairError ?? reportDerivedRepairError;
+    derivedRepairTail = derivedRepairTail
+      .then(() =>
+        runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs, {
+          onStuck: (error) => callRepairReporter(record.connectorId, report, error),
+          settleBoundMs: derivedRepairSettleBoundMs,
+        })
+      )
       .then(
         () => undefined,
         (error: unknown) => {
-          (options.onDerivedRepairError ?? reportDerivedRepairError)(record.connectorId, error);
+          callRepairReporter(record.connectorId, report, error);
         }
       );
-    derivedRepairs.set(record.connectorId, next);
-    void next.finally(() => {
-      if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
-    });
   };
+  /** The target `update` picks: the catalog's current entry for this connector. */
+  const currentCatalogTarget = async (connectorId: string, signal?: AbortSignal): Promise<ConnectorCatalogEntry | undefined> =>
+    connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
   function installEntry(
-    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
+    stopSignal?: AbortSignal, options?: ConnectorInstallOptions
   ): Promise<ConnectorInstallRecord>;
   function installEntry(
     connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
-    stopSignal?: AbortSignal
+    stopSignal?: AbortSignal, installOptions: ConnectorInstallOptions = {}
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
@@ -1456,6 +1493,13 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
+            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
+            // when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
+                code: "connector_version_not_current",
+              });
+            }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
@@ -1481,9 +1525,9 @@ export function createConnectorInstallService(options: {
     });
     return result.record;
   }
-  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned", options) => {
     if (mode === "add") {
-      return await installEntry(connectorId, { addDigest: digest });
+      return await installEntry(connectorId, { addDigest: digest }, false, undefined, options);
     }
     const entries = await freshCatalog();
     const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
@@ -1491,7 +1535,7 @@ export function createConnectorInstallService(options: {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
-    return await installEntry(connectorId, entry);
+    return await installEntry(connectorId, entry, false, undefined, options);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
     connectorIds, report, signal, onPendingChange
@@ -1721,14 +1765,14 @@ export function createConnectorInstallService(options: {
     installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
-    async update(connectorId) {
+    async update(connectorId, options) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      return await installEntry(connectorId, candidate);
+      return await installEntry(connectorId, candidate, false, undefined, options);
     },
   };
 }
@@ -1755,6 +1799,73 @@ export class ConnectorInstallTimeoutError extends Error {
   }
 }
 
+/** Default bound for one connector's post-install repair: after it the repair is told to stop. It resumes from its durable rows. */
+const DERIVED_REPAIR_TIMEOUT_MS = 15 * 60_000;
+
+/** How long a repair told to stop may take to settle before it is reported as an operator fault. */
+const DERIVED_REPAIR_SETTLE_BOUND_MS = 10 * 60_000;
+
+export class ConnectorDerivedRepairStuckError extends Error {
+  readonly code = "connector_derived_repair_stuck";
+  constructor(connectorId: string, settleBoundMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} did not stop within ${String(settleBoundMs)} ms of being told to. It may still hold database locks, so later repairs keep waiting for it to end. Operator action: check the database for a blocked write.`
+    );
+    this.name = "ConnectorDerivedRepairStuckError";
+  }
+}
+
+export class ConnectorDerivedRepairTimeoutError extends Error {
+  readonly code = "connector_derived_repair_timeout";
+  constructor(connectorId: string, timeoutMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} exceeded ${String(timeoutMs)} ms and was stopped; its queued rows stay and the maintenance sweep retries them.`
+    );
+    this.name = "ConnectorDerivedRepairTimeoutError";
+  }
+}
+
+/**
+ * Run one repair under a wall-clock bound and return when it has really finished. At the bound the signal aborts;
+ * the repair is stopped by checking it (before each page, and inside each page's transaction before the cursor
+ * moves), and a page already in a database statement is bounded by that statement's own timeout. The caller's
+ * chain (one repair at a time) waits for this function, so the next connector's repair never starts beside a
+ * repair that may still hold locks. A repair stopped at the bound is reported as the bound, whatever it threw
+ * while stopping.
+ */
+async function runBoundedRepair(
+  connectorId: string,
+  run: (signal: AbortSignal) => Promise<unknown>,
+  timeoutMs: number,
+  stuck: { onStuck: (error: Error) => void; settleBoundMs: number }
+): Promise<void> {
+  const controller = new AbortController();
+  let settleTimer: NodeJS.Timeout | undefined;
+  let reportedStuck = false;
+  const timer = setTimeout(() => {
+    controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs));
+    // A repair that does not acknowledge the abort is an operator fault, reported once at its own bound. The chain still
+    // waits for it to settle (storage may be held), but nothing user-facing waits on the chain.
+    settleTimer = setTimeout(() => {
+      reportedStuck = true;
+      // This runs in a timer, outside the promise chain; the callback is already guarded.
+      stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
+    }, stuck.settleBoundMs);
+  }, timeoutMs);
+  try {
+    await run(controller.signal);
+  } catch (error) {
+    // Once reported as stuck, a later "stopped" report would misname the fault.
+    if (reportedStuck) {
+      return;
+    }
+    throw controller.signal.aborted ? controller.signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(settleTimer);
+  }
+}
+
 /** Reject at the deadline; the work keeps running until it observes the abort. */
 async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -1776,6 +1887,31 @@ async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTi
     throw error;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Call a repair-error reporter so that nothing it does can escape: a synchronous throw, or a rejected promise from an
+ * async reporter (which still fits the `void` return type), is logged and swallowed. Callers sit in a timer and at the end
+ * of the repair chain, where an escaped error is an uncaught exception or a broken chain. The log call itself is guarded,
+ * so a failing logger is not the new boundary either.
+ */
+function callRepairReporter(
+  connectorId: string,
+  report: (connectorId: string, error: unknown) => unknown,
+  error: unknown
+): void {
+  const logFailure = (reporterError: unknown): void => {
+    try {
+      console.error(`[connector-install] Reporting the derived-state repair of ${connectorId} failed:`, reporterError);
+    } catch {
+      // Nothing more can be done about a logger that throws.
+    }
+  };
+  try {
+    Promise.resolve(report(connectorId, error)).catch(logFailure);
+  } catch (reporterError) {
+    logFailure(reporterError);
   }
 }
 

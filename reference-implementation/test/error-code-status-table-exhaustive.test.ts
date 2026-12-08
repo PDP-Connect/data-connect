@@ -54,6 +54,7 @@ const EXPECTED_CODE_TO_STATUS = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  connector_version_not_current: 403,
   connector_instance_busy: 503,
   // The three config-revision codes. `stale_write` is a propose() whose
   // baseRevision/baseEpoch missed the current pointer, and `not_proposed` is a
@@ -113,6 +114,7 @@ const EXPECTED_CODE_TO_STATUS = {
   no_pending_interaction: 409,
   not_found: 404,
   owner_subject_required: 400,
+  person_cannot_approve: 403,
   provider_pressure_cooldown: 425,
   query_not_found: 404,
   resource_limit: 413,

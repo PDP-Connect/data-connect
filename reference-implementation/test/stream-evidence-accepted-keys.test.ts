@@ -72,7 +72,8 @@ interface StartServerOptions {
   rsPort?: number;
 }
 
-const typedStartServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
+const typedStartServer = (opts: StartServerOptions) =>
+  startServerUntyped({ ...opts, ownerAuthSubjectId: "test_user" }) as unknown as Promise<ClosableServer>;
 
 async function closeServer(server: ClosableServer): Promise<void> {
   server.abortStartupBackfill("test shutdown");

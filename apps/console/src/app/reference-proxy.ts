@@ -4,7 +4,7 @@
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
-import { referenceIsStarting } from "./(console)/lib/reference-ready.ts";
+import { preparingRecordsNote, referenceIsStarting } from "./(console)/lib/reference-ready.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -116,8 +116,14 @@ function acceptsHtml(request: Request): boolean {
   return request.headers.get("accept")?.toLowerCase().includes("text/html") ?? false;
 }
 
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
 function startupPage(target: ReferenceTarget): Response {
   const service = target === "as" ? "owner sign-in" : "data service";
+  const note = preparingRecordsNote();
+  const noteHtml = note ? `\n<p>${escapeHtml(note)}</p>` : "";
   const body = `<!doctype html>
 <html lang="en">
 <head>
@@ -136,7 +142,7 @@ p { line-height: 1.5; color: color-mix(in srgb, CanvasText 72%, Canvas); }
 <body><main aria-live="polite">
 <p>PDPP</p>
 <h1>Starting up</h1>
-<p>The ${service} is warming up. This page will retry automatically.</p>
+<p>The ${service} is warming up. This page will retry automatically.</p>${noteHtml}
 </main></body>
 </html>`;
   return new Response(body, {

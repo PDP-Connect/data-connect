@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { type AppAccess, groupGrantAccessByApp } from "../grants/app-access.ts";
+import { type AppAccess, groupGrantAccessByApp } from "../apps/app-access.ts";
 import type { PendingApproval, RefConnectorSummary, AppAccess as RegisteredApp } from "../lib/ref-client.ts";
 import { sourceStreamRecordCount } from "../lib/source-record-count.ts";
 import { selectedAssistant } from "./assistants.ts";
