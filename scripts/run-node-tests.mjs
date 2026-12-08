@@ -26,15 +26,40 @@ function testConcurrency(env) {
   return value;
 }
 
+/**
+ * PDPP_NODE_TEST_SHARD="index/total" runs one slice of the selected files
+ * (node's --test-shard), so a CI job can split one suite across runners.
+ */
+function testShard(env) {
+  const configured = env.PDPP_NODE_TEST_SHARD;
+  if (configured === undefined || configured === "") {
+    return null;
+  }
+  const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(configured);
+  if (!match || Number(match[1]) > Number(match[2]) || Number(match[2]) > MAX_TEST_CONCURRENCY) {
+    throw new Error(`PDPP_NODE_TEST_SHARD must be "index/total" with 1 <= index <= total, got ${JSON.stringify(configured)}`);
+  }
+  return configured;
+}
+
+function hasOption(args, name) {
+  return args.some((argument) => argument === name || argument.startsWith(`${name}=`));
+}
+
 export function localNodeTestArgs(args, env = process.env) {
-  if (
-    !args.includes("--test") ||
-    args.some((argument) => argument === "--test-concurrency" || argument.startsWith("--test-concurrency="))
-  ) {
+  if (!args.includes("--test")) {
     return [...args];
   }
+  const added = [];
+  if (!hasOption(args, "--test-concurrency")) {
+    added.push(`--test-concurrency=${testConcurrency(env)}`);
+  }
+  const shard = hasOption(args, "--test-shard") ? null : testShard(env);
+  if (shard !== null) {
+    added.push(`--test-shard=${shard}`);
+  }
   const bounded = [...args];
-  bounded.splice(bounded.indexOf("--test") + 1, 0, `--test-concurrency=${testConcurrency(env)}`);
+  bounded.splice(bounded.indexOf("--test") + 1, 0, ...added);
   return bounded;
 }
 
