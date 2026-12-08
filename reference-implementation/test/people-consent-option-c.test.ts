@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 
 import { executeAsConsentDecision } from "../operations/as-consent-decision/index.ts";
@@ -10,12 +11,33 @@ import { canReadPendingConsent, getPendingConsent, getPersonalPendingConsent, in
 import { OWNER_CSRF_COOKIE_NAME, OWNER_CSRF_FIELD_NAME, readCsrfTokenFromCookieHeader } from "../server/owner-csrf.ts";
 import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
-import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
+import { gmailManifest, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
+const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+
+/** Each case gets its own two-person world; on PostgreSQL, its own temporary database too. */
+async function freshWorld(body: (world: PeopleWorld) => Promise<void>): Promise<void> {
+  const run = async (databaseUrl?: string) => {
+    const world = await startPeopleWorld(databaseUrl ? { databaseUrl } : {});
+    try {
+      await body(world);
+    } finally {
+      await world.close();
+    }
+  };
+  if (!postgresUrl) return run();
+  await withTemporaryPostgresDatabase(
+    { connectionString: postgresUrl, databaseName: `pdpp_test_consent_${randomBytes(4).toString("hex")}_1` },
+    (url) => run(url),
+  );
+}
+
 test("the owner's link opens their named request and only finalized review adds it to waiting", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const owner = world.people.A;
     const scope = scopeFor(owner.subject);
     const opts = { allowUnbound: true } as const;
@@ -38,14 +60,11 @@ test("the owner's link opens their named request and only finalized review adds 
     assert.ok(waiting, "the owner who finalized the review can resume it from waiting");
     assert.equal(waiting.request_uri, null, "waiting contains no app link");
     assert.equal((await getConsentRequestOutcome(id, scope, true))?.state, "waiting");
-  } finally {
-    await world.close();
-  }
+  });
 });
 
 test("the owner can deny their own pending consent through its link", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const owner = world.people.A;
     const actor = actAs(world, personActor(world, "A"));
     const scope = scopeFor(owner.subject);
@@ -72,9 +91,7 @@ test("the owner can deny their own pending consent through its link", async () =
     assert.equal(denied.status, 200);
     assert.match(denied.text, /Nothing was shared/);
     assert.equal((await readOwnerRequest())?.status, "denied");
-  } finally {
-    await world.close();
-  }
+  });
 });
 
 test("an unavailable decision selector returns a neutral refusal without any mutation", async () => {
@@ -103,8 +120,7 @@ test("an unavailable decision selector returns a neutral refusal without any mut
 });
 
 test("the waiting policy preserves unnamed requests when the caller mode allows them", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const owner = world.people.A;
     const scope = scopeFor(owner.subject);
     const source = gmailManifest().source;
@@ -128,9 +144,7 @@ test("the waiting policy preserves unnamed requests when the caller mode allows 
     }
     assert.equal(await canReadPendingConsent(named, scope, { allowUnbound: true, surface: "waiting" }), false);
     assert.equal(await canReadPendingConsent(unnamed, scope, { allowUnbound: true, surface: "waiting" }), true);
-  } finally {
-    await world.close();
-  }
+  });
 });
 
 // The cases below are refusals: each must stay closed whatever changes elsewhere.
@@ -147,8 +161,7 @@ function formCookie(sessionCookie: string, response: { headers: Headers }): { co
 }
 
 test("another person opening the owner's link sees not-found and cannot deny it", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const owner = world.people.A;
     const scope = scopeFor(owner.subject);
     const { deviceCode, requestUri } = owner.pendingConsent;
@@ -171,14 +184,11 @@ test("another person opening the owner's link sees not-found and cannot deny it"
     });
     assert.notEqual(denied.status, 200);
     assert.equal((await readOwnerRequest())?.status, "pending", "the other person's deny changes nothing");
-  } finally {
-    await world.close();
-  }
+  });
 });
 
 test("before review, the owner cannot open, approve or deny a named request by its approval id", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const owner = world.people.A;
     const scope = scopeFor(owner.subject);
     const { deviceCode, requestUri } = owner.pendingConsent;
@@ -199,14 +209,11 @@ test("before review, the owner cannot open, approve or deny a named request by i
       assert.notEqual(reply.status, 200, `${path} by approval id is refused`);
       assert.equal((await readOwnerRequest())?.status, "pending", `${path} by approval id changes nothing`);
     }
-  } finally {
-    await world.close();
-  }
+  });
 });
 
 test("a batch naming two people's connections opens for neither of them", async () => {
-  const world = await startPeopleWorld();
-  try {
+  await freshWorld(async (world) => {
     const entry = (connectionId: string) => ({
       access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "mixed-owner batch marker",
@@ -228,7 +235,5 @@ test("a batch naming two people's connections opens for neither of them", async 
       const page = await actAs(world, personActor(world, label)).as("/consent?request_uri=" + encodeURIComponent(String(init.request_uri)), { headers: { Accept: "text/html" } });
       assert.equal(page.status, 404, `${label} sees not-found`);
     }
-  } finally {
-    await world.close();
-  }
+  });
 });
