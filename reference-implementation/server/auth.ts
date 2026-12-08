@@ -699,6 +699,8 @@ interface PendingConsentStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /** Delete requests no person has taken up (no subject) that expired before `before`. */
+  deleteExpiredUnowned: (input: { before: string }) => MaybePromise<StoreWriteResult>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
 }
 
@@ -935,6 +937,61 @@ function nowIso(): string {
 
 function expiresInIso(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+/**
+ * Short code a person types or compares when approving a request (RFC 8628 section 6.1). Six hex digits; a typed
+ * guess is limited per request and per owner (OWNER_DEVICE_MAX_WRONG_CODES, OWNER_DEVICE_CODE_GUESS_MAX), and
+ * pending-consent codes are never looked up by code at all, so the space does not need to be wider.
+ */
+let userCodeSource: () => string = () => randomBytes(3).toString("hex").toUpperCase();
+
+/** Replace the user-code generator so a test can force two requests onto one code; null restores it. */
+export function __setUserCodeSourceForTest(source: (() => string) | null): void {
+  userCodeSource = source ?? (() => randomBytes(3).toString("hex").toUpperCase());
+}
+
+/** Attempts to find an unused user code before the request fails. Three collisions in a row is not chance. */
+const USER_CODE_INSERT_ATTEMPTS = 5;
+
+/** Rows past their expiry stay this long, so a late poll still sees "expired" instead of "unknown". */
+const EXPIRED_APPROVAL_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function expiredApprovalRequestCutoffIso(): string {
+  return new Date(Date.now() - EXPIRED_APPROVAL_REQUEST_RETENTION_MS).toISOString();
+}
+
+/** True for a unique-constraint failure on a `user_code` column, in the SQLite and PostgreSQL error shapes. */
+function isUserCodeCollision(err: unknown): boolean {
+  const { code, constraint, message } = (err ?? {}) as { code?: unknown; constraint?: unknown; message?: unknown };
+  const unique =
+    code === "23505" ||
+    code === "SQLITE_CONSTRAINT_UNIQUE" ||
+    (typeof message === "string" &&
+      (message.includes("UNIQUE constraint failed") || message.includes("duplicate key value violates unique constraint")));
+  if (!unique) {
+    return false;
+  }
+  const target = typeof constraint === "string" ? constraint : typeof message === "string" ? message : "";
+  return target.includes("user_code");
+}
+
+/** Insert a row under a fresh user code, drawing a new one when the code is already taken. Returns the code used. */
+async function insertWithFreshUserCode(insert: (userCode: string) => unknown): Promise<string> {
+  let lastCollision: unknown;
+  for (let attempt = 0; attempt < USER_CODE_INSERT_ATTEMPTS; attempt += 1) {
+    const userCode = userCodeSource();
+    try {
+      await insert(userCode);
+      return userCode;
+    } catch (err: unknown) {
+      if (!isUserCodeCollision(err)) {
+        throw err;
+      }
+      lastCollision = err;
+    }
+  }
+  throw lastCollision;
 }
 
 const OAUTH_REFRESH_ACCESS_TOKEN_LIFETIME_SECONDS = 10 * 60;
@@ -2845,6 +2902,11 @@ const postgresPendingConsentStore: PendingConsentStore = {
     pgExec("UPDATE pending_consents SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  deleteExpiredUnowned: ({ before }) =>
+    pgExec(
+      "DELETE FROM pending_consents WHERE status IN ('pending', 'expired') AND subject_id IS NULL AND expires_at < $1",
+      [before]
+    ),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE pending_consents SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
@@ -2899,6 +2961,7 @@ const sqlitePendingConsentStore: PendingConsentStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authPendingConsentsMarkExpired, [deviceCode]),
+  deleteExpiredUnowned: ({ before }) => exec(referenceQueries.authPendingConsentsDeleteExpiredUnowned, [before]),
   updateLastPolled: ({ deviceCode, polledAt }) => {
     const query = requireMutationQuery(
       referenceQueries.authPendingConsentsUpdateLastPolled,
@@ -4238,12 +4301,12 @@ function serializePendingConsentParams(params: PendingRequest | StagedBatchReque
   return JSON.stringify(cloneJson(params));
 }
 
+/** Stage a pending consent under a fresh user code and return that code. Also drops long-expired requests. */
 async function createPendingConsent(
   deviceCode: string,
-  userCode: string,
   params: PendingRequest | StagedBatchRequest,
   expiresAt: string
-): Promise<void> {
+): Promise<string> {
   const createdAt = nowIso();
   const traceContext = getRequestTraceContext(params);
   // approval_id is the non-redeemable opaque public id for `_ref/approvals`
@@ -4251,15 +4314,18 @@ async function createPendingConsent(
   // has a stable id without exposing the live device_code.
   const approvalId = generateId("appr");
   const paramsJson = serializePendingConsentParams(params);
-  await getPendingConsentStore().insert({
-    approvalId,
-    createdAt,
-    deviceCode,
-    expiresAt,
-    paramsJson,
-    traceContext,
-    userCode,
-  });
+  await getPendingConsentStore().deleteExpiredUnowned({ before: expiredApprovalRequestCutoffIso() });
+  return await insertWithFreshUserCode((userCode) =>
+    getPendingConsentStore().insert({
+      approvalId,
+      createdAt,
+      deviceCode,
+      expiresAt,
+      paramsJson,
+      traceContext,
+      userCode,
+    })
+  );
 }
 
 export async function getPendingConsentRowByApprovalId(approvalId: unknown): Promise<PendingConsentRow | null> {
@@ -5381,9 +5447,9 @@ async function getOwnerDeviceAuthRowByUserCode(userCode: unknown): Promise<Owner
   return await getOwnerDeviceAuthStore().getByUserCode(userCode);
 }
 
+/** Stage an owner-device request under a fresh user code and return that code. */
 async function createOwnerDeviceAuth({
   deviceCode,
-  userCode,
   clientId,
   intervalSeconds,
   expiresAt,
@@ -5393,7 +5459,6 @@ async function createOwnerDeviceAuth({
   subjectId = null,
 }: {
   deviceCode: string;
-  userCode: string;
   clientId: string;
   intervalSeconds: number;
   expiresAt: string;
@@ -5401,23 +5466,25 @@ async function createOwnerDeviceAuth({
   traceId?: string | null;
   scenarioId?: string | null;
   subjectId?: string | null;
-}): Promise<void> {
+}): Promise<string> {
   // approval_id mirrors `pending_consents.approval_id` — see
   // createPendingConsent for rationale.
   const approvalId = generateId("appr");
-  await getOwnerDeviceAuthStore().insert({
-    approvalId,
-    clientId,
-    createdAt: nowIso(),
-    deviceCode,
-    expiresAt,
-    intervalSeconds,
-    requestId,
-    scenarioId,
-    subjectId,
-    traceId,
-    userCode,
-  });
+  return await insertWithFreshUserCode((userCode) =>
+    getOwnerDeviceAuthStore().insert({
+      approvalId,
+      clientId,
+      createdAt: nowIso(),
+      deviceCode,
+      expiresAt,
+      intervalSeconds,
+      requestId,
+      scenarioId,
+      subjectId,
+      traceId,
+      userCode,
+    })
+  );
 }
 
 export async function getOwnerDeviceAuthRowByApprovalId(approvalId: unknown): Promise<OwnerDeviceAuthRow | null> {
@@ -7395,14 +7462,13 @@ export async function initiateGrant(
     resolvePendingRequestAgainstSnapshot(normalized);
 
     const deviceCode = generateId("dc");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
     if (preparedOpts.deviceAuthorization === true) {
       normalized.device_authorization = "issued";
     }
-    await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
+    const userCode = await createPendingConsent(deviceCode, normalized, expiresAt);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
       purpose_code: normalized.selection.purpose_code || null,
@@ -7530,14 +7596,13 @@ async function initiateStagedGrantBatch(
     });
 
     const deviceCode = generateId("dc");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
     if (opts.deviceAuthorization === true) {
       batch.device_authorization = "issued";
     }
-    await createPendingConsent(deviceCode, userCode, batch, expiresAt);
+    const userCode = await createPendingConsent(deviceCode, batch, expiresAt);
     await emitSpineEvent({
       actor_id: batch.client.client_id,
       actor_type: "client",
@@ -13169,13 +13234,12 @@ export async function initiateOwnerDeviceAuthorization(
     const clientOwner = registeredClient.metadata.issuer_subject_id || null;
     const subjectId = clientOwner ?? opts.subjectId ?? null;
     const deviceCode = generateId("dc_owner");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresIn = opts.expiresIn || 300;
     const interval = opts.interval || 1;
     const expiresAt = expiresInIso(expiresIn);
 
-    await createOwnerDeviceAuth({
+    const userCode = await createOwnerDeviceAuth({
       clientId,
       deviceCode,
       expiresAt,
@@ -13184,7 +13248,6 @@ export async function initiateOwnerDeviceAuthorization(
       scenarioId: traceContext.scenario_id,
       subjectId,
       traceId: traceContext.trace_id,
-      userCode,
     });
 
     await emitSpineEvent({
@@ -13375,7 +13438,7 @@ export async function issueFirstPartyOwnerBearer(
     subject_id: null,
     token_id: null,
     trace_id: traceContext.trace_id,
-    user_code: randomBytes(3).toString("hex").toUpperCase(),
+    user_code: userCodeSource(),
   };
   return await approveOwnerDevicePending(pending, scope, opts, true);
 }
