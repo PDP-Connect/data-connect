@@ -102,7 +102,7 @@ import {
   type RecoveryStallObservation,
   summarizeRecoveryAdmissionDiagnostics,
 } from "../runtime/recovery-decision.ts";
-import type { RenderedVerdict, ScheduleEvidence } from "../runtime/rendered-verdict.ts";
+import { type RenderedVerdict, type ScheduleEvidence, verdictPillIdentity } from "../runtime/rendered-verdict.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import {
   classifyTerminalSetupDisposition,
@@ -7572,7 +7572,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: "This source is archived. Its records are kept and stay searchable.",
-      pill: { label: "Archived", tone: "grey" },
+      pill: { ...verdictPillIdentity("archived"), tone: "grey" },
       progress: { ...verdict.progress, headline: "Collection has finished for this source." },
       required_actions: [],
     };
@@ -7598,7 +7598,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
         ...verdict,
         channel: "calm",
         forward_statement: `This setup attempt expired while waiting for you to finish signing in. No records were collected.${reportedAddendum}${restartAddendum} Start a fresh attempt when you're ready.`,
-        pill: { label: "Expired while waiting for you", tone: "grey" },
+        pill: { ...verdictPillIdentity("setup_expired"), tone: "grey" },
         progress: { ...verdict.progress, headline: "This connection attempt expired before you finished signing in." },
         required_actions: [],
       };
@@ -7607,7 +7607,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: `Setup never finished for this source. No records were collected.${reportedAddendum}${restartAddendum}`,
-      pill: { label: "Setup never completed", tone: "grey" },
+      pill: { ...verdictPillIdentity("setup_incomplete"), tone: "grey" },
       progress: { ...verdict.progress, headline: "This connection attempt did not finish." },
       required_actions: [],
     };
