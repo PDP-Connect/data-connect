@@ -3,11 +3,12 @@
 
 /**
  * A console page, route handler or server action that forwards the owner's session cookie to the authorization
- * server cannot be replayed without the Next.js runtime, so the access manifest marks it `forwardsSession`.
- * That mark is only safe when the routes it forwards to are known and each has its own entry. This test keeps
+ * server cannot be replayed without the Next.js runtime, so the access manifest settles it through the routes it
+ * forwards to. The call walk, not the manifest, says which console entries do that (`sessionForwardKeys`). That is
+ * only safe when the routes it forwards to are known and each has its own entry. This test keeps
  * `fixtures/people/console-session-forward-map.json` true:
  *
- *   - every `forwardsSession` entry has a map row, and every map row has an entry;
+ *   - every console entry the walk finds forwarding the session has a map row, and every map row has an entry;
  *   - the map equals what the call graph reads from the console source today, so an action that starts calling a
  *     route not in the map fails here and names the route;
  *   - every route in the map has its own manifest entry, and none is itself a console entry;
@@ -70,16 +71,27 @@ function entryProblems(routes: StoredMap["routes"], entries: Entries): string[] 
 	return problems;
 }
 
-/** A path the walk found that nothing serves, with no reason; or a reviewed path the walk no longer finds. */
-function reviewedProblems(other: Computed["other"], reviewed: StoredMap["reviewed"]): string[] {
+/**
+ * A path the walk found that nothing serves, in neither `reviewed` (with a reason) nor `unread`; or a `reviewed` or
+ * `unread` path the walk no longer finds, or one listed in both.
+ */
+function reviewedProblems(other: Computed["other"], stored: StoredMap): string[] {
+	const { reviewed, unread } = stored;
 	const problems: string[] = [];
 	for (const [key, paths] of Object.entries(other))
-		for (const path of paths)
-			if (!reviewed[key]?.[path]?.trim())
-				problems.push(`${key} reaches ${path}, which no mounted route, console page or public file serves; review it and write why in \`reviewed\`, then ${REGENERATE}`);
+		for (const path of paths) {
+			const reason = reviewed[key]?.[path]?.trim();
+			const listed = unread[key]?.includes(path) === true;
+			if (!reason && !listed)
+				problems.push(`${key} reaches ${path}, which no mounted route, console page or public file serves; review it and write why in \`reviewed\`, or leave it unread, then ${REGENERATE}`);
+			if (reason && listed) problems.push(`${key} lists ${path} as both reviewed and unread; ${REGENERATE}`);
+		}
 	for (const [key, paths] of Object.entries(reviewed))
 		for (const path of Object.keys(paths))
 			if (!other[key]?.includes(path)) problems.push(`${key} lists reviewed path ${path}, which the walk no longer finds; ${REGENERATE}`);
+	for (const [key, paths] of Object.entries(unread))
+		for (const path of paths)
+			if (!other[key]?.includes(path)) problems.push(`${key} lists unread path ${path}, which the walk no longer finds; ${REGENERATE}`);
 	return problems;
 }
 
@@ -97,7 +109,7 @@ before(async () => {
 	}
 });
 
-test("the forward map has a row for every forwardsSession entry and no other", () => {
+test("the forward map has a row for every entry the walk finds forwarding the session, and no other", () => {
 	const wanted = sessionForwardKeys();
 	const have = Object.keys(loadMap().routes).sort();
 	assert.deepEqual(
@@ -115,8 +127,8 @@ test("every route a console entry forwards to has its own manifest entry", () =>
 	assert.deepEqual(entryProblems(loadMap().routes, loadManifestEntries()), []);
 });
 
-test("every path the walk finds that nothing serves is reviewed with a reason", () => {
-	assert.deepEqual(reviewedProblems(live.other, loadMap().reviewed), []);
+test("every path the walk finds that nothing serves is reviewed with a reason or listed as unread", () => {
+	assert.deepEqual(reviewedProblems(live.other, loadMap()), []);
 });
 
 // ── analyzer rules, on virtual sources ───────────────────────────────────────────────────────────
@@ -151,6 +163,20 @@ export async function post(path: string) { return send(path); }`,
 		ROUTES,
 	);
 	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["cancel"]), ["AS POST /owner/people/invites/:inviteId/cancel"]);
+});
+
+test("a module constant handed to a wrapper by name is the path it holds", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { install } from "./client.ts";
+export async function act() { return install(); }`,
+			"/app/client.ts": `const INSTALL_PATH = "/owner/sessions/revoke-all";
+async function send(path: string) { return fetch(\`\${getAsInternalUrl()}\${path}\`); }
+export async function install() { return send(INSTALL_PATH); }`,
+		},
+		ROUTES,
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["act"]), ["AS POST /owner/sessions/revoke-all"]);
 });
 
 test("a path in code that cannot make a server call is a link, not a forward", () => {
@@ -255,10 +281,15 @@ test("a call to a path nothing serves is left over, and stays a failure until it
 	);
 	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
 	assert.deepEqual(found, { other: ["/owner/not-served"], routes: [] });
-	assert.equal(reviewedProblems({ entry: found.other }, {}).length, 1);
-	assert.equal(reviewedProblems({ entry: found.other }, { entry: { "/owner/not-served": " " } }).length, 1);
-	assert.deepEqual(reviewedProblems({ entry: found.other }, { entry: { "/owner/not-served": "a dead link" } }), []);
-	assert.equal(reviewedProblems({}, { entry: { "/owner/not-served": "a dead link" } }).length, 1);
+	const stored = (reviewed: StoredMap["reviewed"], unread: StoredMap["unread"] = {}): StoredMap => ({ reviewed, routes: {}, unread });
+	assert.equal(reviewedProblems({ entry: found.other }, stored({})).length, 1);
+	assert.equal(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": " " } })).length, 1);
+	assert.deepEqual(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": "a dead link" } })), []);
+	assert.equal(reviewedProblems({}, stored({ entry: { "/owner/not-served": "a dead link" } })).length, 1);
+	// An unread path is recorded, not hidden: it must still be found, and cannot also be reviewed.
+	assert.deepEqual(reviewedProblems({ entry: found.other }, stored({}, { entry: ["/owner/not-served"] })), []);
+	assert.equal(reviewedProblems({}, stored({}, { entry: ["/owner/not-served"] })).length, 1);
+	assert.equal(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": "a dead link" } }, { entry: ["/owner/not-served"] })).length, 1);
 });
 
 test("a call whose path the analyzer cannot read statically is left over, not skipped", () => {

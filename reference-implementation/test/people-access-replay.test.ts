@@ -49,7 +49,7 @@ import {
 	type SeamObservation,
 	type SessionForwardObservation,
 } from "./helpers/people/console-reach.ts";
-import { loadMap } from "./helpers/people/console-forward-map.ts";
+import { loadMap, sessionForwardKeys } from "./helpers/people/console-forward-map.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
@@ -269,10 +269,7 @@ test("the console's owner bearer: whose data it reads decides every console entr
 			if (!entry.upstream && entry.result !== "not_applicable")
 				problems.push(`${key}: forwards the request but names no upstream`);
 		} else if (found.server) {
-			if (entry.forwardsSession !== true)
-				problems.push(
-					`${key}: calls a server without the bearer, so it forwards the caller's session cookie; the entry must say forwardsSession`,
-				);
+			// A server call without the bearer is a session forward: the outcome test below settles it.
 		} else if (entry.result !== "not_applicable") {
 			problems.push(`${key}: reaches no server, so it reads no data; the entry says ${entry.result}`);
 		}
@@ -280,34 +277,77 @@ test("the console's owner bearer: whose data it reads decides every console entr
 	assert.deepEqual(problems, []);
 });
 
-test("a console entry that forwards the caller's session cookie takes what its forwards and their routes show", () => {
-	const stored = loadMap().routes;
-	const cookieIsOwn = foreignForwards(forwarded).length === 0;
-	const reach = consoleReach();
+/** Every console entry the call walk finds forwarding the session takes the result its forwards and their routes give. */
+function sessionForwardProblems(
+	entries: Record<string, Entry>,
+	keys: readonly string[],
+	stored: Record<string, string[]>,
+	unread: Record<string, string[]>,
+	facts: { cookieIsOwn: boolean; bearerLeaks: boolean; reachesBearer: (key: string) => boolean },
+): string[] {
 	const problems: string[] = [];
-	const flagged = Object.entries(manifest.entries).filter(([, entry]) => entry.forwardsSession === true);
-	assert.ok(flagged.length > 0, "no console entry forwards the session: the flag is not being read");
-	for (const [key, entry] of flagged) {
-		if (!key.startsWith("console ") || !reach.get(key)?.server) {
-			problems.push(`${key}: says forwardsSession, but it is not a console entry that calls a server`);
+	for (const key of keys) {
+		const entry = entries[key];
+		if (!entry) {
+			problems.push(`${key}: the call walk finds it forwarding the session, but it has no manifest entry`);
 			continue;
 		}
-		const targets = (stored[key] ?? []).map((route) => ({ key: route, result: manifest.entries[route]?.result ?? "missing", evidence: (manifest.entries[route] as { evidence?: string } | undefined)?.evidence }));
-		const want = sessionForwardOutcome({
-			bearerLeaks: reach.get(key)?.bearer === true && bearerLeaks(seam),
-			cookieIsOwn,
-			targets,
-		});
+		if (!(key in stored)) {
+			problems.push(`${key}: the call walk finds it forwarding the session, but the forward map has no row for it`);
+			continue;
+		}
+		const targets = (stored[key] ?? []).map((route) => ({
+			evidence: (entries[route] as { evidence?: string } | undefined)?.evidence,
+			key: route,
+			result: entries[route]?.result ?? "missing",
+		}));
+		const reachesBearer = facts.reachesBearer(key);
+		// An entry whose owner bearer reads A's records is known_red; the bearer test above holds that.
+		if (reachesBearer && facts.bearerLeaks) continue;
+		const want = sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: facts.cookieIsOwn, targets, unread: unread[key] ?? [] });
 		if (want.result === "green_guard") {
 			if (entry.result !== "green_guard" || entry.evidence !== "seam")
 				problems.push(
 					`${key}: its forwards carry only the caller's own cookie to routes that each have a replayed answer, so it is green_guard with evidence seam; the entry says ${entry.result}${entry.evidence ? ` (${entry.evidence})` : ""}`,
 				);
 		} else if (entry.result !== "cannot_drive" || entry.code !== "console_session_forward") {
-			problems.push(`${key}: unproven (${want.unproven}), so it must stay cannot_drive console_session_forward; the entry says ${entry.result}`);
+			problems.push(`${key}: unproven (${want.unproven}), so it must be cannot_drive console_session_forward; the entry says ${entry.result}`);
 		}
 	}
-	assert.deepEqual(problems, []);
+	return problems;
+}
+
+test("every console entry the call walk finds forwarding the session takes what its forwards and their routes show", () => {
+	const reach = consoleReach();
+	const keys = sessionForwardKeys();
+	assert.ok(keys.length > 100, "the walk finds too few console entries forwarding the session");
+	assert.deepEqual(
+		sessionForwardProblems(manifest.entries, keys, loadMap().routes, loadMap().unread, {
+			bearerLeaks: bearerLeaks(seam),
+			cookieIsOwn: foreignForwards(forwarded).length === 0,
+			reachesBearer: (key) => reach.get(key)?.bearer === true,
+		}),
+		[],
+	);
+});
+
+test("an entry the walk finds forwarding the session cannot leave itself out of the check", () => {
+	const entry = (result: string, extra: object = {}) => ({ class: "person", result, ...extra }) as unknown as Entry;
+	const entries: Record<string, Entry> = {
+		"AS GET /ok": entry("refused", { evidence: "replayed", status: 403 }),
+		"AS POST /open": entry("cannot_drive", { evidence: "read", code: "needs_install_service" }),
+		"console action green": entry("green_guard", { evidence: "seam" }),
+		"console action red": entry("cannot_drive", { code: "console_session_forward" }),
+		"console action wrongly green": entry("green_guard", { evidence: "seam" }),
+	};
+	const stored = { "console action green": ["AS GET /ok"], "console action red": ["AS POST /open"], "console action wrongly green": ["AS POST /open"] };
+	const facts = { bearerLeaks: false, cookieIsOwn: true, reachesBearer: () => true };
+	const keys = Object.keys(stored);
+	// An entry that reaches the owner bearer too is held to the same rule; one the walk finds with no row, or no entry, is a problem.
+	assert.equal(sessionForwardProblems(entries, keys, stored, {}, facts).length, 1);
+	assert.match(sessionForwardProblems(entries, keys, stored, {}, facts)[0] as string, /wrongly green/);
+	assert.equal(sessionForwardProblems(entries, [...keys, "console action unlisted"], stored, {}, facts).length, 2);
+	assert.equal(sessionForwardProblems({ ...entries, "console action unlisted": entry("green_guard") }, [...keys, "console action unlisted"], stored, {}, facts).length, 2);
 });
 
 test("the console forwards only the caller's own session cookie, whichever way it builds the forward", () => {
@@ -330,16 +370,21 @@ test("the forward check names a request that carries the wrong cookie, no cookie
 	assert.equal(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=aaa")] }, sessions }).length >= 1, true, "B sent A's session");
 	assert.equal(foreignForwards({ sent: { ...own, B: [sent(null)] }, sessions }).length, 1, "no cookie");
 	assert.equal(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb; other=1")] }, sessions }).length, 1, "another cookie");
-	assert.equal(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb", "Bearer aaa")] }, sessions }).length, 1, "A's value in a bearer");
+	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb", "Bearer aaa")] }, sessions }).length >= 1, "A's value in a bearer");
+	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb", "Bearer anything")] }, sessions }).length >= 1, "any bearer on a session forward");
+	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_csrf=cc")] }, sessions }).length >= 1, "a CSRF pair alone names no person");
+	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb; pdpp_owner_session=aaa")] }, sessions }).length >= 1, "a second session pair");
 	// What the forwards reach decides the entry: an unreplayed route, a leaking bearer, a foreign cookie and no route each keep it unproven.
 	const settled = [{ key: "AS GET /x", result: "refused", evidence: "replayed" }, { key: "AS GET /y", result: "green_guard", evidence: "isolation" }];
-	assert.deepEqual(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, targets: settled }), { result: "green_guard" });
-	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, targets: [...settled, { key: "AS POST /z", result: "cannot_drive", evidence: "read" }] }).result, "cannot_drive");
+	assert.deepEqual(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: [], targets: settled }), { result: "green_guard" });
+	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: [], targets: [...settled, { key: "AS POST /z", result: "cannot_drive", evidence: "read" }] }).result, "cannot_drive");
 	// A route settled only by reading code carries no proof.
-	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, targets: [...settled, { key: "AS GET /w", result: "not_applicable", evidence: "read" }] }).result, "cannot_drive");
-	assert.equal(sessionForwardOutcome({ bearerLeaks: true, cookieIsOwn: true, targets: settled }).result, "cannot_drive");
-	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: false, targets: settled }).result, "cannot_drive");
-	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, targets: [] }).result, "cannot_drive");
+	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: [], targets: [...settled, { key: "AS GET /w", result: "not_applicable", evidence: "read" }] }).result, "cannot_drive");
+	assert.equal(sessionForwardOutcome({ bearerLeaks: true, cookieIsOwn: true, unread: [], targets: settled }).result, "cannot_drive");
+	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: false, unread: [], targets: settled }).result, "cannot_drive");
+	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: [], targets: [] }).result, "cannot_drive");
+	// A path the walk cannot place keeps the entry unproven however well its other routes are settled.
+	assert.equal(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: ["/run"], targets: settled }).result, "cannot_drive");
 });
 
 function observation(over: Partial<Observation>): Observation {

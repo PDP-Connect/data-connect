@@ -311,11 +311,16 @@ export function foreignForwards(observation: SessionForwardObservation): string[
 				problems.push(`${label} carried no cookie`);
 				continue;
 			}
-			for (const pair of cookiePairs(sent.cookie)) {
+			const pairs = cookiePairs(sent.cookie);
+			const sessions = pairs.filter((pair) => pair.name === "pdpp_owner_session");
+			const ownSession = own.find((pair) => pair.name === "pdpp_owner_session")?.value;
+			// Exactly one session pair, and it is the caller's own: a CSRF pair alone carries no person.
+			if (sessions.length !== 1 || sessions[0]?.value !== ownSession)
+				problems.push(`${label} did not carry exactly ${person}'s own session cookie`);
+			for (const pair of pairs)
 				if (!OWN_COOKIE_NAMES.has(pair.name)) problems.push(`${label} carried the cookie ${pair.name}`);
-				else if (pair.name === "pdpp_owner_session" && pair.value !== own.find((p) => p.name === pair.name)?.value)
-					problems.push(`${label} carried a session cookie that is not ${person}'s own`);
-			}
+			// A session forward carries the cookie and no bearer: a bearer on it is a second way to name a person.
+			if (sent.authorization !== null) problems.push(`${label} also carried an Authorization header`);
 			for (const value of foreign)
 				if (value && `${sent.cookie} ${sent.authorization ?? ""}`.includes(value))
 					problems.push(`${label} carried ${other}'s session value`);
@@ -383,6 +388,8 @@ export interface SessionForwardFacts {
 	/** The manifest entries of the routes this entry forwards to. */
 	readonly targets: readonly { readonly key: string; readonly result: string; readonly evidence?: string | undefined }[];
 	readonly cookieIsOwn: boolean;
+	/** Paths the walk found in the entry's code and could not place: it may call a server route the map does not name. */
+	readonly unread: readonly string[];
 	/** The entry reaches the owner bearer, and B's bearer reads A's records. */
 	readonly bearerLeaks: boolean;
 }
@@ -398,6 +405,8 @@ export function sessionForwardOutcome(
 ): { result: "green_guard" } | { result: "cannot_drive"; unproven: string } {
 	if (!facts.cookieIsOwn) return { result: "cannot_drive", unproven: "a forward carried a cookie that is not the caller's own" };
 	if (facts.bearerLeaks) return { result: "cannot_drive", unproven: "the owner bearer it reaches reads A's records" };
+	if (facts.unread.length > 0)
+		return { result: "cannot_drive", unproven: `the walk cannot place ${facts.unread.join(", ")}, so it may call a route the map does not name` };
 	if (facts.targets.length === 0)
 		return { result: "cannot_drive", unproven: "the call walk found no route it forwards to, so no entry carries the proof" };
 	// Only an entry that a request or a named two-person test settled carries proof; one settled by reading code does not.

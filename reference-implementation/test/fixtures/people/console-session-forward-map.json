@@ -1,7 +1,27 @@
 {
-	"_doc": "For each console page, route handler or server action the access manifest marks forwardsSession: the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is not in `reviewed` with a reason. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
+	"_doc": "For each console page, route handler or server action the call walk finds forwarding the caller's session (see sessionForwardKeys in console-forward-map.ts): the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is in neither `reviewed` (with a reason) nor `unread` (an entry with an unread path stays unproven). Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
 	"reviewed": {},
 	"routes": {
+		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors"
+		],
+		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors"
+		],
+		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/grant-packages/:id",
+			"AS GET /_ref/grant-packages/count",
+			"AS GET /_ref/grants/:grantId/timeline",
+			"AS POST /_ref/grant-packages/:id/revoke",
+			"AS POST /grants/:grantId/revoke"
+		],
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
 			"AS POST /consent/deny",
 			"AS POST /device/deny"
@@ -10,6 +30,21 @@
 			"AS GET /_ref/grant-packages/:id",
 			"AS GET /_ref/grant-packages/count",
 			"AS POST /_ref/grant-packages/:id/revoke"
+		],
+		"console action (console)/apps/page.tsx#denyPracticeAction": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/approvals/:approvalId/outcome",
+			"AS GET /_ref/clients",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /consent",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/app-access/remove",
+			"AS POST /consent/deny",
+			"AS POST /device/deny",
+			"AS POST /owner/logout"
 		],
 		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
 			"AS POST /consent/approve",
@@ -49,6 +84,29 @@
 		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
 			"AS DELETE /_ref/cimd-client-documents/:documentId"
 		],
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
+			"AS POST /_ref/connectors/:connectorId/draft-connection"
+		],
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": [
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential"
+		],
+		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
+			"AS DELETE /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /owner/logout",
+			"AS PUT /_ref/connectors/:connectorId/schedule"
+		],
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
 			"AS POST /_ref/dataset/summary/rebuild"
 		],
@@ -74,14 +132,59 @@
 			"AS DELETE /oauth/register/:clientId",
 			"AS PATCH /oauth/register/:clientId"
 		],
+		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": [
+			"AS POST /_ref/device-exporters/enrollment-codes",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": [
+			"AS POST /_ref/device-exporters/:deviceId/revoke"
+		],
+		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": [
+			"AS POST /_ref/device-exporters/:deviceId/revoke"
+		],
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": [
 			"AS POST /_ref/event-subscriptions/:subscription_id/disable"
 		],
+		"console action (console)/explore/actions.ts#loadExploreBuckets": [],
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
 			"AS POST /_ref/owner-live/sessions"
 		],
+		"console action (console)/schedules/actions.ts#deleteScheduleAction": [],
+		"console action (console)/schedules/actions.ts#pauseScheduleAction": [],
+		"console action (console)/schedules/actions.ts#resumeScheduleAction": [],
+		"console action (console)/schedules/actions.ts#upsertScheduleAction": [],
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": [
 			"AS POST /owner/desktop-pairings"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/app-config",
+			"RS POST /v1/owner/app-config"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/autostart",
+			"RS POST /v1/owner/autostart"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/app-config",
+			"RS POST /v1/owner/app-config"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/app-config",
+			"RS POST /v1/owner/app-config"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/autostart",
+			"RS POST /v1/owner/autostart"
 		],
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
 			"AS GET /owner/login",
@@ -127,10 +230,130 @@
 			"AS POST /owner/people/invites",
 			"RS GET /v1/owner/reachability/state"
 		],
+		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [],
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": [
 			"AS GET /owner/login",
 			"AS POST /owner/login",
 			"RS POST /v1/owner/recovery-kit/export"
+		],
+		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
+			"RS GET /v1/owner/show-on-today",
+			"RS POST /v1/owner/show-on-today"
+		],
+		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": [
+			"AS GET /_ref/connectors",
+			"AS POST /_ref/runs/:runId/cancel"
+		],
+		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": [],
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": [],
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": [],
+		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": [],
+		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [],
+		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
+			"AS GET /_ref/connectors",
+			"AS POST /_ref/runs/:runId/cancel"
+		],
+		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": [],
+		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": [],
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [],
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [],
+		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
+			"AS GET /_ref/connectors"
+		],
+		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
+			"AS GET /_ref/connectors"
+		],
+		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [],
+		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [],
+		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [],
+		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [],
+		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [],
+		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": [],
+		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/update"
+		],
+		"console action (console)/sources/actions.ts#runConnectorNowAction": [],
+		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/local-sources/add"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/install-for-add"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/local-sources/reload"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/local-sources/remove"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/local-sources/select"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/uninstall"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/update"
+		],
+		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": [
+			"AS GET /owner/login",
+			"AS POST /_ref/device-exporters/enrollment-codes",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-templates",
+			"RS GET /v1/owner/reachability/state"
+		],
+		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": [
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/device-exporters/source-instances"
+		],
+		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
+			"AS POST /_ref/runs/:runId/cancel"
+		],
+		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": [
+			"AS POST /_ref/runs/:runId/interaction"
+		],
+		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": [
+			"AS POST /_ref/runs/:runId/run-interaction-stream"
+		],
+		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": [
+			"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure"
+		],
+		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/sync-history"
+		],
+		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/runs",
+			"AS GET /_ref/sync-history"
 		],
 		"console action consent/actions.ts#acceptConsentChallenge": [
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
@@ -180,12 +403,47 @@
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
 		],
+		"console page /": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/clients",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates",
+			"RS GET /v1/owner/show-on-today",
+			"RS POST /v1/owner/show-on-today"
+		],
+		"console page /activity": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
 		"console page /activity/:traceId": [
 			"AS GET /_ref/search",
 			"AS GET /_ref/traces/:traceId",
 			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /activity/day": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
 		],
 		"console page /activity/technical": [
@@ -196,10 +454,74 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
+		"console page /apps": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/approvals/:approvalId/outcome",
+			"AS GET /_ref/clients",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /consent",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/app-access/remove",
+			"AS POST /consent/deny",
+			"AS POST /device/deny",
+			"AS POST /owner/logout"
+		],
+		"console page /apps/:grantId": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history",
+			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/app-history/records",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/clients",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /consent",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/app-access/remove",
+			"AS POST /owner/logout",
+			"RS DELETE /v1/streams/:stream/records/:id",
+			"RS GET /v1/owner/connections",
+			"RS GET /v1/streams/:stream/records/:id"
+		],
+		"console page /apps/:grantId/technical": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/grants/:grantId/timeline",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
+		"console page /apps/approvals/:approvalId": [
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/approvals/:approvalId",
+			"AS GET /_ref/approvals/:approvalId/outcome",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /owner/sessions",
+			"AS POST /consent/approve",
+			"AS POST /consent/deny",
+			"AS POST /consent/review",
+			"AS POST /device/approve",
+			"AS POST /device/deny",
+			"AS POST /owner/logout"
+		],
 		"console page /apps/grant-packages": [
 			"AS GET /_ref/grant-packages",
 			"AS GET /owner/login",
 			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /apps/grant-packages/:packageId": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/grant-packages/:id",
+			"AS GET /_ref/grant-packages/:id/cumulative",
+			"AS GET /_ref/grant-packages/count",
+			"AS GET /_ref/grants",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/grant-packages/:id/revoke",
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
@@ -214,9 +536,123 @@
 			"AS POST /oauth/register",
 			"AS POST /owner/logout"
 		],
+		"console page /apps/technical": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/grants",
+			"AS GET /_ref/grants/:grantId/timeline",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
 		"console page /chat": [
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
+		],
+		"console page /connect-an-app": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/approvals/:approvalId",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/server-address",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /consent/review",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /connect-an-app/technical": [
+			"AS DELETE /_ref/cimd-client-documents/:documentId",
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/cimd-client-documents",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/server-address",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/cimd-client-documents",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /connect/browser-session/:connectorId": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/readiness",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /connect/browser-session/:connectorId/launch": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/readiness"
+		],
+		"console page /connect/manual-upload/:connectorId": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/manual-upload-setup",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/manual-upload/artifacts/:artifactId",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/connections/:connectorInstanceId/run",
+			"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /connect/provider-auth/:connectorId": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /connect/static-secret/:connectorId": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
+			"AS POST /_ref/connectors/:connectorId/draft-connection",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /connect/status/:connectionId": [
+			"AS DELETE /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /owner/logout",
+			"AS PUT /_ref/connectors/:connectorId/schedule"
 		],
 		"console page /consent": [
 			"AS GET /consent",
@@ -225,6 +661,155 @@
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
 			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console page /data-sources": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /data-sources/:connector": [
+			"AS DELETE /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/connections",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/device-exporters",
+			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"AS PUT /_ref/connectors/:connectorId/schedule",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates",
+			"RS POST /v1/owner/connector-install/update"
+		],
+		"console page /data-sources/:connector/:stream": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS DELETE /v1/streams/:stream/records",
+			"RS GET /v1/owner/show-on-today",
+			"RS GET /v1/streams/:stream",
+			"RS GET /v1/streams/:stream/records",
+			"RS POST /v1/owner/show-on-today"
+		],
+		"console page /data-sources/:connector/:stream/:recordKey": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS DELETE /v1/streams/:stream/records",
+			"RS DELETE /v1/streams/:stream/records/:id",
+			"RS GET /v1/owner/connections",
+			"RS GET /v1/streams/:stream",
+			"RS GET /v1/streams/:stream/records",
+			"RS GET /v1/streams/:stream/records/:id"
+		],
+		"console page /data-sources/:connector/:stream/health": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS DELETE /v1/streams/:stream/records",
+			"RS GET /v1/streams/:stream",
+			"RS GET /v1/streams/:stream/records"
+		],
+		"console page /data-sources/:connector/technical": [
+			"AS DELETE /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/device-exporters",
+			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"AS PUT /_ref/connectors/:connectorId/schedule",
+			"RS POST /v1/owner/connector-install/update"
+		],
+		"console page /data-sources/add": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/password",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /data-sources/add/:connector": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/device-exporters/enrollment-codes",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates",
+			"RS GET /v1/owner/reachability/state",
+			"RS POST /v1/owner/connector-install/install-for-add"
+		],
+		"console page /data-sources/technical/history": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/runs",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /device-exporters": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/device-exporters/diagnostics",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/device-exporters/:deviceId/revoke",
+			"AS POST /_ref/device-exporters/enrollment-codes",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/readiness",
+			"RS GET /v1/owner/connector-templates"
+		],
+		"console page /explore": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/streams/:stream"
 		],
 		"console page /invite": [
 			"AS GET /owner/login",
@@ -248,6 +833,13 @@
 			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /schedules": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
 		],
 		"console page /search": [
@@ -307,6 +899,46 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
+		"console page /settings": [
+			"AS GET /_ref/clients",
+			"AS GET /_ref/clients/:clientId/tokens",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/deployment",
+			"AS GET /_ref/device-exporters/diagnostics",
+			"AS GET /_ref/event-subscriptions",
+			"AS GET /owner/login",
+			"AS GET /owner/password",
+			"AS GET /owner/sessions",
+			"AS POST /owner/desktop-pairings",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/app-config",
+			"RS GET /v1/owner/autostart",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates",
+			"RS POST /v1/owner/app-config",
+			"RS POST /v1/owner/autostart",
+			"RS POST /v1/owner/recovery-kit/export"
+		],
+		"console page /settings/data-source-updates": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/catalog",
+			"RS GET /v1/owner/connector-install/local-sources",
+			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-templates",
+			"RS POST /v1/owner/connector-install/uninstall",
+			"RS POST /v1/owner/connector-install/update"
+		],
 		"console page /settings/for-developers": [
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
@@ -359,6 +991,69 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
+		"console page /stream-playground": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/interaction",
+			"AS POST /_ref/runs/:runId/run-interaction-stream",
+			"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /sync-history": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/runs",
+			"AS GET /_ref/sync-history",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
+		"console page /sync-history/:runId": [
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
+			"AS GET /_ref/sync-history",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /_ref/runs/:runId/interaction",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS POST /v1/owner/connector-install/update"
+		],
+		"console page /sync-history/:runId/stream": [
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/interaction",
+			"AS POST /_ref/runs/:runId/run-interaction-stream",
+			"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
+			"AS POST /owner/logout"
+		],
+		"console page /sync-history/:runId/technical": [
+			"AS GET /_ref/connections/:connectorInstanceId/record-rejections",
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /_ref/runs/:runId/interaction",
+			"AS POST /owner/logout"
+		],
+		"console page /sync-history/day": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/sync-history",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
 		"console page /webhooks": [
 			"AS GET /_ref/clients",
 			"AS GET /_ref/event-subscriptions",
@@ -376,8 +1071,16 @@
 			"AS POST /_ref/event-subscriptions/:subscription_id/disable",
 			"AS POST /owner/logout"
 		],
+		"console route DELETE /api/chat/mcp": [],
+		"console route GET /api/chat/mcp": [],
 		"console route GET /api/connect-outcome": [
 			"AS GET /_ref/approvals/:approvalId/outcome"
+		],
+		"console route GET /api/connect-read": [
+			"AS GET /_ref/app-history/records",
+			"RS DELETE /v1/streams/:stream/records/:id",
+			"RS GET /v1/owner/connections",
+			"RS GET /v1/streams/:stream/records/:id"
 		],
 		"console route GET /api/connect-status": [
 			"AS GET /_ref/app-access",
@@ -385,8 +1088,140 @@
 			"AS GET /_ref/approvals/:approvalId",
 			"AS POST /consent/review"
 		],
+		"console route GET /api/reachability/*path": [
+			"AS GET /owner/login",
+			"AS POST /owner/login"
+		],
+		"console route GET /connect/browser-session/:connectorId/launch/recover": [
+			"AS GET /_ref/runs",
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/readiness"
+		],
+		"console route POST /api/chat/mcp": [],
+		"console route POST /api/reachability/*path": [
+			"AS GET /owner/login",
+			"AS POST /owner/login"
+		],
+		"console route POST /connect/browser-session/:connectorId/launch/start": [
+			"AS GET /owner/login",
+			"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/readiness"
+		],
+		"console route POST /connect/browser-session/:connectorId/start": [
+			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /owner/login",
+			"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment",
+			"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
+			"AS POST /_ref/connectors/:connectorId/browser-enrollment-shell",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/readiness"
+		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
 			"AS POST /_ref/connectors/:connectorId/provider-auth-initiate"
+		]
+	},
+	"unread": {
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
+			"/run",
+			"/sources"
+		],
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": [
+			"/run",
+			"/sources"
+		],
+		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
+			"/resume",
+			"/run"
+		],
+		"console action (console)/schedules/actions.ts#deleteScheduleAction": [
+			"/schedule"
+		],
+		"console action (console)/schedules/actions.ts#pauseScheduleAction": [
+			"/schedule/pause"
+		],
+		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
+			"/schedule/resume"
+		],
+		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
+			"/schedule"
+		],
+		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": [
+			"/schedule"
+		],
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": [
+			"/pause"
+		],
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": [
+			"/schedule/pause"
+		],
+		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": [
+			"/browser-profile/purge"
+		],
+		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
+			"/reactivate"
+		],
+		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": [
+			"/reset-state"
+		],
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [
+			"/resume"
+		],
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
+			"/schedule/resume"
+		],
+		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
+			"/reactivate"
+		],
+		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [
+			"/run"
+		],
+		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [
+			"/schedule"
+		],
+		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [
+			"/acknowledge-loss"
+		],
+		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": [
+			"/coverage-horizon"
+		],
+		"console action (console)/sources/actions.ts#runConnectorNowAction": [
+			"/run"
+		],
+		"console page /connect/static-secret/:connectorId": [
+			"/run",
+			"/sources"
+		],
+		"console page /connect/status/:connectionId": [
+			"/resume",
+			"/run"
+		],
+		"console page /data-sources/:connector/technical": [
+			"/acknowledge-loss",
+			"/coverage-horizon",
+			"/run"
+		],
+		"console page /device-exporters": [
+			"/sources/:x",
+			"/sources/add"
+		],
+		"console page /schedules": [
+			"/schedule",
+			"/schedule/pause",
+			"/schedule/resume"
+		],
+		"console page /sync-history/:runId": [
+			"/run"
+		],
+		"console route GET /connect/browser-session/:connectorId/launch/recover": [
+			"/syncs/:x/stream"
+		],
+		"console route POST /connect/browser-session/:connectorId/launch/start": [
+			"/run"
+		],
+		"console route POST /connect/browser-session/:connectorId/start": [
+			"/sources/add"
 		]
 	}
 }

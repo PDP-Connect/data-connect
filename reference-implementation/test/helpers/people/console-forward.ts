@@ -248,7 +248,19 @@ export class ForwardAnalyzer {
 				const found = argument ? pathOf(argument) : null;
 				into.calls.push({ arg: found && !found.prefix ? found.text : null, callee: node.expression.text });
 			}
-			if (ts.isIdentifier(node)) into.refs.add(node.text);
+			if (ts.isIdentifier(node)) {
+				into.refs.add(node.text);
+				// A module path constant named in code (`send(ADD_PATH)`) is a path this unit holds. One inside a template
+				// span is the template's prefix, which `pathOf` reads; one that is only compared is not sent.
+				const constant = info.constants.get(node.text);
+				if (
+					constant !== undefined &&
+					!ts.isVariableDeclaration(node.parent) &&
+					!ts.isTemplateSpan(node.parent) &&
+					!isComparedNotSent(node)
+				)
+					into.paths.push(constant);
+			}
 			ts.forEachChild(node, (child) => collect(child, into));
 		};
 

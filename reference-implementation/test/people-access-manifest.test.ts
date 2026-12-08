@@ -65,8 +65,8 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 79,
-	green_guard: 233,
+	cannot_drive: 139,
+	green_guard: 173,
 	not_applicable: 106,
 	refused: 187,
 };
@@ -81,7 +81,7 @@ const CLASS_BUDGET = { admin: 84, person: 443, public: 78 };
  */
 const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "capability_token": 24,
- "console_session_forward": 19,
+ "console_session_forward": 79,
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,
