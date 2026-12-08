@@ -48,11 +48,18 @@ test("the scan finds named, renamed, namespace, re-exported and dynamic imports,
     import * as wrapper from "../lib/db.ts";
     import type { DatabaseHandle } from "./db.ts";
     export { withPostgresTransaction } from "./postgres-storage.ts";
-    const later = await import("./postgres-storage.ts");`;
+    const later = await import("./postgres-storage.ts");
+    import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
+    import { getPostgresBulkPool, getPostgresLockPool, postgresBulkQuery } from "./postgres-storage.ts";`;
   assert.deepEqual(Object.keys(scanImports("server/x.ts", source)).sort(), [
     "server/x.ts#lib/db.ts:*",
+    "server/x.ts#lib/db.ts:execDynamicSqlAcknowledged",
+    "server/x.ts#lib/db.ts:iterateDynamicSqlAcknowledged",
     "server/x.ts#server/db.ts:getDb",
+    "server/x.ts#server/postgres-storage.ts:getPostgresBulkPool",
+    "server/x.ts#server/postgres-storage.ts:getPostgresLockPool",
     "server/x.ts#server/postgres-storage.ts:import()",
+    "server/x.ts#server/postgres-storage.ts:postgresBulkQuery",
     "server/x.ts#server/postgres-storage.ts:postgresQuery",
     "server/x.ts#server/postgres-storage.ts:withPostgresTransaction",
   ]);
