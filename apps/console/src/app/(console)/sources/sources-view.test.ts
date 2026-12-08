@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -119,10 +120,15 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
     readFile(new URL("./sources-view.tsx", import.meta.url), "utf8"),
     readFile(new URL("./sources-view-model.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(
-    src,
-    /<Row href=\{instance\.detailHref\}/
-  );
+  const { instances } = seededViews("healthy");
+  const visible = instances.filter((instance) => !(instance.archived || instance.revoked || instance.setupFailed || instance.setupUnfinished));
+  assert.ok(visible.length > 0);
+  const { document } = new JSDOM(renderSourcesView(visible)).window;
+  const rows = [...document.querySelectorAll("a.rr-g-row.rr-s-count-row")];
+  for (const instance of visible) {
+    assert.ok(rows.some((row) => row.getAttribute("href") === instance.detailHref),
+      `shared row must open ${instance.detailHref}`);
+  }
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
   assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
   // DIRECTION.md, “Data sources /sources”: the menu model supplies its visible destination label.

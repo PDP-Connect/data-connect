@@ -68,3 +68,11 @@ test("source: update and source notices put words across the full phone width be
   }
   assert.match(phone, /\.rr-s-sync-started > a\s*\{[^}]*display:\s*block/);
 });
+
+test("source: desktop keeps the one count in the regular trailing column", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const desktop = css.split("/* Keep the desktop count")[1]?.split("/* R6: Data sources only */")[0] ?? "";
+  assert.match(desktop, /@media\s*\(min-width:\s*601px\)/);
+  assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] > \.rr-g-row__text,\s*\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*contents/);
+  assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*grid-area:\s*1\s*\/\s*3\s*\/\s*span 2\s*\/\s*4/);
+});

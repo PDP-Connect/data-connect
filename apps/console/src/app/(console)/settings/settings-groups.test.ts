@@ -4,6 +4,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Row } from "../components/row.tsx";
+
+Object.assign(globalThis, { React });
 
 const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
@@ -20,8 +26,29 @@ test("Notifications sits in the first group, not alone", () => {
 
 // GRAMMAR.md 3: a row's status is its one second line, under the name, at every width.
 test("a row's status goes under its label", () => {
-  const row = readFileSync(new URL("../components/row.tsx", import.meta.url), "utf8");
-  assert.match(row, /<span className="rr-g-row__name">\{name\}<\/span>\s*\{second \? <span className="rr-g-row__second">/);
+  for (const timeInDetails of [false, true]) {
+    const markup = renderToStaticMarkup(React.createElement(Row, { name: "Example setting", second: "Its current status", time: "3 records", timeInDetails }));
+    const { document } = new JSDOM(markup).window;
+    const row = document.querySelector(".rr-g-row");
+    const label = row?.querySelector(".rr-g-row__text > .rr-g-row__name");
+    assert.equal(label?.textContent, "Example setting");
+    const beneath = label?.nextElementSibling;
+    const status = timeInDetails ? beneath?.firstElementChild : beneath;
+    assert.ok(status?.matches(".rr-g-row__second"), "status follows the label in the same text group");
+    assert.equal(status.textContent, "Its current status");
+    const count = row?.querySelector(".rr-g-row__time");
+    assert.equal(row?.querySelectorAll(".rr-g-row__time").length, 1);
+    assert.equal(count?.textContent, "3 records");
+    if (timeInDetails) {
+      assert.ok(beneath?.matches(".rr-g-row__details"));
+      assert.equal(status.nextElementSibling, count?.parentElement);
+      assert.ok(row?.hasAttribute("data-time-flow"));
+    } else {
+      assert.equal(count?.parentElement?.parentElement, row);
+      assert.equal(row?.querySelector(".rr-g-row__details"), null);
+      assert.equal(row?.hasAttribute("data-time-flow"), false);
+    }
+  }
 });
 
 function group(label: string) {
