@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -40,8 +41,8 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     for(const [index,occurredAt] of formats.entries()) {
       const connection=`format-${index}`;
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:connection,data:{},eventType:"run.started",occurredAt,runId:connection,status:"started"};
-      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
-      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      if(client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
       const rows=client ? (await client.query("SELECT started_at FROM run_history WHERE run_id=$1",[connection])).rows : getDb().prepare("SELECT started_at FROM run_history WHERE run_id=?").all(connection);
       assert.equal((rows[0] as {started_at:string}).started_at,occurredAt,"the real writer preserves the admitted string");
     }
@@ -70,8 +71,8 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     for(const sql of seed) { if(client) await client.query(sql); else getDb().prepare(sql).run(); }
     for(let index=0;index<3;index++) {
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:"equal-account",data:{},eventType:"run.completed",occurredAt:"2026-11-28T22:30:00.000Z",runId:`equal-${index}`,status:"succeeded"};
-      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
-      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      if(client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
     }
     const query=client ? async(sql:string,values:unknown[])=>client.query(sql,values) : undefined;
     const seen:string[]=[];

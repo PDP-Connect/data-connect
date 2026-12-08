@@ -7,6 +7,7 @@
 // does. The store is injected, so these tests cover the route's gating and
 // namespace behavior, not the store's persistence.
 
+import type { PersonScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mountRefRunObservations } from "../server/routes/ref-run-observations.ts";
@@ -60,7 +61,7 @@ function fakeStore(record: ConnectorObservationRunRecord | null): ConnectorObser
   const calls: unknown[] = [];
   return {
     calls,
-    get(key: ConnectorObservationRunKey) {
+    get(_scope: PersonScope, key: ConnectorObservationRunKey) {
       calls.push(key);
       if (
         record &&

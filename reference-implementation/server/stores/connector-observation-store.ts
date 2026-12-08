@@ -14,15 +14,23 @@
  * stored as the typed runtime supplied them.
  *
  * Bounds:
- * - At most CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR records per connector_id,
- *   counted across its retired spellings and all connector_instance_id values. Surplus records are
- *   pruned in the same transaction as the write that creates them.
+ * - At most CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR records per connection
+ *   (connector_instance_id), counted across the connector_id's retired
+ *   spellings. A connection is one running connector, so this keeps the
+ *   spec's bound ("the diagnostic storage that it keeps per connector",
+ *   Collection Profile section 5.10.4) per connection. One account's runs
+ *   never push out another account's records, whether both belong to one
+ *   person or to two. Surplus records are pruned in the same transaction as
+ *   the write that creates them.
  * - A record's serialized payload is at most CONNECTOR_OBSERVATION_RECORD_MAX_BYTES.
  *   A larger record is rejected before any database access. Total payload per
- *   connector is therefore at most 8 MiB plus fixed row overhead.
+ *   connection is therefore at most 8 MiB plus fixed row overhead.
+ *
+ * Whose records: `get` and `list` take the person's scope and return only the
+ * records of that person's connections. `put` does not take a scope yet.
  *
  * Ordering is `recorded_seq`, a per-connector sequence this store assigns inside
- * the write transaction. Connector-provided timestamps are never used.
+ * the write transaction (unique per connector_id, shared by its connections). Connector-provided timestamps are never used.
  *
  * Concurrency: SQLite writes run under BEGIN IMMEDIATE. PostgreSQL writes take a
  * transaction-scoped advisory lock keyed by connector_id, which serializes
@@ -41,6 +49,12 @@ import {
   type ObservationSnapshot,
   validateDiagnosticDescriptors,
 } from "../../runtime/observations.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
 import { connectorObservationSpellings } from "../connector-id-rename-migration.ts";
 import {
   getStorageBackendKind,
@@ -49,6 +63,7 @@ import {
   withPostgresTransaction,
 } from "../postgres-storage.ts";
 
+/** The newest records kept per connection (the name predates the per-connection rule). */
 export const CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR = 8;
 export const CONNECTOR_OBSERVATION_RECORD_MAX_BYTES = 1024 * 1024;
 
@@ -92,16 +107,16 @@ export interface ConnectorObservationRunRecord extends ConnectorObservationRunIn
 
 export interface ListConnectorObservationRunsInput {
   readonly connectorId: string;
-  /** Omitted: every instance of the connector. */
+  /** Omitted: every instance of the connector that the person owns. */
   readonly connectorInstanceId?: string;
   /** Clamped to CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR. */
   readonly limit?: number;
 }
 
 export interface ConnectorObservationRunStore {
-  get: (key: ConnectorObservationRunKey) => Promise<ConnectorObservationRunRecord | null>;
+  get: (scope: PersonScope, key: ConnectorObservationRunKey) => Promise<ConnectorObservationRunRecord | null>;
   /** Newest first, by recorded sequence. */
-  list: (input: ListConnectorObservationRunsInput) => Promise<ConnectorObservationRunRecord[]>;
+  list: (scope: PersonScope, input: ListConnectorObservationRunsInput) => Promise<ConnectorObservationRunRecord[]>;
   /**
    * Writes one completed run. A repeat of the same key with the same payload
    * is a no-op. The same key with a different payload rejects with
@@ -128,39 +143,60 @@ interface NextSequenceRow {
 
 // Sequence allocation, reads and retention share the group order across spellings,
 // with connector_id breaking any sequence ties.
-// Static SQL per backend. Both statements bind every value; the only literal
+// Static SQL per backend. Every statement binds every value; the only literal
 // is the fixed record version, which is a column constant.
+//
+// Reads (`get`, `list`) apply the person filter, so a person reads only the run
+// records of their own connections. The write statements below do not take a
+// scope yet: the runtime write path gets its scope in a later change.
+// Retention prunes within one connection (connector_instance_id), across the
+// connector_id's retired spellings.
 const SQLITE_SQL = {
   existing:
     "SELECT payload_json FROM connector_observation_runs WHERE connector_id = ? AND connector_instance_id = ? AND run_id = ?",
-  get: "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND run_id = ? ORDER BY recorded_seq DESC, connector_id ASC LIMIT 1",
   insert:
     "INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  listAllInstances:
-    "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?",
-  listOneInstance:
-    "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?",
   nextSequence:
     "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?))",
   prune:
-    "DELETE FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?)",
+    "DELETE FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?)",
 } as const;
 
 const POSTGRES_SQL = {
   existing:
     "SELECT payload_json FROM connector_observation_runs WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id = $3",
-  get: "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $2 AND run_id = $3 ORDER BY recorded_seq DESC, connector_id ASC LIMIT 1",
   insert:
     "INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-  listAllInstances:
-    "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) ORDER BY recorded_seq DESC, connector_id ASC LIMIT $2",
-  listOneInstance:
-    "SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $2 ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3",
   nextSequence:
     "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id = ANY($1::text[])",
   prune:
-    "DELETE FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id = ANY($2::text[]) ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3)",
+    "DELETE FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $4 AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id = ANY($2::text[]) AND connector_instance_id = $4 ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3)",
 } as const;
+
+function sqliteReadSql(scope: PersonScope) {
+  const mine = sqlitePersonConnectionFilter(scope);
+  return {
+    binds: mine.binds,
+    get: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND run_id = ? AND ${mine.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT 1`,
+    listAllInstances: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND ${mine.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?`,
+    listOneInstance: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND ${mine.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?`,
+  };
+}
+
+// PostgreSQL: the person is the numbered value just before the limit, as each statement shows.
+function postgresReadSql(scope: PersonScope) {
+  const get = postgresPersonConnectionFilter(scope, 4);
+  const listAll = postgresPersonConnectionFilter(scope, 2);
+  const listOne = postgresPersonConnectionFilter(scope, 3);
+  return {
+    get: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $2 AND run_id = $3 AND ${get.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT 1`,
+    getParam: get.param,
+    listAllInstances: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND ${listAll.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3`,
+    listAllParam: listAll.param,
+    listOneInstance: `SELECT connector_id, connector_instance_id, run_id, recorded_at, payload_json FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $2 AND ${listOne.sql} ORDER BY recorded_seq DESC, connector_id ASC LIMIT $4`,
+    listOneParam: listOne.param,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -345,30 +381,35 @@ function settle<T>(step: () => T): Promise<T> {
 
 function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStore {
   return {
-    get(input: ConnectorObservationRunKey): Promise<ConnectorObservationRunRecord | null> {
+    get(scope: PersonScope, input: ConnectorObservationRunKey): Promise<ConnectorObservationRunRecord | null> {
       return settle(() => {
+        const sql = sqliteReadSql(requirePersonScope(scope));
         const key = requireKey(input);
         const [row] = [
-          ...iterateDynamicSqlAcknowledged<RunRow>(SQLITE_SQL.get, [
+          ...iterateDynamicSqlAcknowledged<RunRow>(sql.get, [
             JSON.stringify(connectorObservationSpellings(key.connectorId)),
             key.connectorInstanceId,
             key.runId,
+            ...sql.binds,
           ]),
         ];
         return row ? decodeRow(row) : null;
       });
     },
-    list(input: ListConnectorObservationRunsInput): Promise<ConnectorObservationRunRecord[]> {
+    list(scope: PersonScope, input: ListConnectorObservationRunsInput): Promise<ConnectorObservationRunRecord[]> {
       return settle(() => {
+        const sql = sqliteReadSql(requirePersonScope(scope));
         const connectorId = requireIdentity("connectorId", input.connectorId);
         const limit = boundedLimit(input.limit);
+        const spellings = JSON.stringify(connectorObservationSpellings(connectorId));
         const rows =
           input.connectorInstanceId === undefined
-            ? [...iterateDynamicSqlAcknowledged<RunRow>(SQLITE_SQL.listAllInstances, [JSON.stringify(connectorObservationSpellings(connectorId)), limit])]
+            ? [...iterateDynamicSqlAcknowledged<RunRow>(sql.listAllInstances, [spellings, ...sql.binds, limit])]
             : [
-                ...iterateDynamicSqlAcknowledged<RunRow>(SQLITE_SQL.listOneInstance, [
-                  JSON.stringify(connectorObservationSpellings(connectorId)),
+                ...iterateDynamicSqlAcknowledged<RunRow>(sql.listOneInstance, [
+                  spellings,
                   requireIdentity("connectorInstanceId", input.connectorInstanceId),
+                  ...sql.binds,
                   limit,
                 ]),
               ];
@@ -379,6 +420,7 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
       return settle(() => {
         const { key, payload } = encodeRecord(input);
         const recordedAt = new Date().toISOString();
+        const spellings = JSON.stringify(connectorObservationSpellings(key.connectorId));
         writeTransaction(() => {
           const [existing] = [
             ...iterateDynamicSqlAcknowledged<PayloadRow>(SQLITE_SQL.existing, [
@@ -391,9 +433,7 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
             assertSamePayload(existing.payload_json, payload);
             return;
           }
-          const [sequence] = [
-            ...iterateDynamicSqlAcknowledged<NextSequenceRow>(SQLITE_SQL.nextSequence, [JSON.stringify(connectorObservationSpellings(key.connectorId))]),
-          ];
+          const [sequence] = [...iterateDynamicSqlAcknowledged<NextSequenceRow>(SQLITE_SQL.nextSequence, [spellings])];
           // REVIEWED-DYNAMIC: fixed static statements; every value is bound.
           execDynamicSqlAcknowledged(SQLITE_SQL.insert, [
             key.connectorId,
@@ -404,10 +444,12 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
             recordedAt,
             payload,
           ]);
-          // REVIEWED-DYNAMIC: fixed static statement; retention spans spellings and instances.
+          // REVIEWED-DYNAMIC: fixed static statement; retention is per connection, across its spellings.
           execDynamicSqlAcknowledged(SQLITE_SQL.prune, [
-            JSON.stringify(connectorObservationSpellings(key.connectorId)),
-            JSON.stringify(connectorObservationSpellings(key.connectorId)),
+            spellings,
+            key.connectorInstanceId,
+            spellings,
+            key.connectorInstanceId,
             CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR,
           ]);
         });
@@ -418,25 +460,33 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
 
 function createPostgresConnectorObservationRunStore(writeTimeoutMs: number): ConnectorObservationRunStore {
   return {
-    async get(input: ConnectorObservationRunKey): Promise<ConnectorObservationRunRecord | null> {
+    async get(scope: PersonScope, input: ConnectorObservationRunKey): Promise<ConnectorObservationRunRecord | null> {
+      const sql = postgresReadSql(requirePersonScope(scope));
       const key = requireKey(input);
-      const result = await postgresQuery<RunRow>(POSTGRES_SQL.get, [
+      const result = await postgresQuery<RunRow>(sql.get, [
         connectorObservationSpellings(key.connectorId),
         key.connectorInstanceId,
         key.runId,
+        sql.getParam,
       ]);
       const [row] = result.rows;
       return row ? decodeRow(row) : null;
     },
-    async list(input: ListConnectorObservationRunsInput): Promise<ConnectorObservationRunRecord[]> {
+    async list(scope: PersonScope, input: ListConnectorObservationRunsInput): Promise<ConnectorObservationRunRecord[]> {
+      const sql = postgresReadSql(requirePersonScope(scope));
       const connectorId = requireIdentity("connectorId", input.connectorId);
       const limit = boundedLimit(input.limit);
       const result =
         input.connectorInstanceId === undefined
-          ? await postgresQuery<RunRow>(POSTGRES_SQL.listAllInstances, [connectorObservationSpellings(connectorId), limit])
-          : await postgresQuery<RunRow>(POSTGRES_SQL.listOneInstance, [
+          ? await postgresQuery<RunRow>(sql.listAllInstances, [
+              connectorObservationSpellings(connectorId),
+              sql.listAllParam,
+              limit,
+            ])
+          : await postgresQuery<RunRow>(sql.listOneInstance, [
               connectorObservationSpellings(connectorId),
               requireIdentity("connectorInstanceId", input.connectorInstanceId),
+              sql.listOneParam,
               limit,
             ]);
       return decodeReadableRows(result.rows);
@@ -468,7 +518,9 @@ function createPostgresConnectorObservationRunStore(writeTimeoutMs: number): Con
           assertSamePayload(current.payload_json, payload);
           return;
         }
-        const sequence = await client.query<NextSequenceRow>(POSTGRES_SQL.nextSequence, [connectorObservationSpellings(key.connectorId)]);
+        const sequence = await client.query<NextSequenceRow>(POSTGRES_SQL.nextSequence, [
+          connectorObservationSpellings(key.connectorId),
+        ]);
         await client.query(POSTGRES_SQL.insert, [
           key.connectorId,
           key.connectorInstanceId,
@@ -482,6 +534,7 @@ function createPostgresConnectorObservationRunStore(writeTimeoutMs: number): Con
           connectorObservationSpellings(key.connectorId),
           connectorObservationSpellings(key.connectorId),
           CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR,
+          key.connectorInstanceId,
         ]);
       });
     },
