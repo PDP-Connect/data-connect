@@ -659,6 +659,42 @@ describe("release workflow", () => {
     )
   })
 
+  it("stages and verifies the reference and Console roots once, then reuses them in the Tauri build", () => {
+    const workflow = readReleaseWorkflow()
+    const tauriConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
+    )
+    // The Tauri beforeBuildCommand still runs the ensure scripts, so a local
+    // `tauri build` stages without help. Only the workflow asks them to reuse.
+    expect(tauriConfig.build.beforeBuildCommand).toContain(
+      "node scripts/ensure-reference-stack.js --profile release"
+    )
+    expect(tauriConfig.build.beforeBuildCommand).toContain(
+      "node scripts/ensure-console-stack.js --profile release"
+    )
+    expect(tauriConfig.build.beforeBuildCommand).not.toContain("PDPP_REUSE_STAGED_STACKS")
+
+    const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
+    expect(build).toContain('PDPP_REUSE_STAGED_STACKS: "1"')
+    // Reuse is requested only after the staged roots are built, smoked and
+    // verified in this job, and no other step sets it.
+    expect(workflow.indexOf("Verify staged reference implementation")).toBeLessThan(
+      workflow.indexOf("Build unsigned Tauri app")
+    )
+    expect(workflow.match(/PDPP_REUSE_STAGED_STACKS/g)).toHaveLength(1)
+    for (const step of [
+      "Stage reference-stack roots",
+      "Smoke staged reference and Console stacks",
+      "Verify staged reference implementation",
+    ]) {
+      expect(readWorkflowStep(workflow, step)).not.toContain("PDPP_REUSE_STAGED_STACKS")
+    }
+    // Each verification keeps exactly one place in the job.
+    expect(workflow.match(/node scripts\/verify-reference-stack\.mjs/g)).toHaveLength(1)
+    expect(workflow.match(/node scripts\/ensure-console-stack\.js/g)).toHaveLength(1)
+    expect(workflow.match(/node scripts\/ensure-reference-stack\.js/g)).toHaveLength(1)
+  })
+
   it("builds manual-install artifacts on demand without an updater", () => {
     const workflow = readReleaseWorkflow()
 
