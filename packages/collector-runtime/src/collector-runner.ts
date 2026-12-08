@@ -2046,6 +2046,13 @@ function hasTerminalRecordForRun(outbox: LocalDeviceOutbox, config: CollectorRun
     .some((item) => isRecord(item.payload) && item.payload.run_id === config.runId);
 }
 
+function hasCheckpointWork(
+  state: Readonly<Record<string, unknown>>,
+  terminalEvidence: TerminalEvidence | null,
+): boolean {
+  return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
@@ -2065,7 +2072,7 @@ async function maybeCommitCheckpoint(input: {
   flushedState: Readonly<Record<string, unknown>> | null;
   statePutFailed: boolean;
 }> {
-  if (Object.keys(input.bufferedState).length === 0 && !input.terminalEvidence) {
+  if (!hasCheckpointWork(input.bufferedState, input.terminalEvidence)) {
     return { flushedState: null, statePutFailed: false };
   }
 
