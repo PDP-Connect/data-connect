@@ -60,14 +60,13 @@ const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const ids = ["localhost-run", "tailscale-funnel", "cloudflare-named", "tailscale-private", "lan"];
-const [firstId, ...otherIds] = ids;
 const catalogWith = (setup: string | null) => ({
   catalogRevision: "c1",
   observedAt: "x",
   schemaVersion: 1,
-  providers: [way(firstId!, { addressStability: { known: true, value: "ephemeral" } }), ...otherIds.map((id) =>
-    id.startsWith("tailscale-") && setup ? way(id, { ...stable, prerequisites: [prerequisite("local-setup", setup)] }) : way(id, stable)
-  )],
+  providers: ids.map((id) =>
+    id.startsWith("tailscale-") && setup ? way(id, { prerequisites: [prerequisite("local-setup", setup)] }) : way(id)
+  ),
 });
 // Without a Tailscale prerequisite at all, the temporary address is recommended.
 const noTailscale = catalogWith("missing");
@@ -820,7 +819,7 @@ test("for an assistant on the internet with no ready way that keeps its address,
 });
 
 test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
-  const notReady = { ...stable, prerequisites: [prerequisite("domain", "missing")] };
+  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
   const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
   await withScreen(host(() => catalog), async ({ container, settle }) => {
     await settle();
@@ -851,6 +850,32 @@ test("beside a way whose address has a port, the way's own note shows; beside th
     assert.equal(rows.filter((row) => row.includes(note)).length, 1);
     assert.match(rows.find((row) => row.includes(note)) ?? "", /Cloudflare/);
   }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("an inventory without new facts renders the integration way list", async () => {
+  const inventory = projectCatalogFixture({
+    ...noTailscale,
+    providers: [way("localhost-run"), way("own-address"), way("cloudflare-named"), way("ngrok-https-edge")],
+  });
+  await withScreen(host(() => inventory), async ({ container, settle }) => {
+    await settle();
+    const choices = container.querySelector('fieldset[aria-label="Choose a way"]');
+    assert.ok(choices);
+    const rows = [...choices.querySelectorAll("label")].map((label) => {
+      const radio = label.querySelector("input")!;
+      return [radio.getAttribute("aria-label"), label.querySelector(".pdpp-caption")?.textContent, radio.checked, radio.disabled];
+    });
+    // The captions, order, selection and fold from the integration list for this catalog.
+    assert.deepEqual(rows, [
+      ["Your own address", "Needs a web address you already use.", true, false],
+      ["Cloudflare", "Needs a domain you own.", false, false],
+      ["ngrok", "Free. Needs an ngrok account.", false, false],
+      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+    ]);
+    assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
+    assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|with a free account/);
+  }, undefined, { assistantReach: "internet", assistantName: "Example Assistant" });
 });
 
 test("the assistant step adds \", with a free account\" when the named way's data says its account is free", async () => {

@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { type AddressStability, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, addressPortNote, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -16,7 +16,7 @@ export type Missing = { text: string; link?: { label: string; href: string }; ca
 export type WayRow = {
   providerId: string;
   reach: string;
-  addressStability: AddressStability | undefined;
+  stability: AddressStability;
   title: string;
   line: string;
   /** True when this computer can run the way now (the radio is enabled). */
@@ -53,13 +53,12 @@ const isKnown = (fact: PortObservation, value: boolean) => fact?.known === true 
 
 /** The way's own note about a port, when its address is known to carry one. A port chosen as the way starts is not known yet. */
 function portNoteOf({ portInAddress, portNote }: Provider): string | null {
-  return isKnown(portInAddress, true) && typeof portNote === "string" && portNote.trim() !== "" ? portNote : null;
+  const hasPort = portInAddress?.known === true ? portInAddress.value : undefined;
+  return addressPortNote(hasPort, portNote) ?? null;
 }
 
 /** True when the way's data says it needs an account and that the account is free. */
 const freeAccountOf = (provider: Provider): boolean => isKnown(provider.needsAccount, true) && isKnown(provider.accountFree, true);
-
-const stabilityOf = (provider: Provider) => wayAddressStability(provider.providerId, provider.addressStability);
 
 /** Put false before true among the ranked ways, leaving every unranked way in its slot. */
 function orderRankedWays(providers: Provider[], rank: (item: Provider) => boolean | undefined): Provider[] {
@@ -168,12 +167,9 @@ function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Pr
     .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
     .sort((a, b) => WAY_IDS.indexOf(a.providerId) - WAY_IDS.indexOf(b.providerId));
   if (!forAssistant) return listed;
-  const lastingFirst = orderRankedWays(listed, (item) => {
-    const stability = stabilityOf(item);
-    return stability === undefined ? undefined : stability === "ephemeral";
-  });
+  const lastingFirst = orderRankedWays(listed, (item) => wayAddressStability(item) === "ephemeral");
   return orderRankedWays(lastingFirst, (item) => {
-    if (stabilityOf(item) === "stable" && item.portInAddress?.known === true && ready(item)) {
+    if (wayAddressStability(item) === "stable" && item.portInAddress?.known === true && ready(item)) {
       return item.portInAddress.value;
     }
     return undefined;
@@ -193,7 +189,7 @@ export function recommendedWay(
   scope: WayScope = {}
 ): Provider | undefined {
   const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || stabilityOf(item) === "stable") && ready(item));
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) === "stable") && ready(item));
 }
 
 export function wayRow(
@@ -209,7 +205,7 @@ export function wayRow(
   return {
     providerId: provider.providerId,
     reach: provider.reach,
-    addressStability: stabilityOf(provider),
+    stability: wayAddressStability(provider),
     title: text?.title ?? "",
     line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
     usable: missing === null,
@@ -234,7 +230,7 @@ export function wayList(
     .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
     .filter((row) => !row.missing?.cannotRun);
   if (options.assistantReach === "internet") {
-    const firstTemporary = rows.findIndex((row) => row.addressStability === "ephemeral");
+    const firstTemporary = rows.findIndex((row) => row.stability === "ephemeral");
     const featuredCount = firstTemporary === -1 ? FEATURED_IDS.length : Math.min(firstTemporary, FEATURED_IDS.length);
     return { featured: rows.slice(0, featuredCount), more: rows.slice(featuredCount) };
   }
@@ -254,7 +250,7 @@ export function lastingWayToSetUp(
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
 ): { name: string; freeAccount: boolean } | null {
   const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
-  const row = [...featured, ...more].find((item) => item.addressStability === "stable" && !item.usable);
+  const row = [...featured, ...more].find((item) => item.stability === "stable" && !item.usable);
   const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
   return row && provider ? { name: serviceName(row.providerId), freeAccount: freeAccountOf(provider) } : null;
 }

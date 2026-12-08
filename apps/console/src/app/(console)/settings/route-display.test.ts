@@ -111,7 +111,7 @@ test("a stopped temporary address reads the temporary-address sentence by its wa
   }
   // A remedy id alone no longer makes an address temporary: the way decides.
   for (const providerId of ["made-up-lasting-way", null]) {
-    assert.equal(stoppedSentence(liveUnverified("verify-trial", providerId)), null);
+    assert.equal(stoppedSentence(liveUnverified("verify-trial", providerId)), STOPPED_SENTENCE);
     assert.match(attentionSentence("lost", liveUnverified("reconnect-trial", providerId), "Made-up service", utc), /^Your address stopped working\. Made-up service closed the connection\./);
   }
 });
@@ -346,7 +346,7 @@ test("declared stability controls which stopped-address sentence is shown", () =
   assert.equal(attentionSentence("recheck-failed", temporary, "Public address", utc), TEMPORARY_STOPPED_SENTENCE);
   const lasting = selected(temporaryWay, { known: true, value: "stable" });
   assert.equal(stoppedSentence(lasting), STOPPED_SENTENCE);
-  assert.equal(stoppedSentence(selected("future-way", { known: false, reason: "not-observed" })), null);
+  assert.equal(stoppedSentence(selected("future-way", { known: false, reason: "not-observed" })), STOPPED_SENTENCE);
   assert.equal(stoppedSentence(selected(temporaryWay, { known: false, reason: "not-observed" })), TEMPORARY_STOPPED_SENTENCE);
 });
 
@@ -355,6 +355,7 @@ test("once a way is on, its route says whether the address has a port; without t
   assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: note })), note);
   assert.equal(routePortNote(projectRouteFixture({ portInAddress: false, portNote: null })), null);
   assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: null })), null, "the way wrote no note");
+  assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: "   " })), null, "blank note");
   const undecided = projectRouteFixture({ portInAddress: null, portNote: note });
   assert.deepEqual(undecided.properties, { address: { portInAddress: null, portNote: note } });
   assert.equal(routePortNote(undecided), undefined, "not known");

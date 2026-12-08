@@ -10,8 +10,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
 import { stableAddressNeeded } from "./way-text.ts";
+import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
-import { projectCatalogFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 
@@ -72,11 +73,10 @@ const detectOnly = way("ngrok-tcp-passthrough", {
   availability: { session: { reason: "deferred by Lead", state: "detect-only" } },
 });
 function catalogWith(tailscaleState: { setup: string; extra?: string[] }) {
-  const [first, ...otherIds] = ids;
-  const providers = otherIds.map((id) =>
-    id.startsWith("tailscale-") ? way(id, { ...stable, prerequisites: tailscale(tailscaleState.setup, tailscaleState.extra) }) : way(id, stable)
+  const providers = ids.map((id) =>
+    id.startsWith("tailscale-") ? way(id, { prerequisites: tailscale(tailscaleState.setup, tailscaleState.extra) }) : way(id)
   );
-  return { catalogRevision: "c1", observedAt: "x", schemaVersion: 1, providers: [way(first!, { addressStability: known("ephemeral") }), ...providers, detectOnly] };
+  return { catalogRevision: "c1", observedAt: "x", schemaVersion: 1, providers: [...providers, detectOnly] };
 }
 const noTailscale = catalogWith({ setup: "missing" });
 const tailscaleReady = catalogWith({ setup: "present" });
@@ -116,7 +116,7 @@ test("Tailscale being ready never moves it or selects it: the temporary address 
 
 // The real catalog cannot tell a signed-out daemon from a signed-in one, so only a way the owner already set up is recommended.
 function withTailscaleFacts(prerequisites: unknown[]) {
-  const providers = ids.map((id) => (id.startsWith("tailscale-") ? way(id, { ...stable, prerequisites }) : way(id)));
+  const providers = ids.map((id) => (id.startsWith("tailscale-") ? way(id, { prerequisites }) : way(id)));
   return inv({ catalogRevision: "c1", observedAt: "x", schemaVersion: 1, providers });
 }
 test("with real Tailscale facts, a way that needs a sign-in is not recommended over one that needs none", () => {
@@ -642,6 +642,7 @@ test("a way whose address carries a port shows the way's own note, and only then
   assert.equal(rowFor({ portInAddress: known(false), portNote: madeUpNote }).portNote, null, "no port, whatever the note");
   assert.equal(rowFor({ portInAddress: notKnown("decided-at-start"), portNote: madeUpNote }).portNote, null, "the port is chosen when the way starts");
   assert.equal(rowFor({ portInAddress: known(true), portNote: null }).portNote, null, "the way wrote no note: the app writes none");
+  assert.equal(rowFor({ portInAddress: known(true), portNote: "   " }).portNote, null, "blank note");
   assert.equal(rowFor({}).portNote, null, "facts absent");
 });
 
@@ -663,30 +664,42 @@ test("ready lasting ways are ordered by port, keeping equal ways ordered and unk
   assert.equal(recommendedWay(catalog, caps, {}, forAssistant)?.providerId, noPortA);
   assert.deepEqual(order(catalog, forAssistant), [noPortA, unknownA, noPortB, portA, unknownB, portB]);
   assert.deepEqual(order(catalog), providers.map((row) => row.providerId));
-  const blocked = projected(...providers.slice(0, -1), { ...providers[5]!, ...notReady });
+  const blocked = projected(...providers.slice(0, -1), way(noPortB, { ...stable, ...notReady, portInAddress: known(false) }));
   assert.deepEqual(order(blocked, forAssistant), [noPortA, unknownA, portA, portB, unknownB, noPortB]);
 });
 
-test("the declared address kind controls the assistant order and suggestion", () => {
-  const [lasting, unknown, temporary] = ["localhost-run", "own-address", "cloudflare-named"] as const;
-  const catalog = (extra = {}) => projected(
-    way(lasting, { ...stable, ...extra }),
-    way(unknown, { addressStability: notKnown("not-observed"), ...notReady }),
-    way(temporary, { addressStability: known("ephemeral"), ...notReady }),
-  );
-  assert.equal(recommendedWay(catalog(), caps, {}, forAssistant)?.providerId, lasting);
-  assert.equal(lastingWayToSetUp(catalog(), caps), null);
-  assert.equal(lastingWayToSetUp(catalog(notReady), caps)?.name, wayRow(catalog().providers[0]!, caps).title);
-  const reordered = projected(
-    way(lasting, { addressStability: known("ephemeral") }),
-    way(unknown, { addressStability: notKnown("not-observed") }),
-    way(temporary, stable),
-  );
-  assert.deepEqual(allRows(reordered, forAssistant).map((row) => row.providerId), [temporary, unknown, lasting]);
-  assert.equal(recommendedWay(reordered, caps, {}, forAssistant)?.providerId, temporary);
-  const uncertain = projected(way(unknown, { addressStability: notKnown("not-observed") }));
-  assert.equal(recommendedWay(uncertain, caps, {}, forAssistant), undefined);
-});
+const trialId = "localhost-run";
+const ownId = "own-address";
+const otherId = "cloudflare-named";
+
+for (const [row, declaration, providerId, temporary, suggestedName] of [
+  [1, stable, trialId, false, "Temporary address"],
+  [2, stable, ownId, false, "Your own address"],
+  [3, { addressStability: known("ephemeral") }, trialId, true, null],
+  [4, { addressStability: known("ephemeral") }, ownId, true, null],
+  [5, { addressStability: notKnown("not-observed") }, trialId, true, null],
+  [6, { addressStability: notKnown("not-observed") }, ownId, false, "Your own address"],
+  [7, {}, trialId, true, null],
+  [8, {}, ownId, false, "Your own address"],
+] as const) {
+  test(`address stability row ${row} agrees across ranking, offer, suggestion and stopped copy`, () => {
+    const inventory = projected(way(providerId, declaration), way(otherId, stable));
+    const ranked = allRows(inventory, forAssistant).map((item) => item.providerId);
+    assert.deepEqual(ranked, temporary ? [otherId, providerId] : [providerId, otherId]);
+    const offered = recommendedWay(inventory, caps, { [otherId]: { text: "Setup needed." } }, forAssistant);
+    assert.equal(offered?.providerId, temporary ? undefined : providerId);
+    const suggestion = lastingWayToSetUp(inventory, caps, { blocks: { [providerId]: { text: "Setup needed." } } });
+    assert.equal(
+      stableAddressNeeded("Example Assistant", suggestion),
+      suggestedName ? `Example Assistant needs an address that stays the same. One way to get one: ${suggestedName}.` : "Example Assistant needs an address that stays the same."
+    );
+    const route = projectRouteFixture(undefined, providerId);
+    assert.equal(
+      stoppedSentence({ ...route, addressStability: inventory.providers[0]!.addressStability }),
+      temporary ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE
+    );
+  });
+}
 
 test("the way the assistant step names gets \", with a free account\" only when its data says it needs an account and the account is free", () => {
   const sentence = (account: Record<string, unknown>) =>

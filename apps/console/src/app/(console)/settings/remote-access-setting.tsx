@@ -21,7 +21,7 @@ import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routePortNote, routeSentence } from "./route-display.ts";
+import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -1697,15 +1697,13 @@ export function RemoteAccessSetting({
           );
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           if (headline === "On" && route.cleanup.state !== "confirmed") {
-            // A port chosen as the way starts is known only from the route; before that, from the way.
             const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
-            const routeNote = routePortNote(route);
             const onWay = routeProvider && onRow
               ? {
                   title: plain(onRow.title),
                   provider: serviceName(routeProvider.providerId),
                   reach: routeProvider.reach,
-                  portNote: routeNote === undefined ? onRow.portNote : routeNote,
+                  portNote: onRow.portNote,
                 }
               : null;
             return (

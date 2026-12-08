@@ -9,7 +9,7 @@ import type { Inventory } from "./prepare-remote-access.ts";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { plain } from "./plain-text.ts";
-import { expiryLine, expiryTime, proofLine, type RouteDisplayInput } from "./route-display.ts";
+import { expiryLine, expiryTime, proofLine, routePortNote, type RouteDisplayInput } from "./route-display.ts";
 
 /** Copies text and says so, including when it cannot. */
 export function CopyButton({
@@ -177,7 +177,10 @@ export function OnCard({
   const ends = expiryLine(route, { ...dates, now });
   const cost = shortCost(facts);
   const readers = trafficReaders(facts);
-  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}${way.portNote ? `. ${way.portNote}` : ""}` : null;
+  // Once the route reports the port, its answer takes precedence over the catalog.
+  const routeNote = routePortNote(route);
+  const portNote = routeNote === undefined ? way?.portNote : routeNote;
+  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}${portNote ? `. ${portNote}` : ""}` : portNote;
   const access = accessStatuses(route, way?.reach);
   return (
     <section aria-label="On" className="grid">

@@ -67,14 +67,19 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
 export const stableAddressNeeded = (assistant: string, way: { name: string; freeAccount: boolean } | null): string =>
   `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way.name}${way.freeAccount ? ", with a free account" : ""}.` : ""}`;
 
-/** True when the way's address can stop working within minutes. */
-export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;
 export type AddressStability = "stable" | "ephemeral";
+type WayAddress = { providerId?: string | null; addressStability?: Observation<AddressStability> };
 
-/** Use the way's declaration when known. The quick-test flag covers older catalogs. */
-export function wayAddressStability(providerId: string | null | undefined, declared?: Observation<AddressStability>): AddressStability | undefined {
-  if (declared?.known === true) return declared.value;
-  return providerId && isQuickTest(providerId) ? "ephemeral" : undefined;
+/** Use the reported address kind when known. Otherwise keep the legacy quick-test answer. */
+export function wayAddressStability({ providerId, addressStability }: WayAddress): AddressStability {
+  if (addressStability?.known === true) return addressStability.value;
+  return providerId && WAY_TEXT[providerId]?.quickTest === true ? "ephemeral" : "stable";
+}
+
+/** An unknown port leaves the note undecided. A known port settles whether there is a note. */
+export function addressPortNote(hasPort: boolean | undefined, note?: string | null): string | null | undefined {
+  if (hasPort === undefined) return undefined;
+  return hasPort && note?.trim() ? note : null;
 }
 
 /** The way's name inside a sentence. A way with no text of ours is "the service", never the dependency's own label. */

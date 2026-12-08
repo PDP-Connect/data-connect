@@ -1118,14 +1118,14 @@ test("a cause we have no sentence for reads the plain sentence, never the librar
   }, t);
 });
 
-test("a stopped address with unknown stability shows neither address-kind sentence", async (t) => {
+test("a stopped address with unknown stability retains the ordinary stopped-address sentence", async (t) => {
   const uncertain = { ...provider, providerId: "future-way", addressStability: { known: false, reason: "not-observed" } };
   await withScreen(host({
     "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [uncertain] })),
     "/state": () => stuckState("some-future-remedy", uncertain.providerId),
   }), async ({ text }) => {
     assert.match(text(), /Needs your action/);
-    assert.doesNotMatch(text(), /This (temporary )?address stopped working/);
+    assert.match(text(), /This address stopped working\. Turn it on again\./);
     assert.match(text(), /Turn on again/);
   }, t);
 });
@@ -1159,6 +1159,19 @@ test("an address that is on shows the way's port note only when the address has 
       assert.equal(text().includes(note), shown);
     }, t);
   }
+});
+
+test("an On route shows its own port note when its way is absent from the catalog", async (t) => {
+  const note = "Made-up note from an active route.";
+  const route = projectRouteFixture({ portInAddress: true, portNote: note }, "missing-way");
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [] })),
+    "/state": () => onState(route),
+  }), async ({ container }) => {
+    const card = container.querySelector('section[aria-label="On"]');
+    assert.ok(card);
+    assert.ok(card.textContent?.includes(note));
+  }, t);
 });
 
 test("the cleanup advice is in the support details, not on the card", async (t) => {

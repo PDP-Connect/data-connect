@@ -4,7 +4,7 @@
 // already reports; it never creates publication, proof or cleanup claims.
 
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
-import { type AddressStability, wayAddressStability } from "./way-text.ts";
+import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -194,8 +194,7 @@ export function routeCardProofLine(
  */
 export function routePortNote(route: RouteDisplayInput): string | null | undefined {
   const address = route.properties?.address;
-  if (typeof address?.portInAddress !== "boolean") return undefined;
-  return address.portInAddress && typeof address.portNote === "string" && address.portNote.trim() !== "" ? address.portNote : null;
+  return addressPortNote(address?.portInAddress ?? undefined, address?.portNote);
 }
 
 /** Under "Turning on" while the first check of a new address runs. */
@@ -208,14 +207,12 @@ export const TEMPORARY_STOPPED_SENTENCE =
 
 /** True when the stopped address came from a way whose address can change. */
 export function isTemporaryStopped(route: RouteDisplayInput): boolean {
-  return wayAddressStability(route.providerId, route.addressStability) === "ephemeral";
+  return wayAddressStability(route) === "ephemeral";
 }
 
-/** The stopped-address sentence for a known address kind. */
-export function stoppedSentence(route: RouteDisplayInput): string | null {
-  const stability = wayAddressStability(route.providerId, route.addressStability);
-  if (stability === "ephemeral") return TEMPORARY_STOPPED_SENTENCE;
-  return stability === "stable" ? STOPPED_SENTENCE : null;
+/** The stopped-address sentence for this way. */
+export function stoppedSentence(route: RouteDisplayInput): string {
+  return isTemporaryStopped(route) ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE;
 }
 
 /**
