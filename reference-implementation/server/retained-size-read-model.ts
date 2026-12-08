@@ -513,11 +513,12 @@ function getRetainedSizeStore() {
 // ---------------------------------------------------------------------------
 
 /**
- * A full measurement writes a zero row for each owned connection that holds nothing, so People can tell "measured zero"
- * from "never measured". That marker is not a connection to list or rank in the size and top views.
+ * A measurement writes a zero row for each owned connection that holds nothing, so People can tell "measured zero"
+ * from "never measured". That marker is not a connection to list or rank in the size and top views. A connection that
+ * still owns blob bytes (a second connection may keep them bound) holds something, so it is not a marker.
  */
 const EMPTY_MEASURED_CONNECTION_SQL =
-  "(dirty = 0 AND measured_bytes = 0 AND record_count = 0 AND record_history_count = 0 AND blob_count = 0 AND record_rejection_count = 0)";
+  "(dirty = 0 AND measured_bytes = 0 AND record_count = 0 AND record_history_count = 0 AND blob_count = 0 AND record_rejection_count = 0 AND blob_owned_bytes = 0)";
 
 function ownerConnectionsSql(binding: string): string {
   return `SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${binding}`;
@@ -2471,6 +2472,7 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
     limit === undefined ? [owner, owner, owner] : [owner, owner, owner, limit + 1]
   );
   const result: ReconcileResult = { connections: 0, streams: 0 };
+  await measureEmptyConnections(owner, db);
   for (const row of streams.slice(0, limit)) {
     if (budget && !budget.take()) {
       return { ...result, residual: 1 };
@@ -2486,7 +2488,7 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
 
   const connections = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id FROM retained_size_connection
-      WHERE dirty <> 0
+      WHERE (dirty <> 0 OR (initialised <> 0 AND measured_at IS NULL))
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner]
   );
@@ -2504,6 +2506,30 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
     await refreshTopRows();
   }
   return result;
+}
+
+/**
+ * An owned connection that holds nothing has no row to seed, so nothing would ever say it was measured and its
+ * person's size would stay blank. The pass measures it: a zero row, plus whatever blob bytes it owns. A write that
+ * lands afterwards finds the row and the connection is seeded like any other.
+ */
+async function measureEmptyConnections(owner: string | null, db: RefreshSql): Promise<void> {
+  const at = nowIso();
+  await db.run(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes, blob_owned_bytes)
+     SELECT ci.connector_instance_id, ci.connector_id, 0, CAST(? AS TEXT), CAST(? AS TEXT), 0,
+            COALESCE((SELECT SUM(size_bytes) FROM blobs WHERE connector_instance_id = ci.connector_instance_id), 0)
+       FROM connector_instances ci
+      WHERE ci.owner_subject_id IS NOT NULL
+        AND (CAST(? AS TEXT) IS NULL OR ci.owner_subject_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM retained_size_connection r WHERE r.connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM records WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM record_rejections WHERE connector_instance_id = ci.connector_instance_id)
+     ON CONFLICT(connector_instance_id) DO NOTHING`,
+    [at, at, owner, owner]
+  );
 }
 
 async function refreshTopRows(): Promise<void> {
@@ -2684,10 +2710,16 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
     [id, owner, owner]
   );
   const numbers = numericMeasures(sums ?? {});
+  // Proven complete: the connection was seeded (every stream it holds has a row) and no stream is waiting to be
+  // measured. Then the sum is a full measurement and People may show it; otherwise the last one stays.
+  const noDirtyStream = "NOT EXISTS (SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0)";
+  const at = nowIso();
   const published = await db.run(
     `UPDATE retained_size_connection
         SET ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `${field} = ?`).join(", ")},
             blob_owned_bytes = ?,
+            measured_at = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_at END,
+            measured_bytes = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_bytes END,
             dirty = CASE WHEN EXISTS (
               SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0
             ) THEN 1 ELSE 0 END,
@@ -2699,7 +2731,11 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
       ...RETAINED_SIZE_MEASURE_FIELDS.map((field) => numbers[field]),
       Number(owned?.bytes ?? 0),
       id,
-      nowIso(),
+      at,
+      id,
+      totalBytesFromMeasures(numbers),
+      id,
+      at,
       id,
       Number(current.generation),
       owner,

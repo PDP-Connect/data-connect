@@ -5,13 +5,17 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
+  listPersonalRetainedSizeConnections,
+  listPersonalRetainedSizeTop,
   markRetainedSizeConnectionDirty,
   rebuildRetainedSize,
+  reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -151,6 +155,86 @@ async function contract(dialect: Dialect) {
   assert.ok(Number((await listPeopleRetainedBytes()).get("person_a")) > both);
 }
 
+async function insertConnector(dialect: Dialect): Promise<void> {
+  if (dialect === "postgres") {
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", [CONNECTOR_ID, JSON.stringify(manifest), NOW]);
+  } else {
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(CONNECTOR_ID, JSON.stringify(manifest), NOW);
+  }
+}
+
+async function exec(dialect: Dialect, sql: string, params: unknown[]): Promise<void> {
+  if (dialect === "postgres") {
+    let n = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `$${++n}`), params);
+  } else {
+    getDb().prepare(sql).run(...params);
+  }
+}
+
+/** The ordinary reconcile (the owner's Reconcile and the regular worker), not a full rebuild, must publish a measurement. */
+async function normalPath(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_n", "owner_session");
+  const reconcileAll = async () => {
+    for (let pass = 0; pass < 6; pass += 1) {
+      if (!(await reconcilePersonalRetainedSize(scope, {})).residual) return;
+    }
+  };
+  await seedConnection(dialect, "cin_n_data", "person_n");
+  await seedConnection(dialect, "cin_n_empty", "person_n");
+  const save = (value: string, key = "row") => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_n_data" }, {
+    stream: "items", key, data: { id: key, value }, emitted_at: NOW,
+  });
+  assert.equal((await save("small")).accepted, true);
+  assert.equal((await listPeopleRetainedBytes()).get("person_n"), null, "nothing was fully measured yet");
+
+  await reconcileAll();
+  const data = await storedSize(dialect, "cin_n_data");
+  const empty = await storedSize(dialect, "cin_n_empty");
+  assert.ok(data?.measured_at, "the reconcile published a measurement for the connection with records");
+  assert.ok(Number(data.measured_bytes) > 0);
+  assert.ok(empty?.measured_at, "an empty connection is measured at zero without a rebuild");
+  assert.equal(Number(empty.measured_bytes), 0);
+  const first = Number(data.measured_bytes);
+  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first);
+
+  // New data and a pending recount: the last full sum stays until the reconcile completes, then the new one shows.
+  assert.equal((await save("a much larger payload than before".repeat(10), "row2")).accepted, true);
+  await markRetainedSizeConnectionDirty({ connectorInstanceId: "cin_n_data" });
+  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first, "last full sum while the recount is pending");
+  await reconcileAll();
+  const second = Number((await listPeopleRetainedBytes()).get("person_n"));
+  assert.ok(second > first, "the completed reconcile published the new measurement");
+  assert.equal(Number((await storedSize(dialect, "cin_n_data"))?.dirty), 0);
+}
+
+/** A clean connection measured at zero that still owns a blob a second connection keeps bound is a real row, not a marker. */
+async function blobOwnerMarker(dialect: Dialect) {
+  await insertConnector(dialect);
+  await seedConnection(dialect, "cin_b_owner", "person_b");
+  await seedConnection(dialect, "cin_b_empty", "person_b");
+  await seedConnection(dialect, "cin_b_second", "person_b2");
+  await exec(dialect,
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES(?, ?, ?, 'items', 'k', 'text/plain', 100, 'abc')",
+    ["blob_shared", CONNECTOR_ID, "cin_b_owner"]);
+  await exec(dialect,
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, 'items', 'k')",
+    ["blob_shared", CONNECTOR_ID, "cin_b_second"]);
+  const scope = personScopeFromCheckedSubject("person_b", "owner_session");
+  const check = async (how: string) => {
+    const ids = (await listPersonalRetainedSizeConnections("person_b")).map((row) => row.connector_instance_id);
+    assert.deepEqual(ids, ["cin_b_owner"], `${how}: the blob-owning connection is listed; the truly empty one is not`);
+    const top = (await listPersonalRetainedSizeTop("person_b", { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
+    assert.deepEqual(top, ["cin_b_owner"], `${how}: and ranked`);
+    assert.equal((await listPeopleRetainedBytes()).get("person_b"), 0, `${how}: measured zero, not blank`);
+  };
+  await rebuildRetainedSize();
+  await check("after a full rebuild");
+  await reconcilePersonalRetainedSize(scope, {});
+  await check("after a reconcile");
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -178,6 +262,39 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
     }
   );
 });
+
+for (const [name, body] of [
+  ["a normal reconcile publishes a full measurement", normalPath],
+  ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
+] as const) {
+  test(`${name} (SQLite)`, async () => {
+    initDb(":memory:");
+    try {
+      await body("sqlite");
+    } finally {
+      closeDb();
+    }
+  });
+
+  test(`${name} (PostgreSQL)`, {
+    skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
+  }, async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_people_size_${Date.now().toString(36)}` },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await body("postgres");
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+}
 
 test("the admin roster sends an absent total as unknown, not zero", () => {
   const route = readFileSync(new URL("../server/owner-people-routes.ts", import.meta.url), "utf8");
