@@ -665,6 +665,52 @@ describe("reference stack staging contract", () => {
     expect(result).toEqual({ manifest, reused: true, root })
   })
 
+  it("skips the repeat integrity check only for a caller that verified the root, and only on matching inputs", () => {
+    const root = fixtureRoot()
+    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeLaunchScript(root)
+    const manifest = buildManifest({
+      nodeBinary: process.execPath,
+      projectRoot: root,
+      stageRoot: root,
+      target: "linux-x64",
+      profile: "debug",
+    })
+    writeFileSync(
+      join(root, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`
+    )
+    const stage = options =>
+      stageReferenceStack({
+        projectRoot: root,
+        outputRoot: root,
+        nodeBinary: process.execPath,
+        target: "linux-x64",
+        profile: "debug",
+        ...options,
+      })
+
+    // A staged file that no longer matches the manifest still fails by default.
+    writeFileSync(join(root, "launch.mjs"), "// edited after staging\n")
+    expect(() => stage({})).toThrow(/failed integrity verification/)
+    // The workflow verified the root in its own step, so it may skip the repeat.
+    expect(stage({ trustVerifiedStage: true }).reused).toBe(true)
+
+    // Trusting a verified root never lets changed inputs reuse it: the stage is
+    // rebuilt instead, which this fixture cannot do (no provisioned workspace).
+    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3,"x":1}\n')
+    const previousCi = process.env.CI
+    delete process.env.CI
+    try {
+      expect(() => stage({ trustVerifiedStage: true })).toThrow(
+        /workspace dependencies are not provisioned/
+      )
+    } finally {
+      if (previousCi === undefined) delete process.env.CI
+      else process.env.CI = previousCi
+    }
+  })
+
   it.skipIf(process.platform !== "linux")(
     "reuses the explicit release stage from Tauri's target-triple hook",
     () => {

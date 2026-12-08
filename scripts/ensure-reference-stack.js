@@ -28,6 +28,7 @@ import {
   collectOldStageGenerations,
   installStageGeneration,
   publishStageGeneration,
+  reuseStagedStacksRequested,
 } from "./stage-generations.js"
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -896,6 +897,7 @@ export function stageReferenceStack({
   nodeBinary = defaultNodeBinary(projectRoot),
   target,
   profile,
+  trustVerifiedStage = false,
 } = {}) {
   const resolvedProjectRoot = resolve(projectRoot)
   const resolvedTarget = manifestTarget(target)
@@ -932,12 +934,17 @@ export function stageReferenceStack({
     ) {
       // Matching inputs do not prove output integrity. Do not automatically
       // replace corrupt output: a live process may still be reading it.
-      try {
-        verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
-      } catch (error) {
-        fail(
-          `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
-        )
+      // A caller that has just verified this same root (the release workflow
+      // runs verify-reference-stack.mjs right before the Tauri build) may skip
+      // the repeat; the input match above is still required.
+      if (!trustVerifiedStage) {
+        try {
+          verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
+        } catch (error) {
+          fail(
+            `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
+          )
+        }
       }
       console.log(
         `[ensure-reference-stack] staged root is current: ${resolvedOutputRoot}`
@@ -1040,7 +1047,10 @@ function parseArgs(argv) {
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   try {
-    const result = stageReferenceStack(parseArgs(process.argv.slice(2)))
+    const result = stageReferenceStack({
+      ...parseArgs(process.argv.slice(2)),
+      trustVerifiedStage: reuseStagedStacksRequested(),
+    })
     console.log(
       result.reused
         ? `[ensure-reference-stack] staged root is current: ${result.root}`

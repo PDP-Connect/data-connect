@@ -405,6 +405,15 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
+          # Tauri's beforeBuildCommand runs the same ensure-* scripts the
+          # "Stage reference-stack roots" step already ran, rebuilding the
+          # Console from source and re-hashing the reference stack that
+          # "Verify staged reference implementation" has just checked. With
+          # this set, each script reuses its staged root only when the
+          # inputs it recorded still match the tree and (for the Console)
+          # every staged file still matches its manifest; otherwise it
+          # rebuilds. The root that was smoke-tested is the root that ships.
+          PDPP_REUSE_STAGED_STACKS: "1"
         with:
           # Pull requests pack the Windows installer with zlib instead of the
           # default LZMA: LZMA takes about 17 minutes on this bundle, zlib a

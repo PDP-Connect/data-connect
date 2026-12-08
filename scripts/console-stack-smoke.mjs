@@ -2,7 +2,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import { spawn } from "node:child_process"
@@ -324,9 +325,16 @@ export async function smokeConsoleStack({
     "reference-stack",
     "console"
   )
-  const launcher = join(stageDirectory, "launch.mjs")
-  if (!existsSync(launcher))
-    throw new Error(`staged console launcher is missing: ${launcher}`)
+  if (!existsSync(join(stageDirectory, "launch.mjs")))
+    throw new Error(
+      `staged console launcher is missing: ${join(stageDirectory, "launch.mjs")}`
+    )
+  // The Console server writes Next's route cache into the tree it runs from.
+  // Run it from a copy, so smoke leaves the staged tree, which is the one that
+  // ships, byte for byte as staged and as its manifest records it.
+  const runDirectory = mkdtempSync(join(tmpdir(), "pdpp-console-smoke-"))
+  const launcher = join(runDirectory, "launch.mjs")
+  cpSync(stageDirectory, runDirectory, { recursive: true })
 
   const referenceStub = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" })
@@ -350,7 +358,7 @@ export async function smokeConsoleStack({
     const consolePort = await freePort()
     const referenceUrl = `http://127.0.0.1:${referencePort}`
     child = spawn(resolvedNodeBinary, [launcher], {
-      cwd: stageDirectory,
+      cwd: runDirectory,
       env: {
         ...process.env,
         HOSTNAME: "127.0.0.1",
@@ -393,6 +401,11 @@ export async function smokeConsoleStack({
       await closeReferenceStub(referenceStub)
     } catch (error) {
       shutdownError ??= error
+    }
+    try {
+      rmSync(runDirectory, { force: true, maxRetries: 5, recursive: true, retryDelay: 200 })
+    } catch (error) {
+      console.warn(`[console-stack-smoke] could not remove ${runDirectory}: ${error.message}`)
     }
   }
 
