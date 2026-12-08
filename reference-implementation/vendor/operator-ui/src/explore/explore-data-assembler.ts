@@ -3112,7 +3112,8 @@ export async function buildPeek(
         connectionId: connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
         emittedAt: record.emitted_at,
-        error: "Field permissions could not be read, so this record is not shown.",
+        // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
+        error: "field permissions could not be read",
         fields: [],
         readUrl,
         recordId: parsed.recordId,
