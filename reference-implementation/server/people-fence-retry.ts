@@ -13,20 +13,22 @@
  * One monotonic deadline covers the whole request: getting a connection, every
  * statement and every pause between attempts. Each attempt hands its remaining
  * time to the database (`lock_timeout`, and `statement_timeout` before every
- * statement), so the database cancels and rolls back by itself. No timer here
- * races a write: the only JavaScript timer races getting a connection, which
- * has written nothing, and a connection that arrives late goes straight back to
- * the pool. A COMMIT is never raced; once the work has finished, the fence
- * commits and answers, even when that is past the deadline.
+ * statement), so the database cancels and rolls back by itself, and every
+ * statement, BEGIN, COMMIT and ROLLBACK included, has a client-side bound from
+ * the same deadline, for a connection that stops answering (people-fence-
+ * transaction.ts). A connection that missed its bound is destroyed, never
+ * returned to the pool. A deadlock (40P01) or lock timeout (55P03) rolls the
+ * attempt back and runs it again after a short pause outside any transaction.
  *
- * A lock wait that ran out (55P03) or a deadlock (40P01) rolls the attempt back
- * and runs it again after a short pause outside any transaction. Running out of
- * the deadline, in any form, throws `PeopleFenceBusyError`, which a route
- * answers with a 503 and its own "try again" words instead of hanging. Any
- * other error passes through at once. A fence body only reads and writes the
- * database, so a rolled-back attempt is safe to run again. The fence does not
- * lock `records`, so a background index build on it does not hold the fence up
- * (see OWNERSHIP_TABLES in people-upgrade.ts).
+ * Running out of the deadline before COMMIT starts throws `PeopleFenceBusyError`:
+ * nothing was committed, and a route answers 503 with its "try again" words. If
+ * the COMMIT itself gets no answer, the outcome is unknown and the fence throws
+ * `PeopleFenceOutcomeUnknownError`: the route says the same words (a repeat
+ * runs the check again, which is safe) but must not say that nothing was kept.
+ * Any other error passes through at once. A fence body only reads and writes
+ * the database, so a rolled-back attempt is safe to run again. The fence does
+ * not lock `records`, so a background index build on it does not hold the fence
+ * up (see OWNERSHIP_TABLES in people-upgrade.ts).
  */
 
 const DEADLOCK_SQLSTATE = "40P01";
@@ -40,12 +42,39 @@ export const FENCE_RETRY_DEADLINE_MS = 15_000;
 const FIRST_DELAY_MS = 25;
 const MAX_DELAY_MS = 200;
 
-/** The fence could not finish in time. Nothing it did was kept. */
+/** The fence could not finish in time, and its COMMIT never started: nothing it did was kept. */
 export class PeopleFenceBusyError extends Error {
 	readonly code = "people_fence_busy";
 	constructor(options?: ErrorOptions) {
 		super("The people fence could not finish before its deadline.", options);
 		this.name = "PeopleFenceBusyError";
+	}
+}
+
+/**
+ * The COMMIT got no answer before its bound, so the connection was dropped and it is not known whether the
+ * transaction committed. A route may answer "try again" (a repeat is safe) but not "nothing was kept".
+ */
+export class PeopleFenceOutcomeUnknownError extends Error {
+	readonly code = "people_fence_outcome_unknown";
+	constructor(options?: ErrorOptions) {
+		super("The people fence got no answer to its COMMIT, so its outcome is unknown.", options);
+		this.name = "PeopleFenceOutcomeUnknownError";
+	}
+}
+
+/** Whether `error` is the fence giving up: either way the person gets the action's "try again" words. */
+export function isFenceGaveUp(error: unknown): error is PeopleFenceBusyError | PeopleFenceOutcomeUnknownError {
+	return error instanceof PeopleFenceBusyError || error instanceof PeopleFenceOutcomeUnknownError;
+}
+
+/** A statement got no answer from its connection before its client-side bound. The connection is not reused. */
+export class FenceClientTimeout extends Error {
+	readonly phase: string;
+	constructor(phase: string) {
+		super(`The people fence got no answer to ${phase} in time.`);
+		this.name = "FenceClientTimeout";
+		this.phase = phase;
 	}
 }
 
@@ -73,6 +102,7 @@ function isRetryable(error: unknown): boolean {
 function isDeadlineReached(error: unknown): boolean {
 	return (
 		error instanceof FenceDeadlineReached ||
+		error instanceof FenceClientTimeout ||
 		(error as { code?: string } | null)?.code === STATEMENT_TIMEOUT_SQLSTATE
 	);
 }

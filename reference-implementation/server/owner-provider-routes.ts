@@ -7,7 +7,7 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import type { PeopleRouteApp } from "./owner-people-routes.ts";
 import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
-import { PeopleFenceBusyError } from "./people-fence-retry.ts";
+import { isFenceGaveUp } from "./people-fence-retry.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import {
@@ -376,7 +376,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 			});
 		} catch (cause) {
-			if (!(cause instanceof PeopleFenceBusyError)) throw cause;
+			if (!isFenceGaveUp(cause)) throw cause;
 			// The page has its own "try again" words for an unknown code.
 			res.setHeader("Retry-After", "2");
 			return error(res, 503, "people_busy");

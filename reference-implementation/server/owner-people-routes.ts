@@ -35,7 +35,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
-import { PeopleFenceBusyError } from "./people-fence-retry.ts";
+import { isFenceGaveUp, PeopleFenceBusyError } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
@@ -135,16 +135,18 @@ const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
 
 /**
  * Run `action`; if the people fence could not finish before its deadline, answer 503 with
- * `Retry-After` and the action's own "try again" words, and return null. Nothing the action
- * did was kept.
+ * `Retry-After` and the action's own "try again" words, and return null. A "busy" answer means the
+ * COMMIT never started; "outcome unknown" (a COMMIT that got no answer) says the same words, because
+ * repeating the action is safe, and a program can tell them apart by the code.
  */
 async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Promise<T | null> {
 	try {
 		return await action();
 	} catch (cause) {
-		if (!(cause instanceof PeopleFenceBusyError)) throw cause;
+		if (!isFenceGaveUp(cause)) throw cause;
 		res.setHeader("Retry-After", "2");
-		error(res, 503, "people_busy", words);
+		// The words are the same when a COMMIT got no answer; the code tells a program that the outcome is unknown.
+		error(res, 503, cause instanceof PeopleFenceBusyError ? "people_busy" : "people_outcome_unknown", words);
 		return null;
 	}
 }

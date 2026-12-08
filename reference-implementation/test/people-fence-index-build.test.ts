@@ -135,49 +135,89 @@ test(
 		}),
 );
 
+for (const [name, seed, statement, prefix] of [
+	[
+		"inserts",
+		undefined,
+		`${INSERT_RECORD}`,
+		"INSERT INTO records",
+	],
+	[
+		"updates",
+		"seed",
+		"UPDATE records SET record_json = '{\"changed\":true}'::jsonb WHERE connector_instance_id = $1",
+		"UPDATE records",
+	],
+	["deletes", "seed", "DELETE FROM records WHERE connector_instance_id = $1", "DELETE FROM records"],
+] as const) {
+	test(
+		`a record write that ${name} waits for the fence, for a source that exists or not, and commits after it`,
+		{ skip },
+		() =>
+			withPeopleDatabase(`2${name[0]}`, async (databaseUrl) => {
+				const [writer, watch] = (await connected(databaseUrl, 2)) as [PgClient, PgClient];
+				try {
+					const people = createPeopleStore();
+					await people.adoptInstallOwner("owner_local");
+					// No source row exists for this id; the write must wait all the same.
+					const source = "a_source_that_does_not_exist";
+					if (seed) await writer.query(INSERT_RECORD, [source, "seeded"]);
+					const params = name === "inserts" ? [source, "waits-for-the-fence"] : [source];
+					const order: string[] = [];
+					let release: () => void = () => undefined;
+					const gate = new Promise<void>((resolve) => {
+						release = resolve;
+					});
+					let insideFence: () => void = () => undefined;
+					const inside = new Promise<void>((resolve) => {
+						insideFence = resolve;
+					});
+
+					const fence = people.withPeopleWriteFence(OWNERSHIP_TABLES, async () => {
+						insideFence();
+						await gate;
+						order.push("fence ends");
+					});
+					await inside;
+					const write = writer.query(statement, params).then(() => order.push("write commits"));
+					await until(
+						async () => (await lockWaiting(watch, prefix)) || order.includes("write commits"),
+						"the record write to wait or finish",
+					);
+					assert.equal(
+						order.includes("write commits"),
+						false,
+						`a record ${name.slice(0, -1)} must wait for the fence (source-revision trigger on records)`,
+					);
+					release();
+					await Promise.all([fence, write]);
+					assert.deepEqual(order, ["fence ends", "write commits"]);
+				} finally {
+					await Promise.allSettled([writer, watch].map((client) => client.end()));
+				}
+			}),
+	);
+}
+
 test(
-	"a record write waits for the fence, for a source that exists or not, and commits after it",
+	"a record with an empty source id is not held by the fence, so the check counts it as not theirs",
 	{ skip },
 	() =>
-		withPeopleDatabase("2", async (databaseUrl) => {
-			const [writer, watch] = (await connected(databaseUrl, 2)) as [PgClient, PgClient];
+		withPeopleDatabase("4", async (databaseUrl) => {
+			// Product writes never carry an empty id (resolveStorageConnectorInstanceId rejects it), and the
+			// source-revision trigger skips one. The check must still fail closed if one is ever there.
+			const [writer] = (await connected(databaseUrl, 1)) as [PgClient];
 			try {
 				const people = createPeopleStore();
-				await people.adoptInstallOwner("owner_local");
-				const order: string[] = [];
-				let release: () => void = () => undefined;
-				const gate = new Promise<void>((resolve) => {
-					release = resolve;
-				});
-				let insideFence: () => void = () => undefined;
-				const inside = new Promise<void>((resolve) => {
-					insideFence = resolve;
-				});
-
-				const fence = people.withPeopleWriteFence(OWNERSHIP_TABLES, async () => {
-					insideFence();
-					await gate;
-					order.push("fence ends");
-				});
-				await inside;
-				// No source row exists for this id; the write must wait all the same.
-				const write = writer
-					.query(INSERT_RECORD, ["a_source_that_does_not_exist", "waits-for-the-fence"])
-					.then(() => order.push("write commits"));
-				await until(
-					async () => (await lockWaiting(watch, "INSERT INTO records")) || order.includes("write commits"),
-					"the record write to wait or finish",
-				);
-				assert.equal(
-					order.includes("write commits"),
-					false,
-					"a record write must wait for the fence (source-revision trigger on records)",
-				);
-				release();
-				await Promise.all([fence, write]);
-				assert.deepEqual(order, ["fence ends", "write commits"]);
+				const admin = await people.adoptInstallOwner("owner_local");
+				await writer.query(INSERT_RECORD, ["", "empty-source"]);
+				const outcome = await runFirstInviteCheck(people, admin, "ada");
+				assert.equal(outcome.kind, "ok");
+				assert.equal(outcome.kind === "ok" && outcome.invitingAllowed, false);
+				assert.equal(outcome.kind === "ok" && outcome.ownership?.unowned.records, 1);
+				assert.equal(await people.readInvitingAllowedAt(), null);
 			} finally {
-				await Promise.allSettled([writer, watch].map((client) => client.end()));
+				await writer.end();
 			}
 		}),
 );

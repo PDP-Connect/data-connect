@@ -207,8 +207,11 @@ function rootCount(root: Root, owned: boolean): string {
  * which updates that source's `connector_instances` row, and so waits for the
  * fence's lock on that table and, once the fence holds it, cannot interleave.
  * That exclusion depends on the trigger staying on `records` and firing for
- * every row; test/people-fence-index-build.test.ts ("a record write waits for
- * the fence...") fails if the trigger is dropped or made conditional.
+ * every row; the "a record write that inserts / updates / deletes waits for the
+ * fence" tests in test/people-fence-index-build.test.ts fail if the trigger is
+ * dropped or made conditional. The trigger skips an empty source id; product
+ * writes never carry one (resolveStorageConnectorInstanceId rejects it), and
+ * the check counts such a row as a source that is not theirs.
  */
 export const OWNERSHIP_TABLES: readonly string[] = [
 	...new Set([
