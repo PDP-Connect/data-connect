@@ -52,6 +52,7 @@
 
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
+import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
 // Keep this in lock-step with Spine's canonical terminal set. In particular,
@@ -206,7 +207,11 @@ function runtimeFailureConnectorErrorJson(data: Record<string, unknown>): string
   });
 }
 
-function failureReasonFromTerminalData(data: Record<string, unknown>): string | null {
+function failureReasonFromTerminalData(data: Record<string, unknown>, failed: boolean): string | null {
+  if (failed && (isSignInPageUnexpected(data.connector_error_code, data.connector_error_message) ||
+      isSignInPageUnexpected(data.connector_error_code, data.failure_message))) {
+    return SIGN_IN_PAGE_UNEXPECTED;
+  }
   return typeof data.failure_message === "string" && data.failure_message ? data.failure_message : null;
 }
 
@@ -263,14 +268,24 @@ function sourceJsonForStart(data: Record<string, unknown>): string {
 }
 
 // The run.progress_reported handler emits collection_rate only when the
-// connector reports one (runtime/index.ts's handleProgressMessage); most
-// progress events carry no rate change and must not overwrite facts_json
-// with an empty merge.
-function collectionRateMergeJson(data: Record<string, unknown>): string | null {
-  if (data.collection_rate === undefined) {
-    return null;
+// connector reports one (runtime/index.ts's handleProgressMessage), and the
+// runtime emits ingest_wait only when a wait for DataConnect to finish saving
+// starts (`{ since }`) or ends (`null`, which removes the key); most progress
+// events carry neither and must not overwrite facts_json with an empty merge.
+function progressFactsMerge(data: Record<string, unknown>): Record<string, unknown> | null {
+  const merge: Record<string, unknown> = {};
+  if (data.collection_rate !== undefined) {
+    merge.collection_rate = data.collection_rate;
   }
-  return JSON.stringify({ collection_rate: data.collection_rate });
+  if (data.ingest_wait !== undefined) {
+    merge.ingest_wait = data.ingest_wait;
+  }
+  return Object.keys(merge).length > 0 ? merge : null;
+}
+
+function collectionRateMergeJson(data: Record<string, unknown>): string | null {
+  const merge = progressFactsMerge(data);
+  return merge === null ? null : JSON.stringify(merge);
 }
 
 function batchFactsMergeJson(data: Record<string, unknown>): string | null {
@@ -366,7 +381,7 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 
@@ -418,14 +433,19 @@ export async function writePostgresRunHistoryForSpineEvent(
     // already landed makes this a no-op, never overwriting finalized
     // facts_json with a stale in-flight progress snapshot. jsonb `||`
     // is a single atomic statement — no read-then-write race window.
-    if (event.data.collection_rate !== undefined) {
+    const merge = progressFactsMerge(event.data);
+    if (merge !== null) {
+      // SQLite's json_patch removes a key set to null; jsonb `||` would store the null. A wait that ended is
+      // removed the same way here, so both backends hold the same facts: the key is there only while waiting.
+      const { ingest_wait: wait, ...rest } = merge;
+      const payload = wait === undefined || wait === null ? rest : { ...rest, ingest_wait: wait };
       await client.query(
         `UPDATE run_history
-         SET facts_json = COALESCE(facts_json, '{}'::jsonb) || jsonb_build_object('collection_rate', $1::jsonb)
+         SET facts_json = (COALESCE(facts_json, '{}'::jsonb) - $4::text) || $1::jsonb
          WHERE run_id = $2
            AND connector_instance_id = $3
            AND status = 'running'`,
-        [JSON.stringify(event.data.collection_rate), event.runId, event.connectorInstanceId]
+        [JSON.stringify(payload), event.runId, event.connectorInstanceId, wait === undefined ? "" : "ingest_wait"]
       );
     }
     return;
@@ -477,7 +497,7 @@ export async function writePostgresRunHistoryForSpineEvent(
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 

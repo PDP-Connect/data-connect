@@ -43,6 +43,8 @@ test("Update shows only when a newer version exists; Uninstall only when no data
   assert.equal(amazon?.updateTo, null);
   assert.equal(amazon?.canUninstall, false);
   assert.equal(chase?.updateTo, "1.3.0");
+  assert.equal(chase?.updateDigest, "sha256:bbbb", "the row carries the release it shows");
+  assert.equal(amazon?.updateDigest, null);
   assert.equal(chase?.canUninstall, true);
 });
 

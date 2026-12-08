@@ -260,16 +260,18 @@ test("plain() leaves URLs, host names, addresses, queries and commands alone", (
   assert.equal(plain("Fix needs_provider_call now", options), "Fix needs provider call now");
 });
 
-test("instructions the owner must copy are shown exactly as given", async () => {
+test("what the relay library wrote about a cause never reaches the page, only the support details", async () => {
   const instructions = "Open reset_password?client_id=abc on host.example.com and run ./install_helper --target=127.0.0.1:37807";
   const copyRoute = {
     ...route,
-    binding: { ...route.binding, remedy: { label: "Fix", instructions, disclosure: { text: "" } } },
+    binding: { ...route.binding, remedy: { id: "verify-trial", label: "Fix", instructions, disclosure: { text: "" } } },
     facts: [{ id: "v", group: "address", label: "Address", known: true, value: "host.example.com", source: "provider", asOf: null }],
   };
   await withScreen(world({ "/state": ok({ routes: [copyRoute], reasons: {}, lifecycle: lifecycle("stale"), starting: false }) }), async ({ container }) => {
-    const text = visibleText(container);
-    assert.ok(text.includes(instructions), text);
+    const copy = container.cloneNode(true) as Element;
+    for (const node of copy.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.ok(!(copy.textContent ?? "").includes(instructions), copy.textContent ?? "");
+    assert.ok((await copySupport(container)).includes(instructions), "the library's text is kept for support");
   });
   const html = renderToStaticMarkup(
     createElement(TurnOnCard, {
@@ -300,7 +302,7 @@ test("every error message is plain, and an unknown code gets the generic message
   assert.equal(publicError(undefined).message, GENERIC_ERROR);
   assert.equal(publicError("toString").message, GENERIC_ERROR);
   // RAISE rule 4: the failure sentence now ends with a plain next step.
-  assert.equal(publicError("host_path_too_long").message, "DataConnect's data folder path is too long for remote access. Choose a shorter folder path and try again.");
+  assert.equal(publicError("host_path_too_long").message, "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.");
 });
 
 test("error sentences stay plain and end with a next step", () => {
@@ -495,7 +497,7 @@ test("the main state, with library and server values full of codes, shows none",
     assert.match(text, /Remote access/);
     assert.match(text, /Needs your action/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
-    assert.match(text, /too long for remote access/);
+    assert.match(text, /has a path that is too long/);
     assert.match(text, /Works from the internet · checked (just now|\d+ (min|hr|days?) ago)/);
     assert.doesNotMatch(text, /Staged configuration|Reload draft|Commit and review route|Host settings/);
     // Host internals live under Details.
@@ -641,7 +643,7 @@ test("a read the service answers with its generic error shows a card that says i
 test("a read the service answers with a specific error is shown even when another read got no answer", async () => {
   await withScreen(world({ "/catalog": fail("service_unreachable"), "/state": fail("host_path_too_long") }), async ({ container }) => {
     const alert = container.querySelector("[role=alert]")?.textContent ?? "";
-    assert.match(alert, /too long for remote access/);
+    assert.match(alert, /has a path that is too long/);
     assert.doesNotMatch(visibleText(container), /Can't reach DataConnect's background service/);
   });
 });
@@ -655,7 +657,7 @@ test("a read the service answers with a specific error is shown even when anothe
     }) as unknown as Handler,
     async ({ container }) => {
       const alert = container.querySelector("[role=alert]")?.textContent ?? "";
-      assert.match(alert, /too long for remote access/);
+      assert.match(alert, /has a path that is too long/);
       assert.doesNotMatch(visibleText(container), /Can't reach DataConnect's background service/);
       const details = await copySupport(container.querySelector("[role=alert]")!);
       assert.match(details, /Code: client_error/, "the thrown read keeps its code under Details");

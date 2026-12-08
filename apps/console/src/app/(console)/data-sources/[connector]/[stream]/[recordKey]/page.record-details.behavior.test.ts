@@ -78,7 +78,7 @@ async function withOnlyActor<T>(field: string, run: () => Promise<T>): Promise<T
 let actorNames = ["from_name"];
 // Live field capabilities a test overrides for one field, merged over the defaults above:
 // a capability with no role, or an explicit denial, for a field the manifest declares.
-let liveOverrides: Record<string, { granted?: boolean; role?: string }> = {};
+let liveOverrides: Record<string, { granted?: boolean; role?: string; type?: string; currency?: string; currency_field?: string }> = {};
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -176,6 +176,25 @@ test("the breadcrumb names the record by the same title the page is titled with"
     assert.ok(breadcrumb(html).includes("Your March statement"), "the crumb carries the record's title");
   } finally {
     data.subject = "Lease renewal";
+  }
+});
+
+test("technical details use the declared currency of each amount", async () => {
+  Object.assign(data, { balance: 123456, balance_currency: "USD", fee: 250 });
+  liveOverrides = {
+    balance: { type: "currency_minor_units", currency_field: "balance_currency" },
+    fee: { type: "currency_minor_units", currency: "USD" },
+  };
+  try {
+    const html = await render("messages", { technical: "1" });
+    assert.match(html, /Technical details for this record/);
+    assert.match(html, />\$1,234\.56</);
+    assert.match(html, />\$2\.50</);
+  } finally {
+    delete data.balance;
+    delete data.balance_currency;
+    delete data.fee;
+    liveOverrides = {};
   }
 });
 

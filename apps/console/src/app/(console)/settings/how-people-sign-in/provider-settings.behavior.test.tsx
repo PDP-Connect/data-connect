@@ -398,18 +398,23 @@ test("an enabled service opens its fold when a passed test returns, with the res
   );
 });
 
-test("an enabled service opens its fold when a failed test returns, with the reason inside", async () => {
-  await withSettings(
-    () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
-    (container) => {
-      const fold = container.querySelector("details");
-      assert.ok(fold);
-      assert.equal(fold.open, true);
-      assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", discoveryFailure);
-    },
-    "?test=provider_discovery_failed"
-  );
-});
+for (const [result, reason] of [
+  ["provider_discovery_failed", discoveryFailure],
+  ["stale_provider_config", /The provider settings changed since this page opened\. Open them again, then test\./],
+] as const) {
+  test(`an enabled service opens its fold and explains a returned ${result} test`, async () => {
+    await withSettings(
+      () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+      (container) => {
+        const fold = container.querySelector("details");
+        assert.ok(fold);
+        assert.equal(fold.open, true);
+        assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", reason);
+      },
+      `?test=${result}`
+    );
+  });
+}
 
 test("a draft save that gets no answer offers only Check, which reads the saved settings again", async () => {
   let reads = 0;
@@ -537,10 +542,12 @@ test("an enabled service's fold stays open after the confirmation screen is canc
 for (const toggleOrder of ["before refusal", "before refusal commits", "after refusal"] as const) {
   test(`a refusal opens the closed fold when the toggle notification arrives ${toggleOrder}`, async () => {
     let refuse: (response: Response) => void = () => undefined;
+    let writes = 0;
     await withSettings(
       (path, init) =>
         init.method === "POST"
           ? new Promise<Response>((resolve) => {
+              writes += 1;
               refuse = resolve;
             })
           : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
@@ -548,7 +555,11 @@ for (const toggleOrder of ["before refusal", "before refusal commits", "after re
         const fold = container.querySelector("details");
         assert.ok(fold);
         await toggleFold(container);
-        await act(async () => button(container, "Test sign-in").click());
+        const startTest = button(container, "Test sign-in");
+        await act(async () => startTest.click());
+        assert.equal(startTest.disabled, true);
+        await act(async () => startTest.click());
+        assert.equal(writes, 1, "a second click while saving does not send another write");
         const close = () => {
           fold.open = false;
           fold.dispatchEvent(new dom.window.Event("toggle"));

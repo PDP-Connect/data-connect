@@ -1,0 +1,7 @@
+# Files in lib that still break "status-sets". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/connection-evidence.ts
+apps/console/src/app/(console)/lib/records-list-classification.ts
+apps/console/src/app/(console)/lib/ref-client.ts
+apps/console/src/app/(console)/lib/run-assistance.ts
+apps/console/src/app/(console)/lib/run-gaps.ts
+apps/console/src/app/(console)/lib/source-status-words.ts
