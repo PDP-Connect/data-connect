@@ -609,6 +609,9 @@ test("a first sync that stops on a hinted reason keeps the shared sentence, and 
   const blocked = hinted("upstream_unblock");
   assert.equal(blocked.note, "Amazon blocked this sync.");
   assert.deepEqual(blocked.primary, ordinary);
+  // A retry the schedule has armed never takes the retry away: the server admits a manual start, as it does on the source page.
+  const armedBlocked = firstSyncOutcome(failed, "Amazon", { ...noCounts, schedule: hourly, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action: "upstream_unblock" } } as never });
+  assert.deepEqual(armedBlocked.primary, ordinary);
   // No manual start in the shared words (the source said retrying will not help, the runtime retries, or only an update helps): the
   // page offers none either, and sends the person to the source's own page instead of posting a retry.
   const noRetry: ReadonlyArray<[string, string]> = [

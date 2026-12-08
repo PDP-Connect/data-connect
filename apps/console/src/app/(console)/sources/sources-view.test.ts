@@ -566,7 +566,7 @@ test("a stop that needs an update shows one Update that opens the source, and no
   }
 });
 
-test("the list adds no Sync now to a source cooling off on a real scheduler back-off, or to a paused schedule after a not_retriable stop", () => {
+test("the list keeps Sync now through a failure back-off, drops it under a real source-pressure cooldown, and drops it on a paused schedule after a not_retriable stop", () => {
   const base = buildSourcesDemoSummaries("healthy")[0]!;
   const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
   const backoff = { ...(base.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
@@ -574,8 +574,14 @@ test("the list adds no Sync now to a source cooling off on a real scheduler back
   const failedRun = (connector_error: unknown) => ({ ...base.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error });
   const cooling = toSourcesView([{ ...base, schedule: backoff, last_run: failedRun({ code: "upstream_unavailable", message: "x", retryable: true }) } as never], { now: NOW })[0]!;
   assert.match(cooling.statusWords.words, /on its own/);
-  assert.equal(cooling.statusWords.noManualSync, true);
-  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), []);
+  assert.equal(cooling.statusWords.noManualSync, undefined);
+  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), [{ kind: "sync", label: "Sync now" }]);
+  // The server refuses an ordinary run only under a source-pressure cooldown.
+  const health = { ...base.connection_health, state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next };
+  const refused = toSourcesView([{ ...base, connection_health: health, schedule: backoff, last_run: failedRun({ code: "upstream_unavailable", message: "x", retryable: true }) } as never], { now: NOW })[0]!;
+  assert.equal(refused.statusWords.noManualSync, true);
+  assert.deepEqual(manualStarts(refused).controls, []);
+  assert.deepEqual(sourceRowMenuItems(refused).filter((item) => item.kind === "sync"), []);
   const paused = { ...base, owner_state: { ...base.owner_state!, resolver: "owner_paused" }, last_run: failedRun({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }) };
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
   assert.equal(pausedView.statusWords.row, 10);

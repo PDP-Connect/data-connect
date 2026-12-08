@@ -5,7 +5,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { joinHuman } from "./join-human.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, signInPageNeedsYou, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, signInPageNeedsYou, startedBySchedule, stopRulesOutManualStart, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -14,7 +14,7 @@ import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } f
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
-import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+import { sourcePressureCooldownApplies, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
@@ -478,8 +478,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   const sentence = backoffSentence(source, options, name, cause);
   const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
   // "Trying again" or "did not finish" speaks for the run; a cause that is a gap's own is not a stop (see `didNotComeRow`).
-  // A retry is already coming on the schedule, so no surface adds a manual start beside it.
-  const row = { row: 12, words, tone: "plain", action: null, noManualSync: true, sentence: { text: sentence, slot: null }, problem: true } as const;
+  // The row adds no button of its own while a retry is coming; a manual start stays open (the server admits it).
+  const row = { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true } as const;
   return cause ? { ...row } : saysSyncStopped({ ...row });
 }
 
@@ -541,7 +541,7 @@ function newestStopForbidsManualSync(source: RefConnectorSummary, options: Sourc
   const run = source.last_run;
   if (!run || (run.status !== "failed" && run.status !== "cancelled" && run.status !== "abandoned")) return false;
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false });
-  return stop !== undefined && !offersSyncAgain(stop, stopRetriesByItself(source, run, stop, options.now));
+  return stop !== undefined && stopRulesOutManualStart(stop);
 }
 
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
@@ -551,8 +551,9 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const retryByItself = stopRetriesByItself(source, run, stop, now);
   const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
-  // No button from the words means none anywhere: a page or list that added its own would contradict the sentence.
-  const noManualSync = !offersSyncAgain(stop, retryByItself);
+  // A stop whose own entry has no button means none anywhere. A retry the schedule has armed only clears this row's button:
+  // the server still admits a manual start, so the page and the list keep theirs.
+  const noManualSync = stopRulesOutManualStart(stop);
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(noManualSync ? { noManualSync: true as const } : {}), sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
@@ -890,6 +891,10 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   if (manual) return "Import the file again to copy the rest.";
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
+/** The server refuses an ordinary manual start only under a source-pressure cooldown; a failure back-off or retry schedule does not (controller `assertNotSourcePressureCoolingOff`). */
+function manualStartRefused(source: RefConnectorSummary, now: Date): boolean {
+  return sourcePressureCooldownApplies(source.connection_health, now);
+}
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
   const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
   // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
@@ -899,7 +904,11 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // A stop's policy is for a stop. A sync that finished, with or without gaps, has none: a retry the schedule has armed
   // for a partial cause does not take the manual start away, and no failed run's policy is inherited.
-  const answer = { ...rest, ...(noManualSync && !newestSyncFinished(source) ? { noManualSync } : {}), needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
+  // The one wait the server enforces on a manual start, whatever the newest run was: while it holds, no sync control
+  // anywhere (a Sync now the server would refuse is worse than none).
+  const refused = manualStartRefused(source, options.now);
+  const action = refused && rest.action?.kind === "sync_now" ? null : rest.action;
+  const answer = { ...rest, action, ...((noManualSync && !newestSyncFinished(source)) || refused ? { noManualSync: true as const } : {}), needsYou: sourceNeedsYou({ needsOwner, action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");

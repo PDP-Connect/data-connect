@@ -262,9 +262,9 @@ test("a queued retry outranks an earlier maintainer verdict", () => {
   }), { now: NOW });
   assert.equal(result.row, 11);
 });
-test("row 12 words an automatic retry, and no surface adds a manual start beside it", () => {
+test("row 12 words an automatic retry; the row adds no button, and the server's manual start is not taken away", () => {
   const answer = sourceStatusWords(fixture(12), { now: NOW });
-  assert.deepEqual(answer, { row: 12, words: "Trying again on its own · last synced 2 hours ago", tone: "plain", action: null, needsYou: false, noManualSync: true });
+  assert.deepEqual(answer, { row: 12, words: "Trying again on its own · last synced 2 hours ago", tone: "plain", action: null, needsYou: false });
 });
 test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain"));
@@ -788,18 +788,28 @@ test("a partial outage with an automatic retry scheduled keeps the outage cause 
   assert.equal(result.needsYou, false);
 });
 
-test("a sync that finished with a recognised gap while the schedule cools off keeps its manual start", () => {
+test("a failure back-off never takes the manual start away, finished or not; only a real source-pressure cooldown does", () => {
   const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
   const schedule = Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never;
   const gap = [{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }];
-  const outage = (last_run: never) => source({ connector_display_name: "Steam", owner_state: healthyState, collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never, last_run, schedule });
+  const outage = (last_run: never, extra: Partial<RefConnectorSummary> = {}) => source({ connector_display_name: "Steam", owner_state: healthyState, collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never, last_run, schedule, ...extra });
   const finished = sourceStatusWords(outage(partialRun(gap)), { now: NOW });
-  // The words still say a retry is coming; a completed run carries no stop policy, so nothing takes the manual start away.
+  // The words still say a retry is coming; the manual start stays open.
   assert.match(finished.words, /will try again on its own/);
   assert.equal(finished.noManualSync, undefined);
-  // The same cooling-off schedule after a run that failed has a stop's policy.
+  // A run that failed in the same cooling-off schedule keeps it open too: the server admits the run.
   const failedRunOutage = sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true })), { now: NOW });
-  assert.equal(failedRunOutage.noManualSync, true);
+  assert.match(failedRunOutage.words, /on its own/);
+  assert.equal(failedRunOutage.noManualSync, undefined);
+  // The wait the server enforces (pending pressure gaps in a cooldown) takes it away, for a failed or a finished run, and drops the row's own button.
+  const pressure = { connection_health: health({ state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next } as never) };
+  assert.equal(sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true }), pressure), { now: NOW }).noManualSync, true);
+  const refusedFinished = sourceStatusWords(outage(partialRun(gap), pressure), { now: NOW });
+  assert.equal(refusedFinished.noManualSync, true);
+  assert.equal(refusedFinished.action, null);
+  // A cooldown whose time has passed refuses nothing.
+  const over = { connection_health: health({ state: "cooling_off", reason_code: "source_pressure", next_attempt_at: new Date(NOW.getTime() - 1000).toISOString() } as never) };
+  assert.equal(sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true }), over), { now: NOW }).noManualSync, undefined);
 });
 
 test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
@@ -1350,6 +1360,17 @@ test("retry_by_runtime says the source asked for a later retry, and promises one
   const offered = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }), HINT_OPTIONS);
   assert.equal(offered.action?.label, "Sync again");
   assert.equal(offered.noManualSync, undefined);
+});
+
+test("a blocked stop with a retry armed hides only the row's own button; the manual start stays open", () => {
+  const blocked = (trigger_kind: string) => sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind }, { schedule: ARMED }), HINT_OPTIONS);
+  for (const trigger_kind of ["scheduled", "manual"]) {
+    const answer = blocked(trigger_kind);
+    assert.equal(answer.noManualSync, undefined, trigger_kind);
+    assert.match(answer.sentence.text, /blocked this sync/, trigger_kind);
+  }
+  // A blocked stop is retried whenever a schedule is armed, whoever started it, so the row names the retry and adds no button.
+  for (const trigger_kind of ["scheduled", "manual"]) assert.equal(blocked(trigger_kind).action, null, trigger_kind);
 });
 
 test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {

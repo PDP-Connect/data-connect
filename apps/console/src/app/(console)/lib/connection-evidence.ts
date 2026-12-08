@@ -1092,6 +1092,19 @@ export function deriveAutoPausedBanner(
   };
 }
 
+/**
+ * The one wait the server enforces on a manual start: a source-pressure cooldown (`assertNotSourcePressureCoolingOff`
+ * in the controller refuses an ordinary run while pending pressure gaps hold one). A failure-count back-off is not this:
+ * it schedules the next automatic attempt and leaves a manual start open. When the wait names a time that has passed,
+ * the server admits the run, so `now` is passed to say so.
+ */
+export function sourcePressureCooldownApplies(health: Pick<RefConnectionHealthSnapshot, "state" | "reason_code" | "next_attempt_at">, now?: Date): boolean {
+  if (health.state !== "cooling_off" || health.reason_code !== SOURCE_PRESSURE_REASON_CODE) return false;
+  if (!now || health.next_attempt_at === null) return true;
+  const until = Date.parse(health.next_attempt_at);
+  return Number.isNaN(until) || until > now.getTime();
+}
+
 export function derivePrimaryRowAction(input: {
   connectorId: string | null | undefined;
   health?: RefConnectionHealthSnapshot | null;
@@ -1108,7 +1121,7 @@ export function derivePrimaryRowAction(input: {
     };
   }
 
-  if (health?.state === "cooling_off" && health.reason_code === SOURCE_PRESSURE_REASON_CODE) {
+  if (health && sourcePressureCooldownApplies(health)) {
     return {
       detail: health.next_attempt_at
         ? `This source is throttling PDPP, so the next ordinary sync waits until ${health.next_attempt_at}. Captured progress is retained.`

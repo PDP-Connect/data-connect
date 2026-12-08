@@ -380,24 +380,36 @@ async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>)
   return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
 }
 
-// A scheduler back-off with a real value: the schedule is armed and cooling off, so DataConnect is retrying by itself.
-test("a source cooling off on a real scheduler back-off says it retries on its own and shows no Sync now", async (t) => {
+// A failure back-off schedules the next automatic attempt; the server still admits a manual start, so the page keeps its Sync now.
+// Only a source-pressure cooldown is refused by the server (controller `assertNotSourcePressureCoolingOff`).
+function coolingModel(backoff: boolean, pressure: boolean) {
+  const base = buildRecoveryDemoModel(16, true);
+  const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error: { code: "upstream_unavailable", message: "x", retryable: true } } as never;
+  const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+    scheduler_backoff: backoff ? { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: pressure ? "source_pressure" : "upstream_unavailable" } : null } as never;
+  const connection_health = pressure ? { ...base.source.connection_health, state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next } : base.source.connection_health;
+  return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule, connection_health } } as typeof base;
+}
+
+test("a source cooling off on an ordinary failure back-off says it retries on its own and still offers Sync now", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const cooling = (backoff: boolean) => {
-    const base = buildRecoveryDemoModel(16, true);
-    const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error: { code: "upstream_unavailable", message: "x", retryable: true } } as never;
-    const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
-    const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
-      scheduler_backoff: backoff ? { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: "upstream_unavailable" } : null } as never;
-    return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule } } as typeof base;
-  };
-  const backedOff = await renderModelPage(cooling(true));
+  const backedOff = await renderModelPage(coolingModel(true, false));
   assert.match(backedOff.text, /on its own/);
-  assert.deepEqual(backedOff.manualStarts, []);
-  // Without the back-off the same stop has no armed retry in its words, so the page still lets the person start one: the check can fail.
-  const notBackedOff = await renderModelPage(cooling(false));
-  assert.doesNotMatch(notBackedOff.text, /Trying again on its own/);
-  assert.ok(notBackedOff.manualStarts.length > 0, "an ordinary stop keeps its manual start");
+  assert.equal(sourceStatusWords(coolingModel(true, false).source, { now: NOW }).noManualSync, undefined);
+  assert.ok(backedOff.manualStarts.length > 0, "the server admits a manual start during a failure back-off");
+});
+
+test("a source under a real source-pressure cooldown offers no Sync now, because the server would refuse it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const refused = await renderModelPage(coolingModel(true, true));
+  assert.match(refused.text, /on its own|slow/);
+  assert.equal(sourceStatusWords(coolingModel(true, true).source, { now: NOW }).noManualSync, true);
+  assert.deepEqual(refused.manualStarts, []);
+  // The wait named a time that has passed: the server admits a run again, so the control comes back. The check can fail.
+  const passed = coolingModel(true, true);
+  const expired = { ...passed, source: { ...passed.source, connection_health: { ...passed.source.connection_health, next_attempt_at: new Date(NOW.getTime() - 60_000).toISOString() } } } as typeof passed;
+  assert.ok((await renderModelPage(expired)).manualStarts.length > 0, "a cooldown that has ended refuses nothing");
 });
 
 // A paused schedule: Resume (re-attach) is the schedule's own control and stays; a run-now is a separate decision of the newest stop.
