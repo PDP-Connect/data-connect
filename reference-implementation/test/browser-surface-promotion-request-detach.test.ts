@@ -5,7 +5,8 @@
  * Person B's request frees the browser surface, and that promotes person A's sync, which was waiting for it. A's
  * sync runs as A, and nothing of it runs as part of B's request: when a restart lost A's launch options, A's scope is
  * made again from the connection's owner outside the request (inside the request, that maker refuses); when A's
- * options are still in memory, A's own scope is used as it is.
+ * options are still in memory, A's own scope is used as it is. The release's own bookkeeping runs outside B's request
+ * too: B's lease was restored after a restart, so binding its release event to its connection reads every run's claim.
  *
  * Person B's Run Now also expires the waits that have run out, and a waiter restored after a restart is bound to its
  * connection through the install-wide claim list. That read happens outside B's request.
@@ -39,7 +40,7 @@ const OWNERS = new Map([
 ]);
 
 // The controller's own resolver (runtime/controller.ts): the connection owner's scope, made without a detach of its
-// own, so only the promotion's detach keeps it out of the request.
+// own, so only the release's detach keeps it out of the request.
 async function resolveRunScopeForConnectorInstance(connectorInstanceId: string) {
   const owner = OWNERS.get(connectorInstanceId);
   return owner
@@ -183,7 +184,7 @@ function setup(
 }
 
 test("B's request frees the surface: A's restored waiter runs as A, outside B's request", async (t) => {
-  const { leaseManager, releaseInBsRequest, started, warnings } = setup(t, new Map());
+  const { claimReads, leaseManager, releaseInBsRequest, started, warnings } = setup(t, new Map());
 
   // The guard the detach keeps clear: inside a request, A's scope cannot be made from the connection's owner.
   const refused = await runAsRequest(async () => {
@@ -201,11 +202,17 @@ test("B's request frees the surface: A's restored waiter runs as A, outside B's 
   assert.deepEqual(warnings, [], "the promotion did not fail");
   assert.equal(leaseManager.getLease("lease_b")?.status, "released");
   assert.deepEqual(started, [{ inRequest: "made", personId: PERSON_A, runId: "run_a" }]);
+  assert.ok(claimReads.length > 0, "binding B's restored release read the claim list");
+  assert.deepEqual(
+    claimReads.filter((read) => read !== "made"),
+    [],
+    "no install-wide claim read ran inside B's request"
+  );
 });
 
 test("B's request frees the surface: A's waiter still in memory keeps A's own scope", async (t) => {
   const scopeA = personScopeFromCheckedSubject(PERSON_A, "owner_session");
-  const { releaseInBsRequest, started, warnings } = setup(
+  const { claimReads, releaseInBsRequest, started, warnings } = setup(
     t,
     new Map([["run_a", { connectorInstanceId: "managed", runId: "run_a", scope: scopeA }]])
   );
@@ -214,6 +221,12 @@ test("B's request frees the surface: A's waiter still in memory keeps A's own sc
 
   assert.deepEqual(warnings, [], "the promotion did not fail");
   assert.deepEqual(started, [{ inRequest: "made", personId: PERSON_A, runId: "run_a" }]);
+  assert.ok(claimReads.length > 0, "binding B's restored release read the claim list");
+  assert.deepEqual(
+    claimReads.filter((read) => read !== "made"),
+    [],
+    "no install-wide claim read ran inside B's request"
+  );
 });
 
 test("B's Run Now expires A's restored wait without reading every claim inside B's request", async (t) => {

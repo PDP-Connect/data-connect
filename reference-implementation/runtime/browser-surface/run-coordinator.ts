@@ -1051,15 +1051,12 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   /**
    * Starts the run that waited for this lease. The run is the waiter's, not the
-   * one whose end freed the surface, so it never runs as part of the request
-   * that freed it: rebuilding a restored waiter's scope and admitting its run
-   * happen outside that request.
+   * one whose end freed the surface. A request can free a surface only through
+   * a release or a cancellation, and both run their bookkeeping and this
+   * promotion outside the request, so a restored waiter's scope is rebuilt and
+   * its run admitted outside it too.
    */
   async function promoteBrowserSurfaceLease(lease: BrowserSurfaceLease, reason: string): Promise<void> {
-    await detachFromRequest(() => startPromotedRun(lease, reason));
-  }
-
-  async function startPromotedRun(lease: BrowserSurfaceLease, reason: string): Promise<void> {
     const promotedOptions = pendingBrowserSurfaceLaunches.get(lease.run_id);
     pendingBrowserSurfaceLaunches.delete(lease.run_id);
     // Mirrors the inverse encoding in acquireInitialBrowserSurfaceLease
@@ -1171,17 +1168,22 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     traceContext: SpineTraceContext,
     reason: string
   ): Promise<void> {
-    await windowSettleReconciliation.retireDeferredLease(lease);
-    const releaseResult = browserSurfaceLeaseManager?.release({
-      fencingToken: lease.fencing_token,
-      leaseId: lease.lease_id,
+    // A release is the install's bookkeeping, even when a request ends the run:
+    // binding a restored run's event to its connection reads every run's claim,
+    // and the waiter it promotes is another run, maybe another person's.
+    await detachFromRequest(async () => {
+      await windowSettleReconciliation.retireDeferredLease(lease);
+      const releaseResult = browserSurfaceLeaseManager?.release({
+        fencingToken: lease.fencing_token,
+        leaseId: lease.lease_id,
+      });
+      if (releaseResult?.lease) {
+        await emitAndPersistReleasedLease(releaseResult.lease, releaseResult.surface, connectorId, runId, traceContext);
+      }
+      if (releaseResult?.promoted) {
+        await persistAndPromoteBrowserSurfaceLeases([releaseResult.promoted], reason);
+      }
     });
-    if (releaseResult?.lease) {
-      await emitAndPersistReleasedLease(releaseResult.lease, releaseResult.surface, connectorId, runId, traceContext);
-    }
-    if (releaseResult?.promoted) {
-      await persistAndPromoteBrowserSurfaceLeases([releaseResult.promoted], reason);
-    }
   }
 
   // ─── Boot reconciliation ───────────────────────────────────────────────────
@@ -1733,23 +1735,26 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (!browserSurfaceLeaseManager) {
       return null;
     }
-    const cancelResult = browserSurfaceLeaseManager.cancelAndPump(runId);
-    if (!cancelResult.lease) {
+    const { lease: cancelled, promoted, surface } = browserSurfaceLeaseManager.cancelAndPump(runId);
+    if (!cancelled) {
       return null;
     }
     pendingBrowserSurfaceLaunches.delete(runId);
-    await emitBrowserSurfaceLeaseEvent(
-      "run.browser_surface_cancelled",
-      cancelResult.lease.connector_id,
-      cancelResult.lease.run_id,
-      createTraceContext(),
-      cancelResult.lease
-    );
-    await persistBrowserSurfaceLeaseMutation(cancelResult.lease, cancelResult.surface);
-    if (cancelResult.promoted) {
-      await persistAndPromoteBrowserSurfaceLeases([cancelResult.promoted], "browser-surface cancellation");
-    }
-    return projectBrowserSurfaceLease(cancelResult.lease);
+    // The same bookkeeping as a release, and outside the request for the same reasons.
+    await detachFromRequest(async () => {
+      await emitBrowserSurfaceLeaseEvent(
+        "run.browser_surface_cancelled",
+        cancelled.connector_id,
+        cancelled.run_id,
+        createTraceContext(),
+        cancelled
+      );
+      await persistBrowserSurfaceLeaseMutation(cancelled, surface);
+      if (promoted) {
+        await persistAndPromoteBrowserSurfaceLeases([promoted], "browser-surface cancellation");
+      }
+    });
+    return projectBrowserSurfaceLease(cancelled);
   }
 
   async function cleanupIdleBrowserSurfaces(): Promise<BrowserSurfaceProjection[]> {
