@@ -164,10 +164,11 @@ describe("merge-gate-triggers.json", () => {
 })
 
 describe("sameEventRuns", () => {
-  const self = { id: 1, workflow_id: SELF, created_at: "2026-12-08T12:00:00Z" }
+  const source = { head_branch: "feature", head_repository: { full_name: "PDP-Connect/data-connect" } }
+  const self = { id: 1, workflow_id: SELF, created_at: "2026-12-08T12:00:00Z", ...source }
 
   it("ignores a failed run from an earlier event for the same commit", () => {
-    const old = { ...run(2, "client-tests", "completed", "failure"), created_at: "2026-12-08T10:00:00Z" }
+    const old = { ...run(2, "client-tests", "completed", "failure"), ...source, created_at: "2026-12-08T10:00:00Z" }
     const runs = [self, old]
     expect(mergeGateVerdict(runs, SELF).state).toBe("fail")
     expect(mergeGateVerdict(sameEventRuns(runs, self), SELF, ["client-tests"])).toEqual({
@@ -178,19 +179,28 @@ describe("sameEventRuns", () => {
   })
 
   it("ignores another pull request's runs for the same commit", () => {
-    const mine = { ...run(2, "client-tests", "completed", "success"), created_at: self.created_at, pull_requests: [{ number: 7 }] }
-    const theirs = { ...run(3, "lint", "completed", "failure"), created_at: self.created_at, pull_requests: [{ number: 8 }] }
-    const fork = { ...run(4, "scene", "completed", "success"), created_at: self.created_at, pull_requests: [] }
-    expect(sameEventRuns([self, mine, theirs, fork], self, "7")).toEqual([self, mine, fork])
+    const mine = { ...run(2, "client-tests", "completed", "success"), ...source, created_at: self.created_at, pull_requests: [{ number: 7 }] }
+    const theirs = { ...run(3, "lint", "completed", "failure"), ...source, created_at: self.created_at, pull_requests: [{ number: 8 }] }
+    expect(sameEventRuns([self, mine, theirs], self, "7")).toEqual([self, mine])
+  })
+
+  // Fork runs list no pull requests; the source repository and branch still tell
+  // two fork pull requests at the same commit apart.
+  it("ignores runs from another fork or branch at the same commit", () => {
+    const forkSelf = { ...self, head_branch: "fix", head_repository: { full_name: "alice/data-connect" } }
+    const sameFork = { ...run(2, "client-tests", "completed", "success"), created_at: self.created_at, head_branch: "fix", head_repository: { full_name: "alice/data-connect" }, pull_requests: [] }
+    const otherFork = { ...sameFork, ...run(3, "lint", "completed", "failure"), head_repository: { full_name: "bob/data-connect" } }
+    const otherBranch = { ...sameFork, ...run(4, "scene", "completed", "failure"), head_branch: "other" }
+    expect(sameEventRuns([forkSelf, sameFork, otherFork, otherBranch], forkSelf, "9")).toEqual([forkSelf, sameFork])
   })
 
   it("ignores a run created more than a minute before the gate", () => {
-    const earlier = { ...run(2, "client-tests", "completed", "success"), created_at: "2026-12-08T11:58:59Z" }
+    const earlier = { ...run(2, "client-tests", "completed", "success"), ...source, created_at: "2026-12-08T11:58:59Z" }
     expect(sameEventRuns([self, earlier], self)).toEqual([self])
   })
 
   it("keeps runs this event created, including re-runs", () => {
-    const sibling = { ...run(2, "client-tests", "completed", "failure", 1, 2), created_at: "2026-12-08T12:00:01Z" }
+    const sibling = { ...run(2, "client-tests", "completed", "failure", 1, 2), ...source, created_at: "2026-12-08T12:00:01Z" }
     expect(sameEventRuns([self, sibling], self)).toEqual([self, sibling])
   })
 })

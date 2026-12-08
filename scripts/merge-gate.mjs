@@ -157,8 +157,10 @@ async function listChangedFiles({ repo, pullRequest, token }) {
 // earlier event (a pull request reopened at that commit) or another pull request
 // sharing it must not: an old failure, or an old pass, listed before the new run
 // would decide the gate for it.
-// - A pull request run lists the pull requests it belongs to (empty for a fork),
-//   so another pull request's runs are dropped.
+// - Every run records the repository and branch it was built from, a fork's
+//   too, so runs from any other source are dropped. A same-repository run also
+//   lists its pull requests (a fork's lists none), so another pull request from
+//   the same branch is dropped too.
 // - GitHub creates every run of one event within a second of the gate's own, so
 //   runs created more than a minute before it are dropped. A re-run keeps its
 //   run's creation time, so re-runs of this event still count.
@@ -168,6 +170,8 @@ export function sameEventRuns(runs, self, pullRequest) {
   const start = Date.parse(self.created_at) - SAME_EVENT_WINDOW_MS
   return runs.filter((run) => {
     if (Date.parse(run.created_at) < start) return false
+    if (run.head_branch !== self.head_branch) return false
+    if (run.head_repository?.full_name !== self.head_repository?.full_name) return false
     const numbers = (run.pull_requests ?? []).map((pr) => pr.number)
     return !pullRequest || numbers.length === 0 || numbers.includes(Number(pullRequest))
   })
