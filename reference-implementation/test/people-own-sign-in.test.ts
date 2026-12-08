@@ -294,23 +294,28 @@ test("each person creates a separate desktop pairing", async () => {
 
 test("Today preferences read and save only the signed-in person's own choices", async () => {
 	const { A, B } = world.people;
-	const request = (owner: typeof A, method: "GET" | "POST", json?: Record<string, unknown>) =>
+	// Password rotation in this suite revokes previously issued owner tokens.
+	const credentials = await Promise.all([A, B].map(async (person) => ({
+		person,
+		token: await issueOwnerToken(person.subject, { clientId: "pdpp_cli" }),
+	})));
+	const request = (token: string, method: "GET" | "POST", json?: Record<string, unknown>) =>
 		fetch(`${world.rsUrl}/v1/owner/show-on-today`, {
 			method,
 			headers: {
-				Authorization: `Bearer ${owner.ownerToken}`,
+				Authorization: `Bearer ${token}`,
 				...(json ? { "Content-Type": "application/json" } : {}),
 			},
 			...(json ? { body: JSON.stringify(json) } : {}),
 		});
-	for (const person of [A, B]) {
+	for (const { person, token } of credentials) {
 		const data = { connectionId: person.connectionId, stream: "records", show: false };
-		const response = await request(person, "POST", data);
+		const response = await request(token, "POST", data);
 		assert.equal(response.status, 200);
 		assert.deepEqual(await response.json(), { data, object: "show_on_today_preference" });
 	}
-	for (const person of [A, B]) {
-		const response = await request(person, "GET");
+	for (const { person, token } of credentials) {
+		const response = await request(token, "GET");
 		assert.equal(response.status, 200);
 		assert.deepEqual(await response.json(), {
 			data: [{ connectionId: person.connectionId, stream: "records" }],
