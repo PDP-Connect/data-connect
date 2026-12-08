@@ -68,6 +68,7 @@ import {
 } from "./record-filters.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
+  firstCopiedAtNow,
   getChangeHistoryLimit,
   nowIso,
   RecordIngestRunTerminalError,
@@ -1972,7 +1973,7 @@ async function writePostgresIngestMutation({
         storedSemanticTime,
         // first_copied_at is this server's clock at the first copy, never the envelope's emitted_at.
         // Only the INSERT branch writes it; DO UPDATE keeps the stored value.
-        nowIso(),
+        firstCopiedAtNow(effectiveEmittedAt),
       ]
     );
     nextRecordJsonBytes = Number(stored.rows[0]?.record_json_bytes || 0);
