@@ -21,8 +21,8 @@ test("moving to shared date words preserves the accepted console output across l
     "2027-01-01T00:00:00Z",
     "2026-03-08T06:59:00Z",
     "2026-03-08T07:01:00Z",
+    Date.parse("2026-11-01T05:30:00Z"),
     Date.parse("2026-11-01T06:30:00Z"),
-    Date.parse("2026-11-01T07:30:00Z"),
   ];
   for (const language of ["en-US", "en-GB", "de-DE", "ja-JP"]) {
     for (const zone of ["UTC", "America/New_York", "Asia/Tokyo", -300, 330]) {

@@ -1,6 +1,8 @@
-import { personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading } from "@pdpp/display/date-words";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+import { personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading } from "@pdpp/display/date-words";
+
 export const DAY_COOKIE = "dc-day-offset";
 export const TIME_ZONE_COOKIE = "dc-time-zone";
 
