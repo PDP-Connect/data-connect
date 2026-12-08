@@ -49,10 +49,22 @@ test("phone source rows keep words whole and record titles use two lines", async
 });
 
 
+// Body of the media block whose query is `query`, found by matching braces.
+function mediaBlock(css: string, query: string): string {
+  const start = css.indexOf(`@media ${query} {`);
+  assert.notEqual(start, -1, query);
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+  }
+  throw new Error(`unclosed ${query}`);
+}
+
 test("source: the 600px layout puts the one count in the status flow without a second grid column", async () => {
   const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
-  const phone = css.split("/* R6: Data sources only */")[1] ?? "";
-  assert.match(phone, /@media \(max-width: 600px\)/);
+  const phone = mediaBlock(css, "(max-width: 600px)");
   assert.match(phone, /\.rr-s-count-row\[data-time-flow\]\s*\{[^}]*grid-template-columns:\s*var\(--row-mark\) minmax\(0,\s*1fr\)/);
   assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/);
   assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
@@ -60,7 +72,7 @@ test("source: the 600px layout puts the one count in the status flow without a s
 
 test("source: update and source notices put words across the full phone width before their actions", async () => {
   const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
-  const phone = css.split("/* R6: Data sources only */")[1] ?? "";
+  const phone = mediaBlock(css, "(max-width: 600px)");
   assert.match(phone, /\.rr-s-update-notice\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(phone, /\.rr-s-update-notice > \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
   for (const selector of [".rr-s-banner > .rr-s-notice__link", ".rr-s-row__toast > a", ".rr-s-update-read-failed > a", ".rr-s-sync-started > a"]) {
@@ -71,8 +83,9 @@ test("source: update and source notices put words across the full phone width be
 
 test("source: desktop keeps the one count in the regular trailing column", async () => {
   const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
-  const desktop = css.split("/* Keep the desktop count")[1]?.split("/* R6: Data sources only */")[0] ?? "";
-  assert.match(desktop, /@media\s*\(min-width:\s*601px\)/);
+  const desktop = mediaBlock(css, "(width > 600px)");
   assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] > \.rr-g-row__text,\s*\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*contents/);
   assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*grid-area:\s*1\s*\/\s*3\s*\/\s*span 2\s*\/\s*4/);
+  // Together with max-width: 600px this leaves no gap at fractional widths such as 600.5px.
+  assert.doesNotMatch(css, /min-width:\s*601px[^{]*\{\s*\.rr-s-count-row/);
 });

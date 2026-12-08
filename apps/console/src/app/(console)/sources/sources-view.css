@@ -510,7 +510,7 @@
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 
 /* Keep the desktop count in the usual right-hand Row slot without a second copy. */
-@media (min-width: 601px) {
+@media (width > 600px) {
   .rr-s-count-row[data-time-flow] {
     grid-template-rows: auto auto;
     align-content: center;
