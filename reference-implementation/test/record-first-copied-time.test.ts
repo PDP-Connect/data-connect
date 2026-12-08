@@ -80,6 +80,24 @@ async function dropHistoryAnchor(backend: Backend, key: string): Promise<void> {
   getDb().prepare("DELETE FROM record_changes WHERE connector_instance_id = ? AND stream = ? AND record_key = ?").run(connectorInstanceId, stream, key);
 }
 
+/** Remove the clock-check row so it does not join the day-list fixture. */
+async function dropClockRow(backend: Backend): Promise<void> {
+  if (backend === "postgres") {
+    await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND record_key = 'clock'", [connectorInstanceId, stream]);
+    return;
+  }
+  getDb().prepare("DELETE FROM records WHERE connector_instance_id = ? AND stream = ? AND record_key = 'clock'").run(connectorInstanceId, stream);
+}
+
+/** Place a row's first copy at a chosen time. The server stamps its own clock, so the day-list fixture pins it. */
+async function pinFirstCopiedAt(backend: Backend, key: string, at: string): Promise<void> {
+  if (backend === "postgres") {
+    await postgresQuery("UPDATE records SET first_copied_at = $4 WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3", [connectorInstanceId, stream, key, at]);
+    return;
+  }
+  getDb().prepare("UPDATE records SET first_copied_at = ? WHERE connector_instance_id = ? AND stream = ? AND record_key = ?").run(at, connectorInstanceId, stream, key);
+}
+
 /** Model one row copied before the column existed. The migration itself writes nothing into old rows. */
 async function makePreColumnRow(backend: Backend, key: string): Promise<void> {
   if (backend === "postgres") {
@@ -108,9 +126,25 @@ async function contract(backend: Backend) {
     assert.deepEqual(day.buckets.map(row => [row.start, row.count]), [[T2_DAY, 1]]);
   };
 
+  // The first-copied time is this server's clock at the first copy, never the envelope's emitted_at.
+  const longAgo = "2001-01-01T00:00:00.000Z";
+  const beforeCopy = new Date().toISOString();
+  assert.equal((await save("clock", 1, longAgo)).accepted, true);
+  const afterCopy = new Date().toISOString();
+  const copiedAt = await storedFirstCopiedAt(backend, "clock");
+  assert.ok(copiedAt, "a first copy stores a first-copied time");
+  assert.notEqual(copiedAt, longAgo, "an envelope emitted_at in the past is not the first-copied time");
+  assert.ok(copiedAt >= beforeCopy && copiedAt <= afterCopy, `first copy ${copiedAt} is the copy time, between ${beforeCopy} and ${afterCopy}`);
+  // A re-sync that carries a different emitted_at keeps the stored value.
+  assert.equal((await save("clock", 2, "2002-02-02T00:00:00.000Z")).changed, true);
+  assert.equal(await storedFirstCopiedAt(backend, "clock"), copiedAt, "a re-sync keeps the first-copied time");
+  await dropClockRow(backend);
+
   // 1. K is first copied at T1, J at T2.
   assert.equal((await save("K", 1, T1)).accepted, true);
   assert.equal((await save("J", 1, T2)).accepted, true);
+  await pinFirstCopiedAt(backend, "K", T1);
+  await pinFirstCopiedAt(backend, "J", T2);
   // 2. At T2, K is saved again with a changed payload.
   assert.equal((await save("K", 2, T2)).changed, true);
   // 3. J is new on T2's day; K is not.

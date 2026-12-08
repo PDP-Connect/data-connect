@@ -1404,7 +1404,8 @@ function writeRecordChange({
     effectiveEmittedAt,
     nextVersion,
     semanticTime,
-    effectiveEmittedAt,
+    // first_copied_at is this server's clock at the first copy, never the envelope's emitted_at.
+    nowIso(),
   ]);
   exec(referenceQueries.recordsIngestInsertRecordChangeUpsert, [
     connectorId,

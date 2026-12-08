@@ -1944,7 +1944,7 @@ CREATE TABLE IF NOT EXISTS records (
   record_key    TEXT NOT NULL,
   record_json   TEXT NOT NULL,
   emitted_at    TEXT NOT NULL,
-  -- When this server first copied the record: the first save's emitted_at, set
+  -- When this server first copied the record: this server's clock at the first copy (never the envelope's emitted_at), set
   -- once on insert and never updated. NULL for rows copied before the column existed.
   first_copied_at TEXT,
   -- The record's SEMANTIC time (when the thing happened): the manifest
