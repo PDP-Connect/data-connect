@@ -130,8 +130,8 @@ const __testOnlyUpdateStreamFactsCasWrite = __testOnlyUpdateStreamFactsCasWriteT
 const __testOnlySetFoldPauseHook = __testOnlySetFoldPauseHookTyped;
 const decideConnectorSummariesCacheRead = decideConnectorSummariesCacheReadTyped;
 
-async function getConnectorSummaryEvidence(connectorInstanceId: string) {
-  const evidence = await getConnectorSummaryEvidenceTyped(connectorInstanceId);
+async function getConnectorSummaryEvidence(system: typeof TEST_SYSTEM_SCOPE, connectorInstanceId: string) {
+  const evidence = await getConnectorSummaryEvidenceTyped(system, connectorInstanceId);
   if (evidence === null) {
     throw new TypeError(`Expected summary evidence for ${connectorInstanceId}`);
   }

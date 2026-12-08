@@ -52,8 +52,11 @@ const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence wo
 // returns the narrowed non-null evidence.
 type ConnectorSummaryEvidence = NonNullable<Awaited<ReturnType<typeof getConnectorSummaryEvidenceUntyped>>>;
 
-async function getConnectorSummaryEvidence(connectorInstanceId: string): Promise<ConnectorSummaryEvidence> {
-  const evidence = await getConnectorSummaryEvidenceUntyped(connectorInstanceId);
+async function getConnectorSummaryEvidence(
+  system: typeof TEST_SYSTEM_SCOPE,
+  connectorInstanceId: string
+): Promise<ConnectorSummaryEvidence> {
+  const evidence = await getConnectorSummaryEvidenceUntyped(system, connectorInstanceId);
   assert.ok(evidence, `expected summary evidence for ${connectorInstanceId}`);
   return evidence;
 }

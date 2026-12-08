@@ -81,6 +81,8 @@ import { __setLocalCollectorReleaseForTest } from "../server/local-collector-pro
 import { __setTerminalRunCommitFaultHookForTest } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { fixtureConnectorSource } from "./helpers/install-path-fixture.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "claude-code";
 const LOCAL_BINDING_NAME = "journey-laptop";
@@ -809,8 +811,6 @@ test("J5: an older run's proof delivered after a newer run's terminal record sta
 const KILLED_RUNNER_SOURCE = `
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { systemScope } from "../server/person-scope.ts";
-const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const config = JSON.parse(process.env.PDPP_JOURNEY_RUNNER_CONFIG);
 const realFetch = globalThis.fetch;

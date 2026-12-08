@@ -66,7 +66,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { detachFromRequest, systemScope } from "../server/person-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 type Backend = "postgres" | "sqlite";
@@ -537,7 +537,8 @@ async function buildProof(
 }
 
 async function projection(lane: Lane): Promise<Projection> {
-  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+  // Fault hooks call this from inside a request being handled; the repair is server work, not that request.
+  await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
   const summary = (await listConnectorSummaries()).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
@@ -563,7 +564,7 @@ function hasReportedCollectedCondition(health: {
  * fence first). The boundary guard decides the result on this path.
  */
 async function detailProjection(lane: Lane): Promise<Projection> {
-  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+  await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
   const summary = await getConnectorSummaryForRoute(lane.enrolled.connector_instance_id);
   assert.ok(summary && "connection_health" in summary, "the lane's connection is projected by route");
   return {

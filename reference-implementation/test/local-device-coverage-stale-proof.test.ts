@@ -58,6 +58,8 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 /** Commit a terminal record for a run registered at its start, as the runtime does before its scan. */
 async function commitRegisteredTerminalRun(input: Parameters<typeof commitTerminalRun>[0]) {
@@ -98,8 +100,6 @@ const SERVER_RELEASE = { artifactDigest: ARTIFACT_DIGEST, manifest: PROFILE };
 // Written with no template interpolation so it can sit inside this file.
 const FIXTURE_CONNECTOR_SOURCE = `
 import { writeFileSync } from "node:fs";
-import { systemScope } from "../server/person-scope.ts";
-const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const [mode, observePath, tag] = process.argv.slice(2);
 let input = "";
