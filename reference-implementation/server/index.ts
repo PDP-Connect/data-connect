@@ -288,6 +288,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
   isTrustedMetadataRequestOrigin,
@@ -965,6 +966,12 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /**
+   * The published origins of the routes this server holds right now. A request that
+   * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
+   * Defaults to the injected reachability service's.
+   */
+  publishedOrigins?: () => readonly string[];
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   /** Test seam for detached startup recovery; production uses the retry policy defaults. */
@@ -1795,8 +1802,20 @@ function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
 
-function resolveServerTrustedResourceBase(opts: ServerOpts): () => string | null {
-  return opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
+  return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
+}
+
+// Without a request: the configured (or loopback runtime) address. With one: the address of
+// a route this server holds when the request arrived for it and configuration names only
+// loopback, so a desktop's remote route publishes its own address without a restart.
+function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  return (req) => {
+    const base = configured();
+    return (req ? heldRoutePublicOrigin(req as Parameters<typeof heldRoutePublicOrigin>[0], base) : null) ?? base;
+  };
 }
 
 function resolveTrustedProtectedResourceMetadataUrl(
@@ -4753,10 +4772,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -5418,12 +5439,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         resource,
         authorizationDetails,
       }: { clientId: string; resource: string; authorizationDetails: unknown },
-      opts2: { baseUrl: string }
+      opts2: { baseUrl: string },
+      req: ReqLike
     ) => {
       // RFC 8707: the only acceptable `resource` is this server's own MCP resource,
-      // the one its protected-resource metadata publishes. With no trusted address
-      // nothing is acceptable.
-      const trustedBase = trustedResourceBase();
+      // the one its protected-resource metadata publishes to this same request. With no
+      // trusted address nothing is acceptable.
+      const trustedBase = trustedResourceBase(req);
       if (!trustedBase || resource !== trustedMcpResource(trustedBase)) {
         const err = Object.assign(new Error("resource must be this server's hosted MCP protected resource"), {
           code: "invalid_target",
@@ -7517,6 +7539,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   // The service challenge arrives with the public Host, which the host check
   // below does not know, so it is registered first and gates on the owner's
   // approval itself. Only a host row that answers on this listener supplies a verifier.
@@ -7532,6 +7555,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -7545,8 +7569,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.referenceRevision === null ? {} : { referenceRevision: opts.referenceRevision }),
   });
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
-  const requireTrustedResource = (): string => {
-    const trustedBase = trustedResourceBase();
+  const requireTrustedResource = (req?: unknown): string => {
+    const trustedBase = trustedResourceBase(req);
     if (!trustedBase) {
       throw resourceUnconfiguredError();
     }
@@ -7640,7 +7664,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
-      trustedResourceBase(),
+      trustedResourceBase(req),
       trustedMetadataHosts
     );
     if (metadataUrl) {
@@ -9862,7 +9886,12 @@ async function startServerOwned(
   }, pairwiseBindingLogHooks(logger));
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
+  // The authorization server starts before the reachability service does; both servers read
+  // the held routes through this one accessor once the service exists.
+  let reachability: StartedReachability | undefined = opts.reachability;
+  const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
   const asApp = buildAsApp({
+    publishedOrigins,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -10042,7 +10071,7 @@ async function startServerOwned(
   logger.info({ port: asPort, url: `http://${bindUrlHost}:${asPort}` }, "authorization server listening");
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured AS public origin", configuredAsPublicUrl, asPort);
 
-  const reachability = opts.reachability ?? await startHostReachability({
+  reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
     profile: opts.reachabilityProfile,
@@ -10081,6 +10110,7 @@ async function startServerOwned(
     .catch(() => logger.warn("reachability restart reconcile failed"));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    publishedOrigins,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,
