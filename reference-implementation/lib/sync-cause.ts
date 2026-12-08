@@ -163,6 +163,8 @@ export function offersSyncAgain(stop: WordedStop, retryByItself: boolean): boole
 
 /** The words for a stopped sync when its cause is not recorded in a form the table knows. */
 export const STOPPED_SYNC = "This sync was stopped.";
+/** Every run reason that means the run was cancelled on purpose, by the owner or by DataConnect. */
+export const STOPPED_REASONS: readonly string[] = ["owner_cancelled", "owner_cancel_forced", "system_cancelled"];
 
 /** What the page says once DataConnect's own automatic tries after a saving stop are spent. */
 function spentWords(): string {
@@ -242,6 +244,8 @@ const STOP_CODES: Record<string, WordedStop> = {
   // The two stop codes are worded per viewer in `resolveSyncCause`.
   owner_cancelled: STOPS.stoppedByYou,
   owner_cancel_forced: STOPS.stoppedByYou,
+  // DataConnect cancelled the run itself (for example a browser view it could not restore). Never "You".
+  system_cancelled: STOPS.stopped,
   // The default for a refusal with no typed side, as on a run recorded before the side was written.
   protocol_capability_unsupported: STOPS.needsNewerVersion,
   connector_declaration_faulty: STOPS.faultyConnector,

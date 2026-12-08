@@ -135,7 +135,7 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     record("DELETE FROM people_oidc_identities WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
     record(
       `UPDATE people_oidc_config SET tested_person_id = NULL, tested_oidc_subject = NULL,
-         tested_session_id_hash = NULL, tested_until = NULL
+         tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL
        WHERE tested_person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
       [subject]
     );

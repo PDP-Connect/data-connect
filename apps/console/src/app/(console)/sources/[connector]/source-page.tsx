@@ -104,7 +104,8 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
@@ -894,14 +895,10 @@ export function ConnectorPageView({
   const statusOptions = { language, now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
-  // The open set-aside rows per stream, read with the source's collection report (one read for
-  // the page), so the line stays while an item is missing and goes when its row recovers.
-  const setAsideLine = setAsideItemsSentence(
-    (source.collection_report ?? []).flatMap((entry) =>
-      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
-    ),
-    { displayName: serviceName }
-  );
+  // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
+  // Each kind is worded once: Details leaves out a count the main line above already said.
+  const gapWords = { serviceName, streams: statusOptions.streams };
+  const gapDetails = gapDetailSentences(source, { ...gapWords, language, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
   const pageStatusAction = sourceStatus.action;
   const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
   const lastRun = source.last_run;
@@ -956,10 +953,10 @@ export function ConnectorPageView({
         state={
           <>
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
+        technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}

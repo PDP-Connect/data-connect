@@ -19,9 +19,11 @@ import {
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
+  ownerGapReaderFor,
   type RuntimeCollectionFact,
 } from "../server/ref-control.ts";
 import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -749,11 +751,13 @@ test(
     assert.equal(summary.connection_health.axes.coverage, "partial");
     assert.equal(summary.connection_health.state, "degraded");
     assert.equal(summary.rendered_verdict.pill.label, "Missing data");
+    assert.equal(JSON.parse(JSON.stringify(summary)).rendered_verdict.pill.code, "missing_data");
 
     const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
     assert.ok(detail, "the partial-coverage connection resolves a source-detail summary");
     assert.equal(detail.connection_health.axes.coverage, "partial");
     assert.equal(detail.rendered_verdict.pill.label, "Missing data");
+    assert.deepEqual(JSON.parse(JSON.stringify(detail)).rendered_verdict.pill, summary.rendered_verdict.pill);
   })
 );
 
@@ -834,6 +838,51 @@ test(
     assert.ok(detailGapFiles, "the detail surface has a files collection_report entry");
     assert.equal(detailGapFiles.coverage_condition, "terminal_gap");
     assert.notEqual(detail.rendered_verdict.pill.label, "Healthy");
+  })
+);
+
+test(
+  "the owner-only waiting count is read only when the route hands down a reader for the signed-in person",
+  withTmpDb(async () => {
+    seedConnector();
+    await seedInstance({
+      connectorInstanceId: WORK_INSTANCE_ID,
+      displayName: "Amazon-shaped waiting item",
+      sourceBinding: { account: "amazon", kind: "browser_collector" },
+      sourceBindingKey: "amazon-waiting",
+      sourceKind: "browser_collector",
+    });
+    const gap = await getTestDetailGapStore().upsertPendingGap({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: WORK_INSTANCE_ID,
+      grantId: "grant_1",
+      parentStream: "messages",
+      reason: "temporary_unavailable",
+      recordKey: "file_waiting",
+      stream: "files",
+    });
+    assert.ok(gap, "upsertPendingGap returns the created gap");
+    await seedManualRunWithCollectionFacts({
+      connectorInstanceId: WORK_INSTANCE_ID,
+      occurredAt: "2026-05-20T12:11:00.000Z",
+      runId: "run_waiting_item",
+      streams: [
+        { checkpoint: "committed", collected: 1, considered: null, covered: null, pending_detail_gaps: 1, skipped: null, stream: "files" },
+      ],
+    });
+    const files = (summary: Awaited<ReturnType<typeof getConnectorSummaryForRoute>>) =>
+      collectionReportByStream(summary?.collection_report ?? []).files;
+    const without = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID));
+    assert.ok(without, "background work still gets the stream entry");
+    assert.equal(without.waiting_items_complete, undefined, "no reader: no owner-only count is claimed");
+    const other = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID, null, {
+      ownerGaps: ownerGapReaderFor(personScopeFromOwnerSession({}, "some_other_person")),
+    }));
+    assert.equal(other?.waiting_items_complete, undefined, "a reader for another person reads nothing of this connection");
+    const own = files(await getConnectorSummaryForRoute(WORK_INSTANCE_ID, null, {
+      ownerGaps: ownerGapReaderFor(personScopeFromOwnerSession({}, "owner_local")),
+    }));
+    assert.equal(own?.waiting_items_complete, true, "control: the signed-in person's reader gives the exact count");
   })
 );
 
@@ -1668,6 +1717,9 @@ test(
     assert.ok(scoped, "a connector_id-only route resolves when there is exactly one configured source");
     assert.equal(scoped.connector_id, CONNECTOR_ID);
     assert.equal(scoped.connector_instance_id, WORK_INSTANCE_ID);
+    const byInstance = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
+    assert.ok(byInstance?.rendered_verdict.pill.code, "exact connection projects a stable code");
+    assert.deepEqual(scoped.rendered_verdict.pill, byInstance.rendered_verdict.pill);
   })
 );
 

@@ -1210,6 +1210,9 @@ CREATE TABLE IF NOT EXISTS people (
   person_id          TEXT PRIMARY KEY,
   subject_id         TEXT NOT NULL UNIQUE,
   name               TEXT NOT NULL,
+  -- Where the name came from: the placeholder ('default'), an admin's invitation ('invite'), the person
+  -- themself ('typed') or the sign-in service ('provider'). Only 'typed' is never replaced by a service's name.
+  name_source        TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider')),
   sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
   verifier_json      TEXT,
   recovery_code_hash TEXT,
@@ -1243,13 +1246,17 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
   tested_oidc_subject TEXT,
   tested_session_id_hash TEXT,
-  tested_until BIGINT
+  tested_until BIGINT,
+  tested_name TEXT,
+  tested_contact TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The service's email for this person, else its username. Shown under their name in People.
+  contact TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -7056,6 +7063,27 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
+  // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
+  // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
+  // 'typed': the invitation record is gone, so a person who joined with a password and kept the invited name
+  // cannot be told from one who typed it, and keeping it is the safe side.
+  if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider'))")) {
+    raw.exec(`UPDATE people SET name_source = CASE
+      WHEN name = 'Admin' AND subject_id = COALESCE(
+        (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+        (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+      ) THEN 'default'
+      WHEN verifier_json IS NULL AND EXISTS (SELECT 1 FROM people_oidc_identities i WHERE i.person_id = people.person_id)
+        AND subject_id <> COALESCE(
+          (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+          (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+        ) THEN 'invite'
+      ELSE 'typed' END`);
+  }
+  addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the

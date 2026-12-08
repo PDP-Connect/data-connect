@@ -89,22 +89,21 @@ test("the tick reports external writes only while someone is subscribed", async 
   })
 })
 
-test("a tab connecting late does not hide a pending change from tabs already attached", async () => {
-  await withTempDir(async dir => {
-    const path = join(dir, "autostart.json")
-    await writeFile(path, "{}")
-    const live = createLiveRevisions({ tickMs: 50 })
-    live.register("desktop.autostart", () => fileRevision(path))
-    const first: string[] = []
-    live.subscribe(topic => first.push(topic))
-    await live.snapshot()
-    await writeFile(path, '{"enabled":true}')
-    // The second tab's hello snapshot lands before the tick sees the write.
-    live.subscribe(() => undefined)
-    await live.snapshot()
-    await sleep(150)
-    assert.deepEqual(first, ["desktop.autostart"])
-  })
+test("a tab connecting late does not hide a pending change from tabs already attached", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] })
+  let revision = "old"
+  const live = createLiveRevisions({ tickMs: 50 })
+  live.register("desktop.autostart", async () => revision)
+  const first: string[] = []
+  t.after(live.subscribe(topic => first.push(topic)))
+  await live.snapshot()
+  revision = "new"
+  // The second tab's hello snapshot lands before the tick sees the write.
+  t.after(live.subscribe(() => undefined))
+  await live.snapshot()
+  t.mock.timers.tick(50)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(first, ["desktop.autostart"])
 })
 
 test("bump emits at once, even when the content hash did not change", async () => {

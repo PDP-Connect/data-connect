@@ -10,6 +10,10 @@ export type WayText = {
   title: string;
   /** The row's one line under its name. */
   line: string;
+  /** The line when the address is for an assistant on the internet, which keeps the address it was given. Defaults to `line`. */
+  assistantLine?: string;
+  /** True for a way whose address can stop working within minutes: a quick test, never offered first for an assistant. */
+  quickTest?: true;
   /** The way's name inside a sentence, for example "Couldn't reach Tailscale". */
   service: string;
   /** Who may read what passes through, as the subject of a sentence. Defaults to `service`. */
@@ -23,7 +27,9 @@ export type WayText = {
 export const WAY_TEXT: Readonly<Record<string, WayText>> = {
   "localhost-run": {
     title: "Temporary address",
-    line: "Free. No account. The address changes when DataConnect restarts, and you then add it to {assistant} again.",
+    line: "Free. No account. For a quick test only: the address can stop working within minutes.",
+    assistantLine: "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to {assistant}.",
+    quickTest: true,
     service: "Temporary address",
     reader: "The service that provides the temporary address",
   },
@@ -50,6 +56,17 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
   },
 };
 
+/**
+ * Said above the list when the address is for an assistant on the internet and no way that keeps the same
+ * address is ready on this computer. `assistant` is the assistant's name from the page's own data. `way` is
+ * the name of a way in this computer's list that keeps its address and is not ready yet, or null when the
+ * list has none; the second sentence is then left out.
+ */
+export const stableAddressNeeded = (assistant: string, way: string | null): string =>
+  `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way}.` : ""}`;
+
+/** True when the way's address can stop working within minutes. */
+export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;
 /** The way's name inside a sentence. A way with no text of ours is "the service", never the dependency's own label. */
 export const serviceName = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "the service";
 /** The way's name in the list, or null when this console has no words for it. */
