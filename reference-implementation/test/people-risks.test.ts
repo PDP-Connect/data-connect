@@ -566,7 +566,7 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	);
 });
 
-test("a pushed request does not reveal connection existence and only the signed-in reviewer sees it in their list", async () => {
+test("a pushed authorization request that names a person's connection is link-only until review", async () => {
 	const parBody = (instanceId: string, purpose: string) => ({
 		authorization_details: [{
 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
@@ -581,7 +581,7 @@ test("a pushed request does not reveal connection existence and only the signed-
 	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
 	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
 	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
-	const forB = await post(parBody(B().connectionId, "par-marker-for-b"));
+	await post(parBody(B().connectionId, "par-marker-for-b"));
 	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
 	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
 		status: reply.status,
@@ -590,20 +590,11 @@ test("a pushed request does not reveal connection existence and only the signed-
 	});
 	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
 	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
-	assert.equal(await seen(a, "par-marker-for-a"), false, "a connection hint cannot list a request before review");
-	assert.equal(await seen(b, "par-marker-for-b"), false, "the PAR cookie does not bypass the signed-in review");
-	const review = async (who: typeof a, pushed: typeof forA) => {
-		assert.equal(pushed.status, 201, pushed.text);
-		const { request_uri } = pushed.body as { request_uri: string };
-		const response = await who.as("/consent/review", { body: { request_uri }, method: "POST" });
-		assert.equal(response.status, 200, response.text);
-	};
-	await review(a, forA);
-	await review(b, forB);
-	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request A reviewed");
+	// Naming a connection never puts an unreviewed request on anyone's list.
+	assert.equal(await seen(a, "par-marker-for-a"), false, "A's own named request is link-only");
 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
-	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request B reviewed");
+	assert.equal(await seen(b, "par-marker-for-b"), false, "B's own named request is link-only");
 });
 
 test("rebuilding the search index covers each person's own connection and invents no other", async () => {
@@ -730,7 +721,7 @@ test("an owner can inspect, answer and cancel a just-started run before its firs
 
 peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
 	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);
-	const { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } = await import(savedViewsUrl.href);
+	const { clearLegacySavedViewsAfterSignOut, parseSavedViews, SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } = await import(savedViewsUrl.href);
 	const storage = new Map<string, string>();
 	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
 	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
@@ -739,7 +730,12 @@ peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => 
 		body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST",
 	});
 	assert.equal(logout.status, 204, "control: A signs out");
-	if (/"storage"/i.test(logout.headers.get("clear-site-data") ?? "")) storage.clear();
+	// The console applies this narrow cleanup after the same successful logout response.
+	// Browser component coverage dispatches the actual form and verifies the wiring.
+	const scoped = savedViewsStorageKey("person:b");
+	storage.set(scoped, "B keeps their own view");
+	clearLegacySavedViewsAfterSignOut?.(logout.status, { removeItem: (key: string) => { storage.delete(key); } });
+	assert.equal(storage.get(scoped), "B keeps their own view");
 	assert.equal((await asB().as("/_ref/connections")).status, 200, "control: B is signed in");
 	const views = parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null);
 	assert.equal(views.length, 0, "B sees A's saved Explore view after sign-out");

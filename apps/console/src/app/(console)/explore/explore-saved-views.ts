@@ -35,6 +35,11 @@ export interface SavedView {
 export const SAVED_VIEWS_STORAGE_KEY = "pdpp.explore.savedViews.v1";
 export const SAVED_VIEW_SCOPE_PARAM = "saved_view_scope";
 
+/** On confirmed sign-out, discard ownerless legacy state without adopting it or touching any person’s v2 views. */
+export function clearLegacySavedViewsAfterSignOut(status: number, storage: Pick<Storage, "removeItem">): void {
+  if (status === 204) storage.removeItem(SAVED_VIEWS_STORAGE_KEY);
+}
+
 export function savedViewPreferencesScope(preferencesScope: string, open: boolean): string {
   return `${open ? "open" : "person"}:${preferencesScope}`;
 }

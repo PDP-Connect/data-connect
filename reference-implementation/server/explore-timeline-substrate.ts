@@ -50,6 +50,10 @@ import type {
 } from "../operations/rs-explore-timeline/index.ts";
 import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
+import { projectTimelineChildLines } from "./explore-child-lines.ts";
+import type { RelationKeyIndexSession } from "./postgres-relation-key-indexes.ts";
+import { type ChildKeyRow, postgresChildKeyReady, scopedChildKeyRowsSql } from "./records-child-key-index.ts";
+import { jsonPathForTopLevelField } from "./record-filters.ts";
 import { parentFactsJson, parentFactsQuery, projectParentFacts } from "./explore-parent-facts.ts";
 import { getDb } from "./db.ts";
 import {
@@ -209,12 +213,15 @@ type AsyncTimelineBrowseStream = (instance: string, stream: string) => Promise<B
  */
 interface BrowseStore {
   readonly enabled: boolean;
+  /** True once the request enumerated its connections' declarations (the listing or the no-list batch). Warming one connection's cache entry does not set it. */
   listed: boolean;
+  /** One in-flight manifest read per connection, so sibling streams read concurrently share a statement. */
+  readonly pending: Map<string, Promise<void>>;
   readonly streamsByInstance: Map<string, readonly unknown[]>;
 }
 
 function newBrowseStore(enabled: boolean): BrowseStore {
-  return { enabled, listed: false, streamsByInstance: new Map() };
+  return { enabled, listed: false, pending: new Map(), streamsByInstance: new Map() };
 }
 
 function rememberManifests(store: BrowseStore, rows: readonly RecentBrowseManifest[]): void {
@@ -222,7 +229,6 @@ function rememberManifests(store: BrowseStore, rows: readonly RecentBrowseManife
     const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as { streams?: unknown[] } | null;
     store.streamsByInstance.set(instance, Array.isArray(parsed?.streams) ? parsed.streams : []);
   }
-  store.listed = true;
 }
 
 function declarationFromStore(store: BrowseStore, instance: string, stream: string): BrowseDeclaration | undefined {
@@ -246,9 +252,17 @@ function postgresBrowseDeclarations(store: BrowseStore, person: PersonScope): As
   return async (instance, stream) => {
     if (!store.enabled) return undefined;
     if (!store.streamsByInstance.has(instance)) {
-      const { sql, params } = browseManifestLookup(person, instance, "postgres");
-      const { rows } = await postgresQuery(sql, params);
-      rememberManifests(store, [{ instance, manifest: rows[0]?.manifest }]);
+      let read = store.pending.get(instance);
+      if (!read) {
+        const { sql, params } = browseManifestLookup(person, instance, "postgres");
+        read = postgresQuery(sql, params).then(({ rows }) => {
+          rememberManifests(store, [{ instance, manifest: rows[0]?.manifest }]);
+        });
+        store.pending.set(instance, read);
+        // A failed read is not kept: the next lookup tries again.
+        read.catch(() => store.pending.delete(instance));
+      }
+      await read;
     }
     return declarationFromStore(store, instance, stream);
   };
@@ -416,7 +430,10 @@ function sqliteListPartitions(person: PersonScope, scope: ExploreTimelineScope |
     if (row.kind === "m") manifests.push({ instance: row.connectorId, manifest: row.manifest });
     else results.push({ connectorId: row.connectorId, connectorType: row.connectorType, stream: row.stream });
   }
-  if (store.enabled) rememberManifests(store, manifests);
+  if (store.enabled) {
+    rememberManifests(store, manifests);
+    store.listed = true;
+  }
   return results;
 }
 
@@ -595,6 +612,9 @@ function browseDeclarationsJson(store: BrowseStore, mixed: boolean): string {
   }));
 }
 
+/** `countNewSinceSnapshot` counts up to this many; a result of cap + 1 means "more than 1,000". */
+export const NEW_SINCE_SNAPSHOT_CAP = 1000;
+
 function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): number {
   // Snapshot membership is the ingest sequence, independent of emitted time.
   const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
@@ -614,6 +634,7 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
         FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
       `).all(person.personId, input.snapshotSeq) as unknown as RecentBrowseManifest[];
       rememberManifests(store, declarations);
+      store.listed = true;
     }
     binds.unshift(browseDeclarationsJson(store, !input.streams?.length));
     join = `LEFT JOIN (
@@ -628,7 +649,9 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
       (COALESCE(json_array_length(declarations.content_fields), 0) = 0 OR ${sqliteDeclaredContentSql("declarations")})`);
     binds.push(RECORD_TEXT_SPACE);
   }
-  const sql = `SELECT COUNT(*) AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`;
+  // Stops after one past the cap: the scan reads the id range and ends at the first 1,001 matches, so a large first
+  // sync never makes the count slow. 1,001 means "more than 1,000".
+  const sql = `SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM records ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1})`;
   for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) return row.cnt ?? 0;
   return 0;
 }
@@ -914,12 +937,21 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = 
   const store = newBrowseStore(browseText);
   const browseStream = sqliteBrowseDeclarations(store, person);
   return {
-    projectParentFacts(entries, snapshotSeq) {
+    async projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
-      if (json === "[]") return Promise.resolve(entries);
+      if (json === "[]") return entries;
       const query = parentFactsQuery("sqlite", person, json, snapshotSeq);
-      const rows = [...iterateDynamicSqlAcknowledged(query.sql, query.params)];
-      return Promise.resolve(projectParentFacts(entries, rows));
+      const parents = projectParentFacts(entries, [...iterateDynamicSqlAcknowledged(query.sql, query.params)]);
+      return projectTimelineChildLines(parents, async (instance) => {
+        const { sql, params } = browseManifestLookup(person, instance, "sqlite");
+        return getDb().prepare(sql).get(...params)?.manifest;
+      }, async (entry, child) => {
+        const key = entry.record_key;
+        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite", person), [
+          entry.connector_instance_id, child.stream, key, key, snapshotSeq,
+          jsonPathForTopLevelField(child.foreignKey), key, person.personId,
+        ])];
+      });
     },
     countNewSinceSnapshot(input) {
       return Promise.resolve(sqliteCountNewSinceSnapshot(input, person, store));
@@ -1033,6 +1065,7 @@ async function postgresListPartitions(
   const result = await postgresQuery<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(sql, params);
   if (store.enabled) {
     rememberManifests(store, result.rows.filter((row) => row.kind === "m").map((row) => ({ instance: row.connectorId, manifest: row.manifest })));
+    store.listed = true;
   }
   return result.rows
     .filter((row) => row.kind !== "m")
@@ -1182,6 +1215,7 @@ async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, 
         FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
       `, [person.personId, input.snapshotSeq]);
       rememberManifests(store, rows);
+      store.listed = true;
     }
     const declarationsParam = params.push(browseDeclarationsJson(store, !input.streams?.length));
     // The joined declaration's stream has its own column name: the owner-kind clause aliases a function `kind`, and
@@ -1197,8 +1231,9 @@ async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, 
     whereParts.push(`NOT COALESCE(declarations.mixed_hidden, FALSE) AND
       (COALESCE(jsonb_array_length(declarations.content_fields), 0) = 0 OR ${postgresDeclaredContentSql("declarations", 0, spaceParam)})`);
   }
+  // Stops after one past the cap, as the SQLite count does.
   const result = await postgresQuery(
-    `SELECT COUNT(*)::bigint AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`,
+    `SELECT COUNT(*)::bigint AS cnt FROM (SELECT 1 FROM records ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1}) AS s`,
     params
   );
   return Number(result.rows[0]?.cnt ?? 0);
@@ -1371,7 +1406,14 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
       if (json === "[]") return entries;
       const query = parentFactsQuery("postgres", person, json, snapshotSeq);
       const rows = await postgresQuery(query.sql, query.params);
-      return projectParentFacts(entries, rows.rows);
+      const parents = projectParentFacts(entries, rows.rows);
+      if (!await postgresChildKeyReady({ query: postgresQuery } as unknown as RelationKeyIndexSession)) return parents;
+      return projectTimelineChildLines(parents, async (instance) => {
+        const { sql, params } = browseManifestLookup(person, instance, "postgres");
+        return (await postgresQuery(sql, params)).rows[0]?.manifest;
+      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres", person), [
+        entry.connector_instance_id, child.stream, entry.record_key, snapshotSeq, child.foreignKey, person.personId,
+      ])).rows);
     },
     countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person, store),
     fetchPartitionPage: async (input) => postgresFetchPartitionPage(input, person, await browseStream(input.connectorId, input.stream)),

@@ -23,7 +23,7 @@
  * `cannot_drive` with a reason code from `CANNOT_DRIVE_CODES`.
  */
 
-import { issueOwnerToken, createCimdDocument, createHostedMcpGrantPackage } from "../../../server/auth.ts";
+import { issueOwnerToken, createCimdDocument, createHostedMcpGrantPackage, getPendingConsent } from "../../../server/auth.ts";
 import { emitSpineEvent } from "../../../lib/spine.ts";
 import {
 	createRequestManualUploadArtifactStore,
@@ -1050,6 +1050,8 @@ async function seedPerson(
 		(subscription.body as { subscription_id?: string } | null)
 			?.subscription_id ?? `no-rs-subscription-${label}`;
 
+	// The seeded consent names this person's connection, so it joins their waiting list only once they review it from the link.
+	await getPendingConsent(P.pendingConsent.deviceCode, { finalizeReview: true, subjectId: P.subject });
 	const approvals = (await asCaller("/_ref/approvals")).body as {
 		data?: { approval_id?: string }[];
 	};

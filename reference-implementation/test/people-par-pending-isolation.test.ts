@@ -13,7 +13,7 @@ const B_REQUEST = "PAR review for B";
 const FOREIGN_HINT = "PAR with someone else's connection";
 
 function detail(
-  instanceId: string,
+  instanceId: string | null,
   purpose: string,
   sourceId = gmailManifest().source.id,
 ) {
@@ -22,12 +22,12 @@ function detail(
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: purpose,
     source: { id: sourceId, kind: "connector" },
-    streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
+    streams: [{ fields: ["id"], ...(instanceId ? { instance_ids: [instanceId] } : {}), name: "messages" }],
     type: "https://pdpp.dev/data-access",
   };
 }
 
-async function push(client: Pick<ActingClient, "as">, instanceId: string, purpose: string): Promise<string> {
+async function push(client: Pick<ActingClient, "as">, instanceId: string | null, purpose: string): Promise<string> {
   const response = await client.as("/oauth/par", {
     body: { authorization_details: [detail(instanceId, purpose)], client_id: "longview" },
     method: "POST",
@@ -151,18 +151,22 @@ test("public grant-scoped device authorization leaves both shared pending lists 
   }
 });
 
-test("a genuine solo-owner inbox still lists unreviewed app consent requests", async () => {
+// A request naming a connection is link-only until its owner reviews it, on a solo install too;
+// only a request naming no connection reaches the solo owner's list unreviewed.
+test("a genuine solo-owner inbox still lists unreviewed app consent requests that name no connection", async () => {
   const world = await startPeopleWorld({ soloOwner: true });
   try {
     const app: Pick<ActingClient, "as"> = { as: (path, init) => sendActorRequest(world.asUrl, path, {}, init) };
     const owner: Pick<ActingClient, "as"> = {
       as: (path, init) => sendActorRequest(world.asUrl, path, { Cookie: world.people.A.sessionCookie }, init),
     };
-    await push(app, world.people.A.connectionId, "solo PAR");
-    await pushDevice(app, world.rsUrl, [detail(world.people.A.connectionId, "solo device")]);
+    await push(app, null, "solo PAR");
+    await pushDevice(app, world.rsUrl, [detail(null, "solo device")]);
+    await push(app, world.people.A.connectionId, "solo named PAR");
     const purposes = (await list(owner)).map(({ grant_preview }) => grant_preview?.purpose_description);
     assert.ok(purposes.includes("solo PAR"));
     assert.ok(purposes.includes("solo device"));
+    assert.ok(!purposes.includes("solo named PAR"), "a request naming a connection is link-only until review");
   } finally {
     await world.close();
   }

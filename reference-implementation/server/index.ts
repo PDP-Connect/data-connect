@@ -5442,7 +5442,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
           ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
           nativeManifest: resolveNativeManifest(opts),
           onCimdTransportFailure,
-          publicAppStaging: true,
         }
       );
       const initiatedR = initiated as unknown as Record<string, unknown>;
@@ -5687,12 +5686,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refWebPushContext = {
     configuredWebBaseUrl,
     fanoutTestWebPush,
-    getOwnerSubjectId,
     getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     handleError,
     ownerAuthEnabled: ownerAuth.enabled,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     webPushConfig,
     webPushStore,
   };
@@ -7245,7 +7244,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
-        publicAppStaging: true,
         ...(opts.acceptedProviderNativeRevision &&
         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
           ? {
@@ -8661,6 +8659,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // One long-lived service is injected by the trusted host supervisor.
   mountOwnerReachability(app, {
     service: opts.reachability?.service ?? null,
+    unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
@@ -8688,11 +8687,16 @@ function buildRsApp(opts: ServerOpts = {}) {
     store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
+  const requireShowOnTodayReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "person_data", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
   mountOwnerShowOnToday(app, {
     handleError,
-    ownerSubjectId: getOwnerTokenSubjectId,
     pdppError,
     requireOwner,
+    // The HTTP adapter supplies headers; retain the original marked middleware.
+    requireReadAuthority: requireShowOnTodayReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
     requireToken,
     store: createOwnerShowOnTodayStore(),
   });
@@ -9681,7 +9685,8 @@ async function startServerOwned(
     isPostgresStorageBackend() && storageBackend.databaseUrl && opts.relationKeyIndexMaintenance !== false
       ? (opts.relationKeyIndexMaintainers?.postgres ?? createPostgresRelationKeyIndexMaintainer)({
           databaseUrl: storageBackend.databaseUrl,
-          listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
+          includeChildKeyIndex: true,
+          listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session, true)),
           log: relationKeyIndexLog,
           readRowEstimate: () =>
             withPostgresTransaction((client) => readRecordsRowEstimate(client), { bounds: RECORDS_ROW_ESTIMATE_BOUNDS }),

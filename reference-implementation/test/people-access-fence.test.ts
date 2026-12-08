@@ -262,7 +262,6 @@ peopleTest("webhook-transport-removal-window", async () => {
   await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
   const sent: { url: string; body: string }[] = [];
   let entered = false;
-  let secondWorker: ReturnType<typeof createDeliveryWorker>;
   const options = {
     async transport(request) {
       sent.push(request);
@@ -274,7 +273,7 @@ peopleTest("webhook-transport-removal-window", async () => {
       return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 };
     },
   } satisfies Parameters<typeof createDeliveryWorker>[0];
-  secondWorker = createDeliveryWorker(options);
+  const secondWorker = createDeliveryWorker(options);
   try {
     await createDeliveryWorker(options).tick();
   } finally {

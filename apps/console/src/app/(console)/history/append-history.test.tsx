@@ -7,6 +7,7 @@ import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {JSDOM} from "jsdom";
 import {AppendHistory,historyStartLabel} from "./append-history.tsx";
+import {PersonDateProvider} from "./person-date-context.tsx";
 import {HistoryFilters,filterHref} from "./history-filters.tsx";
 (globalThis as typeof globalThis & {React:typeof React;IS_REACT_ACT_ENVIRONMENT:boolean}).React=React;
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
@@ -17,7 +18,7 @@ test("append keeps earlier rows, adds the next page once, and states where histo
   const root=createRoot(document.getElementById("root") as HTMLElement);let calls=0;
   try{
     await act(async () => root.render(
-      <AppendHistory
+      <PersonDateProvider settings={{ language: "en-GB", zone: 0 }}><AppendHistory
         initial={{ content: <p>First 50 rows</p>, next: "page2" }}
         label="Show more"
         load={(cursor) => {
@@ -28,7 +29,7 @@ test("append keeps earlier rows, adds the next page once, and states where histo
           }
           return Promise.resolve({ content: <p>Next 40 rows</p>, next: null, firstDay: "2026-08-13" });
         }}
-      />
+      /></PersonDateProvider>
     ));
     await act(async () => {
       document.querySelector("button")?.click();
@@ -40,11 +41,11 @@ test("append keeps earlier rows, adds the next page once, and states where histo
       document.querySelector("button")?.click();
       await Promise.resolve();
     });
-    assert.match(document.body.textContent ?? "",/First 50 rowsNext 40 rowsHistory starts 13 Aug 2026\./);
+    assert.match(document.body.textContent ?? "",/First 50 rowsNext 40 rowsHistory starts 13 Aug(?: 2026)?\./);
     assert.equal(calls,2);assert.equal(document.querySelector("button"),null);
-    await act(async()=>root.render(<AppendHistory initial={{content:<p>Updated first 50 rows</p>,next:"page2"}} label="Show more" load={async()=>({content:null,next:null})} />));
+    await act(async()=>root.render(<PersonDateProvider settings={{language:"en-GB",zone:0}}><AppendHistory initial={{content:<p>Updated first 50 rows</p>,next:"page2"}} label="Show more" load={async()=>({content:null,next:null})} /></PersonDateProvider>));
     assert.match(document.body.textContent ?? "",/Updated first 50 rowsNext 40 rows/);
-    await act(async()=>root.render(<AppendHistory key="other-source" initial={{content:<p>Filtered first page</p>,next:null}} label="Show more" />));
+    await act(async()=>root.render(<PersonDateProvider settings={{language:"en-GB",zone:0}}><AppendHistory key="other-source" initial={{content:<p>Filtered first page</p>,next:null}} label="Show more" /></PersonDateProvider>));
     assert.match(document.body.textContent ?? "",/Filtered first page/);assert.doesNotMatch(document.body.textContent ?? "",/Next 40/);
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
 });
@@ -59,7 +60,7 @@ test("filters apply once on change and preserve native GET without scripts",asyn
     await act(async()=>{select.dispatchEvent(new dom.window.Event("change",{bubbles:true}))});
     assert.equal(submitted,1);assert.equal(form.getAttribute("action"),"/sync-history");
     assert.equal(filterHref("/sync-history",new dom.window.FormData(form).entries()),"/sync-history?connection_id=mail");
-    assert.equal(historyStartLabel("2026-08-13"),"History starts 13 Aug 2026.");
+    assert.equal(historyStartLabel("2026-08-13","en-GB",Date.UTC(2027,0,1)),"History starts 13 Aug 2026.");
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
 });
 
