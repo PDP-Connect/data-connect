@@ -118,12 +118,14 @@ function measure(theme: Theme, pairs: readonly Pair[] = PAIRS): PairResult[] {
 }
 
 /**
- * The pairs below AA 4.5:1 today. No pair fails now; a new failure fails the
- * test. The strong-accent fill (primary-emphasis) with its three label colours
- * and the disabled chip colours were removed instead of recoloured: no
- * stylesheet or component drew any of them.
+ * Pairs below AA 4.5:1 that people read, each with the ratio it has now
+ * (rounded down to 0.01). None today: the strong-accent fill (primary-emphasis)
+ * with its three label colours and the disabled chip colours were removed
+ * instead of recoloured, because no stylesheet or component drew any of them.
+ * A new failure fails the test. A pair listed here may not get worse than its
+ * floor, and when its colour is fixed its line is deleted in the same change.
  */
-const FAILING_TODAY: readonly string[] = [];
+const BELOW_AA_FLOOR: Readonly<Record<string, number>> = {};
 
 test("oklch ratio: black on white is 21:1 and #777 on white is 4.48:1 (the known WCAG values)", () => {
   assert.equal(contrastRatio(parseColor("oklch(0 0 0)"), parseColor("oklch(1 0 0)")), 21);
@@ -142,11 +144,22 @@ test("tokens: every pair resolves to a real colour in both themes (a renamed tok
   for (const theme of ["light", "dark"] as const) assert.ok(measure(theme).length >= PAIRS.length);
 });
 
+const belowAa = () => (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT);
+
 test("tokens: the text-on-background pairs below AA 4.5:1 are exactly the listed ones", () => {
-  const failing = (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT);
+  const failing = belowAa();
   assert.deepEqual(
     failing.map((result) => result.id).sort(),
-    [...FAILING_TODAY].sort(),
-    `Failing now:\n${failing.map((result) => `  ${result.id}  ${result.ratio.toFixed(2)}`).join("\n")}`,
+    Object.keys(BELOW_AA_FLOOR).sort(),
+    `Failing now:\n${failing.map((result) => `  ${result.id}  ${result.ratio.toFixed(3)}`).join("\n")}`,
   );
 });
+
+test("tokens: a listed below-AA pair does not get worse than its floor", () => {
+  const worse = belowAa().filter((result) => result.ratio < (BELOW_AA_FLOOR[result.id] ?? 0));
+  assert.deepEqual(
+    worse.map((result) => `${result.id} ${result.ratio.toFixed(3)} < ${BELOW_AA_FLOOR[result.id]}`),
+    [],
+  );
+});
+
