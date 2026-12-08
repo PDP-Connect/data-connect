@@ -514,8 +514,11 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // SQLite-only exception above rather than part of the shared storage seam.
 // The derived-index maintenance receipt is Postgres-only for the same reason:
 // it records VACUUM/REINDEX windows, which SQLite's backend never runs.
+// Live-count seed offsets exist only on Postgres: SQLite seeds rewrite the
+// counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;
 
