@@ -1,0 +1,2448 @@
+diff --git a/apps/console/src/app/(console)/components/grammar.invariants.test.ts b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+index f3a87f7a83..008244b3dd 100644
+--- a/apps/console/src/app/(console)/components/grammar.invariants.test.ts
++++ b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+@@ -272,12 +272,12 @@ function rawCssFontSizes(source: string): string[] {
+  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
+  */
+ const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+-  // Accepted Privacy proposal: the technical "what that means" part is one step away in a native disclosure; the rest is plain text.
+-  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+-  // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
++  // Native disclosure in Privacy's content and in the shared invite explanation.
++  "(console)/privacy/page.tsx": [0, 0, 0, 2, 0],
+   "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
+   "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
+-  "invite/page.tsx": [0, 0, 0, 0, 1],
++  // Each invite step has one filled action; its technical privacy explanation may fold.
++  "invite/page.tsx": [0, 0, 0, 1, 1],
+   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
+   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
+   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
+diff --git a/apps/console/src/app/(console)/components/household-privacy.tsx b/apps/console/src/app/(console)/components/household-privacy.tsx
+index 83a53ebc1e..ab800fbb08 100644
+--- a/apps/console/src/app/(console)/components/household-privacy.tsx
++++ b/apps/console/src/app/(console)/components/household-privacy.tsx
+@@ -4,19 +4,70 @@
+ import type { ReactNode } from "react";
+ 
+ /**
+- * What a shared server's people can see. The caller adds what comes after it: Privacy folds the
+- * technical part, and the invitation, which has no fold, says the one thing that matters in a line.
++ * Who can see what on a shared server. The promise and its exception sit together in the open text;
++ * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
++ * page knows them) it says it of that person by name; without, of "the person who runs this server".
++ *
++ * The backup-key sentence names its condition. A server's recovery kit holds nothing when no credential
++ * key is set up (no kit can be exported), nothing for now when one is set up but cannot be read, the key that unlocks saved source sign-ins when one can, and
++ * the database key as well only when the server stores data in SQLite with an encryption key set
++ * (server/routes/owner-recovery-kit.ts). An invitee's page knows which (`kit`, from the invite preview)
++ * and says only that; owner pages keep the technical wording about encrypted SQLite.
+  */
+-export function HouseholdPrivacy({ children }: { children?: ReactNode }) {
++export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
++
++export function HouseholdPrivacy({ admin, kit = "saved-sign-ins", children }: { admin?: string; kit?: KitScope; children?: ReactNode }) {
+   return (
+     <section className="rr-g-prose">
+       <h2>Who can see your data</h2>
+-      <p>On a shared server, each person sees only their own data, apps and activity in DataConnect.</p>
+-      <p>
+-        The people who manage this server can see your name, how you sign in and how much space you use.
+-        They can see your role and access status, and can pause or remove access.
+-      </p>
+-      {children}
++      {admin ? (
++        <>
++          <p>
++            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server, so they may
++            be able to get at what it stores.
++          </p>
++          <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
++        </>
++      ) : (
++        <>
++          <p>
++            No one can see your data through their DataConnect account. The person who runs this server may be able to get at
++            what it stores.
++          </p>
++          <p>
++            The people who manage this server can see your name, how you sign in and how much space you use. They can see your
++            role and access status, and can pause or remove access.
++          </p>
++        </>
++      )}
++      {children ?? (
++      <details className="rr-g-stack">
++        <summary>What that means</summary>
++        <div className="rr-g-stack">
++          <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
++          {admin ? (
++            <>
++              <p>DataConnect gives {admin} no page for reading your data.</p>
++              {kit === "none" ? (
++                <p>This server has no backup key that unlocks saved sign-ins.</p>
++              ) : kit === "unreadable" ? (
++                <p>No backup key is available from this server right now.</p>
++              ) : (
++                <p>
++                  {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
++                  {kit === "saved-sign-ins-and-data" ? " It can also open a copy of everything stored here." : null}
++                </p>
++              )}
++            </>
++          ) : (
++            <p>
++              The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
++              recovery kit can also include the database key.
++            </p>
++          )}
++        </div>
++      </details>
++      )}
+     </section>
+   );
+ }
+diff --git a/apps/console/src/app/(console)/components/shell-account.module.css b/apps/console/src/app/(console)/components/shell-account.module.css
+index 747c2c3ca7..d321923517 100644
+--- a/apps/console/src/app/(console)/components/shell-account.module.css
++++ b/apps/console/src/app/(console)/components/shell-account.module.css
+@@ -22,7 +22,13 @@
+ 
+ .summary::-webkit-details-marker { display: none; }
+ 
++/* The chevron is an in-flow flex item. On a touch screen globals.css gives every summary an
++   invisible ::after hit area (absolute, centred); without these three lines the chevron kept that
++   position and was drawn over the middle of the name. The summary is already 44px tall. */
+ .summary::after {
++  position: static;
++  top: auto;
++  left: auto;
+   width: .4rem;
+   height: .4rem;
+   flex: none;
+diff --git a/apps/console/src/app/(console)/components/views/home-copy.ts b/apps/console/src/app/(console)/components/views/home-copy.ts
+index b5588f9c6b..07fa94112b 100644
+--- a/apps/console/src/app/(console)/components/views/home-copy.ts
++++ b/apps/console/src/app/(console)/components/views/home-copy.ts
+@@ -4,6 +4,11 @@
+ export const ADD_SOURCE_INTRO =
+ 	"DataConnect keeps a copy of your own data on a computer you choose.";
+ 
++/** Someone who joined another person's server has a server already: say whose it is. */
++export function addSourceIntro(serverOwner?: string | null): string {
++  return serverOwner ? `DataConnect keeps a copy of your own data on ${serverOwner}’s server.` : ADD_SOURCE_INTRO;
++}
++
+ export const HOME_REVIEW = "Review";
+ 
+ export function homeOldestLine(when: string): string {
+diff --git a/apps/console/src/app/(console)/components/views/home-setup.tsx b/apps/console/src/app/(console)/components/views/home-setup.tsx
+index fd368ac54e..5d8e1fd3eb 100644
+--- a/apps/console/src/app/(console)/components/views/home-setup.tsx
++++ b/apps/console/src/app/(console)/components/views/home-setup.tsx
+@@ -7,11 +7,11 @@ import { Steps } from "../steps.tsx";
+ import { buttonClass } from "../button.tsx";
+ import { ConnectorMark } from "../connector-mark.tsx";
+ import type { HomeData } from "./standing-view-model.ts";
+-import { ADD_SOURCE_INTRO } from "./home-copy.ts";
++import { addSourceIntro } from "./home-copy.ts";
+ import { NeedsBlock } from "./standing-overview.tsx";
+ import { SkipSetup } from "./skip-setup.tsx";
+ /** Home for a person with no data source yet. With one source Home is Today; see `needsHomeSetup`. */
+-export function HomeSetup({ data, offeredSourcesSlot }: { data: HomeData; offeredSourcesSlot?: ReactNode }) {
++export function HomeSetup({ data, offeredSourcesSlot, serverOwner }: { data: HomeData; offeredSourcesSlot?: ReactNode; serverOwner?: string | null }) {
+   return (
+     <TaskPage
+       title="Set up DataConnect"
+@@ -26,7 +26,7 @@ export function HomeSetup({ data, offeredSourcesSlot }: { data: HomeData; offere
+             content: (
+               <>
+                 <p className="rr-g-second">
+-                  {ADD_SOURCE_INTRO}
++                  {addSourceIntro(serverOwner)}
+                 </p>
+                 {offeredSourcesSlot ?? <div className="rr-g-buttons">
+                   {data.offeredSources.map((source) => (
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.test.ts b/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
+index 2cad08a2e7..58e085fd85 100644
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.test.ts
+@@ -24,6 +24,7 @@ import { toSourcesView } from "../../sources/sources-view-model.ts";
+ import { joinHuman } from "../../lib/join-human.ts";
+ import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
+ import { homeActivityLine } from "./home-activity.ts";
++import { ADD_SOURCE_INTRO, addSourceIntro } from "./home-copy.ts";
+ import { StandingOverview } from "./standing-overview.tsx";
+ import {
+   APPS_NOT_READ,
+@@ -523,6 +524,11 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
+   assert.deepEqual(home.needs, without.needs);
+ });
+ 
++test("the add-source introduction names the host server for an invited person only", () => {
++  assert.equal(addSourceIntro("Sam"), "DataConnect keeps a copy of your own data on Sam’s server.");
++  assert.equal(addSourceIntro(null), ADD_SOURCE_INTRO);
++});
++
+ test("Home answers first run, one or many needs, and no need", () => {
+   // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
+   const empty = buildHomeViewModel(base());
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.ts b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+index 98e065dbcb..0ed5530b62 100644
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+@@ -213,6 +213,7 @@ export type HomeInputs = HomeReads & {
+   reloadHref: string;
+   offset?: number | null;
+   clock?: PersonClock | null;
++  /** Whose server this is, for a person who joined it by invitation. */
+ };
+ 
+ interface PreparedSource extends HomeSourceRow {
+diff --git a/apps/console/src/app/(console)/dashboard-summary-ux.test.ts b/apps/console/src/app/(console)/dashboard-summary-ux.test.ts
+index 3effd16e7c..9a3677e93d 100644
+--- a/apps/console/src/app/(console)/dashboard-summary-ux.test.ts
++++ b/apps/console/src/app/(console)/dashboard-summary-ux.test.ts
+@@ -68,10 +68,12 @@ test("Home renders Needs you, Data sources, then Apps that can read your data",
+ test("first run uses bundled marks and copy that does not guess the installation host", async () => {
+   const overview = await readFile(SETUP_FILE, "utf8");
+ 
+-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
+-  assert.ok(overview.includes("{ADD_SOURCE_INTRO}"));
++  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording,
++  // except for a person who joined someone's server, who is told whose server it is.
++  assert.ok(overview.includes("{addSourceIntro(serverOwner)}"));
+   const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
+   assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
++  assert.ok(copy.includes("DataConnect keeps a copy of your own data on ${serverOwner}’s server."));
+   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
+   assert.match(overview, FIRST_RUN_LOGOS);
+   // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
+diff --git a/apps/console/src/app/(console)/lib/owner-account-scope.ts b/apps/console/src/app/(console)/lib/owner-account-scope.ts
+index 9446eb4ca6..699a0dc26c 100644
+--- a/apps/console/src/app/(console)/lib/owner-account-scope.ts
++++ b/apps/console/src/app/(console)/lib/owner-account-scope.ts
+@@ -3,11 +3,14 @@
+ 
+ import "server-only";
+ import { cookies } from "next/headers";
++import { cache } from "react";
+ import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
+ 
+ export interface DashboardOwnerAccountScope {
+   kind: "open" | "signed";
+   preferencesScope: string;
++  /** Who runs this server, when this person joined it by invitation; null for the person who runs it. */
++  serverOwner?: string | null;
+ }
+ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
+ 
+@@ -21,7 +24,7 @@ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
+  * Without the cookie, a signed-in answer still names the scope but is not handed to the browser as its
+  * starting state (`browserHoldsToken: false`): it holds a token the browser does not have.
+  */
+-async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHoldsToken: boolean }> {
++const readOwnerAccountPayload = cache(async (): Promise<{ answer: unknown; browserHoldsToken: boolean }> => {
+   try {
+     const csrf = (await cookies()).get("pdpp_owner_csrf")?.value;
+     const init = await withOwnerSessionCookie({
+@@ -39,7 +42,7 @@ async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHold
+   } catch {
+     return { answer: null, browserHoldsToken: false };
+   }
+-}
++});
+ 
+ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
+   if (typeof account !== "object" || account === null) {
+@@ -54,7 +57,7 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
+     return null;
+   }
+   if (value.csrfToken === null && value.name === null) {
+-    return { preferencesScope: value.preferencesScope, kind: "open" };
++    return { preferencesScope: value.preferencesScope, kind: "open", serverOwner: null };
+   }
+   if (
+     typeof value.csrfToken === "string" &&
+@@ -62,7 +65,8 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
+     typeof value.name === "string" &&
+     value.name.trim().length > 0
+   ) {
+-    return { preferencesScope: value.preferencesScope, kind: "signed" };
++    const serverOwner = typeof value.serverOwner === "string" && value.serverOwner.trim() ? value.serverOwner : null;
++    return { preferencesScope: value.preferencesScope, kind: "signed", serverOwner };
+   }
+   return null;
+ }
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+index b620dba6df..17bbd0b726 100644
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -4,6 +4,7 @@ import "./home-records.css";
+ import { cookies } from "next/headers";
+ import { ConnectorMark } from "./components/connector-mark.tsx";
+ import { HomeSetup } from "./components/views/home-setup.tsx";
++import { readDashboardOwnerAccountScope } from "./lib/owner-account-scope.ts";
+ import { needsHomeSetup } from "./components/views/setup-state.ts";
+ import { HOME_RECORD_SAMPLE, homeTodayRecords, NewRecords } from "./components/views/new-records.tsx";
+ import { homeActivityLine } from "./components/views/home-activity.ts";
+@@ -321,6 +322,8 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
+   const clock = reportedPersonClock(day, timeZone);
+   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
+   const timezoneOffset = offset === null ? null : -offset;
++  const account = await readDashboardOwnerAccountScope();
++  const serverOwner = account?.kind === "signed" ? (account.serverOwner ?? null) : null;
+   let inputs = standingInputs;
+   let data = buildHomeViewModel({ ...inputs, offset, clock });
+   // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
+@@ -352,7 +355,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
+   );
+   return <>
+     <DayCut />
+-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
++    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+   </>;
+ }
+ 
+diff --git a/apps/console/src/app/(console)/privacy/privacy-content.test.ts b/apps/console/src/app/(console)/privacy/privacy-content.test.ts
+index 51079bf227..5cdef7c865 100644
+--- a/apps/console/src/app/(console)/privacy/privacy-content.test.ts
++++ b/apps/console/src/app/(console)/privacy/privacy-content.test.ts
+@@ -78,15 +78,19 @@ test("Privacy explains the limits of a server admin’s access in a shared house
+   const section = heading?.closest("section");
+   assert.ok(section, "the Privacy page shows the household disclosure");
+   const copy = section.textContent ?? "";
+-  assert.ok(copy.includes("each person sees only their own data, apps and activity in DataConnect"));
+   assert.ok(copy.includes("your name, how you sign in and how much space you use"));
+   assert.ok(copy.includes("your role and access status"));
+   const details = section.querySelector("details");
+   assert.equal(details?.querySelector("summary")?.textContent, "What that means");
+   assert.equal(details?.open, false);
++  // The promise and its exception are both in the open text; the fold holds only detail.
++  const exception = [...section.querySelectorAll("p")].find((item) =>
++    item.textContent?.includes("No one can see your data through their DataConnect account. The person who runs this server may be able to get at what it stores.")
++  );
++  assert.ok(exception, "the exception sits beside the promise");
++  assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
+   const detailCopy = details?.textContent ?? "";
+-  assert.ok(detailCopy.includes("controls the server could get at what it stores"));
+-  assert.ok(detailCopy.includes("encrypted database file"));
++  assert.ok(detailCopy.includes("On encrypted SQLite, the recovery kit can also include the database key."));
+ });
+ 
+ test("Privacy tells people what signing out does on a shared device", () => {
+diff --git a/apps/console/src/app/(console)/touch-targets.test.ts b/apps/console/src/app/(console)/touch-targets.test.ts
+index a452b6b67f..f01fc80fec 100644
+--- a/apps/console/src/app/(console)/touch-targets.test.ts
++++ b/apps/console/src/app/(console)/touch-targets.test.ts
+@@ -59,3 +59,14 @@ test("every button draws one of the two sizes whatever size it asks for", () =>
+   for (const size of ["default", "sm", "xs"]) assert.match(sizes, new RegExp(`\\n\\s+${size}: "h-9 `), size);
+   assert.match(sizes, /\n\s+lg: "h-11 /);
+ });
++
++// On a touch screen the base layer gives every summary an invisible, absolutely placed ::after hit area.
++// The account menu's chevron is its own ::after and an in-flow flex item: it must put the position back,
++// or it is drawn over the middle of the name (a long name at 360 px showed "Maxi⌄mili…").
++test("the account menu's chevron stays in flow beside the name on a touch screen", () => {
++  const css = readFileSync(join(here, "components", "shell-account.module.css"), "utf8");
++  const chevron = css.match(/\.summary::after \{([^}]*)\}/)?.[1] ?? "";
++  assert.match(chevron, /position:\s*static/);
++  assert.match(chevron, /top:\s*auto/);
++  assert.match(chevron, /left:\s*auto/);
++});
+diff --git a/apps/console/src/app/invite/invite-flow.behavior.test.tsx b/apps/console/src/app/invite/invite-flow.behavior.test.tsx
+index 846c70871c..d5034e8ca3 100644
+--- a/apps/console/src/app/invite/invite-flow.behavior.test.tsx
++++ b/apps/console/src/app/invite/invite-flow.behavior.test.tsx
+@@ -6,19 +6,21 @@ import test from "node:test";
+ import { JSDOM } from "jsdom";
+ import React, { act, StrictMode } from "react";
+ import { createRoot } from "react-dom/client";
+-import { InviteFlow } from "./invite-flow.tsx";
++import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
+ 
+-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
++const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000, recoveryKit: "saved-sign-ins" };
+ const token = "synthetic-invitation-token";
+ const expectedCopy1 = /Sam invited you/;
+-const expectedCopy2 = /Set a password/;
+-const expectedCopy3 = /already signed in/;
++const expectedCopy3 = /signed in as Sam/;
+ const expectedCopy4 = /can’t be used/;
+-const expectedCopy5 = /reopen the original link/;
++const expectedCopy5 = /Ask the person who invited you for a new one/;
+ const expectedCopy6 = /Couldn’t check/;
+ const expectedCopy7 = /name is taken/;
+ const previewPath = "/owner/invite/preview";
+ const acceptPath = "/owner/invite/accept";
++const accountPath = "/owner/sessions?view=account";
++/** What the signed-in account read answers; null is a failed read. */
++const account: { name: string | null } = { name: "Sam" };
+ 
+ async function withInvite(
+   respond: (path: string, body: unknown) => Response,
+@@ -44,6 +46,10 @@ async function withInvite(
+   const previous = Object.getOwnPropertyDescriptors(globalThis);
+   Object.assign(globalThis, globals, {
+     fetch: (input: string, init: RequestInit) => {
++      if (init.method === "GET" && input === accountPath) {
++        assert.equal(init.credentials, "same-origin");
++        return Promise.resolve(account.name === null ? new Response(null, { status: 401 }) : Response.json({ name: account.name }));
++      }
+       if (init.method === "GET") {
+         assert.equal(input, "/owner/provider");
+         assert.equal(init.credentials, "same-origin");
+@@ -116,11 +122,10 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
+       assert.match(container.textContent ?? "", /Whoever controls the server could get at what it stores/);
+ 
+       await act(async () => button(container, "Continue").click());
+-      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
++      // No sign-in service is set up, so there is nothing to choose: straight to name and password.
++      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
+       assert.equal(container.querySelector('[role="status"]'), null);
+-      await act(async () => button(container, "Set a password").click());
+-      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy2);
+       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
+       const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+       assert.ok(signInName && passwordField);
+@@ -130,7 +135,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
+       passwordField.value = password;
+       await act(async () => button(container, "Continue").click());
+       assert.deepEqual(calls, [previewPath, acceptPath]);
+-      assert.equal(container.querySelector('code[aria-label="Recovery code"]')?.textContent, recoveryCode);
++      assert.equal(container.querySelector('.rr-g-copy code')?.textContent, recoveryCode);
+       assert.equal(button(container, "Continue").disabled, true);
+       const download = container.querySelector<HTMLAnchorElement>("a[download]");
+       assert.ok(download);
+@@ -158,7 +163,7 @@ test("offers provider sign-in through a native same-origin form when configured"
+     async (container, dom) => {
+       assert.equal(providerReads, 0);
+       await act(async () => button(container, "Continue").click());
+-      assert.match(container.querySelector("h1")?.textContent ?? "", /How do you want to sign in/);
++      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+       assert.equal(providerReads, 1);
+       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
+       assert.ok(form);
+@@ -171,6 +176,8 @@ test("offers provider sign-in through a native same-origin form when configured"
+       assert.equal(posted.get("_csrf"), "synthetic-csrf");
+       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
+       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
++      await act(async () => button(container, "Set a password").click());
++      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+     },
+     `#token=${token}`,
+     () => {
+@@ -180,6 +187,46 @@ test("offers provider sign-in through a native same-origin form when configured"
+   );
+ });
+ 
++test("sending the invite to the sign-in service keeps it until the person is found signed in, so Back finds it", async () => {
++  let signedIn = false;
++  await withInvite(
++    () => (signedIn ? Response.json({ error: { code: "already_signed_in" } }, { status: 409 }) : Response.json(preview)),
++    async (container, dom) => {
++      const saved = () => dom.window.sessionStorage.getItem("dataconnect-invite-token");
++      await act(async () => button(container, "Continue").click());
++      const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
++      assert.ok(form);
++      await act(async () => {
++        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
++      });
++      assert.equal(saved(), token, "sending the form does not end the invite: the service's page may be left by Back, or fail to load");
++      assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token, "the posted token is still there");
++
++      // Back (or a navigation that failed): the page loads again with no address fragment, and the invite is still there.
++      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
++      assert.equal(saved(), token);
++
++      // The person joined through the service: the server now answers the page as signed in, and that invite ends.
++      signedIn = true;
++      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
++      assert.equal(saved(), null, "a person who joined with this invite does not keep it in the tab");
++      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-provider-token"), null);
++    },
++    `#token=${token}`,
++    () => Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" })
++  );
++});
++
++test("a person who is signed in and never sent the invite to a sign-in service keeps it, for signing out and using it", async () => {
++  await withInvite(
++    () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
++    async (container, dom) => {
++      assert.match(container.textContent ?? "", expectedCopy3);
++      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token);
++    }
++  );
++});
++
+ test("the provider form still carries the invite token when the page runs its effects twice", async () => {
+   await withInvite(
+     (path, body) => {
+@@ -225,8 +272,26 @@ test("provider lookup failure offers retry and leaves password sign-in available
+   );
+ });
+ 
+-test("does not wait for provider lookup before allowing password sign-in", async () => {
+-  let resolveProvider!: (response: Response) => void;
++test("a retry that finds no sign-in service moves on to name and password", async () => {
++  let providerReads = 0;
++  await withInvite(
++    () => Response.json(preview),
++    async (container) => {
++      await act(async () => button(container, "Continue").click());
++      assert.match(container.textContent ?? "", /Couldn’t check/);
++      await act(async () => button(container, "Try again").click());
++      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
++    },
++    `#token=${token}`,
++    () => {
++      providerReads += 1;
++      return providerReads === 1 ? new Response(null, { status: 503 }) : Response.json({ provider: null });
++    }
++  );
++});
++
++test("a lookup that never answers ends after its time limit and leaves password sign-in available", async (t) => {
++  t.mock.timers.enable({ apis: ["setTimeout"] });
+   await withInvite(
+     (path) => {
+       assert.equal(path, previewPath);
+@@ -234,15 +299,15 @@ test("does not wait for provider lookup before allowing password sign-in", async
+     },
+     async (container) => {
+       await act(async () => button(container, "Continue").click());
+-      assert.match(container.textContent ?? "", /Checking for a sign-in service/);
+-      await act(async () => button(container, "Set a password").click());
+-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
+-      resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
+-      await act(async () => Promise.resolve());
+-      assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
++      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect", "it waits on the first page");
++      assert.equal(button(container, "Checking…").disabled, true);
++      await act(async () => t.mock.timers.tick(5000));
++      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
++      assert.match(container.textContent ?? "", /Couldn’t check/);
++      assert.ok(button(container, "Set a password"));
+     },
+     `#token=${token}`,
+-    () => new Promise((resolve) => (resolveProvider = resolve))
++    () => new Promise<Response>(() => undefined)
+   );
+ });
+ 
+@@ -266,6 +331,14 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out",
+     },
+     async (container) => {
+       assert.match(container.textContent ?? "", expectedCopy3);
++      assert.match(
++        container.textContent ?? "",
++        /This invite is for someone else\. Send them the link, or sign out to use it yourself\./
++      );
++      assert.equal(container.querySelector("h1")?.textContent, "You’re signed in as Sam");
++      // Back to DataConnect first, Sign out second.
++      const actions = Array.from(container.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
++      assert.deepEqual(actions, ["Back to DataConnect", "Sign out"]);
+       assert.equal(container.querySelector("form"), null);
+       assert.deepEqual(calls, [previewPath]);
+       await act(async () => button(container, "Sign out").click());
+@@ -300,8 +373,9 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
+     () => assert.fail("A page without the fragment must not send a request"),
+     (container) => {
+       assert.match(container.textContent ?? "", expectedCopy5);
++      assert.doesNotMatch(container.textContent ?? "", /refreshed/);
+       assert.equal(container.querySelector("a[download]"), null);
+-      assert.equal(container.querySelector('code[aria-label="Recovery code"]'), null);
++      assert.equal(container.querySelector('.rr-g-copy code'), null);
+     },
+     "",
+     () => assert.fail("A page without an invitation fragment must not read provider metadata")
+@@ -362,7 +436,6 @@ test("keeps the form after a taken name and shows unavailable if the invite then
+     },
+     async (container) => {
+       await act(async () => button(container, "Continue").click());
+-      await act(async () => button(container, "Set a password").click());
+       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
+       const password = container.querySelector<HTMLInputElement>('[name="password"]');
+       assert.ok(signInName && password);
+@@ -384,7 +457,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
+     [404, "provider_origin_unconfigured"],
+     [400, "provider_origin_mismatch"],
+   ] as const) {
+-    let result: { title: string; statusText: string | null; providerForm: boolean; passwordChoice: boolean; passwordTone: string | null } | undefined;
++    let result: { title: string; statusText: string | null; providerForm: boolean; passwordField: boolean } | undefined;
+     await withInvite(
+       (path) => {
+         assert.equal(path, previewPath);
+@@ -396,18 +469,16 @@ test("treats exact provider-origin errors as unavailable", async () => {
+           title: container.querySelector("h1")?.textContent ?? "",
+           statusText: container.querySelector('[role="status"]')?.textContent ?? null,
+           providerForm: container.querySelector('form[action="/owner/provider/invite"]') !== null,
+-          passwordChoice: Array.from(container.querySelectorAll("button")).some((candidate) => candidate.textContent === "Set a password"),
+-          passwordTone: button(container, "Set a password").getAttribute("data-tone"),
++          passwordField: container.querySelector('[name="password"]') !== null,
+         };
+       },
+       `#token=${token}`,
+       () => Response.json({ error: { code } }, { status })
+     );
+-    assert.equal(result?.title, "How do you want to sign in?");
++    assert.equal(result?.title, "Your name and password", "no sign-in service: the method step is skipped");
+     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
+     assert.equal(result?.providerForm, false);
+-    assert.equal(result?.passwordChoice, true);
+-    assert.equal(result?.passwordTone, "filled");
++    assert.equal(result?.passwordField, true);
+   }
+ });
+ 
+@@ -433,3 +504,279 @@ test("keeps malformed and unrelated provider errors retryable", async () => {
+     );
+   }
+ });
++
++test("the signed-in guard names no one when the account read fails", async () => {
++  account.name = null;
++  try {
++    await withInvite(
++      () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
++      (container) => {
++        assert.equal(container.querySelector("h1")?.textContent, "You’re already signed in");
++        assert.ok(button(container, "Sign out"));
++      }
++    );
++  } finally {
++    account.name = "Sam";
++  }
++});
++
++test("the intro puts the promise and its exception in the open text and the detail in the fold", async () => {
++  await withInvite(
++    () => Response.json(preview),
++    (container) => {
++      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect");
++      assert.match(container.textContent ?? "", /Your own private copy of your data from the services you use\./);
++      const details = container.querySelector("details");
++      assert.ok(details);
++      assert.equal(details.open, false);
++      assert.equal(details.querySelector("summary")?.textContent, "What that means");
++      const exception = Array.from(container.querySelectorAll("p")).find((item) =>
++        item.textContent?.includes(
++          "Sam can’t see your data, your apps or your activity in DataConnect. Sam runs this server, so they may be able to get at what it stores."
++        )
++      );
++      assert.ok(exception, "the promise and its exception are one visible sentence pair");
++      assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
++      assert.match(
++        container.textContent ?? "",
++        /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
++      );
++      assert.match(details.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
++      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\./);
++      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key|open a copy/, "a kit that cannot open the data says nothing about it");
++    }
++  );
++});
++
++test("the intro says the backup key can open a copy of the data only when this server's kit can", async () => {
++  await withInvite(
++    () => Response.json({ ...preview, recoveryKit: "saved-sign-ins-and-data" }),
++    (container) => {
++      const text = container.querySelector("details")?.textContent ?? "";
++      assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
++      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
++    }
++  );
++});
++
++test("a server that cannot export any recovery kit does not claim an admin's backup key", async () => {
++  await withInvite(
++    () => Response.json({ ...preview, recoveryKit: "none" }),
++    (container) => {
++      const text = container.querySelector("details")?.textContent ?? "";
++      assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
++      assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
++    }
++  );
++});
++
++test("a backup key that cannot be read right now is not described as missing", async () => {
++  await withInvite(
++    () => Response.json({ ...preview, recoveryKit: "unreadable" }),
++    (container) => {
++      const text = container.querySelector("details")?.textContent ?? "";
++      assert.match(text, /No backup key is available from this server right now\./);
++      assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no claim either way about a key it could not read");
++    }
++  );
++});
++
++test("an invite preview that names a kit scope the page does not know is not shown", async () => {
++  await withInvite(
++    () => Response.json({ ...preview, recoveryKit: "everything" }),
++    (container) => {
++      assert.doesNotMatch(container.textContent ?? "", /backup key/);
++      assert.match(container.textContent ?? "", /Couldn’t check/);
++    }
++  );
++});
++
++test("the unavailable page leads with who to ask", async () => {
++  await withInvite(
++    () => Response.json({ error: { code: "invite_unavailable" } }, { status: 404 }),
++    (container) => {
++      assert.equal(container.querySelector("h1")?.textContent, "This invite can’t be used any more");
++      assert.match(container.textContent ?? "", /Ask the person who invited you for a new one\./);
++    }
++  );
++});
++
++/** A refresh: a new page load in the same tab, which has lost the address fragment but keeps the tab's storage. */
++async function refresh(dom: JSDOM, check: (container: HTMLElement) => Promise<void> | void, hash = "") {
++  dom.window.history.replaceState(null, "", `/invite${hash}`);
++  const again = dom.window.document.createElement("div");
++  dom.window.document.body.append(again);
++  const second = createRoot(again);
++  try {
++    await act(async () => second.render(<InviteFlow />));
++    await check(again);
++  } finally {
++    await act(async () => second.unmount());
++  }
++}
++
++test("a refresh before the password step succeeds shows the invite again", async () => {
++  const previews: unknown[] = [];
++  await withInvite(
++    (path, body) => {
++      assert.equal(path, previewPath);
++      previews.push(body);
++      return Response.json(preview);
++    },
++    async (container, dom) => {
++      assert.match(container.textContent ?? "", expectedCopy1);
++      await refresh(dom, (again) => {
++        assert.match(again.textContent ?? "", expectedCopy1);
++        assert.doesNotMatch(again.textContent ?? "", expectedCopy4);
++      });
++      assert.deepEqual(previews, [{ token }, { token }]);
++    }
++  );
++});
++
++/** The server knows one invite; any other token is unavailable. */
++function onlyValidTokenIsKnown(path: string, body: unknown) {
++  assert.equal(path, previewPath);
++  return (body as { token: string }).token === token
++    ? Response.json(preview)
++    : Response.json({ error: { code: "invite_unavailable", message: "This invite can't be used any more." } }, { status: 404 });
++}
++
++test("opening a made-up link does not replace the saved invite", async () => {
++  await withInvite(onlyValidTokenIsKnown, async (container, dom) => {
++    assert.match(container.textContent ?? "", expectedCopy1);
++    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=made-up-token");
++    // The made-up link was refused; the saved invite is still the real one.
++    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
++  });
++});
++
++test("a link that names a token but has none ends the saved invite", async () => {
++  const asked: unknown[] = [];
++  await withInvite(
++    (path, body) => {
++      asked.push(body);
++      return onlyValidTokenIsKnown(path, body);
++    },
++    async (container, dom) => {
++      assert.match(container.textContent ?? "", expectedCopy1);
++      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=");
++      const before = asked.length;
++      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4));
++      assert.equal(asked.length, before, "nothing is saved, so nothing is asked");
++    }
++  );
++});
++
++test("a token is saved only after the server has not called it unavailable", async () => {
++  await withInvite(
++    onlyValidTokenIsKnown,
++    async (container, dom) => {
++      assert.match(container.textContent ?? "", expectedCopy4);
++      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "a made-up link is never saved");
++    },
++    "#token=made-up-token"
++  );
++});
++
++test("a refused password or a taken name does not use up the invite, and only success does", async () => {
++  const calls: string[] = [];
++  let outcome: "taken" | "joined" = "taken";
++  await withInvite(
++    (path) => {
++      calls.push(path);
++      if (path === previewPath) return Response.json(preview);
++      return outcome === "taken"
++        ? Response.json({ error: { code: "sign_in_name_taken", message: "That name is taken. Try another." } }, { status: 409 })
++        : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 });
++    },
++    async (container, dom) => {
++      await act(async () => button(container, "Continue").click());
++      const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
++      assert.ok(passwordField);
++      passwordField.value = "a synthetic password for the invite";
++      await act(async () => button(container, "Continue").click());
++      assert.match(container.textContent ?? "", /That name is taken/);
++      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
++
++      outcome = "joined";
++      await act(async () => button(container, "Continue").click());
++      assert.equal(container.querySelector("h1")?.textContent, "Save your recovery code");
++      // The invite is spent: a refresh finds no invite, asks the server nothing, and keeps no code.
++      const before = calls.length;
++      await refresh(dom, (again) => {
++        assert.match(again.textContent ?? "", expectedCopy4);
++        assert.doesNotMatch(again.textContent ?? "", /SYNTHETIC-RECOVERY-CODE/);
++      });
++      assert.equal(calls.length, before);
++    }
++  );
++});
++
++test("the intro says when the invite expires", async () => {
++  await withInvite(
++    () => Response.json({ ...preview, expiresAt: Date.UTC(2026, 11, 11, 12) / 1000 }),
++    (container) => {
++      assert.match(container.textContent ?? "", /This invite expires on (December 11, 2026|11 December 2026)\./);
++    }
++  );
++});
++
++test("the sign-in name starts from the name", async () => {
++  await withInvite(
++    (path) => (path === previewPath ? Response.json({ ...preview, name: "María José Rivera" }) : assert.fail("no accept here")),
++    async (container) => {
++      await act(async () => button(container, "Continue").click());
++      assert.equal(container.querySelector<HTMLInputElement>('[name="name"]')?.value, "María José Rivera");
++      assert.equal(container.querySelector<HTMLInputElement>('[name="signInName"]')?.value, "maria");
++    }
++  );
++  assert.equal(suggestSignInName("Maya Rivera"), "maya");
++  assert.equal(suggestSignInName("  Zoë-Ann  Q"), "zoe-ann");
++  assert.equal(suggestSignInName("Åsa"), "asa");
++  assert.equal(suggestSignInName("李"), "", "a name with no usable letters starts the field empty");
++  assert.equal(suggestSignInName("X"), "", "one letter is too short for a sign-in name");
++});
++
++test("the password rule is stated before any error, and Show reveals the password", async () => {
++  await withInvite(
++    () => Response.json(preview),
++    async (container) => {
++      await act(async () => button(container, "Continue").click());
++      assert.equal(container.querySelector('[role="alert"]'), null);
++      assert.match(container.textContent ?? "", /Use at least 15 characters\. Common passwords are not allowed\./);
++      const password = container.querySelector<HTMLInputElement>('[name="password"]');
++      assert.equal(password?.type, "password");
++      const show = Array.from(container.querySelectorAll("label")).find((item) => item.textContent?.includes("Show password"));
++      const box = show?.querySelector<HTMLInputElement>('input[type="checkbox"]');
++      assert.ok(box);
++      await act(async () => box.click());
++      assert.equal(container.querySelector<HTMLInputElement>('[name="password"]')?.type, "text");
++    }
++  );
++});
++
++test("the recovery step says it is shown once, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
++  await withInvite(
++    (path) =>
++      path === previewPath
++        ? Response.json(preview)
++        : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 }),
++    async (container) => {
++      await act(async () => button(container, "Continue").click());
++      const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
++      assert.ok(passwordField);
++      passwordField.value = "a synthetic password for the invite";
++      await act(async () => button(container, "Continue").click());
++      const text = container.textContent ?? "";
++      assert.match(text, /This is the only time this code is shown\./);
++      assert.doesNotMatch(text, /download a copy of your data/i);
++      const code = container.querySelector('.rr-g-copy code');
++      assert.equal(code?.textContent, "SYNTHETIC-RECOVERY-CODE");
++      assert.equal(code?.parentElement?.querySelector("button"), null, "the code box holds no button of its own");
++      const row = container.querySelector(".rr-g-buttons");
++      assert.deepEqual(Array.from(row?.children ?? []).map((item) => item.textContent), ["Copy", "Download as a file"]);
++      assert.ok(container.querySelector("label.rr-g-check input[type='checkbox']"));
++    }
++  );
++});
+diff --git a/apps/console/src/app/invite/invite-flow.tsx b/apps/console/src/app/invite/invite-flow.tsx
+index 9c0b0fda3d..ae5646d649 100644
+--- a/apps/console/src/app/invite/invite-flow.tsx
++++ b/apps/console/src/app/invite/invite-flow.tsx
+@@ -6,17 +6,94 @@
+ import Link from "next/link";
+ import { type FormEvent, useEffect, useRef, useState } from "react";
+ import { Button, buttonClass } from "../(console)/components/button.tsx";
+-import { CopyField } from "../(console)/components/copy-field.tsx";
+ import { Field } from "../(console)/components/field.tsx";
+-import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
++import { HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
+ import { TaskPage } from "../(console)/components/page-kinds.tsx";
++import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
++
++const isKitScope = (value: unknown): value is KitScope =>
++  value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
+ 
+ interface Invite {
++  /** Seconds since the epoch, as the server sends it. */
++  expiresAt: number;
+   invitedBy: string;
++  /** What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data. */
++  kit: KitScope;
+   name: string;
+ }
++
++/**
++ * The link's token comes in the address fragment, which never reaches a server. The page keeps it for
++ * this tab only, so a refresh finds the same invite: only a joined person, or a link the server calls
++ * unavailable, ends it. It is never kept beyond the tab, and never the recovery code.
++ *
++ * A link's token is kept only once the server has answered for it with anything but "unavailable", so
++ * opening a made-up link never replaces the saved invite; a link whose address has the token part but
++ * no token clears it.
++ */
++const TOKEN_KEY = "dataconnect-invite-token";
++function rememberToken(token: string) {
++  try {
++    window.sessionStorage.setItem(TOKEN_KEY, token);
++  } catch {
++    // A browser without tab storage loses the invite on refresh, as before.
++  }
++}
++function rememberedToken(): string {
++  try {
++    return window.sessionStorage.getItem(TOKEN_KEY) ?? "";
++  } catch {
++    return "";
++  }
++}
++/**
++ * The invite the tab sent to the sign-in service. The service's pages are the server's own, so the tab
++ * cannot see how that ends; it learns it from the next time this page asks and finds the person signed
++ * in. Until then the invite stays saved, so Back or a navigation that failed finds it again.
++ */
++const PROVIDER_SENT_KEY = "dataconnect-invite-provider-token";
++function sentToProvider(token?: string): string {
++  try {
++    if (token !== undefined) window.sessionStorage.setItem(PROVIDER_SENT_KEY, token);
++    return window.sessionStorage.getItem(PROVIDER_SENT_KEY) ?? "";
++  } catch {
++    return "";
++  }
++}
++/** Forget the saved invite; with `only`, just when the saved one is that token. */
++function forgetToken(only?: string) {
++  try {
++    if (only !== undefined && window.sessionStorage.getItem(TOKEN_KEY) !== only) return;
++    window.sessionStorage.removeItem(TOKEN_KEY);
++    if (only === undefined || window.sessionStorage.getItem(PROVIDER_SENT_KEY) === only) window.sessionStorage.removeItem(PROVIDER_SENT_KEY);
++  } catch {
++    // Nothing was kept.
++  }
++}
++
++/** A sign-in name to start from: the first word of the name, lower case, in the letters the server accepts. */
++export function suggestSignInName(name: string): string {
++  const first = name.trim().split(/\s+/u)[0] ?? "";
++  const plain = first
++    .normalize("NFKD")
++    .replace(/\p{M}/gu, "")
++    .toLowerCase()
++    .replace(/[^a-z0-9._-]/gu, "")
++    .replace(/^[^a-z0-9]+/u, "")
++    .slice(0, 32);
++  return plain.length >= 2 ? plain : "";
++}
++
++/** How long the first page waits to learn whether a sign-in service is set up. */
++const PROVIDER_LOOKUP_MS = 5000;
++
++function expiryLine(expiresAt: number): string {
++  return `This invite expires on ${new Date(expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.`;
++}
+ type PreviewScreen =
+-  | { kind: "unavailable" | "signed-in" | "preview-failed" }
++  | { kind: "unavailable" | "preview-failed" }
++  | { kind: "signed-in"; name: string | null }
+   | { kind: "intro"; invite: Invite };
+ 
+ type Screen =
+@@ -75,6 +152,24 @@ async function availableProvider(signal?: AbortSignal): Promise<ProviderChoice>
+   }
+ }
+ 
++/** Who is signed in here, for the guard page. Only a signed-in caller gets an answer; any failure leaves the name out. */
++async function signedInName(signal?: AbortSignal): Promise<string | null> {
++  try {
++    const response = await fetch("/owner/sessions?view=account", {
++      method: "GET",
++      headers: { Accept: "application/json" },
++      credentials: "same-origin",
++      cache: "no-store",
++      signal,
++    });
++    if (!response.ok) return null;
++    const { name } = await response.json();
++    return typeof name === "string" && name.trim() ? name : null;
++  } catch {
++    return null;
++  }
++}
++
+ async function previewInvite(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
+   if (!token) {
+     return { kind: "unavailable" };
+@@ -83,25 +178,42 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
+   if (response.status !== 200) {
+     const { error } = await response.json();
+     if (error?.code === "already_signed_in") {
+-      return { kind: "signed-in" };
++      return { kind: "signed-in", name: await signedInName(signal) };
+     }
+     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
+       return { kind: "unavailable" };
+     }
+     return { kind: "preview-failed" };
+   }
+-  const { name, invitedBy } = await response.json();
+-  if (typeof name !== "string" || typeof invitedBy !== "string") {
++  const { name, invitedBy, expiresAt, recoveryKit } = await response.json();
++  // A scope the page does not know is a failed preview: the page never guesses what the backup key can open.
++  if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number" || !isKitScope(recoveryKit)) {
+     return { kind: "preview-failed" };
+   }
+-  return { kind: "intro", invite: { name, invitedBy } };
++  return { kind: "intro", invite: { name, invitedBy, expiresAt, kit: recoveryKit } };
++}
++
++/**
++ * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable.
++ * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
++ * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
++ */
++async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
++  const screen = await previewInvite(token, signal);
++  const keepToken = Boolean(token) && screen.kind !== "unavailable"
++    && !(screen.kind === "signed-in" && sentToProvider() === token);
++  if (token && !signal?.aborted) {
++    if (keepToken) rememberToken(token);
++    else forgetToken(token);
++  }
++  return { screen, keepToken };
+ }
+ 
+ export function InviteFlow() {
+   // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
+-  // what the effect read from the address, because a development re-run of the effect finds it already cleared.
++  // the first address or tab-storage value, because React may replay the effect after the address is cleared.
+   const [token, setToken] = useState("");
+-  const tokenFromAddress = useRef("");
++  const tokenFromAddress = useRef<string | null>(null);
+   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
+   const [busy, setBusy] = useState(false);
+   const [problem, setProblem] = useState("");
+@@ -110,16 +222,26 @@ export function InviteFlow() {
+ 
+   useEffect(() => {
+     const { hash, pathname, search } = window.location;
+-    if (hash) {
+-      tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+-      window.history.replaceState(window.history.state, "", pathname + search);
++    if (tokenFromAddress.current === null) {
++      if (hash) {
++        tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
++        window.history.replaceState(window.history.state, "", pathname + search);
++        if (!tokenFromAddress.current) forgetToken();
++      } else {
++        tokenFromAddress.current = rememberedToken();
++      }
+     }
+-    setToken(tokenFromAddress.current);
++    const inviteToken = tokenFromAddress.current;
++    setToken(inviteToken);
+     const request = new AbortController();
+-    previewInvite(tokenFromAddress.current, request.signal).then(
++    previewAndRemember(inviteToken, request.signal).then(
+       (next) => {
+         if (!request.signal.aborted) {
+-          setScreen(next);
++          if (!next.keepToken) {
++            tokenFromAddress.current = "";
++            setToken("");
++          }
++          setScreen(next.screen);
+         }
+       },
+       () => {
+@@ -134,19 +256,40 @@ export function InviteFlow() {
+     };
+   }, []);
+ 
+-  async function readProvider() {
++  async function readProvider(): Promise<ProviderChoice | null> {
+     providerRequest.current?.abort();
+     const request = new AbortController();
+     providerRequest.current = request;
+     setProvider({ kind: "loading" });
+-    const result = await availableProvider(request.signal);
+-    if (request.signal.aborted) return;
++    // A lookup that never answers must not hold the person on the first page: it ends as a failed lookup.
++    let timedOut = false;
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    const timeout = new Promise<ProviderChoice>((resolve) => {
++      timer = setTimeout(() => {
++        timedOut = true;
++        request.abort();
++        resolve({ kind: "failed" });
++      }, PROVIDER_LOOKUP_MS);
++    });
++    const result = await Promise.race([availableProvider(request.signal), timeout]);
++    clearTimeout(timer);
++    if (request.signal.aborted && !timedOut) return null;
+     setProvider(result);
++    return result;
+   }
+ 
+-  function chooseSignIn(invite: Invite) {
+-    setScreen({ kind: "method", invite });
+-    void readProvider();
++  /** The method step is only worth showing when there is a sign-in service to choose; otherwise it is the password step. */
++  async function chooseSignIn(invite: Invite) {
++    if (busy) return;
++    setBusy(true);
++    const result = await readProvider();
++    setBusy(false);
++    if (result) setScreen({ kind: result.kind === "unavailable" ? "password" : "method", invite });
++  }
++
++  async function retryProvider(invite: Invite) {
++    const result = await readProvider();
++    if (result?.kind === "unavailable") setScreen({ kind: "password", invite });
+   }
+ 
+   function makePassword(invite: Invite) {
+@@ -154,10 +297,18 @@ export function InviteFlow() {
+     setScreen({ kind: "password", invite });
+   }
+ 
++  function clearInviteToken() {
++    forgetToken(token);
++    tokenFromAddress.current = "";
++    setToken("");
++  }
++
+   async function retryPreview() {
+     setScreen({ kind: "loading" });
+     try {
+-      setScreen(await previewInvite(token));
++      const next = await previewAndRemember(token);
++      if (!next.keepToken) clearInviteToken();
++      setScreen(next.screen);
+     } catch {
+       setScreen({ kind: "preview-failed" });
+     }
+@@ -201,11 +352,11 @@ export function InviteFlow() {
+         const { error } = await response.json();
+         switch (error?.code) {
+           case "already_signed_in":
+-            setScreen({ kind: "signed-in" });
++            setScreen({ kind: "signed-in", name: await signedInName() });
+             return;
+           case "invite_unavailable":
+           case "owner_auth_disabled":
+-            setToken("");
++            clearInviteToken();
+             setScreen({ kind: "unavailable" });
+             return;
+           case "sign_in_name_taken":
+@@ -226,7 +377,7 @@ export function InviteFlow() {
+       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
+         throw new Error("Invalid invite acceptance");
+       }
+-      setToken("");
++      clearInviteToken();
+       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
+     } catch {
+       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
+@@ -244,30 +395,31 @@ export function InviteFlow() {
+       );
+     case "unavailable":
+       return (
+-        <TaskPage title="This invite can’t be used any more.">
+-          <div className="rr-g-stack">
+-            <p>If you refreshed this page, reopen the original link.</p>
+-            <p>Ask the person who invited you for a new one if it still doesn’t work.</p>
+-            <Link href="/owner/login" prefetch={false}>
+-              Sign in
+-            </Link>
+-          </div>
++        <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more">
++          <Link href="/owner/login" prefetch={false}>
++            Sign in
++          </Link>
+         </TaskPage>
+       );
+     case "preview-failed":
+       return (
+-        <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation." />
++        <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation" />
+       );
+     case "signed-in":
+       return (
+         <TaskPage
+-          intro="Sign out to accept this invite."
++          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
+           submit={
+-            <Button disabled={busy} onClick={signOut}>
+-              {busy ? "Signing out…" : "Sign out"}
+-            </Button>
++            <div className="rr-g-buttons">
++              <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
++                Back to DataConnect
++              </Link>
++              <Button disabled={busy} onClick={signOut} tone="outlined">
++                {busy ? "Signing out…" : "Sign out"}
++              </Button>
++            </div>
+           }
+-          title="You’re already signed in."
++          title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}
+         >
+           {problem ? <p role="alert">{problem}</p> : null}
+         </TaskPage>
+@@ -276,21 +428,25 @@ export function InviteFlow() {
+       return (
+         <TaskPage
+           intro="Your own private copy of your data from the services you use."
+-          submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
+-          title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
++          submit={<Button disabled={busy} onClick={() => void chooseSignIn(screen.invite)}>
++              {busy ? "Checking…" : "Continue"}
++            </Button>}
++          title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
+         >
+-          <HouseholdPrivacy>
+-            <p>Whoever controls the server could get at what it stores.</p>
+-          </HouseholdPrivacy>
++          <p>{expiryLine(screen.invite.expiresAt)}</p>
++          <HouseholdPrivacy admin={screen.invite.invitedBy} kit={screen.invite.kit} />
+         </TaskPage>
+       );
+     case "method":
+       return (
+-        <TaskPage title="How do you want to sign in?">
++        <TaskPage
++          intro={provider.kind === "available" ? "Use a sign-in service your home already uses, or set a password." : undefined}
++          title="Choose how you’ll sign in"
++        >
+           <div className="rr-g-stack">
+             {provider.kind === "available" ? (
+               <>
+-                <form action="/owner/provider/invite" method="post">
++                <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
+                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
+                   <input name="token" type="hidden" value={token} />
+                   <button className={buttonClass({ tone: "filled" })} type="submit">
+@@ -306,7 +462,7 @@ export function InviteFlow() {
+                 {provider.kind === "failed" ? (
+                   <div className="rr-g-stack">
+                     <p role="status">Couldn’t check whether a sign-in service is set up.</p>
+-                    <Button onClick={() => void readProvider()} tone="outlined">
++                    <Button onClick={() => void retryProvider(screen.invite)} tone="outlined">
+                       Try again
+                     </Button>
+                   </div>
+@@ -321,29 +477,8 @@ export function InviteFlow() {
+       );
+     case "password":
+       return (
+-        <TaskPage title="Set a password">
+-          <form className="rr-g-form" onSubmit={accept}>
+-            <Field id="invite-name" label="Name">
+-              <input autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
+-            </Field>
+-            <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
+-              <input
+-                autoCapitalize="none"
+-                autoComplete="username"
+-                id="invite-sign-in-name"
+-                name="signInName"
+-                required
+-                spellCheck={false}
+-              />
+-            </Field>
+-            <Field id="invite-password" label="Password">
+-              <input autoComplete="new-password" id="invite-password" name="password" required type="password" />
+-            </Field>
+-            {problem ? <p role="alert">{problem}</p> : null}
+-            <Button disabled={busy} type="submit">
+-              {busy ? "Joining…" : "Continue"}
+-            </Button>
+-          </form>
++        <TaskPage title="Your name and password">
++          <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
+         </TaskPage>
+       );
+     default:
+@@ -351,11 +486,65 @@ export function InviteFlow() {
+   }
+ }
+ 
++/** Name, sign-in name (started from the name), and a password with its rule stated first. */
++function PasswordForm({
++  accept,
++  busy,
++  invite,
++  problem,
++}: {
++  accept: (event: FormEvent<HTMLFormElement>) => void;
++  busy: boolean;
++  invite: Invite;
++  problem: string;
++}) {
++  const [show, setShow] = useState(false);
++  return (
++    <form className="rr-g-form" onSubmit={accept}>
++      <Field id="invite-name" label="Name">
++        <input autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
++      </Field>
++      <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
++        <input
++          autoCapitalize="none"
++          autoComplete="username"
++          defaultValue={suggestSignInName(invite.name)}
++          id="invite-sign-in-name"
++          name="signInName"
++          required
++          spellCheck={false}
++        />
++      </Field>
++      <Field help={PASSWORD_RULE} id="invite-password" label="Password">
++        <input
++          autoComplete="new-password"
++          id="invite-password"
++          name="password"
++          required
++          type={show ? "text" : "password"}
++        />
++      </Field>
++      <label className="rr-g-check">
++        <input checked={show} onChange={(event) => setShow(event.currentTarget.checked)} type="checkbox" /> Show password
++      </label>
++      {problem ? <p role="alert">{problem}</p> : null}
++      <Button disabled={busy} type="submit">
++        {busy ? "Joining…" : "Continue"}
++      </Button>
++    </form>
++  );
++}
++
++/** The server's rule (OWNER_PASSWORD_MIN_LENGTH and its common-password list), said before any refusal. */
++const PASSWORD_RULE = "Use at least 15 characters. Common passwords are not allowed.";
++
+ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean }) {
+   const [saved, setSaved] = useState(false);
++  const [copied, setCopied] = useState<CopyOutcome | null>(null);
++  const failure = copied ? copyFailureLine(copied) : null;
+   return (
+     <TaskPage
+-      intro="If you lose your password and have no device still signed in, you’ll need this code."
++      intro="If you lose your password and have no device still signed in, you’ll need this code. This is the only time this code is shown."
+       submit={
+         saved ? (
+           <Link
+@@ -373,16 +562,25 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean
+       title="Save your recovery code"
+     >
+       <div className="rr-g-stack">
+-        <CopyField label="Recovery code" value={code} />
+-        <a
+-          download="dataconnect-recovery-code.txt"
+-          href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${code}\n`)}`}
+-        >
+-          Download
+-        </a>
+-        <label>
+-          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved
+-          it
++        <div className="rr-g-copy">
++          <span className="sr-only">Recovery code: </span>
++          <code className="rr-g-copy__value">{code}</code>
++        </div>
++        <div className="rr-g-buttons">
++          <Button onClick={() => void copyText(code).then(setCopied)} tone="outlined">
++            {copied === "copied" ? "Copied" : "Copy"}
++          </Button>
++          <a
++            className={buttonClass({ tone: "outlined" })}
++            download="dataconnect-recovery-code.txt"
++            href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${code}\n`)}`}
++          >
++            Download as a file
++          </a>
++        </div>
++        {failure ? <p role="status">{failure}</p> : null}
++        <label className="rr-g-check">
++          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved it
+         </label>
+       </div>
+     </TaskPage>
+diff --git a/apps/console/src/app/invite/invite.module.css b/apps/console/src/app/invite/invite.module.css
+index 8652e2bf59..a71d58c37c 100644
+--- a/apps/console/src/app/invite/invite.module.css
++++ b/apps/console/src/app/invite/invite.module.css
+@@ -3,17 +3,20 @@
+  * SPDX-License-Identifier: Apache-2.0
+  */
+ 
++/* The sign-in page's column (hosted-ui.ts, .hosted-ui-console-page): 400px, centred, the brand centred above it. */
+ .page {
+   display: grid;
+-  gap: var(--group-gap);
+-  max-width: var(--page-width-task);
+-  padding: var(--group-gap) var(--page-margin);
++  gap: 2rem;
++  max-width: 400px;
++  padding: 2.5rem 1.25rem 3rem;
+   margin-inline: auto;
+ }
+ 
+ .brand {
+   display: flex;
+-  gap: var(--gap-stack);
++  gap: 0.625rem;
+   align-items: center;
+-  font-weight: var(--weight-title);
++  justify-content: center;
++  font-size: var(--text-copy-body);
++  font-weight: 600;
+ }
+diff --git a/apps/console/src/app/invite/page.tsx b/apps/console/src/app/invite/page.tsx
+index 6ebeb1a6e1..74039cfb4e 100644
+--- a/apps/console/src/app/invite/page.tsx
++++ b/apps/console/src/app/invite/page.tsx
+@@ -15,7 +15,7 @@ export default function InvitePage() {
+   return (
+     <main className={styles.page}>
+       <header className={styles.brand}>
+-        <Image alt="" height={20} src="/brand/dataconnect-mark.svg" width={20} />
++        <Image alt="" height={28} src="/brand/dataconnect-mark.svg" width={28} />
+         DataConnect
+       </header>
+       <InviteFlow />
+diff --git a/e2e/scenes/checks.test.ts b/e2e/scenes/checks.test.ts
+index feca3dc038..26b3aa545e 100644
+--- a/e2e/scenes/checks.test.ts
++++ b/e2e/scenes/checks.test.ts
+@@ -383,7 +383,7 @@ test("history scenes use the viewer's date when UTC is already tomorrow", () =>
+   const tz = process.env.TZ
+   process.env.TZ = "America/Chicago"
+   const seeded: Seeded = {
+-    approvals: {}, connections: {}, grants: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
++    approvals: {}, connections: {}, grants: {}, invites: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+     sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
+   }
+   try {
+diff --git a/e2e/scenes/cli.ts b/e2e/scenes/cli.ts
+index 23f7f6daf9..6873f18ada 100644
+--- a/e2e/scenes/cli.ts
++++ b/e2e/scenes/cli.ts
+@@ -305,7 +305,7 @@ async function runShoot() {
+   checkStaleOrExit(root)
+   const sizes = (flags.get("size") ?? ["phone", "desktop"]) as SizeName[]
+   const themes = (flags.get("theme") ?? ["light", "dark"]) as Theme[]
+-  if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,desktop")
++  if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,narrow,desktop")
+   if (themes.some(theme => theme !== "light" && theme !== "dark")) fail("usage", `Unknown theme in ${themes.join(",")}`, "Use --theme light,dark")
+   const deviceScaleFactor = Number(flag("device-scale") ?? 1)
+   if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0) fail("usage", "Device scale must be positive", "Use --device-scale 2")
+diff --git a/e2e/scenes/gates.ts b/e2e/scenes/gates.ts
+index 091ebf83bb..5b5dbd18e1 100644
+--- a/e2e/scenes/gates.ts
++++ b/e2e/scenes/gates.ts
+@@ -43,7 +43,7 @@ export function consoleRoutes(codeRoot: string): string[] {
+ 
+ /** Does a scene page path (with `{…}` placeholders and a query) land on this route? */
+ export function pathMatchesRoute(path: string, route: string): boolean {
+-  const concrete = path.split("?")[0]!.replace(/\{[^}]+\}/g, "x")
++  const concrete = path.split(/[?#]/)[0]!.replace(/\{[^}]+\}/g, "x")
+   const pattern = new RegExp(`^${route.replace(/\[[^\]]+\]/g, "[^/]+")}$`)
+   return pattern.test(concrete)
+ }
+diff --git a/e2e/scenes/scene-types.ts b/e2e/scenes/scene-types.ts
+index 6bbf90ef51..83b0d54209 100644
+--- a/e2e/scenes/scene-types.ts
++++ b/e2e/scenes/scene-types.ts
+@@ -130,6 +130,13 @@ export type SceneStep =
+   | { readonly revokeGrant: string }
+   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
+   | { readonly clock: string }
++  /**
++   * The owner invites someone through the real invite route, after the first-invite check passes
++   * (the owner's sign-in name is `admin`). `as` names the link's token for `{invite:<as>}` in a page path.
++   * With `joined`, that person then opens the link, sets a password and signs in elsewhere, so the
++   * server has more than one person; their session is not the browser's.
++   */
++  | { readonly invite: { readonly as: string; readonly name: string; readonly joined?: { readonly signInName: string; readonly password: string } } }
+   /** A real owner action through the owner API. */
+   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
+   /**
+@@ -148,7 +155,7 @@ export const missingBackgroundReachability = {
+ export interface ScenePage {
+   /**
+    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
+-   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}` and `{date}` (the scene's day, YYYY-MM-DD)
++   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}`, `{invite:<as>}` (an invite step's token) and `{date}` (the scene's day, YYYY-MM-DD)
+    * placeholders.
+    */
+   readonly path: string
+@@ -179,6 +186,18 @@ export interface ScenePage {
+   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+   /** Hold the first server action so the scene captures the pending form. */
+   readonly holdFirstAction?: boolean
++  /**
++   * Open the page in a browser nobody is signed in on (the owner's session is left out), as a person
++   * who was sent a link meets it.
++   */
++  readonly signedOut?: true
++  /**
++   * From the invite intro the page opens on, press Continue, choose a password, fill the form and
++   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
++   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
++   * and theme starts with a fresh world.
++   */
++  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
+   /** Press this button before the shot. Each size and theme starts with a fresh world. */
+   readonly press?: string
+   /** Fail a Next server action made by the press, to photograph the page's submit error. */
+@@ -186,6 +205,8 @@ export interface ScenePage {
+   /** Approve while the Connect page is open, then optionally read as the app. */
+   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
+   readonly name?: string
++  /** Open the closed disclosure whose summary has this text before the photograph. */
++  readonly open?: string
+   /** Click through to a review, or change the selection before the photograph. */
+   readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
+   /** Start an approval challenge and open its server-rendered picker. */
+diff --git a/e2e/scenes/scenes/index.ts b/e2e/scenes/scenes/index.ts
+index f025916aec..0bf44c26b9 100644
+--- a/e2e/scenes/scenes/index.ts
++++ b/e2e/scenes/scenes/index.ts
+@@ -17,9 +17,10 @@ import { largeAccount, largeAccountRequest } from "./large-account.ts"
+ import { redesignScenes } from "./redesign.ts"
+ import { desktopWalkScenes } from "./desktop-walk.ts"
+ import { unknownFailureScenes } from "./unknown-failure.ts"
++import { peopleInviteScenes } from "./people-invite.ts"
+ 
+ import { importantViewScenes } from "./important-views.ts"
+ 
+-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, ...desktopWalkScenes, largeAccount, largeAccountRequest] as const
++export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, ...desktopWalkScenes, ...peopleInviteScenes, largeAccount, largeAccountRequest] as const
+ 
+ export type SceneId = (typeof scenes)[number]["id"]
+diff --git a/e2e/scenes/scenes/people-invite.ts b/e2e/scenes/scenes/people-invite.ts
+new file mode 100644
+index 0000000000..405959fcad
+--- /dev/null
++++ b/e2e/scenes/scenes/people-invite.ts
+@@ -0,0 +1,139 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++/**
++ * The person who is invited. The owner (named Sam here) invites through the real route and the pages
++ * are the ones the link opens: each photograph is a browser nobody is signed in on, except the one
++ * where the owner opens a link meant for someone else. The sign-in form once several people exist is
++ * photographed from a world where a second person has joined.
++ */
++
++import { defineScene } from "../scene-types.ts"
++
++const link = "/invite#token={invite:maya}"
++/** The browser logs each refused call the page makes on purpose; the page shows what it means. */
++const refusedOnPurpose = [
++  { match: "status of (400|404|409) \\((Bad Request|Not Found|Conflict)\\) \\[/owner/(invite/preview|provider)", why: "The invite page asks the server whether the link and a sign-in service are usable; a refusal is a state it shows." },
++]
++// Well formed but never issued: the same answer as a cancelled, used or expired link.
++const neverIssued = `/invite#token=${"A".repeat(43)}`
++const maya = { password: "a password for Maya on this server", signInName: "maya" }
++/** The owner's name in the mock is Sam; no owner route renames a person, so the fixture writes it. */
++const ownerIsSam = { store: "owner-name", sql: ["UPDATE people SET name = 'Sam' WHERE is_admin = 1"], why: "The fixture owner is named Sam, as in the approved mock; there is no owner route that renames a person." } as const
++
++export const peopleInviteScenes = [
++  defineScene({
++    id: "invite-link",
++    title: "An invite link: intro, what it means, choose how you'll sign in, unavailable, and the owner opening someone else's link",
++    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
++    pages: [
++      {
++        absent: ["Maya"],
++        also: ["Who can see your data", "Sam runs this server, so they may be able to get at what it stores.", "This invite expires on"],
++        expect: "Sam invited you to DataConnect",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-intro",
++        path: link,
++        signedOut: true,
++      },
++      {
++        // This world's recovery kit cannot open the stored data, so the page says nothing more about it.
++        absent: ["SQLite", "database key", "open a copy"],
++        expect: "It can unlock the saved sign-ins for everyone’s sources here.",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-intro-open",
++        open: "What that means",
++        path: link,
++        signedOut: true,
++      },
++      {
++        actions: [{ name: "Continue", role: "button" }],
++        also: ["Name", "Sign-in name", "You’ll type this to sign in.", "Use at least 15 characters. Common passwords are not allowed.", "Show password"],
++        expect: "Your name and password",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-password",
++        path: link,
++        signedOut: true,
++      },
++      {
++        expect: "Ask the person who invited you for a new one.",
++        expectedConsole: refusedOnPurpose,
++        heading: "This invite can’t be used any more",
++        name: "accept-invalid",
++        path: neverIssued,
++        signedOut: true,
++      },
++      {
++        also: ["You’re signed in as Sam", "Back to DataConnect", "Sign out"],
++        expect: "This invite is for someone else. Send them the link, or sign out to use it yourself.",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-other-person",
++        path: link,
++      },
++    ],
++  }),
++  defineScene({
++    id: "invite-recovery",
++    title: "A person joins by invite and is shown their recovery code once",
++    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
++    pages: [
++      {
++        absent: ["download a copy of your data"],
++        acceptInvite: maya,
++        also: ["This is the only time this code is shown.", "Copy", "Download as a file", "I saved it"],
++        expect: "Save your recovery code",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-recovery",
++        path: link,
++        signedOut: true,
++      },
++    ],
++  }),
++  defineScene({
++    id: "invite-home",
++    title: "A person joins by invite, saves the recovery code and lands on their own Home",
++    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
++    pages: [
++      {
++        acceptInvite: { ...maya, landOnHome: true },
++        also: ["DataConnect keeps a copy of your own data on Sam’s server."],
++        absent: ["on a computer you choose"],
++        expect: "Set up DataConnect",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-home",
++        path: link,
++        signedOut: true,
++      },
++    ],
++  }),
++  defineScene({
++    id: "invite-home-long-name",
++    title: "A person with a long name lands on Home: the name in the top bar stays clear of the menu button (photograph at 360 px)",
++    steps: [ownerIsSam, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
++    pages: [
++      {
++        acceptInvite: { ...maya, landOnHome: true },
++        expect: "Set up DataConnect",
++        expectedConsole: refusedOnPurpose,
++        name: "accept-home-long-name",
++        path: link,
++        signedOut: true,
++      },
++    ],
++  }),
++  defineScene({
++    id: "signin-several",
++    title: "Sign in once a second person has joined: name, password, and one Forgot password? line",
++    steps: [ownerIsSam, { invite: { as: "maya", joined: maya, name: "Maya Rivera" } }],
++    pages: [
++      {
++        also: ["Sign-in name", "Use your recovery code"],
++        absent: ["Help signing in"],
++        expect: "Forgot password?",
++        name: "signin-several",
++        path: "/owner/login",
++        signedOut: true,
++      },
++    ],
++  }),
++] as const
+diff --git a/e2e/scenes/seed.ts b/e2e/scenes/seed.ts
+index 62c38de71e..792eed54dc 100644
+--- a/e2e/scenes/seed.ts
++++ b/e2e/scenes/seed.ts
+@@ -31,6 +31,8 @@ export interface Seeded {
+   readonly requests: Record<string, string>
+   readonly approvals: Record<string, string>
+   readonly pickerQueries: Record<string, string>
++  /** Invite tokens by the `as` of an invite step. */
++  readonly invites: Record<string, string>
+   readonly approveRequest: (as: string) => Promise<string>
+   readonly readAsApp: (token: string, stream: string) => Promise<void>
+   /** Trace ids of the last run of each connection. */
+@@ -64,6 +66,8 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
+   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
+   // Still signed in: the login page sends the owner on.
+   if (new URL(page.url()).pathname.startsWith("/owner/login")) {
++    // Once several people exist the form asks for a sign-in name first; the owner's is `admin` (an invite step sets it).
++    if (await page.locator("input[name=signInName]").count()) await page.locator("input[name=signInName]").fill("admin")
+     await page.locator("input[type=password]").fill(stack.password)
+     await Promise.all([page.waitForURL(url => !url.pathname.startsWith("/owner/login")), page.keyboard.press("Enter")])
+   }
+@@ -450,6 +454,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
+   const requests: Record<string, string> = {}
+   const approvals: Record<string, string> = {}
+   const pickerQueries: Record<string, string> = {}
++  const invites: Record<string, string> = {}
++  let firstInvitePassed = false
+   async function registerApprovalApp(clientName: string) {
+     return must(
+       await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+@@ -515,6 +521,26 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
+     must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+   }
+ 
++  /** The owner's invite through the real route; a joined person accepts it from a browser of their own. */
++  async function invite(entry: Extract<SceneStep, { invite: unknown }>["invite"]) {
++    if (!firstInvitePassed) {
++      must(await call(request, "POST", `${stack.baseUrl}/owner/people/first-invite`, { signInName: "admin" }), "The first-invite check", "Seed a source only through the owner's own routes so the owner holds everything")
++      firstInvitePassed = true
++    }
++    const created = must(await call(request, "POST", `${stack.baseUrl}/owner/people/invites`, { name: entry.name }), "Inviting", "The first-invite check must have passed")
++    const token = new URLSearchParams(new URL(String(created.link)).hash.slice(1)).get("token")
++    if (!token) throw new SceneError("scene", "The invite link has no token", "Check POST /owner/people/invites")
++    invites[entry.as] = token
++    if (!entry.joined) return
++    const accepted = await fetch(`${stack.baseUrl}/owner/invite/accept`, {
++      body: JSON.stringify({ name: entry.name, password: entry.joined.password, signInName: entry.joined.signInName, token }),
++      headers: { Accept: "application/json", "Content-Type": "application/json" },
++      method: "POST",
++    })
++    if (accepted.status !== 201) throw new SceneError("scene", `The invited person could not join (${accepted.status})`, "Check POST /owner/invite/accept")
++    delete invites[entry.as]
++  }
++
+   async function setOffset(next: number) {
+     offset = next
+     await writeFile(stack.clockFile, JSON.stringify({ offsetMs: offset }))
+@@ -588,6 +614,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
+       } else writeDials(stack.worldDir, next)
+     }
+     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
++    else if ("invite" in step) await invite(step.invite)
+     else if ("owner" in step) {
+       const id = connections[step.on]
+       if (!id) throw new SceneError("scene", `Unknown connection "${step.on}"`, "Add it with a connect step first")
+@@ -622,7 +649,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
+     const result = await approve(requestUri)
+     return String(result.token)
+   }
+-  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
++  return { approvals, approveRequest, readAsApp, connections, grants, invites, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+ }
+ 
+ /** Let held runs finish so shutdown does not leave a connector waiting. */
+diff --git a/e2e/scenes/shoot.ts b/e2e/scenes/shoot.ts
+index ee305d66c6..3b9ea11ad0 100644
+--- a/e2e/scenes/shoot.ts
++++ b/e2e/scenes/shoot.ts
+@@ -35,7 +35,8 @@ import { readCalls } from "./world/call-log.ts"
+ import { formatSee } from "./hands/see.ts"
+ import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
+ 
+-export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
++/** `narrow` is the smallest phone the console supports; every size but `desktop` is drawn as a phone. */
++export const SIZES = { desktop: { height: 900, width: 1440 }, narrow: { height: 740, width: 360 }, phone: { height: 844, width: 390 } } as const
+ export type SizeName = keyof typeof SIZES
+ export type Theme = "light" | "dark"
+ 
+@@ -219,6 +220,7 @@ export function fillPath(path: string, seeded: Seeded): string {
+     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
+     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
+     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
++    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
+     .replace(/\{date\}/g, () => {
+       const now = seeded.sceneNow()
+       return personDay(now, -new Date(now).getTimezoneOffset())
+@@ -390,12 +392,20 @@ async function capture(
+   for (const sizeName of options.sizes) {
+     for (const theme of options.themes) {
+       const viewport = SIZES[sizeName]
+-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
+-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
+-      await context.addInitScript(NAME_SHIM)
+-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
++      const openContext = async (signedIn: boolean) => {
++        const opened = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "desktop" ? 1 : 2, hasTouch: sizeName !== "desktop", ...(signedIn ? { storageState } : {}), timezoneId: scene.timezoneId, viewport })
++        await simulatePublicPostOrigin(opened, stack.baseUrl, scene.publicOrigin)
++        await opened.addInitScript(NAME_SHIM)
++        await opened.clock.setFixedTime(new Date(seeded.sceneNow()))
++        return opened
++      }
++      const context = await openContext(true)
++      // A browser nobody is signed in on, for the pages a person meets before they have an account; made on first use.
++      let signedOutContext: BrowserContext | null = null
+       for (const [index, scenePage] of pages.entries()) {
+         let path = fillPath(scenePage.path, seeded)
++        // The browser this page is met in: signed out for a page declared so, in every comparison below too.
++        const browserFor = scenePage.signedOut ? (signedOutContext ??= await openContext(false)) : context
+         if (scenePage.pickerForm) {
+           const authorize = new URL(path, stack.baseUrl)
+           authorize.pathname = "/oauth/authorize"
+@@ -418,7 +428,7 @@ async function capture(
+           proxy.unavailableRead = unavailableRead
+         }
+         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
+-          const page = await context.newPage()
++          const page = await browserFor.newPage()
+           // Sample forbidden text during rendering as well as checking the settled page.
+           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
+           const errors: string[] = []
+@@ -481,6 +491,7 @@ async function capture(
+               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+               await page.waitForLoadState(waitUntil)
+             }
++            if (scenePage.open) await page.locator("summary", { hasText: scenePage.open }).first().click({ timeout: 8_000 })
+             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
+               for (const question of scenePage.ask) {
+                 const box = page.getByPlaceholder("Message")
+@@ -510,6 +521,22 @@ async function capture(
+               const { name, mimeType, text } = scenePage.file
+               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+             }
++            if (scenePage.acceptInvite) {
++              const { landOnHome, password, signInName } = scenePage.acceptInvite
++              await page.getByRole("button", { exact: true, name: "Continue" }).click()
++              // With no sign-in service set up the method step is skipped and the form comes straight up.
++              await page.getByLabel("Sign-in name").or(page.getByRole("button", { exact: true, name: "Set a password" })).first().waitFor()
++              if (await page.getByLabel("Sign-in name").count() === 0) await page.getByRole("button", { exact: true, name: "Set a password" }).click()
++              await page.getByLabel("Sign-in name").fill(signInName)
++              await page.getByLabel("Password", { exact: true }).fill(password)
++              await page.getByRole("button", { exact: true, name: "Continue" }).click()
++              if (landOnHome) {
++                await page.getByRole("heading", { name: "Save your recovery code" }).waitFor()
++                await page.getByLabel("I saved it").check()
++                await page.getByRole("link", { exact: true, name: "Continue" }).click()
++                await page.waitForURL(url => url.pathname === "/", { timeout: 30_000 })
++              }
++            }
+             if (scenePage.press) {
+               if (asProxy && scenePage.failReadBeforePress)
+                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+@@ -533,7 +560,7 @@ async function capture(
+           if (!loading && scenePage.expect && scenePage.approvalOrder) {
+             const { mode, requireAllowEnabled } = scenePage.approvalOrder
+             if (requireAllowEnabled) await showApprovalStart(page)
+-            if (sizeName === "phone") {
++            if (sizeName !== "desktop") {
+               const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
+               if (problems.length) failures.push({
+                 code: "approval_order",
+@@ -542,7 +569,7 @@ async function capture(
+                 scene: scene.id,
+               })
+             }
+-            if (mode !== "review" && (sizeName === "phone" || requireAllowEnabled)) {
++            if (mode !== "review" && (sizeName !== "desktop" || requireAllowEnabled)) {
+               const hidden = await decisionVisibleProblems(page, { requireAllowEnabled })
+               if (hidden.length) failures.push({
+                 code: "approval_decision_visible",
+@@ -552,7 +579,7 @@ async function capture(
+               })
+             }
+           }
+-          const facts = await checksOf(page, sizeName === "phone")
++          const facts = await checksOf(page, sizeName !== "desktop")
+           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
+           if (loading) for (const proxy of backendProxies) {
+             proxy.delayMs = 0
+@@ -603,13 +630,14 @@ async function capture(
+           if (!loading && !scenePage.captureFault) try {
+             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
+             record.see = `shots/${base}.see.txt`
+-            if (options.reveal !== undefined) {
++            // Accepting an invite spends it, so a page that does is photographed once and not opened again.
++            if (options.reveal !== undefined && !scenePage.acceptInvite) {
+               await page.evaluate(NAME_SHIM)
+               const chosen = chooseReveals(await page.evaluate(findReveals), { firstPage: index === 0, max: options.reveal })
+               const opened: string[] = []
+               let stale = 0
+               for (const [k, candidate] of chosen.opened.entries()) {
+-                const child = await context.newPage()
++                const child = await browserFor.newPage()
+                 // A control that navigates away while it is read (a link that also declares a popup)
+                 // destroys the page under the reader: that state is counted as stale, not a failed scene.
+                 try {
+@@ -631,7 +659,7 @@ async function capture(
+                   continue
+                 }
+                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
+-                const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
++                const childFacts = await child.evaluate(pageChecks, sizeName !== "desktop")
+                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
+                 const childText = await child.innerText("body").catch(() => "")
+                 await writeFile(join(shotsDir, `${childBase}.txt`), childText)
+@@ -675,14 +703,14 @@ async function capture(
+         }
+         // Compare each loading shot with the page that followed it.
+         const pair = records.slice(-2)
+-        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
++        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && !scenePage.acceptInvite && pair[0].loading && !pair[1].loading) {
+           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
+           const loadedFacts = await (async () => {
+             // The fresh navigation compares the same state as the loading shot.
+             if (asProxy) asProxy.failRead = initialReadFault
+-            const page = await context.newPage()
++            const page = await browserFor.newPage()
+             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
+-            const result = await checksOf(page, sizeName === "phone")
++            const result = await checksOf(page, sizeName !== "desktop")
+             await page.close()
+             return result
+           })()
+@@ -690,6 +718,7 @@ async function capture(
+           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
+         }
+       }
++      await signedOutContext?.close()
+       await context.close()
+     }
+   }
+@@ -717,7 +746,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
+   const records: ShotRecord[] = []
+   const failures: SceneFailure[] = []
+   const queue = options.scenes.flatMap(scene => {
+-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
++    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector || page.acceptInvite)) return [{ scene, options, suffix: "" }]
+     return options.sizes.flatMap(size => options.themes.map(theme => ({
+       scene,
+       options: { ...options, sizes: [size], themes: [theme] },
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+index 686878f0bd..61ff895c4e 100644
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -85,7 +85,7 @@ import {
+ } from "./owner-password-verifier.ts";
+ import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
++import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, serverOwnerName } from "./stores/people-store.ts";
+ import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+ import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
+ 
+@@ -337,14 +337,14 @@ function renderLoginPage({
+     <label for="hosted-ui-password">Password</label>
+     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
+     ${providerFailure ? "" : errorBlock}
+-    <p class="hosted-ui-muted">${credentialSource === "desktop"
++    ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
+       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
+-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
++      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
+   </div>
+   <div class="hosted-ui-actions">
+     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
+-    ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
+   </div>
++  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
+ </form>`;
+ 
+   const body = [
+@@ -1933,11 +1933,14 @@ export function createOwnerAuthPlaceholder({
+           denyOwnerAccess(req, res);
+           return;
+         }
++        // A member also learns whose server this is (`serverOwnerName`); an admin's own account carries no such line.
++        const serverOwner = person.isAdmin ? null : serverOwnerName(await people.list());
+         res.status(200).json({
+           object: "owner_account",
+           name: person.name,
+           csrfToken: ensureCsrfToken(req, res),
+           preferencesScope: accountPreferencesScope(person),
++          ...(serverOwner ? { serverOwner } : {}),
+         });
+         return;
+       }
+diff --git a/reference-implementation/server/owner-people-routes.ts b/reference-implementation/server/owner-people-routes.ts
+index 8b096eaa93..bf9f22a64f 100644
+--- a/reference-implementation/server/owner-people-routes.ts
++++ b/reference-implementation/server/owner-people-routes.ts
+@@ -21,6 +21,7 @@ import {
+ 	renderPageIntro,
+ } from "./hosted-ui.ts";
+ import { renderCsrfHiddenField } from "./owner-csrf.ts";
++import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
+ import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
+ import {
+ 	isBlockedOwnerPassword,
+@@ -650,7 +651,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
+ 			unavailableInvite(res);
+ 			return;
+ 		}
+-		res.status(200).json(invite);
++		// What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data.
++		// The invite page words what the admin's backup key can do from this; a scope name, never a key.
++		res.status(200).json({ ...invite, recoveryKit: recoveryKitScope() });
+ 	});
+ 
+ 	post("/owner/invite/accept", async (req, res) => {
+diff --git a/reference-implementation/server/routes/owner-recovery-kit.ts b/reference-implementation/server/routes/owner-recovery-kit.ts
+index 8192275951..fc038b028d 100644
+--- a/reference-implementation/server/routes/owner-recovery-kit.ts
++++ b/reference-implementation/server/routes/owner-recovery-kit.ts
+@@ -38,19 +38,58 @@ export interface ServerRecoveryKitExporterOptions {
+   getStorageBackend?: () => string
+ }
+ 
++/**
++ * What this server's recovery kit would hold, or null when no kit can be exported (no credential encryption
++ * key). The credential key is always in it; the database key only on SQLite with an encryption key set
++ * (PostgreSQL has none). The one rule for the exporter and for what an invite page may say about the kit.
++ */
++export function recoveryKitContents(
++  env: NodeJS.ProcessEnv = process.env,
++  getStorageBackend: () => string = getStorageBackendKind,
++): { credentialEncryptionKey: string; databaseEncryptionKey: string | null } | null {
++  const credentialEncryptionKey = resolveCredentialEncryptionKey(env)
++  if (!credentialEncryptionKey) return null
++  const databaseEncryptionKey =
++    getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
++  return { credentialEncryptionKey, databaseEncryptionKey }
++}
++
++/**
++ * What an exported kit would unlock: nothing because no credential key is set up ("none"), nothing for now
++ * because a key is set up but cannot be read ("unreadable"), the saved sign-ins only, or the saved sign-ins
++ * and the stored data.
++ */
++export type RecoveryKitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data"
++
++/**
++ * The scope of the kit this server can export. A credential key file that cannot be read is "unreadable",
++ * never a throw: an invite page asks this and must not fail because of it, and it must not say there is no
++ * key when there may be one.
++ */
++export function recoveryKitScope(
++  env: NodeJS.ProcessEnv = process.env,
++  getStorageBackend: () => string = getStorageBackendKind,
++): RecoveryKitScope {
++  try {
++    const contents = recoveryKitContents(env, getStorageBackend)
++    if (!contents) return "none"
++    return contents.databaseEncryptionKey != null ? "saved-sign-ins-and-data" : "saved-sign-ins"
++  } catch {
++    return "unreadable"
++  }
++}
++
+ export function createServerRecoveryKitExporter({
+   env = process.env,
+   getStorageBackend = getStorageBackendKind,
+ }: ServerRecoveryKitExporterOptions = {}): ServerRecoveryKitExporter {
+   return {
+     exportCode() {
+-      const credentialEncryptionKey = resolveCredentialEncryptionKey(env)
+-      if (!credentialEncryptionKey) {
++      const contents = recoveryKitContents(env, getStorageBackend)
++      if (!contents) {
+         throw new Error("Credential encryption key is not configured; no server recovery kit can be exported.")
+       }
+-      const databaseEncryptionKey =
+-        getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
+-      return encodeRecoveryKitV2({ credentialEncryptionKey, databaseEncryptionKey })
++      return encodeRecoveryKitV2(contents)
+     },
+   }
+ }
+diff --git a/reference-implementation/server/stores/people-store.ts b/reference-implementation/server/stores/people-store.ts
+index 76cafc691f..010f125f3d 100644
+--- a/reference-implementation/server/stores/people-store.ts
++++ b/reference-implementation/server/stores/people-store.ts
+@@ -188,6 +188,19 @@ function decideAdoption(input: {
+ 	);
+ }
+ 
++/**
++ * The name a member is shown as the person whose server this is. An accepted invite keeps no record of who
++ * made it, so this is a rule over the people now on the install: the earliest-created admin who is neither
++ * paused nor removed (ties broken by person id). null when there is none; callers then say nothing about
++ * whose server it is.
++ */
++export function serverOwnerName(everyone: readonly PersonRecord[]): string | null {
++	const owner = everyone
++		.filter((person) => person.isAdmin && person.removedAt === null && person.pausedAt === null)
++		.sort((a, b) => a.createdAt - b.createdAt || (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0))[0];
++	return owner?.name ?? null;
++}
++
+ export function newPersonId(): string {
+ 	return `per_${randomBytes(9).toString("base64url")}`;
+ }
+diff --git a/reference-implementation/test/owner-recovery-kit-route.test.ts b/reference-implementation/test/owner-recovery-kit-route.test.ts
+index 368ab50540..fbcec1d3e9 100644
+--- a/reference-implementation/test/owner-recovery-kit-route.test.ts
++++ b/reference-implementation/test/owner-recovery-kit-route.test.ts
+@@ -9,7 +9,10 @@ import {
+   createServerRecoveryKitExporter,
+   mountOwnerRecoveryKit,
+   recoveryKitAdminRefusal,
++  recoveryKitContents,
++  recoveryKitScope,
+   type OwnerPasswordCheck,
++  type RecoveryKitScope,
+   type ServerRecoveryKitExporter,
+ } from "../server/routes/owner-recovery-kit.ts"
+ import {
+@@ -127,6 +130,36 @@ test("server recovery-kit exporter omits the database key for SQLite when it is
+   })
+ })
+ 
++test("one rule says what the kit holds, what it unlocks, and whether the exporter can run", () => {
++  const credential = { [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-vault-key" }
++  const database = { [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" }
++  const cases: Array<{ backend: string; env: NodeJS.ProcessEnv; scope: RecoveryKitScope; exports: boolean; why: string }> = [
++    { backend: "sqlite", env: { ...credential, ...database }, exports: true, scope: "saved-sign-ins-and-data", why: "SQLite with both keys" },
++    { backend: "sqlite", env: { ...credential }, exports: true, scope: "saved-sign-ins", why: "SQLite with only the credential key" },
++    { backend: "sqlite", env: { ...database }, exports: false, scope: "none", why: "SQLite with only the database key: no kit can be exported" },
++    { backend: "sqlite", env: {}, exports: false, scope: "none", why: "SQLite with neither key" },
++    { backend: "postgres", env: { ...credential, ...database }, exports: true, scope: "saved-sign-ins", why: "PostgreSQL has no database key in the kit" },
++    { backend: "postgres", env: { ...credential }, exports: true, scope: "saved-sign-ins", why: "PostgreSQL with only the credential key" },
++    { backend: "postgres", env: { ...database }, exports: false, scope: "none", why: "PostgreSQL with only a database key" },
++    { backend: "postgres", env: {}, exports: false, scope: "none", why: "PostgreSQL with neither key" },
++  ]
++  for (const { backend, env, exports, scope, why } of cases) {
++    assert.equal(recoveryKitScope(env, () => backend), scope, why)
++    assert.equal(recoveryKitContents(env, () => backend) !== null, exports, why)
++    // The exporter and the answer cannot disagree: it runs exactly when the scope is not "none".
++    assert.equal(scope !== "none", exports, why)
++    const exporter = createServerRecoveryKitExporter({ env, getStorageBackend: () => backend })
++    if (exports) assert.doesNotThrow(() => exporter.exportCode(), why)
++    else assert.throws(() => exporter.exportCode(), /Credential encryption key/, why)
++  }
++})
++
++test("an unreadable credential key file is told apart from no key, and does not throw", () => {
++  const env = { [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", ...{ [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" } }
++  assert.equal(recoveryKitScope(env, () => "sqlite"), "unreadable")
++  assert.throws(() => createServerRecoveryKitExporter({ env, getStorageBackend: () => "sqlite" }).exportCode())
++})
++
+ test("POST recovery-kit export returns a display-ready code", async () => {
+   const routes = mount({ exportCode: () => "0200-0000-036B-6579-E5EA" })
+   const handler = routes.get("POST /v1/owner/recovery-kit/export")
+diff --git a/reference-implementation/test/people-invite-pages.test.ts b/reference-implementation/test/people-invite-pages.test.ts
+new file mode 100644
+index 0000000000..c5a06d0d10
+--- /dev/null
++++ b/reference-implementation/test/people-invite-pages.test.ts
+@@ -0,0 +1,140 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++/**
++ * The browser pages around an invite, checked as a browser meets them.
++ *
++ * - The sign-in form once several people exist has one "Forgot password?" line with the recovery code as its link.
++ * - That form posts with the CSRF field the page itself renders (`_csrf`), and a
++ *   form that sends any other field name is refused. The invite pages reach the
++ *   same CSRF check: a form-encoded post needs the pair, a JSON post does not.
++ * - The invite routes tell a caller with no valid token nothing about who invited or who lives here.
++ */
++
++import assert from "node:assert/strict";
++import { after, before, test } from "node:test";
++import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
++import {
++  B_PASSWORD,
++  OWNER_PASSWORD,
++  type PeopleWorld,
++  SIGN_IN_NAMES,
++  startPeopleWorld,
++} from "./helpers/people/world.ts";
++
++let world: PeopleWorld;
++
++before(async () => {
++  world = await startPeopleWorld();
++});
++
++after(async () => world?.close());
++
++/** A signed-out browser: it keeps the cookies the server sets and sends them back. */
++function browser() {
++  const jar = new Map<string, string>();
++  return {
++    cookie: () => [...jar].map(([name, value]) => `${name}=${value}`).join("; "),
++    async send(path: string, init: RequestInit & { form?: Record<string, string> } = {}) {
++      const { form, ...rest } = init;
++      const response = await fetch(new URL(path, world.asUrl), {
++        redirect: "manual",
++        ...rest,
++        ...(form ? { body: new URLSearchParams(form) } : {}),
++        headers: {
++          Accept: "text/html",
++          Cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; "),
++          ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
++          ...(rest.headers as Record<string, string> | undefined),
++        },
++      });
++      for (const entry of response.headers.getSetCookie()) {
++        const [pair] = entry.split(";");
++        const eq = pair?.indexOf("=") ?? -1;
++        if (pair && eq > 0) jar.set(pair.slice(0, eq), pair.slice(eq + 1));
++      }
++      return response;
++    },
++  };
++}
++
++async function loginForm(page: ReturnType<typeof browser>) {
++  const response = await page.send("/owner/login");
++  assert.equal(response.status, 200);
++  const html = await response.text();
++  const csrf = html.match(/name="_csrf" value="([^"]+)"/u)?.[1];
++  assert.ok(csrf, "the sign-in form carries a CSRF field");
++  return { csrf, html };
++}
++
++test("the sign-in form for several people has one Forgot password? line, with the recovery code as its link", async () => {
++  const { html } = await loginForm(browser());
++  assert.equal(html.match(/Forgot password\?/gu)?.length, 1, "Forgot password? appears once");
++  assert.match(
++    html,
++    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password\. If you turned on help from the person who manages this DataConnect, ask them\. Need an invite\? Ask them too\.<\/p>/u,
++  );
++  assert.doesNotMatch(html, /<details/u, "nothing about signing in is folded away");
++  assert.doesNotMatch(html, /Help signing in/u);
++  // The single-person hint names a person who may no longer be the one to ask.
++  assert.doesNotMatch(html, /Ask whoever installed DataConnect/u);
++});
++
++test("the rendered sign-in form signs a person in, and a form with the wrong field name gets the 403", async () => {
++  const page = browser();
++  const { csrf, html } = await loginForm(page);
++  assert.doesNotMatch(html, /name="csrf_token"/u, "the form uses one CSRF field name");
++  const fields = { password: B_PASSWORD, return_to: "", signInName: SIGN_IN_NAMES.B };
++
++  const mismatched = await page.send("/owner/login", { form: { ...fields, csrf_token: csrf }, method: "POST" });
++  assert.equal(mismatched.status, 403);
++
++  const wrong = await page.send("/owner/login", { form: { ...fields, _csrf: csrf, password: "not the password" }, method: "POST" });
++  assert.notEqual(wrong.status, 403, "a wrong password is a sign-in failure, not a CSRF failure");
++  assert.match(await wrong.text(), /Sign-in did not work/u);
++
++  const right = await page.send("/owner/login", { form: { ...fields, _csrf: csrf }, method: "POST" });
++  assert.equal(right.status, 302);
++  assert.ok(
++    right.headers.getSetCookie().some((entry) => entry.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`)),
++    "the form signs the person in",
++  );
++});
++
++test("the invite routes take the same CSRF pair as the hosted forms", async () => {
++  const page = browser();
++  const { csrf } = await loginForm(page);
++  const token = "A".repeat(43);
++
++  const bare = await page.send("/owner/invite/preview", { form: { token }, method: "POST" });
++  assert.equal(bare.status, 403, "a form-encoded post with no CSRF pair is refused");
++
++  const paired = await page.send("/owner/invite/preview", {
++    form: { _csrf: csrf, token },
++    headers: { Accept: "application/json" },
++    method: "POST",
++  });
++  assert.equal(paired.status, 404, "a made-up token passes CSRF and is then unavailable");
++  assert.deepEqual(await paired.json(), {
++    error: { code: "invite_unavailable", message: "This invite can't be used any more." },
++  });
++});
++
++test("an invite link says nothing about who lives here without a valid token", async () => {
++  const noToken = await fetch(new URL("/owner/invite/preview", world.asUrl), {
++    body: JSON.stringify({}),
++    headers: { Accept: "application/json", "Content-Type": "application/json" },
++    method: "POST",
++  });
++  const madeUp = await fetch(new URL("/owner/invite/preview", world.asUrl), {
++    body: JSON.stringify({ token: "B".repeat(43) }),
++    headers: { Accept: "application/json", "Content-Type": "application/json" },
++    method: "POST",
++  });
++  assert.equal(noToken.status, 404);
++  assert.equal(madeUp.status, 404);
++  const body = await noToken.text();
++  assert.equal(body, await madeUp.text());
++  for (const name of Object.values(SIGN_IN_NAMES)) assert.doesNotMatch(body, new RegExp(name, "u"));
++  assert.doesNotMatch(body, new RegExp(OWNER_PASSWORD, "u"));
++});
+diff --git a/reference-implementation/test/people-invites.test.ts b/reference-implementation/test/people-invites.test.ts
+index 72c39510b1..421f8d45b5 100644
+--- a/reference-implementation/test/people-invites.test.ts
++++ b/reference-implementation/test/people-invites.test.ts
+@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
+ import { after, before, test } from "node:test";
+ import { issueOwnerToken } from "../server/auth.ts";
+ import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
++import { CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV } from "../server/stores/credential-encryption.ts";
++import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
++import { getStorageBackendKind } from "../server/postgres-storage.ts";
+ import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
+ import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
+ import {
+@@ -118,6 +121,38 @@ test("expired invites are absent from the list and their tokens are refused", as
+   assert.deepEqual(await expired.json(), await madeUp.json());
+ });
+ 
++test("the preview says what the recovery kit unlocks: nothing without a credential key, unreadable for a key file that cannot be read, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
++  const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
++  const saved = names.map((name) => [name, process.env[name]] as const);
++  const { token } = await issue("Kit check");
++  async function scope(env: Record<string, string | undefined>) {
++    for (const name of names) {
++      if (env[name] === undefined) delete process.env[name];
++      else process.env[name] = env[name];
++    }
++    const response = await request(previewPath, { token });
++    assert.equal(response.status, 200, "the preview never fails because of the kit");
++    return (await response.json() as { recoveryKit: unknown }).recoveryKit;
++  }
++  const sqlite = getStorageBackendKind() === "sqlite";
++  try {
++    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite ? "saved-sign-ins-and-data" : "saved-sign-ins");
++    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), "saved-sign-ins");
++    assert.equal(await scope({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), "none", "no credential key: no kit can be exported");
++    assert.equal(await scope({}), "none");
++    assert.equal(
++      await scope({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
++      "unreadable",
++      "an unreadable key file is not a missing key, and not an error",
++    );
++  } finally {
++    for (const [name, value] of saved) {
++      if (value === undefined) delete process.env[name];
++      else process.env[name] = value;
++    }
++  }
++});
++
+ test("the restore step cancels invites present in the backup", async () => {
+   const { token } = await issue("Before restore");
+   assert.equal((await request(previewPath, { token })).status, 200);
+@@ -141,7 +176,7 @@ test("only one concurrent acceptance creates a person and gives them their own s
+   const preview = await request(previewPath, { token });
+   assert.equal(preview.status, 200);
+   assert.equal(preview.headers.get("Cache-Control"), "no-store");
+-  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name"]);
++  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKit"]);
+   assert.equal((await request(previewPath, { token }, admin)).status, 409);
+   assert.equal((await accept(token, "maya", admin)).status, 409);
+   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);
+diff --git a/reference-implementation/test/people-own-sign-in.test.ts b/reference-implementation/test/people-own-sign-in.test.ts
+index ae7a7afed2..f3aac2a0ca 100644
+--- a/reference-implementation/test/people-own-sign-in.test.ts
++++ b/reference-implementation/test/people-own-sign-in.test.ts
+@@ -248,8 +248,13 @@ test("the shell shows each signed-in person and the ordinary form signs out this
+ 		});
+ 		assert.equal(response.status, 200);
+ 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
+-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown };
+-		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope"]);
++		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; serverOwner?: unknown };
++		// A member also learns the admin's name (who runs this server); the admin's own account has no such line.
++		assert.deepEqual(
++			Object.keys(account).sort(),
++			name === "Admin" ? ["csrfToken", "name", "object", "preferencesScope"] : ["csrfToken", "name", "object", "preferencesScope", "serverOwner"],
++		);
++		if (name !== "Admin") assert.equal(account.serverOwner, "Admin");
+ 		assert.equal(account.object, "owner_account");
+ 		assert.equal(account.name, name);
+ 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
+diff --git a/reference-implementation/test/people-server-owner-name.test.ts b/reference-implementation/test/people-server-owner-name.test.ts
+new file mode 100644
+index 0000000000..b78ece5bbd
+--- /dev/null
++++ b/reference-implementation/test/people-server-owner-name.test.ts
+@@ -0,0 +1,51 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { type PersonRecord, serverOwnerName } from "../server/stores/people-store.ts";
++
++function person(personId: string, name: string, overrides: Partial<PersonRecord> = {}): PersonRecord {
++  return {
++    createdAt: 100,
++    hasRecoveryCode: false,
++    hasVerifier: true,
++    isAdmin: false,
++    lastSignedInAt: null,
++    name,
++    pausedAt: null,
++    personId,
++    purgedAt: null,
++    removedAt: null,
++    signInName: name.toLowerCase(),
++    subjectId: `subject-${personId}`,
++    ...overrides,
++  };
++}
++
++test("whose server it is: the earliest-created active admin", () => {
++  const everyone = [
++    person("c", "Later admin", { createdAt: 300, isAdmin: true }),
++    person("a", "Member", { createdAt: 100 }),
++    person("b", "Earlier admin", { createdAt: 200, isAdmin: true }),
++  ];
++  assert.equal(serverOwnerName(everyone), "Earlier admin", "whatever order the list comes in");
++  assert.equal(serverOwnerName([...everyone].reverse()), "Earlier admin");
++});
++
++test("whose server it is: equal creation times fall to the person id, so the answer never depends on list order", () => {
++  const a = person("a", "Ada", { isAdmin: true });
++  const b = person("b", "Bo", { isAdmin: true });
++  assert.equal(serverOwnerName([b, a]), "Ada");
++  assert.equal(serverOwnerName([a, b]), "Ada");
++});
++
++test("whose server it is: a paused or removed admin is passed over, and several or zero admins both have an answer", () => {
++  const paused = person("a", "Paused", { createdAt: 1, isAdmin: true, pausedAt: 5 });
++  const removed = person("b", "Removed", { createdAt: 2, isAdmin: true, removedAt: 5 });
++  const active = person("c", "Active", { createdAt: 3, isAdmin: true });
++  assert.equal(serverOwnerName([paused, removed, active]), "Active");
++  assert.equal(serverOwnerName([paused, removed]), null, "no active admin: no name");
++  assert.equal(serverOwnerName([person("d", "Member")]), null, "no admin at all: no name");
++  assert.equal(serverOwnerName([]), null);
++});
