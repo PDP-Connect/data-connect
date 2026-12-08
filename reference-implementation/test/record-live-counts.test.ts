@@ -18,7 +18,7 @@ import pg from "pg";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
-import type { RecordLiveCountsSqlite } from "../server/record-live-counts.ts";
+import type { RecordLiveCountsSqliteSeeder } from "../server/record-live-counts.ts";
 import {
   countPostgresLiveRecords,
   countSqliteLiveRecords,
@@ -101,19 +101,47 @@ const TRANSITIONS: Array<{ name: string; sql: string; params: unknown[] }> = [
     sql: "DELETE FROM records WHERE connector_instance_id = ? AND record_key = ?",
     params: [OTHER, "m1"],
   },
+  {
+    name: "second tombstone",
+    sql: "INSERT_TOMBSTONE",
+    params: [OTHER, "messages", "o2"],
+  },
+  {
+    name: "tombstone revived by the ingest upsert",
+    sql: "UPSERT_LIVE",
+    params: [OTHER, "messages", "o2"],
+  },
+  {
+    name: "live record re-ingested by the ingest upsert",
+    sql: "UPSERT_LIVE",
+    params: [OTHER, "messages", "o1"],
+  },
+  {
+    name: "every record of a connection deleted at once",
+    sql: "DELETE FROM records WHERE connector_instance_id = ?",
+    params: [OTHER],
+  },
 ];
 
-/** Resolves INSERT_LIVE / INSERT_TOMBSTONE and the boolean literals for one engine. */
+/**
+ * Resolves INSERT_LIVE / INSERT_TOMBSTONE / UPSERT_LIVE and the boolean
+ * literals for one engine. UPSERT_LIVE has the conflict shape of the ingest
+ * upsert: a re-ingested record is made live again.
+ */
 function engineSql(engine: "sqlite" | "postgres", sql: string): string {
   const yes = engine === "sqlite" ? "1" : "TRUE";
   const no = engine === "sqlite" ? "0" : "FALSE";
   let text = sql.replaceAll("TRUE", yes).replaceAll("FALSE", no);
-  if (sql === "INSERT_LIVE" || sql === "INSERT_TOMBSTONE") {
-    const deleted = sql === "INSERT_LIVE" ? no : yes;
+  if (sql === "INSERT_LIVE" || sql === "INSERT_TOMBSTONE" || sql === "UPSERT_LIVE") {
+    const deleted = sql === "INSERT_TOMBSTONE" ? yes : no;
     const pkColumn = engine === "postgres" ? ", primary_key_text" : "";
     const pkValue = engine === "postgres" ? ", 'pk'" : "";
     text = `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, deleted${pkColumn})
             VALUES ('probe', ?, ?, ?, '{}', '${NOW}', ${deleted}${pkValue})`;
+    if (sql === "UPSERT_LIVE") {
+      text += ` ON CONFLICT (connector_instance_id, stream, record_key)
+                  DO UPDATE SET record_json = excluded.record_json, deleted = ${no}`;
+    }
   }
   if (engine === "postgres") {
     let index = 0;
@@ -122,8 +150,14 @@ function engineSql(engine: "sqlite" | "postgres", sql: string): string {
   return text;
 }
 
-function sqlite(): RecordLiveCountsSqlite {
-  return getDb() as unknown as RecordLiveCountsSqlite;
+function sqlite(): RecordLiveCountsSqliteSeeder {
+  return getDb() as unknown as RecordLiveCountsSqliteSeeder;
+}
+
+function seedSqlite(id: string): void {
+  getDb()
+    .transaction(() => seedSqliteRecordLiveCounts(SCOPE, sqlite(), id, NOW))
+    .immediate();
 }
 
 function sqliteRun(sql: string, params: unknown[]): void {
@@ -150,8 +184,8 @@ test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write
       null,
       "an unseeded connection has no trusted count"
     );
-    seedSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE, NOW);
-    seedSqliteRecordLiveCounts(SCOPE, sqlite(), OTHER, NOW);
+    seedSqlite(SOURCE);
+    seedSqlite(OTHER);
     for (const step of TRANSITIONS) {
       sqliteRun(step.sql, step.params);
       assertSqliteExact(step.name);
@@ -170,15 +204,32 @@ test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write
   }
 });
 
-test("SQLite: writes made while the triggers were missing drop every seed until reseeded", () => {
+test("SQLite: writes made while the triggers were missing or changed drop every seed until reseeded", () => {
   initDb(":memory:");
   try {
-    seedSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE, NOW);
+    assert.throws(
+      () => seedSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE, NOW),
+      /inside a write transaction/,
+      "a seed outside a transaction could interleave with a writer"
+    );
+    seedSqlite(SOURCE);
+    installSqliteRecordLiveCounts(SCOPE, sqlite());
+    assert.notEqual(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), null, "an unchanged install keeps seeds");
+
     sqlite().exec("DROP TRIGGER pdpp_record_live_counts_insert");
     sqliteRun("INSERT_LIVE", [SOURCE, "messages", "unseen"]);
     installSqliteRecordLiveCounts(SCOPE, sqlite());
-    assert.equal(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), null);
-    seedSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE, NOW);
+    assert.equal(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), null, "a missing trigger drops seeds");
+
+    seedSqlite(SOURCE);
+    sqlite().exec(`DROP TRIGGER pdpp_record_live_counts_delete;
+      CREATE TRIGGER pdpp_record_live_counts_delete AFTER DELETE ON records BEGIN SELECT 1; END;`);
+    sqliteRun("DELETE FROM records WHERE connector_instance_id = ? AND record_key = ?", [SOURCE, "unseen"]);
+    installSqliteRecordLiveCounts(SCOPE, sqlite());
+    assert.equal(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), null, "a changed trigger drops seeds");
+
+    sqliteRun("INSERT_LIVE", [SOURCE, "messages", "seen"]);
+    seedSqlite(SOURCE);
     assertSqliteExact("reseeded", [SOURCE]);
     assert.deepEqual(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), [{ liveCount: 1, stream: "messages" }]);
   } finally {
@@ -322,7 +373,7 @@ test("PostgreSQL: a writer that starts during a seed waits and is counted once",
   });
 });
 
-test("PostgreSQL: TRUNCATE or missing triggers drop every seed until reseeded", {
+test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every seed until reseeded", {
   skip: PG_SKIP,
 }, async () => {
   await withPostgres(async (databaseUrl) => {
@@ -334,6 +385,13 @@ test("PostgreSQL: TRUNCATE or missing triggers drop every seed until reseeded", 
       assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null, "TRUNCATE leaves no trusted count");
 
       await seedPg(client, SOURCE);
+      await installPostgresRecordLiveCounts(SCOPE, client);
+      assert.notEqual(
+        await readPostgresRecordLiveCounts(SCOPE, client, SOURCE),
+        null,
+        "an unchanged install keeps seeds"
+      );
+
       await client.query("DROP TRIGGER pdpp_record_live_counts ON records");
       await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen"]);
       await installPostgresRecordLiveCounts(SCOPE, client);
@@ -342,8 +400,44 @@ test("PostgreSQL: TRUNCATE or missing triggers drop every seed until reseeded", 
         null,
         "a trigger gap leaves no trusted count"
       );
+
+      await seedPg(client, SOURCE);
+      await client.query("ALTER TABLE records DISABLE TRIGGER pdpp_record_live_counts");
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen-disabled"]);
+      await installPostgresRecordLiveCounts(SCOPE, client);
+      assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null, "a disabled trigger drops seeds");
+
+      await seedPg(client, SOURCE);
+      await client.query(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+        RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen-replaced"]);
+      await installPostgresRecordLiveCounts(SCOPE, client);
+      assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null, "a replaced function drops seeds");
+
       await seedPg(client, SOURCE);
       await assertPostgresExact(client, "reseeded", [SOURCE]);
+    });
+  });
+});
+
+test("PostgreSQL: a seed outside a READ COMMITTED transaction is rejected", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 1, async ([client]) => {
+      assert.ok(client);
+      await assert.rejects(seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW), /transaction blocks/);
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await assert.rejects(seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW), /READ COMMITTED/);
+      await client.query("ROLLBACK");
+      assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null);
+
+      await client.query("BEGIN");
+      await client.query("SET LOCAL lock_timeout = '7s'");
+      await seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW);
+      const timeout = await client.query<{ value: string }>("SELECT current_setting('lock_timeout') AS value");
+      assert.equal(timeout.rows[0]?.value, "7s", "the seed restores the caller's lock timeout");
+      await client.query("COMMIT");
     });
   });
 });

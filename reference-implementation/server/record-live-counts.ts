@@ -14,8 +14,10 @@
  *
  * A count is trusted only for a connection listed in `record_live_count_seeds`.
  * Seeding replaces the connection's counts with a grouped count of its live
- * records. Triggers that were missing (a fresh install, a restore, a rebuilt
- * table) drop every seed, so counts are never trusted across a gap.
+ * records. Install compares the triggers and functions it finds with the ones
+ * it creates. Anything missing, disabled or different (a fresh install, a
+ * restore, a rebuilt table, a hand edit) drops every seed, so counts are never
+ * trusted across a gap.
  *
  * Seeding is safe beside concurrent writers. On SQLite, writes are serialized.
  * On PostgreSQL, the row trigger takes a shared transaction lock on the
@@ -42,6 +44,11 @@ export interface RecordLiveCountsSqlite {
     all(...params: unknown[]): unknown[];
     get(...params: unknown[]): unknown;
   };
+}
+
+/** A SQLite connection that reports whether a transaction is open, for seeding. */
+export interface RecordLiveCountsSqliteSeeder extends RecordLiveCountsSqlite {
+  readonly inTransaction: boolean;
 }
 
 /** Minimal PostgreSQL client surface (a pool client or `pg.Client`). */
@@ -79,16 +86,7 @@ export function installSqliteRecordLiveCounts(_scope: SystemScope, raw: RecordLi
       seeded_at TEXT NOT NULL
     );
   `);
-  const present = raw
-    .prepare(
-      `SELECT COUNT(*) AS n FROM sqlite_master
-        WHERE type = 'trigger' AND tbl_name = 'records' AND name IN (${TRIGGER_NAMES_SQLITE.map(() => "?").join(", ")})`
-    )
-    .get(...TRIGGER_NAMES_SQLITE) as { n: number };
-  if (present.n !== TRIGGER_NAMES_SQLITE.length) {
-    // Writes may have happened without the triggers: nothing here is exact.
-    raw.exec("DELETE FROM record_live_count_seeds; DELETE FROM record_live_counts;");
-  }
+  const before = sqliteTriggerFingerprint(raw);
   raw.exec(`
     DROP TRIGGER IF EXISTS pdpp_record_live_counts_insert;
     DROP TRIGGER IF EXISTS pdpp_record_live_counts_update;
@@ -115,15 +113,33 @@ export function installSqliteRecordLiveCounts(_scope: SystemScope, raw: RecordLi
         ${sqliteDelta("OLD.connector_instance_id", "OLD.stream", -1, "1")}
       END;
   `);
+  if (sqliteTriggerFingerprint(raw) !== before) {
+    // The triggers were missing or different, so writes may have been missed.
+    raw.exec("DELETE FROM record_live_count_seeds; DELETE FROM record_live_counts;");
+  }
+}
+
+function sqliteTriggerFingerprint(raw: RecordLiveCountsSqlite): string {
+  const rows = raw
+    .prepare(
+      `SELECT name, sql FROM sqlite_master
+        WHERE type = 'trigger' AND tbl_name = 'records' AND name IN (${TRIGGER_NAMES_SQLITE.map(() => "?").join(", ")})
+        ORDER BY name`
+    )
+    .all(...TRIGGER_NAMES_SQLITE);
+  return JSON.stringify(rows);
 }
 
 /** Replaces one connection's counts with a grouped count. Run in a write transaction. */
 export function seedSqliteRecordLiveCounts(
   _scope: SystemScope,
-  raw: RecordLiveCountsSqlite,
+  raw: RecordLiveCountsSqliteSeeder,
   connectorInstanceId: string,
   now: string
 ): void {
+  if (!raw.inTransaction) {
+    throw new Error("seedSqliteRecordLiveCounts must run inside a write transaction");
+  }
   raw.prepare("DELETE FROM record_live_counts WHERE connector_instance_id = ?").run(connectorInstanceId);
   raw
     .prepare(
@@ -186,6 +202,11 @@ const POSTGRES_TRIGGER = "pdpp_record_live_counts";
  */
 const SEED_LOCK_CLASS = 74_201;
 const POSTGRES_TRUNCATE_TRIGGER = "pdpp_record_live_counts_truncate";
+const POSTGRES_FUNCTIONS = [
+  "pdpp_record_live_count_apply",
+  "pdpp_record_live_count_row",
+  "pdpp_record_live_count_truncate",
+] as const;
 
 /** Creates the count tables, functions and triggers in one transaction. */
 export async function installPostgresRecordLiveCounts(
@@ -220,15 +241,7 @@ async function installPostgresRecordLiveCountsInTransaction(
       seeded_at TEXT NOT NULL
     );
   `);
-  const present = await client.query<{ n: string }>(
-    `SELECT COUNT(*) AS n FROM pg_trigger
-      WHERE tgrelid = 'records'::regclass AND tgname = ANY($1::text[]) AND NOT tgisinternal`,
-    [[POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER]]
-  );
-  if (Number(present.rows[0]?.n ?? 0) !== 2) {
-    // Writes may have happened without the triggers: nothing here is exact.
-    await client.query("DELETE FROM record_live_count_seeds; DELETE FROM record_live_counts;");
-  }
+  const before = await postgresTriggerFingerprint(client);
   await client.query(`
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
     RETURNS VOID
@@ -282,12 +295,35 @@ async function installPostgresRecordLiveCountsInTransaction(
       AFTER TRUNCATE ON records
       FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_truncate();
   `);
+  if ((await postgresTriggerFingerprint(client)) !== before) {
+    // The triggers or functions were missing, disabled or different, so writes
+    // may have been missed.
+    await client.query("DELETE FROM record_live_count_seeds; DELETE FROM record_live_counts;");
+  }
+}
+
+/** Definition and enabled state of every trigger and function the counts rely on. */
+async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Promise<string> {
+  const result = await client.query<{ fingerprint: string }>(
+    `SELECT COALESCE(json_agg(item ORDER BY item.kind, item.name, item.def), '[]')::text AS fingerprint FROM (
+       SELECT 'trigger' AS kind, t.tgname::text AS name, t.tgenabled::text AS state, pg_get_triggerdef(t.oid) AS def
+         FROM pg_trigger t
+        WHERE t.tgrelid = 'records'::regclass AND t.tgname = ANY($1::text[]) AND NOT t.tgisinternal
+       UNION ALL
+       SELECT 'function', p.proname::text, NULL, pg_get_functiondef(p.oid)
+         FROM pg_proc p
+        WHERE p.proname = ANY($2::text[]) AND p.pronamespace = to_regnamespace(current_schema())
+     ) item`,
+    [[POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER], [...POSTGRES_FUNCTIONS]]
+  );
+  return result.rows[0]?.fingerprint ?? "[]";
 }
 
 /**
  * Replaces one connection's counts with a grouped count. Run inside a
- * READ COMMITTED transaction: the grouped count is a statement after the
- * exclusive lock, so it sees every writer the lock waited for.
+ * READ COMMITTED transaction, and commit soon after: the grouped count is a
+ * statement after the exclusive lock, so it sees every writer the lock waited
+ * for. Rejects any other calling context.
  */
 export async function seedPostgresRecordLiveCounts(
   _scope: SystemScope,
@@ -295,10 +331,21 @@ export async function seedPostgresRecordLiveCounts(
   connectorInstanceId: string,
   now: string
 ): Promise<void> {
+  // SAVEPOINT fails outside a transaction block, where the lock would release
+  // after its own statement.
+  await client.query("SAVEPOINT pdpp_record_live_count_seed; RELEASE SAVEPOINT pdpp_record_live_count_seed");
+  const isolation = await client.query<{ level: string }>("SELECT current_setting('transaction_isolation') AS level");
+  if (isolation.rows[0]?.level !== "read committed") {
+    // A snapshot taken before the lock could miss a writer the lock waited for.
+    throw new Error("seedPostgresRecordLiveCounts must run in a READ COMMITTED transaction");
+  }
   // A queued exclusive request also holds back new writers of this connection,
-  // so give up quickly rather than stall ingest; the caller retries later.
-  await client.query("SET LOCAL lock_timeout = '2s'");
+  // so give up quickly rather than stall ingest; the caller retries later. The
+  // caller's own timeout is restored once the lock is held.
+  const previous = await client.query<{ value: string }>("SELECT current_setting('lock_timeout') AS value");
+  await client.query("SELECT set_config('lock_timeout', '2s', true)");
   await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [SEED_LOCK_CLASS, connectorInstanceId]);
+  await client.query("SELECT set_config('lock_timeout', $1, true)", [previous.rows[0]?.value ?? "0"]);
   await client.query("DELETE FROM record_live_counts WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query(
     `INSERT INTO record_live_counts (connector_instance_id, stream, live_count)
