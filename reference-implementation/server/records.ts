@@ -198,7 +198,11 @@ async function lexicalIndexDeleteByConnectorStream(args: RecordIndexStreamIdenti
 }
 
 async function semanticIndexDeleteByConnectorStream(args: RecordIndexStreamIdentity): Promise<void> {
-  await (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStream(args);
+  const semanticModule = await import(SEMANTIC_INDEX_MODULE);
+  await semanticModule.semanticIndexDeleteByConnectorStream(
+    await semanticModule.resolveSemanticConnectionScope(args.connectorInstanceId),
+    args
+  );
 }
 
 type HookContext = Record<string, unknown>;
@@ -2844,6 +2848,8 @@ async function maintainRecordIndexesWithinPermit(
 
   const lexicalModule = await import(LEXICAL_INDEX_MODULE);
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
+  // The index work acts for the person who owns this connection.
+  const semanticScope = await semanticModule.resolveSemanticConnectionScope(connectorInstanceId);
 
   let computedLexical: ComputedLexicalFields | null = null;
   let computedSemantic: ComputedSemanticEntries | null = null;
@@ -2881,7 +2887,7 @@ async function maintainRecordIndexesWithinPermit(
       recordKey,
       stream,
     });
-    computedSemantic = await semanticModule.computeSemanticEntries({
+    computedSemantic = await semanticModule.computeSemanticEntries(semanticScope, {
       connectorId,
       connectorInstanceId,
       data,
@@ -2928,7 +2934,7 @@ async function maintainRecordIndexesWithinPermit(
         }
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
-          await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
+          await semanticModule.applySemanticDeleteWithClient(semanticScope, client, { connectorInstanceId, recordKey, stream });
           return;
         }
         if (computedLexical) {
@@ -2941,7 +2947,7 @@ async function maintainRecordIndexesWithinPermit(
           });
         }
         if (computedSemantic) {
-          await semanticModule.applySemanticEntriesWithClient(client, {
+          await semanticModule.applySemanticEntriesWithClient(semanticScope, client, {
             computed: computedSemantic,
             connectorId,
             connectorInstanceId,
@@ -2966,7 +2972,7 @@ async function maintainRecordIndexesWithinPermit(
     }
     if (op === "delete") {
       lexicalModule.applyLexicalDeleteSync({ connectorInstanceId, recordKey, stream });
-      semanticModule.applySemanticDeleteSync({ connectorId, connectorInstanceId, recordKey, stream });
+      semanticModule.applySemanticDeleteSync(semanticScope, { connectorId, connectorInstanceId, recordKey, stream });
       return;
     }
     if (computedLexical) {
@@ -2979,7 +2985,7 @@ async function maintainRecordIndexesWithinPermit(
       });
     }
     if (computedSemantic) {
-      semanticModule.applySemanticEntriesSync({
+      semanticModule.applySemanticEntriesSync(semanticScope, {
         computed: computedSemantic,
         connectorId,
         connectorInstanceId,

@@ -14,6 +14,7 @@ import {
 } from "../server/records.ts";
 import { lexicalIndexBackfillForManifest as lexicalIndexBackfillForManifestUntyped } from "../server/search.ts";
 import { buildSemanticSearchPlanForGrant as buildSemanticSearchPlanForGrantUntyped } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 // queryRecords/getRecord/lexicalIndexBackfillForManifest are imported from
@@ -81,7 +82,7 @@ interface SemanticSearchPlanInput {
 // single-hop cast to the type above.
 function buildSemanticSearchPlanForGrant(input: SemanticSearchPlanInput): SemanticSearchPlanEntry[] {
   const untyped = buildSemanticSearchPlanForGrantUntyped as (input: unknown) => unknown;
-  return untyped(input) as SemanticSearchPlanEntry[];
+  return untyped({ scope: TEST_PERSON_SCOPE, ...input }) as SemanticSearchPlanEntry[];
 }
 
 const CONNECTOR_ID = "instance-records";

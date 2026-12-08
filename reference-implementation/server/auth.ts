@@ -6448,9 +6448,10 @@ export async function registerConnector(
   // === false at startServer time) or when no stream declares semantic_fields.
   const { semanticIndexBackfillForManifest, getSemanticBackend } = await import("./search-semantic.ts");
   if (getSemanticBackend()) {
-    await semanticIndexBackfillForManifest({
+    // Registering a connector rebuilds the search index for every connection of it, whoever owns each.
+    await semanticIndexBackfillForManifest(systemScope("rebuild the search index for every connection of a newly registered connector"), {
       manifest: storedManifest as NonNullable<
-        NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[0]>["manifest"]
+        NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[1]>["manifest"]
       >,
     });
   }

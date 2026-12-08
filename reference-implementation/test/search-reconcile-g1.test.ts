@@ -14,6 +14,7 @@ import {
   resetVectorIndexForTests,
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import {
   isSearchIndexScopeDirty,
   listDirtySearchIndexScopes,
@@ -222,7 +223,7 @@ test("G1: reconciling a removed stream keeps the semantic index of a declared si
       );
       assert.equal(outcome.accepted, true);
     }
-    await semanticIndexBackfillForManifest({
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
       manifest: { ...both, storage_binding: { connector_instance_id: instance } },
       orphanStreamCleanup: false,
     });

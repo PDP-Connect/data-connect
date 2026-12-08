@@ -33,6 +33,7 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { LocalTransformerExecutorError } from "./local-transformer-executor.ts";
+import { systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresBulkTransaction } from "./postgres-storage.ts";
 import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
@@ -40,6 +41,7 @@ import {
   backendStorageIdentity,
   getSemanticBackend,
   hasSemanticIndexState,
+  resolveSemanticConnectionScope,
   SemanticBackfillIncompleteError,
   SemanticWorkAdmissionError,
   semanticIndexBackfillForManifest,
@@ -60,7 +62,7 @@ interface ConnectorManifestRow {
 }
 
 type LexicalBackfillOptions = Parameters<typeof lexicalIndexBackfillForManifest>[0];
-type SemanticBackfillOptions = Parameters<typeof semanticIndexBackfillForManifest>[0];
+type SemanticBackfillOptions = Parameters<typeof semanticIndexBackfillForManifest>[1];
 
 async function getRegisteredManifestById(connectorId: string): Promise<Record<string, unknown> | null> {
   if (isPostgresStorageBackend()) {
@@ -224,7 +226,7 @@ async function runScopeBackfills(
   // this connection needs the semantic pass to remove it. Deleting through
   // the fenced repair path needs the backend, so without one the scope stays
   // dirty and is retried when a backend is configured.
-  if (!(semanticFieldsDeclared || semanticBackend) && (await hasSemanticIndexState({ connectorInstanceId, stream }))) {
+  if (!(semanticFieldsDeclared || semanticBackend) && (await hasSemanticIndexState(await resolveSemanticConnectionScope(connectorInstanceId), { connectorInstanceId, stream }))) {
     await recordScopeRetainedEvidence(
       scope,
       generation,
@@ -244,7 +246,9 @@ async function runScopeBackfills(
     // The lexical sentinel names only the removed stream. Semantic orphan
     // cleanup treats every stream the manifest does not name as an orphan, so
     // it must see the full declared stream list or it drops healthy siblings.
-    await semanticIndexBackfillForManifest({
+    // A reconcile round names only the connection that changed; the rebuild still walks the
+    // connections of its connector, so it runs under an install-wide scope.
+    await semanticIndexBackfillForManifest(systemScope("reconcile the search index of one changed connection"), {
       generation,
       manifest: removedStream ? { ...pinnedManifest, streams: manifest.streams as unknown[] } : pinnedManifest,
       orphanStreamCleanup: removedStream,

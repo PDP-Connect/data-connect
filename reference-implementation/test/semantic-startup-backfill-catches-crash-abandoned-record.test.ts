@@ -39,6 +39,7 @@ import {
   semanticIndexBackfillForManifest,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE, TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -178,7 +179,7 @@ test("startup semantic backfill catches a record whose index maintenance never r
     // backfill catch a newly under-indexed record?) actually test anything;
     // on a cold DB with no meta row, `!metaRow` alone forces a full rebuild
     // regardless of the count-sync logic, which doesn't discriminate.
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
 
     // Record 2: simulate crash-abandoned deferred index work — durable write
     // happened (deferIndexes: true skips maintainRecordIndexes entirely, same
@@ -188,7 +189,7 @@ test("startup semantic backfill catches a record whose index maintenance never r
     });
 
     // Second backfill pass = "server restarted again" with meta already in place.
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
 
     // If backfill is a real repair mechanism, a second explicit backfill call
     // (simulating "server restarted again") should find nothing left to do,
@@ -219,7 +220,7 @@ test("startup semantic backfill repairs same-key A→B content when counts alrea
     await registerConnector(semanticManifest, {
       backfillRetrievalIndexes: false,
     });
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
 
     const { getDb } = await import("../server/db.ts");
     const read = () =>
@@ -242,7 +243,7 @@ test("startup semantic backfill repairs same-key A→B content when counts alrea
     await ingestRecord(target("cin_crash_gap_identity"), record("items", "k1", "semantic input B"), {
       deferIndexes: true,
     });
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
 
     const after = read();
     assert.ok(after.input_identity);
@@ -268,9 +269,9 @@ test("semantic backfill removes an entry when its declared field becomes empty",
     await registerConnector(semanticManifest, {
       backfillRetrievalIndexes: false,
     });
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
     await ingestRecord(target("cin_semantic_empty"), record("items", "k1", ""), { deferIndexes: true });
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest });
     const { getDb } = await import("../server/db.ts");
     const indexed = getDb()
       .prepare(
@@ -326,12 +327,12 @@ test("a 501-field manifest publishes bounded batches and restart embeds only the
       throw new Error("field batch interruption");
     });
     const backfillManifest = manifest as NonNullable<
-      NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[0]>["manifest"]
+      NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[1]>["manifest"]
     >;
-    await assert.rejects(semanticIndexBackfillForManifest({ manifest: backfillManifest }), /field batch interruption/);
+    await assert.rejects(semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: backfillManifest }), /field batch interruption/);
     assert.equal(calls, 500, "the first publication batch contains at most 500 field pairs");
     __setSemanticRepairPhaseHookForTest(null);
-    await semanticIndexBackfillForManifest({ manifest: backfillManifest });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: backfillManifest });
     assert.equal(calls, 501, "restart must reuse the first 500 identities and embed only the missing field");
     const table = getDb().vectorIndexKind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
     assert.equal(
@@ -458,13 +459,13 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         streams: manifest.streams.filter((s) => s.name === stream),
       });
       async function repair(stream = "items") {
-        await semanticIndexBackfillForManifest({
+        await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
           manifest: pinned(stream),
           orphanStreamCleanup: false,
         });
       }
       async function repairWithLog(stream: string, log: (message: string) => void) {
-        await semanticIndexBackfillForManifest({
+        await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
           log,
           manifest: pinned(stream),
           orphanStreamCleanup: false,
@@ -698,12 +699,12 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           await registerConnector(noFields, { backfillRetrievalIndexes: false });
           const pinnedNoFields = { ...noFields, connector_instance_id: f.instance };
           const logs: string[] = [];
-          await semanticIndexBackfillForManifest({
+          await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
             log: (message) => logs.push(message),
             manifest: pinnedNoFields,
             orphanStreamCleanup: false,
           });
-          await semanticIndexBackfillForManifest({
+          await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
             log: (message) => logs.push(message),
             manifest: pinnedNoFields,
             orphanStreamCleanup: false,
@@ -818,7 +819,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             record("items", "k1", "other instance"),
             { deferIndexes: true }
           );
-          await semanticIndexBackfillForManifest({
+          await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
             manifest: { ...f.pinned(), connector_instance_id: otherInstance },
             orphanStreamCleanup: false,
           });
@@ -947,7 +948,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             const scope = required(
               (await listDirtySearchIndexScopes(1000)).find((s) => s.connectorInstanceId === f.instance)
             );
-            const computed = await computeSemanticEntries({
+            const computed = await computeSemanticEntries(TEST_PERSON_SCOPE, {
               connectorId: f.connector,
               connectorInstanceId: f.instance,
               stream: "items",
@@ -989,7 +990,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
                 "UPDATE search_index_dirty SET dirty = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = 'items'",
                 [f.instance]
               );
-              await applySemanticEntriesWithClient(peer, {
+              await applySemanticEntriesWithClient(TEST_PERSON_SCOPE, peer, {
                 connectorId: f.connector,
                 connectorInstanceId: f.instance,
                 stream: "items",
@@ -1060,7 +1061,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               assert.notEqual(childPid, parentPid, "the reintroduction must use a separate PostgreSQL session");
             });
             await assert.rejects(
-              semanticIndexBackfillForManifest({ manifest: removedManifest }),
+              semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: removedManifest }),
               /reintroduced during derived repair/
             );
             assert.equal(reintroduced, true);
@@ -1114,7 +1115,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             streams: f.manifest.streams.filter((stream) => stream.name !== "items"),
           };
           await assert.rejects(
-            semanticIndexBackfillForManifest({ manifest: removedManifest }),
+            semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: removedManifest }),
             /manifest is unavailable/,
             "absence of both authority rows must not authorize removed-stream deletion"
           );
@@ -1497,7 +1498,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             other: "b",
           });
           const dml = await f.writes();
-          await semanticIndexUpsert({
+          await semanticIndexUpsert(TEST_PERSON_SCOPE, {
             connectorId: f.connector,
             connectorInstanceId: f.instance,
             stream: "items",

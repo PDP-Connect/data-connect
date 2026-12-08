@@ -33,6 +33,7 @@ import {
   makeStubBackend,
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { countDirtySearchIndexScopes, listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -316,10 +317,10 @@ async function assertStaleSemanticPageRejected(): Promise<void> {
       },
       { deferIndexes: true }
     );
-    const stale = semanticIndexBackfillForManifest({ manifest: semanticManifest("subject") });
+    const stale = semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest("subject") });
     await entered.promise;
     await registerConnector(semanticManifest("title"), { backfillRetrievalIndexes: false });
-    await semanticIndexBackfillForManifest({ manifest: semanticManifest("title") });
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: semanticManifest("title") });
     const staleRejected = assert.rejects(stale, MANIFEST_REVISION_CHANGED);
     resume.release();
     await staleRejected;
@@ -687,7 +688,7 @@ test("SQLite: stale semantic backfill checks its manifest before vector-index in
       { deferIndexes: true }
     );
     await registerConnector(b, { backfillRetrievalIndexes: false });
-    await assert.rejects(semanticIndexBackfillForManifest({ manifest: a }), MANIFEST_REVISION_CHANGED);
+    await assert.rejects(semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest: a }), MANIFEST_REVISION_CHANGED);
     assert.equal(dimensionsRead, false);
   } finally {
     configureSemanticBackend(null);

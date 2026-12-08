@@ -1588,7 +1588,8 @@ async function runRetrievalStartupBackfill({
       });
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
-        await semanticIndexBackfillForManifest({
+        // The startup pass walks every connection on the install, whoever owns it.
+        await semanticIndexBackfillForManifest(systemScope("rebuild the search index for every connection at startup"), {
           generation,
           log: (msg) => logger.info(msg),
           manifest: manifest as never,

@@ -75,6 +75,7 @@ import {
   semanticIndexBackfillForManifest,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE, TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { createBlobStore } from "../server/stores/blob-store.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -543,7 +544,7 @@ if (POSTGRES_URL) {
         ]
       );
 
-      await semanticIndexBackfillForManifest({ manifest });
+      await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest });
 
       const pgRows = await postgresQuery(
         "SELECT scope_key, record_key FROM semantic_search_blob WHERE connector_instance_id = $1 ORDER BY scope_key, record_key",
@@ -1636,7 +1637,7 @@ if (POSTGRES_URL) {
         ["shared"]
       );
 
-      await semanticIndexUpsert({
+      await semanticIndexUpsert(TEST_PERSON_SCOPE, {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {
@@ -1648,7 +1649,7 @@ if (POSTGRES_URL) {
         recordKey: "a",
         stream,
       });
-      await semanticIndexUpsert({
+      await semanticIndexUpsert(TEST_PERSON_SCOPE, {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {

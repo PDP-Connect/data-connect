@@ -515,11 +515,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchRecordsMaxVersion: ReadOneQuery;
   readonly searchRecordsPageAfterVersion: ReadManyQuery;
   readonly searchRecordsPageNonDeleted: ReadManyQuery;
-  readonly searchSemanticBlobCountAll: ReadOneQuery;
-  readonly searchSemanticBlobCountByScope: ReadOneQuery;
-  readonly searchSemanticBlobDeleteByConnector: MutationQuery;
   readonly searchSemanticBlobDeleteByRecordAndStreamPrefix: MutationQuery;
-  readonly searchSemanticBlobDeleteByScope: MutationQuery;
   // Semantic retrieval — BLOB-flat vector store.
   readonly searchSemanticBlobUpsert: MutationQuery;
   readonly searchSemanticMetaDeleteAll: MutationQuery;
@@ -543,18 +539,12 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticRecordsGetRecordByKey: ReadOneQuery;
   // Semantic retrieval — record paging for backfill scans + counts + lookups.
   readonly searchSemanticRecordsPageNonDeleted: ReadManyQuery;
-  readonly searchSemanticRowidCountAll: ReadOneQuery;
-  readonly searchSemanticRowidCountByScope: ReadOneQuery;
   readonly searchSemanticRowidDeleteAll: MutationQuery;
-  readonly searchSemanticRowidDeleteByConnector: MutationQuery;
   readonly searchSemanticRowidDeleteByIdentity: MutationQuery;
-  readonly searchSemanticRowidDeleteByScope: MutationQuery;
   readonly searchSemanticRowidGetRowidByIdentity: ReadOneQuery;
   readonly searchSemanticRowidInsert: MutationQuery;
-  readonly searchSemanticRowidPageByConnector: ReadManyQuery;
   // Semantic retrieval — sqlite-vec sidecar rowid mapping.
   readonly searchSemanticRowidPageByRecordAndStreamPrefix: ReadManyQuery;
-  readonly searchSemanticRowidPageByScope: ReadManyQuery;
   readonly searchSemanticSnapshotsDeleteAll: MutationQuery;
   readonly searchSemanticSnapshotsGetById: ReadOneQuery;
   // Semantic retrieval — opaque-cursor snapshots.
@@ -1056,24 +1046,14 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Semantic retrieval — BLOB-flat vector store.
     "searchSemanticBlobUpsert",
     "searchSemanticBlobDeleteByRecordAndStreamPrefix",
-    "searchSemanticBlobDeleteByScope",
-    "searchSemanticBlobDeleteByConnector",
-    "searchSemanticBlobCountAll",
-    "searchSemanticBlobCountByScope",
     // Semantic retrieval — sqlite-vec virtual-table introspection.
     "searchSemanticVecGetTableSql",
     // Semantic retrieval — sqlite-vec sidecar rowid mapping.
     "searchSemanticRowidPageByRecordAndStreamPrefix",
-    "searchSemanticRowidPageByScope",
-    "searchSemanticRowidPageByConnector",
     "searchSemanticRowidGetRowidByIdentity",
     "searchSemanticRowidInsert",
     "searchSemanticRowidDeleteByIdentity",
-    "searchSemanticRowidDeleteByScope",
-    "searchSemanticRowidDeleteByConnector",
     "searchSemanticRowidDeleteAll",
-    "searchSemanticRowidCountAll",
-    "searchSemanticRowidCountByScope",
     // Semantic retrieval — drift detection metadata.
     "searchSemanticMetaExistsByStream",
     "searchSemanticMetaDeleteByStream",
