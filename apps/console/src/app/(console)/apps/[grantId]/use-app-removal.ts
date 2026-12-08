@@ -18,8 +18,11 @@ export function useAppRemoval(
   );
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  /** `only` narrows the removal to some of this app's registrations; without it every registration of the app goes. */
-  async function remove(key: string, source?: AppAccessSourceIdentity, only?: string[]) {
+  /**
+   * `only` narrows the removal to some of this app's registrations; without it every registration of the app goes.
+   * `removedKey` is what a finished removal records when it differs from the question and failure key.
+   */
+  async function remove(key: string, source?: AppAccessSourceIdentity, only?: string[], removedKey = key) {
     setBusy(true);
     setError(null);
     const result = practice
@@ -37,7 +40,7 @@ export function useAppRemoval(
       return;
     }
     setQuestion(null);
-    setRemoved((previous) => [...previous, key]);
+    setRemoved((previous) => [...previous, removedKey]);
     if (!practice) {
       router.refresh();
     }
