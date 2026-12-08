@@ -123,6 +123,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  // A person who is not an admin asked to install a catalog version other than the current one.
+  connector_version_not_current: 403,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
   // A revision exists but is not in a state the requested transition allows

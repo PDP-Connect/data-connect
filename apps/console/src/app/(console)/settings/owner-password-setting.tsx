@@ -10,7 +10,7 @@ import {
   changeOwnerPasswordAction,
   requestDesktopOwnerPasswordChangeAction,
 } from "./owner-password-actions.ts"
-import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
+import { OwnerCredentialSetting, PER_PERSON_SIGN_IN } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -23,13 +23,15 @@ import { Field } from "../components/field.tsx";
  */
 export function OwnerPasswordSetting({
   canReveal = false,
+  credentialRevealPeopleAllowed = true,
   passwordSet = true,
   source,
   practice = false,
 }: {
   practice?: boolean
   canReveal?: boolean
-  managedDesktop?: boolean
+  /** The server's `credential_reveal_people_allowed`: false once there are two or more people; shows the per-person sentence instead of a reveal button. */
+  credentialRevealPeopleAllowed?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
   source: OwnerPasswordSource
@@ -123,17 +125,19 @@ export function OwnerPasswordSetting({
     return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
   }
 
-  if (source === "desktop" && !canReveal) {
+  if (source === "desktop" && !canReveal && credentialRevealPeopleAllowed) {
     return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
   }
 
   if (source === "desktop") {
     return (
       <div className="rr-g-stack">
-        <p className="rr-g-second">
-          {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
-        </p>
-        {canReveal ? <OwnerCredentialSetting practice={practice} /> : null}
+        {credentialRevealPeopleAllowed ? (
+          <p className="rr-g-second">
+            {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
+          </p>
+        ) : null}
+        {canReveal || !credentialRevealPeopleAllowed ? <OwnerCredentialSetting practice={practice} revealPeopleAllowed={credentialRevealPeopleAllowed} /> : null}
         {message ? (
           <p className="rr-g-second" role="status">
             {message}
@@ -152,6 +156,7 @@ export function OwnerPasswordSetting({
 
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
+      {credentialRevealPeopleAllowed ? null : <p className="rr-g-second">{PER_PERSON_SIGN_IN}</p>}
       <p className="rr-g-second">
         Use at least 15 characters. This browser stays signed in. Your other
         devices are signed out.

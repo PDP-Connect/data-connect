@@ -149,6 +149,15 @@ test("old Apps and Activity redirects keep the query string", async () => {
   });
 });
 
+test("only the one-segment grant revoke address is the protocol endpoint; longer addresses ending in revoke still redirect", async () => {
+  assert.ok(nextConfig.redirects, "next.config.mjs must declare redirects()");
+  const redirects = await nextConfig.redirects();
+  assert.equal(resolveLikeNext(redirects, "/grants/a/b/revoke")?.destination, "/apps/a/b/revoke");
+  assert.equal(resolveLikeNext(redirects, "/grants/packages/pkg-1/revoke")?.destination, "/apps/grant-packages/pkg-1/revoke");
+  assert.equal(resolveLikeNext(redirects, "/grants/approvals/revoke/more")?.destination, "/apps/approvals/revoke/more");
+  assert.equal(resolveLikeNext(redirects, "/grants/grant-1/revoke"), null);
+});
+
 test("the grant-revoke protocol endpoint is not redirected, and unrelated addresses are untouched", async () => {
   assert.ok(nextConfig.redirects, "next.config.mjs must declare redirects()");
   const redirects = await nextConfig.redirects();

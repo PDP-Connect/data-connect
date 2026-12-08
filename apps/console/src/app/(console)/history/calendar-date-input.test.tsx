@@ -6,13 +6,15 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {JSDOM} from "jsdom";
 import {CalendarDateInput} from "./calendar-date-input.tsx";
+import {PersonDateProvider} from "./person-date-context.tsx";
 Object.assign(globalThis,{React});
-for(const [value,display] of [["","Choose a date"],["2026-11-25","25 Nov 2026"]]) {
+// The year is left out in the current year, so the date is checked with and without it.
+for(const [value,display] of [["","Choose a date"],["2026-11-25",/^(?:.*)25 Nov(?: 2026)?(?:.*)$/]] as const) {
  test(`calendar date keeps its native ISO contract: ${value}`,()=>{
-  const dom=new JSDOM(renderToStaticMarkup(<form><CalendarDateInput name="date" defaultValue={value} aria-label="Date" /></form>));
+  const dom=new JSDOM(renderToStaticMarkup(<PersonDateProvider settings={{language:"en-GB",zone:0}}><form><CalendarDateInput name="date" defaultValue={value} aria-label="Date" /></form></PersonDateProvider>));
   const input=dom.window.document.querySelector("input");assert.ok(input);
   assert.equal(input.type,"date");assert.equal(input.value,value);
   assert.equal(new dom.window.FormData(input.form ?? undefined).get("date"),value);
-  assert.ok(dom.window.document.body.textContent?.includes(display ?? ""));dom.window.close();
+  const text=dom.window.document.body.textContent ?? "";assert.ok(typeof display==="string" ? text.includes(display) : display.test(text),text);dom.window.close();
  });
 }

@@ -41,7 +41,7 @@ test("nothing declared, nothing in the list, or a value that is not a list: no t
 });
 
 test("the preview carries the text, so every list and the conversation word it the same way", () => {
-  const roles = { content: "primary-title", role: "actor", attachment_ids: "attachments" } as const;
+  const roles = { content: "primary-title", role: "actor" } as const;
   const preview = buildRecordPreview("message", { content: "", role: "user", ...ids }, null, roles, [{ field: "attachment_ids" }]);
   assert.equal(preview?.attachments, "3 files");
   assert.equal(buildRecordPreview("message", { content: "", role: "user", ...ids }, null, roles)?.attachments, undefined);

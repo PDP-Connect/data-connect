@@ -2,22 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { declaredAttachmentsFromMetadata, isContentlessRecord } from "@pdpp/display";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordRow, isMixedFeedRow } from "./explore-presentation.ts";
-import { presentPartRow } from "../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
+import { readingEntries, readingViewEdge, type ReadingStream } from "../sources/lib/reading-view.ts";
 
 const source = { connection_id: "chat-1", connector_display_name: "Chat", connector_id: "chat", connector_instance_id: "chat-1", display_name: "Chat", membership_state: "complete" as const, streams: [] };
-const message = (extra: Record<string, unknown>, files: Record<string, unknown>) => ({
+const message = (files: Record<string, unknown>): ReadingStream => ({
   name: "messages",
+  cursor_field: "occurred_at",
+  query: { range_filters: { occurred_at: ["gte", "lt"] } },
   relationships: [{ cardinality: "has_one", foreign_key: "conversation_id", name: "conversation", stream: "conversations" }],
-  schema: { properties: { id: { type: "string" }, conversation_id: { type: "string" }, role: { type: "string", x_pdpp_role: "actor" }, content: { type: "string", x_pdpp_role: "primary-title" }, ...extra, files } },
+  schema: { properties: { id: { type: "string" }, occurred_at: { type: "string", format: "date-time" }, conversation_id: { type: "string" }, role: { type: "string", x_pdpp_role: "actor" }, content: { type: "string", x_pdpp_role: "primary-title" }, files } },
 });
-const conversations = { name: "conversations", schema: { properties: { id: { type: "string" }, title: { type: "string", x_pdpp_role: "primary-title" } } } };
-const manifestWith = (files: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ connector_id: "chat", streams: [conversations, message(extra, files)] });
+const conversations: ReadingStream = { name: "conversations", schema: { properties: { id: { type: "string" }, title: { type: "string", x_pdpp_role: "primary-title" } } } };
+const manifestWith = (files: Record<string, unknown>) => ({ connector_id: "chat", streams: [conversations, message(files)] });
 const record = (data: Record<string, unknown>) => ({ connector_id: "chat", connector_instance_id: "chat-1", data: { id: "m", conversation_id: "c1", role: "user", content: "", ...data }, emitted_at: "2026-12-05T10:00:00Z", object: "timeline_record" as const, record_key: "m", stream: "messages" });
-const asList = async (manifest: unknown, data: Record<string, unknown>) => {
-  const [entry] = await presentTimelineRecords([record(data)], [source], { listConnectorManifests: async () => [manifest] } as never);
-  return { shown: isMixedFeedRow(entry!), title: exploreRecordRow(entry!).title };
+const now = Date.parse("2026-12-05T12:00:00Z");
+const asList = async (manifest: ReturnType<typeof manifestWith>, data: Record<string, unknown>) => {
+  const row = record(data);
+  const stream = manifest.streams[1]!;
+  // Production browse removes contentless rows before paging. This synthetic
+  // boundary uses the same source declaration and shared predicate, then
+  // renders the received row through the real presentation adapter.
+  if (isContentlessRecord(stream, manifest.streams, row.data)) return { shown: false };
+  const [entry] = await presentTimelineRecords([row], [source], { listConnectorManifests: async () => [manifest] } as never);
+  assert.ok(entry);
+  return { shown: isMixedFeedRow(entry), title: exploreRecordRow(entry, now, 0, "en-US").title };
 };
 const declaredNames = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { id: { type: "string" }, filename: { type: "string", x_pdpp_role: "primary-title" } } } };
 const declaredIds = { type: "array", x_pdpp_role: "attachments" };
@@ -54,19 +65,30 @@ test("a message with text keeps its text; a text-less one with no attachments ro
 });
 
 test("inside the conversation the same record reads with the same words", () => {
-  const part = (files: Record<string, unknown>, data: Record<string, unknown>) =>
-    presentPartRow({
-      child: { data: { id: "m", conversation_id: "c1", role: "user", content: "", ...data }, emitted_at: "2026-12-05T10:00:00Z", id: "m" } as never,
-      connectionDisplayName: "Chat",
-      connectionId: "chat-1",
-      connectorId: "chat",
-      metadata: { field_capabilities: Object.fromEntries(Object.entries(message({}, files).schema.properties).map(([name, schema]) => [name, { granted: true, role: (schema as { x_pdpp_role?: string }).x_pdpp_role, schema, type: (schema as { x_pdpp_type?: string }).x_pdpp_type }])) } as never,
-      stream: "messages",
-    });
-  assert.equal(exploreRecordRow(part(declaredNames, threeNamed)).title, "a, b and 1 more");
-  assert.equal(exploreRecordRow(part(declaredIds, threeIds)).title, "3 files");
+  function read(files: Record<string, unknown>, data: Record<string, unknown>) {
+    const edge = readingViewEdge([conversations, message(files)], "conversations");
+    assert.ok(edge);
+    return readingEntries([{ id: "m", data: { role: "user", content: "", ...data } }], edge);
+  }
+  const label = (files: Record<string, unknown>, data: Record<string, unknown>) => {
+    const [item] = read(files, data);
+    assert.ok(item?.kind === "message");
+    return item.text;
+  };
+  assert.equal(label(declaredNames, threeNamed), "a, b and 1 more");
+  assert.equal(label(declaredIds, threeIds), "3 files");
   const nullable = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { filename: { type: ["string", "null"], x_pdpp_role: "primary-title" } } } };
-  assert.equal(exploreRecordRow(part(nullable, { files: [{ filename: "report.pdf" }] })).title, "report.pdf");
-  assert.equal(exploreRecordRow(part(declaredNames, { files: [{ filename: "a" }, { id: "y" }] })).title, "a and 1 more");
-  assert.equal(exploreRecordRow(part({ type: "array" }, threeIds)).title.startsWith("Message from"), true, "no role: not worded as files");
+  assert.equal(label(nullable, { files: [{ filename: "report.pdf" }] }), "report.pdf");
+  assert.equal(label(declaredNames, { files: [{ filename: "a" }, { id: "y" }] }), "a and 1 more");
+  assert.deepEqual(read({ type: "array" }, threeIds), []);
+});
+
+test("only granted attachment metadata can provide file names", () => {
+  assert.deepEqual(declaredAttachmentsFromMetadata({
+    field_capabilities: {
+      hidden: { granted: false, schema: declaredNames },
+      allowed: { granted: true, schema: declaredNames },
+      nonAttachment: { granted: true, role: "secondary", schema: declaredNames },
+    },
+  }), [{ field: "allowed", nameKey: "filename" }]);
 });

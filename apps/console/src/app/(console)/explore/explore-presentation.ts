@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatCalendarDate, formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
+import { DEFAULT_LANGUAGE, personDate, personDateTime } from "../history/day-cut.ts";
 import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
@@ -61,14 +62,14 @@ function humanTitleText(value: string | undefined, strict = false): string | und
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** The first human text the record carries: a title, subject, name or description field, else the body's first line, and no later line. */
-function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
+/** The first human title, subject, name or description field the record carries. */
+function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
     const text = humanTitleText(field?.value, true);
     if (text) return text;
   }
-  return humanTitleText(preview?.body?.split(/\r?\n/, 1)[0], true);
+  return undefined;
 }
 
 /** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
@@ -77,27 +78,47 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & { snippet?: string | undefined };
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
+  snippet?: string | undefined;
+  /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
+  zone?: ViewerTimeZone;
+};
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
-  const named = humanTitleText(preview?.title) ?? firstHumanText(preview);
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
+  const named = humanTitleText(preview?.title);
+  const fallback = preview?.titleFallback;
+  const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
+  const fromActor = actor ? `From ${actor}` : undefined;
+  const fieldText = firstHumanField(preview);
+  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
+  // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
+  // a kind without a title (chat) is named by its first line of text.
+  // Explicit title/body keeps the existing ordering. Files replace only the
+  // synthetic actor name when the record contains no readable text of its own.
+  const files = bodyText === undefined ? preview?.attachments : undefined;
+  return named ?? fieldText ?? files ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
+}
+
+/** How a date is written: the person's language, and the clock that decides which year is the current one. */
+export type TitleDates = { language: string; now?: number };
+
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
+  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
-  // A record that carries only files is named by them, in words the conversation shares.
-  const files = preview?.attachments?.replace(/\s+/g, " ").trim();
-  if (files) return { fromKind: false, title: files };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt) : "") || connectionDisplayName?.trim();
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
 }
 
 /**
  * A record is never titled by its kind. In order: the declared title; the first human
- * text it carries (title, subject, name or description, then its declared body); the date
+ * text it carries (title, subject, name or description, then its body), or "From <sender>" when its
+ * kind declares a title this record lacks; the date
  * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
  */
-export function exploreRecordTitle(entry: TitleInput): string {
-  return resolveRecordTitle(entry).title;
+export function exploreRecordTitle(entry: TitleInput & TitleDates): string {
+  return resolveRecordTitle(entry, entry).title;
 }
 
 export function exploreKindLabel(stream: string): string {
@@ -127,26 +148,48 @@ export function exploreDataSourceRows(
   }));
 }
 
+/** The line a shown record with nothing of its own to lead with reads: a grey "No text", never an empty line. */
+export interface RecordLead {
+  readonly muted: boolean;
+  readonly text: string;
+}
+
+export function recordLead(entry: { hasOwnContent?: boolean | undefined }): RecordLead | undefined {
+  return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now = Date.now(), local = false) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
-    time: exploreRecordTime(entry.displayAt, now, local ? Intl.DateTimeFormat().resolvedOptions().timeZone : 0),
-    title: exploreRecordTitle(entry),
+    time: exploreRecordTime(entry.displayAt, now, zone, language),
+    title: exploreRecordTitle({ ...entry, language, now, zone }),
   };
 }
 
-export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone = 0): string {
+export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone, language: string, now = Date.now()): string {
   const day = recordCalendarDay(value, zone);
-  return day ? formatCalendarDate(new Date(`${day}T00:00:00Z`)) : "";
+  return day ? personDate(day, zone, language, now) : "";
+}
+
+/**
+ * A record's own timestamp on its page: the date with the time of day ("Dec 4, 1:00 PM"). A written day has no
+ * time of day and reads as a date; within a week of `now`, an instant reads relative, as in every list.
+ */
+export function exploreRecordMoment(value: string, now: number | undefined, zone: ViewerTimeZone, language: string): string {
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, zone, language, now);
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return "";
+  if (now !== undefined && Math.abs(ms - now) < 7 * 24 * 60 * 60 * 1000) return formatRelative(new Date(ms), now);
+  return personDateTime(ms, zone, language, now);
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
-export function exploreRecordTime(value: string, now = Date.now(), zone: ViewerTimeZone = 0): string {
+export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone, language: string): string {
   const date = new Date(value);
   const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone);
+  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone, language, now);
 }
 
 export function exploreCountLine(args: {
@@ -198,21 +241,9 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
   return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
 }
 
-/**
- * Whether a record leads a mixed list (Home, Explore, Newest records). Choosing a kind keeps every
- * record of it reachable. Otherwise a declared part, facet or account stays out, and so does a
- * record that its own parent key places inside a parent and that says nothing itself (an empty
- * system message): it is shown inside its parent. `hasOwnContent` is judged from the record's
- * declared fields, not from how its title would be worded; when it is unknown the record stays.
- */
-export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "belongsToParent" | "feedRole" | "hasOwnContent">>, selectedStreams: readonly string[] = []) {
-  if (selectedStreams.length > 0) {
-    return true;
-  }
-  if (entry.feedRole && entry.feedRole !== "row") {
-    return false;
-  }
-  return !(entry.belongsToParent && entry.hasOwnContent === false);
+/** Only structural feed roles are handled here. Content membership is decided before paging by the server. */
+export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "feedRole">>, selectedStreams: readonly string[] = []) {
+  return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
 
 type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;
@@ -243,7 +274,7 @@ export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonl
   };
   for (const entry of entries) {
     const previous = open[0];
-    const fallback = resolveRecordTitle(entry).fromKind;
+    const fallback = resolveRecordTitle(entry, { language: DEFAULT_LANGUAGE }).fromKind;
     if (fallback && previous && previous.connectionId === entry.connectionId && previous.connectorId === entry.connectorId && previous.stream === entry.stream && bucket(previous) === bucket(entry)) {
       open.push(entry);
       continue;
@@ -279,7 +310,10 @@ export function exploreRecordSecond(
 ): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  const { fromKind, title } = resolveRecordTitle(entry);
+  // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
+  const named = namedRecordTitle(entry.preview);
+  const fromKind = named === undefined;
+  const title = named ?? "";
   const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.

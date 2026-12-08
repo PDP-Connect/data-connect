@@ -27,6 +27,8 @@ import {
   executeAsDeviceCodeLookup,
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { RouteArg } from "./_route-contract.ts";
 import { getRegisteredClient } from "../auth.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
@@ -34,6 +36,7 @@ import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: Record<string, unknown> | null;
   readonly headers?: { readonly accept?: string };
   readonly query?: Readonly<Record<string, unknown>>;
@@ -77,6 +80,9 @@ function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSecon
     // The request itself can still be decided by id from the console's list of waiting requests.
     return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in the DataConnect console.`;
   }
+  if (code === "subject_not_permitted") {
+    return "This install approves devices for its own person only. Nothing was approved.";
+  }
   if (code === "invalid_grant" || code === "not_found" || code === "expired_token") {
     return "This request is no longer available.";
   }
@@ -84,6 +90,32 @@ function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSecon
     return "We could not check this code. Please try again.";
   }
   return `We could not ${action} this request. Please try again.`;
+}
+
+/**
+ * A device request is decided for the person in the read authority, never for a name in the form. A form that
+ * names that same person is the same thing and goes ahead; a form that names anyone else is refused, so nobody is
+ * told "approved for X" while the grant goes elsewhere. Returns true when it refused (and has replied).
+ */
+function refusesOtherSubject(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: MountAsDeviceUiContext,
+  personSubjectId: string,
+  action: DeviceAction
+): boolean {
+  const named: unknown = req.body?.subject_id;
+  if (named === undefined || named === null || named === "" || named === personSubjectId) return false;
+  replyDeviceError(
+    req,
+    res,
+    ctx,
+    403,
+    "subject_not_permitted",
+    "A device request is decided for the person signed in, not for another account.",
+    action
+  );
+  return true;
 }
 
 function replyDeviceError(
@@ -187,21 +219,21 @@ export interface OwnerDeviceAuthPendingRow {
 
 export interface MountAsDeviceUiContext {
   /** Device-decision store capabilities. */
-  deviceDecision: AsDeviceDecisionDependencies;
+  deviceDecision: Omit<AsDeviceDecisionDependencies<PersonScope>, "getByApprovalId"> & {
+    getByApprovalId: (id: string, scope: PersonScope) => ReturnType<AsDeviceDecisionDependencies["getByApprovalId"]>;
+  };
   /** Generates a fresh CSRF token and sets it in the response. */
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
   /** Issues a first-party client's owner bearer in one step; throws a typed auth error on refusal. */
   issueFirstPartyBearer: (
     clientId: string,
-    subjectId: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown> | unknown;
   /** Looks up a pending device-auth record by user_code; null if not found. */
-  getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
-  /** Default subject ID used when owner-auth is disabled and no subject_id in form body. */
-  ownerAuthDefaultSubjectId: string;
   /** Whether owner-session auth is enabled on this server instance. */
   ownerAuthEnabled: boolean;
   /** Reads the active owner session hash and credential revision from server state. */
@@ -210,8 +242,6 @@ export interface MountAsDeviceUiContext {
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
   /** Test seam for holding the request after authorization capture and before approval persistence. */
   beforeOwnerDeviceApproval?: () => Promise<void> | void;
-  /** The subject ID of the currently signed-in owner. Only valid when ownerAuthEnabled is true. */
-  ownerSubjectId: string;
   /** Human-readable display name for the provider (shown in page titles). */
   providerName: string;
   /** Renders a hidden CSRF input field for the given token. */
@@ -220,6 +250,7 @@ export interface MountAsDeviceUiContext {
   requireCsrf: MiddlewareFn;
   /** Owner-session enforcement middleware. */
   requireOwnerSession: MiddlewareFn;
+  requireReadAuthority: MiddlewareFn;
   /** Attaches a trace-id header to the response. */
   setReferenceTraceId: (res: unknown, traceId: string) => void;
   /** Hosted-UI rendering helpers injected to avoid a direct .js import. */
@@ -229,12 +260,6 @@ export interface MountAsDeviceUiContext {
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void {
-  // The owner whose code-guess budget a check spends: the session's owner, or the one default owner when sign-in
-  // is off. It never comes from a request body, so a caller cannot get a fresh budget by changing a name.
-  const lookupSubjectId = (): string => (ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId);
-  const deciderSubjectId = (named: unknown): string =>
-    ctx.ownerAuthEnabled ? ctx.ownerSubjectId : (typeof named === "string" && named) || ctx.ownerAuthDefaultSubjectId;
-
   // The code-entry form. It posts to /device/lookup with the CSRF token, so only a person's own click checks a
   // code: a page that a prefetch, a link preview or a crafted link opens shows this form and spends nothing.
   const sendCodeEntryPage = (
@@ -296,10 +321,13 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
       sendCodeEntryPage(req, res, "", { message: "Enter the code shown on your device.", status: 400 });
       return;
     }
-    // Looking a code up checks it, so it shares the owner's budget with approve and deny by code.
+    // Looking a code up checks it, so it shares the person's budget with approve and deny by code. The person
+    // comes from the read authority, never from the form, and only that person's own requests can be found.
+    const scope = ownPersonScope(req);
+    const subjectId = scope.personId;
     const looked = await executeAsDeviceCodeLookup(
-      { subjectId: lookupSubjectId(), userCode },
-      { codeGuessBudget: ctx.deviceDecision.codeGuessBudget, getByUserCode: ctx.getByUserCode }
+      { subjectId, userCode },
+      { codeGuessBudget: ctx.deviceDecision.codeGuessBudget, getByUserCode: (code) => ctx.getByUserCode(code, scope) }
     );
     if (looked.outcome === "too_many_attempts") {
       replyDeviceError(req, res, ctx, 429, "too_many_attempts", "Too many wrong codes.", "lookup", looked.retryAfterSeconds);
@@ -325,18 +353,15 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     // RAISE-RULES 1: the raw app ID and the signed-in account ID stay reachable in one folded "Details".
     const detailRows = [{ html: `<code>${ui.escapeHtml(pending.client_id)}</code>`, label: "App ID" }];
     if (ctx.ownerAuthEnabled) {
-      detailRows.push({ html: `<code>${ui.escapeHtml(ctx.ownerSubjectId)}</code>`, label: "Account ID" });
+      detailRows.push({ html: `<code>${ui.escapeHtml(subjectId)}</code>`, label: "Account ID" });
     }
     const appDetails = `<details class="hosted-ui-details"><summary>Details</summary>
 ${ui.renderKeyValueList(detailRows)}
 </details>`;
 
-    const ownerBlock = ctx.ownerAuthEnabled
-      ? ""
-      : `<div class="hosted-ui-field">
-  <label for="hosted-ui-subject_id">Account name</label>
-  <input id="hosted-ui-subject_id" name="subject_id" value="owner_local" type="text" />
-</div>`;
+    const ownerBlock = ui.renderKeyValueList([
+      { label: "Owner subject", value: subjectId },
+    ]);
 
     const csrfToken = ctx.ensureCsrfToken(req, res);
     const csrfField = ctx.renderCsrfField(csrfToken);
@@ -380,9 +405,11 @@ ${ui.renderKeyValueList(detailRows)}
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
-    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
-    const subjectId = deciderSubjectId(req.body?.subject_id);
+    // The person comes from the read authority (the session's person, or with sign-in off the install's only
+    // person), never from the form. Their code-guess budget is theirs alone (`budgetKey`).
+    const scope = ownPersonScope(req);
+    const subjectId = scope.personId;
+    if (refusesOtherSubject(req, res, ctx, subjectId, "approve")) return;
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -402,11 +429,11 @@ ${ui.renderKeyValueList(detailRows)}
         action: "approve",
         ...(authorizationFence === null ? {} : { authorizationFence }),
         approvalId: req.body?.approval_id as string | null | undefined,
-        budgetKey: lookupSubjectId(),
-        subjectId,
+        budgetKey: subjectId,
+        person: scope,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      ctx.deviceDecision
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, scope) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -449,18 +476,20 @@ ${ui.renderKeyValueList(detailRows)}
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
-    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
-    const subjectId = deciderSubjectId(req.body?.subject_id);
+    // The person comes from the read authority (the session's person, or with sign-in off the install's only
+    // person), never from the form. Their code-guess budget is theirs alone (`budgetKey`).
+    const scope = ownPersonScope(req);
+    const subjectId = scope.personId;
+    if (refusesOtherSubject(req, res, ctx, subjectId, "deny")) return;
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
         approvalId: req.body?.approval_id as string | null | undefined,
-        budgetKey: lookupSubjectId(),
-        subjectId,
+        budgetKey: subjectId,
+        person: scope,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      ctx.deviceDecision
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, scope) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -506,7 +535,7 @@ ${ui.renderKeyValueList(detailRows)}
   const ownerBearerHandler: RouteHandler = async (req, res): Promise<void> => {
     // The person comes from the session, never from the request: no `subject_id`
     // is accepted, so a body naming one is refused below.
-    const subjectId = ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId;
+    const scope = ownPersonScope(req);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence?.sessionIdHash) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
@@ -522,7 +551,7 @@ ${ui.renderKeyValueList(detailRows)}
     try {
       const bearer = await ctx.issueFirstPartyBearer(
         String(req.body?.client_id ?? ""),
-        subjectId,
+        scope,
         authorizationFence ?? undefined
       );
       res.setHeader("Content-Type", "application/json");
@@ -533,28 +562,33 @@ ${ui.renderKeyValueList(detailRows)}
     }
   };
 
-  app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>, getHandler);
+  app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority, getHandler);
   app.post(
     "/device/lookup",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     lookupHandler
   );
   app.post(
     "/device/approve",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     approveHandler
   );
   app.post(
     "/device/deny",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     denyHandler
   );
   app.post(
     "/oauth/owner_bearer",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     ownerBearerHandler
   );

@@ -8,7 +8,7 @@ interface DashboardPayload {
 
 interface DashboardClient {
   focus: () => Promise<unknown>;
-  navigate: (url: string) => Promise<unknown>;
+  navigate: (url: string) => Promise<{ url: string } | null>;
   url: string;
 }
 
@@ -148,6 +148,7 @@ const PDPP_LEGACY_URL_PREFIXES: readonly (readonly [string, string])[] = [
 ];
 const PDPP_URL_PATH_END = /[?#]/;
 const PDPP_ENCODED_SEPARATORS = /%(?:2f|5c)/i;
+const PDPP_GRANT_REVOKE_PATH = /^\/grants\/[^/]+\/revoke$/;
 
 function pdppPathOf(url: string): string {
   return url.split(PDPP_URL_PATH_END, 1)[0] ?? "";
@@ -155,7 +156,7 @@ function pdppPathOf(url: string): string {
 
 function pdppCurrentDashboardPath(path: string): string {
   // `/grants/<id>/revoke` is the server's protocol address, not a page, so it is not carried over.
-  if (path.endsWith("/revoke")) {
+  if (PDPP_GRANT_REVOKE_PATH.test(path)) {
     return path;
   }
   for (const [legacy, current] of PDPP_LEGACY_URL_PREFIXES) {
@@ -222,32 +223,104 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// This worker trusts the address declared by its own server, not the notification.
+async function pdppCurrentWebOrigin(origin: string): Promise<string> {
+  try {
+    const response = await fetch(new URL("/_ref/web-push/config", origin).href, {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok) {
+      return origin;
+    }
+    const config: unknown = await response.json();
+    if (typeof config !== "object" || config === null || !("current_web_origin" in config)) {
+      return origin;
+    }
+    const candidate = config.current_web_origin;
+    if (typeof candidate !== "string") {
+      return origin;
+    }
+    const url = new URL(candidate);
+    return url.protocol === "https:" && candidate === url.origin ? candidate : origin;
+  } catch {
+    return origin;
+  }
+}
+
+const dashboardClicks = new Map<string, Promise<void>>();
+let recentCrossOriginOpen: { url: string; expiresAt: number } | undefined;
+
+async function pdppFocusWindow(url: URL): Promise<boolean> {
+  const windows = await self.clients.matchAll({ includeUncontrolled: true, type: "window" }).catch(() => []);
+  for (const client of windows) {
+    try {
+      if (new URL(client.url).origin !== url.origin || !("focus" in client)) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: Try the next tab only if focusing this one fails.
+      await client.focus();
+      if (client.url === url.href) {
+        return true;
+      }
+      if ("navigate" in client) {
+        // biome-ignore lint/performance/noAwaitInLoops: Only reuse a tab if it reaches this exact URL.
+        const navigated = await client.navigate(url.href);
+        if (navigated?.url === url.href) {
+          return true;
+        }
+      }
+    } catch {
+      // The tab can disappear between enumeration and focus.
+    }
+  }
+  return false;
+}
+
+async function pdppOpenDashboard(path: string, workerOrigin: string): Promise<void> {
+  const currentOrigin = await pdppCurrentWebOrigin(workerOrigin);
+  const url = new URL(path, currentOrigin);
+  if (await pdppFocusWindow(url)) {
+    return;
+  }
+  const moved = currentOrigin !== workerOrigin;
+  // A moved-origin window may not be enumerable by the old service worker.
+  // Avoid a duplicate during a quick second tap without blocking a later tap.
+  if (moved && recentCrossOriginOpen?.url === url.href && recentCrossOriginOpen.expiresAt > Date.now()) {
+    return;
+  }
+  try {
+    await self.clients.openWindow(url.href);
+    if (moved) {
+      recentCrossOriginOpen = { url: url.href, expiresAt: Date.now() + 1500 };
+    }
+  } catch {
+    if (!(await pdppFocusWindow(url)) && moved) {
+      await pdppFocusWindow(new URL(path, workerOrigin));
+    }
+  }
+}
+
 self.addEventListener("notificationclick", (event) => {
   if (!isDashboardNotificationClickEvent(event)) {
     return;
   }
   event.notification.close();
-  event.waitUntil(
-    (async () => {
-      const notificationData = event.notification.data;
-      const targetUrl = pdppAllowedDashboardUrl(
-        typeof notificationData === "object" && notificationData !== null && "url" in notificationData
-          ? notificationData.url
-          : null
-      );
-      const url = (targetUrl ?? new URL(PDPP_RUNS_URL, dashboardWindow.location.origin)).href;
-      const clientList = await self.clients.matchAll({ includeUncontrolled: true, type: "window" });
-      for (const client of clientList) {
-        if ("focus" in client && new URL(client.url).origin === dashboardWindow.location.origin) {
-          // biome-ignore lint/performance/noAwaitInLoops: Preserves an established runtime, ordering, async, accessibility, or source-shape contract; covered by package verification.
-          await client.focus();
-          if ("navigate" in client) {
-            await client.navigate(url);
-          }
-          return;
-        }
-      }
-      await self.clients.openWindow(url);
-    })()
+  const notificationData = event.notification.data;
+  const targetUrl = pdppAllowedDashboardUrl(
+    typeof notificationData === "object" && notificationData !== null && "url" in notificationData
+      ? notificationData.url
+      : null
   );
+  const path = targetUrl ? `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}` : PDPP_RUNS_URL;
+  let pending = dashboardClicks.get(path);
+  if (!pending) {
+    pending = pdppOpenDashboard(path, dashboardWindow.location.origin).finally(() => {
+      dashboardClicks.delete(path);
+    });
+    dashboardClicks.set(path, pending);
+  }
+  event.waitUntil(pending);
 });

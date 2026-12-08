@@ -44,6 +44,10 @@ export interface ExplorerFeedEntry {
   accountLabel?: string | undefined;
   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
+  /** Parent context projected by the owner feed from declared relations. */
+  parentFacts?: { readonly recordKey: string; readonly stream: string; readonly title?: string } | undefined;
+  /** Exact wire instance, not a connector-type fallback. */
+  timelineInstanceId?: string | undefined;
   /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
   connectionKnown?: boolean | undefined;
   /**
@@ -51,8 +55,8 @@ export interface ExplorerFeedEntry {
    * attachment field. Undefined when the stream declares none of these, or the entry is a search hit.
    */
   hasOwnContent?: boolean | undefined;
-  /** The record's values, kept only while the entry is being presented and dropped before it reaches a page. */
-  recordData?: Record<string, unknown> | undefined;
+  /** The fields that hold a value; used while presenting, then dropped. */
+  presentFields?: readonly string[] | undefined;
   /** The source's own name ("ChatGPT"), never joined to an account. */
   sourceName?: string | undefined;
   connectionDisplayName: string | null;
@@ -217,6 +221,8 @@ export interface ExplorerWarning {
     // ("search coverage reduced") — owner-facing copy carries no engine vocabulary.
     | "search_coverage_reduced"
     | "peek_unreachable"
+    // A date window the page could not read to its end for some source: the list is a part of it, never "none".
+    | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
     | "search_cursor_unavailable";
@@ -287,6 +293,12 @@ export interface ExploreBucketRequest {
   fromSearch: boolean;
   since: string;
   streams: string[];
+  /**
+   * The IANA zone the bars are counted in: the viewer's own, so a bar's day is the day the
+   * feed files the same record under. The browser fills it in; the assembler on the server
+   * cannot know it. Part of the request key, so a changed zone loads a new series.
+   */
+  timeZone?: string;
   until: string;
 }
 

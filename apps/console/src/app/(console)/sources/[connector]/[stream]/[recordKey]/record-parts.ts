@@ -1,17 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
-import { buildRecordPreview, deriveDeclaredFieldTypes } from "@pdpp/display";
-import {
-	declaredAttachmentsFromMetadata,
-	declaredRolesFromCapabilities,
-} from "@pdpp/operator-ui/explore/explore-data-assembler";
-import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
 	StreamMetadata,
 	StreamRecord,
 } from "../../../../lib/rs-client.ts";
+
+import type { ReadingStream } from "../../../lib/reading-view.ts";
 
 /** Discovery chooses requests; only the server's expansion authority may return child data. */
 export function partExpansionNames(
@@ -52,6 +48,7 @@ export function presentRecordParts(
 	capabilities: ExpandCapability[],
 	expanded: StreamRecord["expanded"] = {},
 	metadata: Record<string, StreamMetadata | null> = {},
+	streams: readonly ReadingStream[] = [],
 ) {
 	return links.map((link) => {
 		const capability = capabilities.find(
@@ -62,7 +59,8 @@ export function presentRecordParts(
 			capability?.usable === true && capability.granted !== false
 				? expanded?.[capability.name] : undefined;
 		const records = value ? ("id" in value ? [value] : value.data) : [];
-		const texts: string[] = [];
+		const properties = streams.find((stream) => stream.name === link.stream)?.schema?.properties;
+		const texts: { text: string; markdown?: true }[] = [];
 		const rows: StreamRecord[] = [];
 		for (const record of records) {
 			const text = Object.entries(
@@ -74,7 +72,10 @@ export function presentRecordParts(
 					field.role === "primary-title" &&
 					typeof value === "string" &&
 					value.trim() !== ""
-					? [value.replace(/^(?:[^\S\r\n]*\r?\n)+/, "")]
+					? [{
+							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
+							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+						}]
 					: [];
 			});
 			if (text.length) {
@@ -98,51 +99,4 @@ export function presentRecordParts(
 					: null,
 		};
 	});
-}
-
-/**
- * One record inside a conversation, shaped as the feed shapes it, so a message that carries only
- * files reads with the same words ("report.pdf and 1 more", "3 files") here as in a list.
- */
-export function presentPartRow({
-	child,
-	connectionDisplayName,
-	connectionId,
-	connectorId,
-	metadata,
-	stream,
-}: {
-	child: StreamRecord;
-	connectionDisplayName: string;
-	connectionId: string;
-	connectorId: string;
-	metadata: StreamMetadata | null | undefined;
-	stream: string;
-}): ExplorerFeedEntry {
-	const roles = declaredRolesFromCapabilities(
-		Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({
-			name,
-			granted: field.granted !== false,
-			role: typeof field.role === "string" ? field.role : undefined,
-			type: field.type,
-		})),
-	);
-	return {
-		connectionDisplayName,
-		connectionId,
-		connectorId,
-		displayAt: child.emitted_at,
-		displayIsSemantic: false,
-		emittedAt: child.emitted_at,
-		preview:
-			buildRecordPreview(
-				"generic",
-				child.data,
-				deriveDeclaredFieldTypes(metadata),
-				roles,
-				declaredAttachmentsFromMetadata(metadata),
-			) ?? undefined,
-		recordId: child.id,
-		stream,
-	} as ExplorerFeedEntry;
 }

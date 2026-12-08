@@ -1136,7 +1136,7 @@ test("scheduler history records checkpoint summaries from runConnector results",
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -1230,7 +1230,7 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_persistence_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -1341,7 +1341,7 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
   };
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-timeout-"));
   const connectorPath = writeHangingConnector(tmpDir);
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_timeout_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const activeRuns = new Map<string, ActiveRunRecord>();
@@ -1443,7 +1443,7 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
   };
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-timeout-done-"));
   const connectorPath = writeDoneOnSigtermConnector(tmpDir);
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_timeout_done_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -1516,7 +1516,7 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-progress-watchdog-"));
   const connectorPath = writeProgressConnector(tmpDir);
   const watchdog = createManualWatchdogTimers();
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_progress_watchdog_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -1633,7 +1633,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_failure_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -1806,7 +1806,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_partial_checkpoint_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
   const committedState: unknown[] = [];
@@ -1989,7 +1989,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_terminal_counter_mismatch_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2129,7 +2129,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_terminal_error_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2262,7 +2262,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_known_gap_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2385,7 +2385,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_cancelled_terminal_error_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2519,7 +2519,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_no_retry_protocol_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2655,7 +2655,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_retryable_terminal_error_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2789,7 +2789,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_no_error_failed_done_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -2904,7 +2904,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_nonretryable_terminal_error_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -3964,7 +3964,7 @@ rl.on('line', (line) => {
     "utf8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_active_run_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4088,7 +4088,7 @@ rl.on('line', (line) => {
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "not_found" }));
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_stop_retry_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
   const retryBackoffStarted = createSignal();
@@ -4163,7 +4163,7 @@ test("scheduler start is idempotent and does not launch a second immediate run",
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_idempotent_start_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4377,7 +4377,7 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_nhuman_skip_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4456,7 +4456,7 @@ test("scheduler records one not-ready skip for automatic runs when runtime prere
     connector_id: "scheduler-not-ready-test",
     connector_key: "scheduler-not-ready-test",
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_not_ready_skip_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4533,7 +4533,7 @@ test("scheduler emits a fresh not-ready skip when readiness reason changes", asy
     connector_id: "scheduler-not-ready-changing-test",
     connector_key: "scheduler-not-ready-changing-test",
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_not_ready_changing_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const intervals = createManualIntervals();
@@ -4626,7 +4626,7 @@ test("scheduler default readiness checker skips missing manifest-declared extern
   });
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-missing-tool-"));
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_missing_tool_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4709,7 +4709,7 @@ test("scheduler default readiness checker probes a manifest-declared executable_
   chmodSync(fakeSlackdumpPath, 0o755);
   const { connectorPath } = writeLoggingConnector(tmpDir);
   const previousSlackdumpBin = process.env.SLACKDUMP_BIN;
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_slackdump_bin_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4861,7 +4861,7 @@ test("scheduler default readiness checker does not treat browser bindings as rea
   const previousNekoManaged = process.env.PDPP_NEKO_MANAGED_CONNECTORS;
   const previousRuntimeBrowser = process.env.PDPP_RUNTIME_BROWSER;
   const previousDisplay = process.env.DISPLAY;
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_browser_not_ready_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -4969,7 +4969,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_CDP_HTTP_URL as manag
   const previousUnmanagedOptIn = process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES;
   const previousNekoCdpUrl = process.env.PDPP_NEKO_CDP_HTTP_URL;
   const previousNekoManaged = process.env.PDPP_NEKO_MANAGED_CONNECTORS;
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_browser_neko_cdp_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -5067,7 +5067,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_MANAGED_CONNECTORS as
   const previousUnmanagedOptIn = process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES;
   const previousNekoCdpUrl = process.env.PDPP_NEKO_CDP_HTTP_URL;
   const previousNekoManaged = process.env.PDPP_NEKO_MANAGED_CONNECTORS;
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_browser_neko_managed_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -5195,7 +5195,7 @@ rl.on('line', (line) => {
     "utf-8"
   );
 
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_interaction_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const intervals = createManualIntervals();
@@ -5291,7 +5291,7 @@ test("scheduler backoff skip derives next_attempt_at from history when last_run_
     connector_id: "scheduler-backoff-1970-regression",
     connector_key: "scheduler-backoff-1970-regression",
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_backoff_1970_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -5414,7 +5414,7 @@ test("scheduler backoff skip uses gave_up phrasing once health-state crosses blo
     connector_id: "scheduler-backoff-blocked-msg",
     connector_key: "scheduler-backoff-blocked-msg",
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_backoff_blocked_msg_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
@@ -5516,7 +5516,7 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
     connector_id: "scheduler-backoff-restart-noise",
     connector_key: "scheduler-backoff-restart-noise",
   });
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "scheduler_backoff_restart_noise_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();

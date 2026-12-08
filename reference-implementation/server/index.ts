@@ -88,6 +88,7 @@ import {
   parseConnectorEnvironmentPolicy,
 } from "../runtime/connector-child-environment.ts";
 import {
+  configuredWebBaseUrl,
   type ConnectorManifest,
   type Controller,
   createController,
@@ -113,13 +114,12 @@ import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts"
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
 import { remoteAccessConfigPath } from "./remote-access-store.ts";
-import { createOwnerPasswordCheck } from "./owner-password-check.ts";
+import type { OwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
 import { appConfigPath, createAppConfigStore } from "./app-config-store.ts";
 import { autostartStatePath, createAutostartStore } from "./autostart-store.ts";
 import {
   type BrowserProfilePurger,
-  countOtherConnectionsOfConnector as countOtherConnectorInstances,
   createBrowserProfilePurger,
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
@@ -140,7 +140,12 @@ import { createProductionScheduler } from "../runtime/scheduler.ts";
 import type { SchedulerOptions } from "../runtime/scheduler-domain-types.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
+  getPersonalPendingConsent,
+  getPersonalOwnerDeviceAuthorization,
+  adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
+  canReadPendingConsent,
+  readPendingConsentForRegistration,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
@@ -177,6 +182,7 @@ import {
   requireResolvedPersistedGrantState,
   getRegisteredClient,
   resolveOAuthClient,
+  endAppAccess,
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
@@ -223,20 +229,13 @@ import {
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
-import {
-  applyDatasetSummaryBlobDelta,
-  ensureDatasetSummaryProjectionHealthy,
-  getDatasetSummaryProjection,
-  listStreamProjections,
-  rebuildDatasetSummaryProjection,
-  reconcileDirtyDatasetSummaryRecordTimeBounds,
-} from "./dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "./db.ts";
 import {
   collectDeploymentDiagnostics,
   probeDiskHeadroom,
   runtimeBrowserCapabilityFromEnv,
 } from "./deployment-diagnostics.ts";
+import { writeDesktopStartupIdentity } from "./desktop-startup-identity.ts";
 import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
@@ -290,9 +289,11 @@ import {
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
   isLocalOrPrivateRequestOrigin,
+  isPrivateNetworkHost,
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   resolvePublicUrl,
+  resolveRequestPublicUrl,
   resolveSiblingPublicUrl,
   shouldUseDirectRequestOrigin,
   stripTrailingSlash,
@@ -302,9 +303,19 @@ import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./own
 import {
   type PersonScope,
   personScopeFromBearer,
-  personScopeFromOwnerSession,
+  requirePersonScope,
+  personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
+  personScopeFromReadAuthority,
+  systemScope,
 } from "./person-scope.ts";
+import { personalDatasetReads } from "./personal-dataset.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { createInstallAdminGuard } from "./install-admin-guard.ts";
+import { purgeExpiredPeople } from "./people-purge.ts";
+import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
+import { readOidcConfig } from "./stores/people-oidc-store.ts";
+import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -335,12 +346,14 @@ import {
   closePostgresStorage,
   collectPhysicalFootprint,
   getPostgresLexicalBackendState,
+  getPostgresPool,
   initPostgresStorage,
   isPostgresStorageBackend,
   postgresQuery,
   resolveStorageBackend,
   schedulePostgresRunHistoryIndexMaintenance,
   schedulePostgresSemanticHnswMaintenance,
+  withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
 import {
@@ -348,7 +361,19 @@ import {
   parsePostgresDerivedIndexMaintenanceWindow,
   runPostgresDerivedIndexMaintenance,
 } from "./postgres-derived-index-maintenance.ts";
-import { buildRecordVersionStatsEnvelope } from "./record-version-stats.ts";
+import {
+  createPostgresRelationKeyIndexMaintainer,
+  readDeclaredRelationKeyIndexes,
+  readRecordsRowEstimate,
+  RECORDS_ROW_ESTIMATE_BOUNDS,
+  readRelationKeyIndexReport,
+} from "./postgres-relation-key-indexes.ts";
+import { createPreparingRecordsMarker, preparingRecordsMarkerPath } from "./preparing-records-marker.ts";
+import {
+  createSqliteRelationKeyIndexMaintainer,
+  type SqliteIndexDatabase,
+  settleSqliteRelationKeyIndexes,
+} from "./sqlite-relation-key-indexes.ts";
 import {
   aggregateRecordsAcrossBindings,
   assertSqliteConnectorInstanceWritableWithinTransaction,
@@ -360,11 +385,6 @@ import {
   drainConnectorInstanceIndexWork,
   enqueueDeviceIndexMaintenance,
   enumerateConnectionStreams,
-  getDatasetBlobBytes,
-  getDatasetRecordChangesBytes,
-  getDatasetRecordsAggregate,
-  getDatasetRecordTimeBounds,
-  getDatasetSummaryStreamRecordTimeBounds,
   getRecord,
   getRecordAcrossBindings,
   getRecordFieldWindowAcrossBindings,
@@ -372,8 +392,6 @@ import {
   ingestRecord,
   ingestRecords,
   listAllStreams,
-  listDatasetSummaryStreamProjectionSeeds,
-  listDatasetTopConnectorCandidates,
   listStreamsAcrossBindings,
   maintainRecordIndexes,
   prepareDeviceFinalRecords,
@@ -415,12 +433,8 @@ import {
 } from "./trusted-resource.ts";
 import {
   applyRetainedSizeBlobDelta,
-  getRetainedSizeGlobal,
-  listRetainedSizeConnections,
+  markRetainedSizeTopRowsStale,
   listRetainedSizeStreams,
-  listRetainedSizeTop,
-  rebuildRetainedSize,
-  reconcileDirtyRetainedSize,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -472,8 +486,12 @@ import { mountOwnerShowOnToday } from "./routes/owner-show-on-today.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
-import { createServerRecoveryKitExporter, mountOwnerRecoveryKit } from "./routes/owner-recovery-kit.ts";
-import { hasLocalOwnerCredentialRevealProof, mountOwnerCredentialReveal } from "./routes/owner-credential-reveal.ts";
+import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
+import {
+  hasLocalOwnerCredentialRevealProof,
+  mountOwnerCredentialReveal,
+  ownerCredentialRevealPeopleAllowed,
+} from "./routes/owner-credential-reveal.ts";
 import {
   mountRefApprovals,
   mountRefCimdClientDocuments,
@@ -481,6 +499,7 @@ import {
   mountRefClientTokenRevoke,
   mountRefClientTokens,
   mountRefDeployment,
+  mountRefServerAddress,
   mountRefExploreRecordBuckets,
   mountRefExploreRecords,
   mountRefRecordsTimeline,
@@ -648,9 +667,22 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
-import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
-import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
+import {
+  bootPairwiseIdentity,
+  createPairwiseBindingProducer,
+  createPairwiseShutdownHandle,
+  type PairwiseBindingProducer,
+  type PairwiseShutdownHandle,
+  retryPairwiseBackfill,
+} from "./pairwise-as-bindings.ts";
+import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
+import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
+import {
+  describePairwiseIssuerMismatch,
+  PairwiseAsIdentityContextSlot,
+  resolvePairwiseDeploymentIssuer,
+  startPairwiseAfterListen,
+} from "./pairwise-as-context.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -751,7 +783,7 @@ import {
   createDefaultStreamingCompanionFactory,
   type StreamingCompanionFactory,
 } from "./streaming/companion-factory.ts";
-import { createPlayground } from "./streaming/playground.ts";
+import { createPlayground, isLocalPlaygroundRunId } from "./streaming/playground.ts";
 import { registerStreamingRoutes } from "./streaming/routes.ts";
 import { createRunTargetRegistry } from "./streaming/run-target-registry.ts";
 import { createStreamingSessionStore } from "./streaming/sessions.ts";
@@ -794,6 +826,9 @@ interface ReqLike {
   is?: (type: string) => string | false;
   method?: string;
   ownerSession?: { sub?: string } | null;
+  openInstanceSubject?: { sub: string } | null;
+  openInstanceError?: unknown;
+  readAuthority?: ReadAuthority;
   params?: Record<string, string>;
   path?: string;
   protocol: string;
@@ -908,7 +943,15 @@ interface MutationContext {
   [key: string]: unknown;
 }
 
+
 interface ServerOpts {
+  /**
+   * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
+   * it calls `startServer` makes the handle first, uses it in those handlers, and passes it here, so a signal at any
+   * point (even before `startServer` runs) reaches the drain, and a boot that begins after the signal never starts
+   * its storage work. Without one, `startServer` makes its own and returns its drain as `drainPairwiseBackfill`.
+   */
+  pairwiseShutdown?: PairwiseShutdownHandle;
   /** Timer seam for runtime interaction deadlines; production uses global timers. */
   interactionTimeoutTimers?: import("../runtime/controller.ts").ControllerOptions["interactionTimeoutTimers"];
   /** Test-only hooks for advancing periodic scheduler dispatch without wall-clock waits. */
@@ -938,19 +981,28 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
+  appConfigStore?: ReturnType<typeof createAppConfigStore>;
+  autostartStore?: ReturnType<typeof createAutostartStore>;
   warmConnectorCatalog?: boolean;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
   autoEnrollEligibleSchedules?: boolean;
   awaitStartupBackfill?: boolean;
+  /** How long a failed start waits for each clean-up (and for pairwise work to stop) before it reports it as still running. Default 10 s. */
+  startCleanupDeadlineMs?: number;
   bindHost?: string;
   reachabilityContract?: ReachabilityContract | null;
   browserSurfaceAllocator?: BrowserSurfaceAllocator;
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   browserSurfaceLeaseStore?: BrowserSurfaceLeaseStore;
   browserSurfaceReadinessProbe?: BrowserSurfaceReadinessProbe;
-  cancelScheduledRun?: ((runId: string) => unknown) | null;
+
+  cancelScheduledRun?: ((runId: string, ownerSubjectId: string) => unknown) | null;
+  hasOtherPersonPassword?: boolean;
+  hasActiveHouseholdProvider?: boolean;
+  onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
   clientLogoFetchDependencies?: import("./client-logo-cache.ts").FetchClientLogoOptions;
@@ -963,6 +1015,8 @@ interface ServerOpts {
   connectorInstanceId?: string;
   connectorPathResolver?: ((connectorId: string, manifest?: ConnectorManifest) => string | null) | null;
   controller?: Controller | null;
+  onOwnerAuthReady?: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => void;
+  recoveryOwnerAuth?: ReturnType<typeof createOwnerAuthPlaceholder> | null;
   databaseUrl?: string;
   dbPath?: string;
   deviceExporterStore?: unknown;
@@ -1036,6 +1090,13 @@ interface ServerOpts {
   postgresBootstrapLockTimeoutMs?: number;
   postgresSemanticHnswMaintenanceImpl?: typeof schedulePostgresSemanticHnswMaintenance;
   postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
+  /** `false` skips the relationship-key index builders (tests that need a quiet database). */
+  relationKeyIndexMaintenance?: boolean;
+  /** Test seam: replaces the relationship-key index maintainer of a backend (a fake that holds a resource). */
+  relationKeyIndexMaintainers?: {
+    postgres?: typeof createPostgresRelationKeyIndexMaintainer;
+    sqlite?: typeof createSqliteRelationKeyIndexMaintainer;
+  };
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -1090,6 +1151,8 @@ interface ServerOpts {
   staticSecretAutoResume?: boolean;
   staticSecretCredentialProber?: unknown;
   storageBackend?: "postgres" | "sqlite";
+  /** Inert launcher seam for reference-server playground checks. */
+  localPlaygroundBrowserHelpers?: import("./streaming/playground.ts").PlaygroundFactoryOptions["browserHelpers"];
   streamingClearTimeout?: ((handle: unknown) => void) | null;
   streamingCompanionFactory?: StreamingCompanionFactory | null;
   streamingLogger?: LoggerLike | null;
@@ -1167,20 +1230,20 @@ function configuredNativeSourceId(opts: ServerOpts): string | null {
 interface OwnerDeviceAuthStore {
   approve: (
     userCode: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
     approvalId?: string
   ) => Promise<unknown>;
-  deny: (userCode: string, subjectId?: string) => Promise<void>;
+  deny: (userCode: string, scope: PersonScope) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
   recordWrongCode: (approvalId: string) => Promise<{ closed: boolean } | null>;
   reserveCodeGuess: (ownerSubjectId: string) => Promise<{ admitted: boolean; refund: () => Promise<void> }>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
-  getByUserCode: (userCode: string) => Promise<unknown>;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
   issueFirstPartyBearer: (
     clientId: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown>;
 }
@@ -1269,6 +1332,8 @@ const STARTUP_SUMMARY_EVIDENCE_MAX_RESUME_ROUNDS = 20;
 // actually changes.
 // Canonical definition lives with the sweep it paces; imported above.
 const POSTGRES_DERIVED_INDEX_MAINTENANCE_SWEEP_INTERVAL_MS = 15 * 60_000;
+// How often the declared relationship-key index set is compared with the last pass's. A catalog read; builds only on a change.
+const RELATION_KEY_INDEX_MANIFEST_CHECK_INTERVAL_MS = 5 * 60_000;
 const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_MAX_DURATION_MS = 2000;
 const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE = 25;
 // Run-history backfill (terminal-read-architecture-fable-0730.md §9):
@@ -1279,6 +1344,9 @@ const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS = 2000;
 const STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS = 20;
+// A boot backfill that could not record everything tries again after each delay, then leaves the rest to the
+// introspection-time repair and the next boot.
+const PAIRWISE_BACKFILL_RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000] as const;
 // Run provenance (run_history.actor_type) for rows that predate the column.
 // Rounds are short single statements over this many rows; see
 // server/stores/run-history-actor-backfill.ts.
@@ -2559,20 +2627,29 @@ function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown) {
   return trimmed || null;
 }
 
-function getOwnerTokenSubjectId(req: { tokenInfo?: Pick<TokenInfo, "subject_id"> }) {
-  return personScopeFromOwnerToken(req).personId;
+function getOwnerTokenSubjectId(req: ReqLike) {
+  const subjectId = req.tokenInfo?.subject_id;
+  if (!subjectId) {
+    throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+  }
+  return subjectId;
 }
 
-// The desktop host may still hold an old per-connector profile; the purger
-// removes it only when the owner has no other connection of that connector.
+/**
+ * Whether this person may receive the install-wide live topics (desktop settings, remote access). An
+ * admin may; a member may not; an install with no People rows yet has only its one owner.
+ */
+async function personSeesInstallTopics(scope: PersonScope): Promise<boolean> {
+  const people = createPeopleStore();
+  const person = await people.findBySubject(scope.personId);
+  if (person) return person.isAdmin === true && person.removedAt === null;
+  return (await people.count()) === 0;
+}
+
 function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger {
   return (
     opts.purgeBrowserProfile ??
     createBrowserProfilePurger({
-      countOtherConnections: async ({ connectorKey, connectorInstanceId, ownerSubjectId }) => {
-        const instances = await createRequestConnectorInstanceStore().listByOwnerIncludingDrafts(ownerSubjectId);
-        return countOtherConnectorInstances(instances, { connectorInstanceId, connectorKey }, canonicalConnectorKey);
-      },
       isConnectionRunActive: async (connectorInstanceId) =>
         Boolean(await createRequestConnectorInstanceStore().getActiveRun(connectorInstanceId)),
       logger: opts.logger ?? null,
@@ -2580,27 +2657,52 @@ function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger
   );
 }
 
-// The owner's connections (any status, drafts included) of the same connector
-// as `connectorInstanceId`, other than it. Browser profiles are per
-// connection; the old per-connector profile can be attributed to a connection
-// only when this count is zero.
-async function countOtherConnectionsOfConnector(connectorInstanceId: string): Promise<number | null> {
-  const store = createRequestConnectorInstanceStore();
-  const instance = await store.get(connectorInstanceId);
-  if (!instance) {
-    return null;
-  }
-  const connectorKey = canonicalConnectorKey(instance.connectorId) ?? instance.connectorId;
-  const instances = await store.listByOwnerIncludingDrafts(instance.ownerSubjectId);
-  return countOtherConnectorInstances(instances, { connectorInstanceId, connectorKey }, canonicalConnectorKey);
-}
-
-async function isOnlyConnectionOfItsConnector(connectorInstanceId: string): Promise<boolean> {
-  return (await countOtherConnectionsOfConnector(connectorInstanceId)) === 0;
-}
-
 function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
+
+function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
+  return createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
+    ...options,
+    purge: {
+      deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
+        deletePostgresRecordRejectionsForConnectionWithClient(
+          client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
+          { connectorInstanceId: id, ownerSubjectId }
+        ),
+      deleteRecordRejectionsSqlite: (id, ownerSubjectId) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+      deleteRecordRowsPostgres: (client, id) =>
+        deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
+      deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      enumerateStreams: enumerateConnectionStreams,
+      teardownProjection: teardownConnectionSearchProjection,
+    },
+  });
+}
+
+export async function sweepExpiredPeople({
+  importBaseDir = manualUploadBaseDirectory(DB_PATH),
+  now = Math.floor(Date.now() / 1000),
+  purgeBrowserProfile = createOwnerBrowserProfilePurger({}),
+}: {
+  importBaseDir?: string;
+  now?: number;
+  purgeBrowserProfile?: BrowserProfilePurger;
+} = {}): Promise<void> {
+  await purgeExpiredPeople({
+    importBaseDir,
+    now,
+    async deleteConnection({ connectorId, connectorInstanceId, ownerSubjectId }) {
+      const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+      // Only the exact connection's profile can be attributed to this person.
+      const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
+      if (profile.status === "failed") throw new Error(profile.error_code);
+      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+    },
+  });
 }
 
 async function resetOwnerConnectionAndStartFullSync({
@@ -3188,7 +3290,9 @@ async function resolveOwnerConnectorNamespace(
   const explicitConnectorInstanceId =
     resolveSingleConnectorIdQueryValue(options.connectorInstanceId) ||
     resolveSingleConnectorIdQueryValue(req.query?.connector_instance_id);
-  const ownerSubjectId = options.ownerSubjectId || getOwnerTokenSubjectId(req);
+  const authority = req.readAuthority;
+  const ownerSubjectId = authority ? ownDataOwner(req) : options.ownerSubjectId || getOwnerTokenSubjectId(req);
+  const store = createRequestConnectorInstanceStore();
   // Connectors are stored under canonical short keys (registerConnector calls
   // normalizeConnectorManifestForStorage which maps URL-form connector ids like
   // 'https://registry.pdpp.dev/connectors/spotify' to 'spotify'). Callers may
@@ -3199,7 +3303,10 @@ async function resolveOwnerConnectorNamespace(
     allowDefaultAccount: options.allowDefaultAccount ?? true,
     connectorId: canonicalId,
     connectorInstanceId: explicitConnectorInstanceId,
-    connectorInstanceStore: createRequestConnectorInstanceStore(),
+    connectorInstanceStore: authority ? {
+      ...store,
+      get: (id) => store.getForOwner(id, ownerSubjectId),
+    } : store,
     ownerSubjectId,
     // Only the owner-session capture path and the owner-authenticated
     // first-ingest path pass `['active','draft']` to reach a static-secret
@@ -3338,11 +3445,12 @@ async function resolveOwnerReadScope(req: ReqLike, opts: ServerOpts = {}) {
   const requestedConnection = resolveRequestConnectionId(req.query ?? {});
   if (requestedConnection.connectionId) {
     const connectorKey = connectorId ? (canonicalConnectorKey(connectorId) ?? connectorId) : null;
+    const store = createRequestConnectorInstanceStore();
     const namespace = await resolveOwnerConnectorInstanceNamespace({
       allowDefaultAccount: false,
       connectorId: connectorKey,
       connectorInstanceId: requestedConnection.connectionId,
-      connectorInstanceStore: createRequestConnectorInstanceStore(),
+      connectorInstanceStore: { ...store, get: (id) => store.getForOwner(id, ownerSubjectId) },
       ownerSubjectId,
     });
     return {
@@ -3790,17 +3898,32 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 /**
  * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
  * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
- * every other connector declares through its registered manifest.
+ * every other connector declares through its registered manifest. A connector that is not registered, or whose
+ * manifest has no declaration, declares nothing (null). A failure to read the manifest is not "declares nothing": it
+ * throws, so the caller can tell the two apart.
  */
-async function declaredSourceForConnector(
+export async function declaredSourceForConnector(
   connectorId: string,
-  nativeManifest: Record<string, unknown> | null | undefined
+  nativeManifest: Record<string, unknown> | null | undefined,
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = resolveRegisteredConnectorManifest,
+  resolveRetainedManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = getConnectorManifest
 ): Promise<{ declarationVersion: string; sourceId: string } | null> {
   const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
-  const manifest =
-    native?.storage_binding?.connector_id === connectorId
+  const isNativeConnector = native?.storage_binding?.connector_id === connectorId;
+  let manifest =
+    isNativeConnector
       ? nativeManifest
-      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+      : await resolveManifest(connectorId).catch((err: unknown) => {
+          if ((err as { code?: unknown } | null)?.code === "not_found") {
+            return null;
+          }
+          throw err;
+        });
+  // An active install is still the runtime manifest, but its absent declaration must not
+  // mask the already-admitted registry identity. This lookup never registers or moves a source.
+  if (!isNativeConnector && manifest && manifest.source_declaration == null) {
+    manifest = await resolveRetainedManifest(connectorId);
+  }
   const declaration = (manifest?.source_declaration ?? null) as {
     declaration_version?: unknown;
     source?: { id?: unknown };
@@ -4322,16 +4445,13 @@ async function persistContentAddressedBlobWithinFence({
       // call here is an external write that must be refused if the
       // connection was deleted concurrently.
       requireConnectionAdmission: true,
+      // The blob's size is added inside the write's own transaction, so it is never counted twice or lost.
+      applyRetainedSize: true,
       stream,
     });
-    if (stored.binding_inserted) {
-      await applyRetainedSizeBlobDelta({
-        blobBytesDelta: Number(stored.size_bytes || 0),
-        blobCountDelta: 1,
-        connectorId,
-        connectorInstanceId,
-        stream,
-      });
+    // The blob's size, or the mark that says it is missing, committed with the blob.
+    if (stored.retained_size_applied) {
+      await markRetainedSizeTopRowsStale("blob delta changed retained-size ordering");
     }
     return stored;
   }
@@ -4347,7 +4467,7 @@ async function persistContentAddressedBlobWithinFence({
     // transaction as the insert below, mirroring the Postgres arm's
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
-    const insertResult = exec(referenceQueries.blobsInsertBlob, [
+    const blobResult = exec(referenceQueries.blobsInsertBlob, [
       blobId,
       connectorId,
       connectorInstanceId,
@@ -4374,13 +4494,11 @@ async function persistContentAddressedBlobWithinFence({
       stream,
       recordKey,
     ]);
-    if (insertResult.changes > 0) {
-      applyDatasetSummaryBlobDelta({ blobBytesDelta: sizeBytes });
-    }
     if (bindingResult.changes > 0) {
       applyRetainedSizeBlobDelta({
         blobBytesDelta: sizeBytes,
         blobCountDelta: 1,
+        blobOwnedBytesDelta: blobResult.changes > 0 ? sizeBytes : 0,
         connectorId,
         connectorInstanceId,
         stream,
@@ -4678,6 +4796,15 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ? ownerExposurePosture.allowUnauthenticatedOwnerWhenDisabled
     : true;
   const lockConnectorRegistry = ownerExposurePosture ? ownerExposurePosture.lockConnectorRegistry : false;
+  const configuredAsUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
+  const configuredInviteOrigin = reachabilityContract.referenceOrigin ?? configuredAsUrl;
+  const outsideAddress = configuredInviteOrigin && URL.canParse(configuredInviteOrigin)
+    ? new URL(configuredInviteOrigin)
+    : null;
+  const hasOutsideAddress = outsideAddress !== null &&
+    (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
+    !isPrivateNetworkHost(outsideAddress.hostname);
+  let localPlayground: ReturnType<typeof createPlayground> | undefined;
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4695,18 +4822,31 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
+    hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
+    ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
+    onPersonAdminAccessLost: async (subjectId) => { await localPlayground?.releaseLocalAdmin(subjectId); },
     providerName,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
     resolvePublicOrigin: (req) =>
       resolvePublicUrl(
         req as unknown as Parameters<typeof resolvePublicUrl>[0],
-        opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL)
+        configuredAsUrl
       ),
+    ...(outsideAddress && (outsideAddress.protocol === "https:" ||
+      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      ? { householdProviderOrigin: {
+          configured: outsideAddress.origin,
+          request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
+        } }
+      : {}),
+    hasOutsideAddress,
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });
+  opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
   const ownerDeviceAuthStore = createOwnerDeviceAuthStore(tokenIntrospectionOptions) as unknown as OwnerDeviceAuthStore;
   app.use((..._args: never[]) => {
@@ -4755,8 +4895,106 @@ export function buildAsApp(opts: ServerOpts = {}) {
     });
   }
 
+  // The one answer to "who is reading, and whose data": see `read-authority.ts`.
+  const readAuthorityPeople = createPeopleStore();
+  let openInstanceAmbiguityLogged = false;
+  const readAuthorityDeps: ReadAuthorityDeps = {
+    people: readAuthorityPeople,
+    // This is the only place a person is chosen without a credential. An install
+    // started with owner auth off (local development, or an explicit override;
+    // `requireOwnerSession` already refused the request when that posture is not
+    // allowed) has no sign-in, so the person is the install's only active one.
+    // With two or more people nobody can be chosen: the read is refused. With
+    // owner auth on there is no such path: no session means no read.
+    readSession: async (req) =>
+      ownerAuth.enabled
+        ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
+        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+            if (openInstanceAmbiguityLogged) {
+              return;
+            }
+            openInstanceAmbiguityLogged = true;
+            opts.logger?.warn?.(
+              { activePeople },
+              "owner auth is off and the install does not have exactly one active person: reads are refused"
+            );
+          }),
+  };
+  // Legacy owner resolvers are synchronous. Resolve the same open-instance
+  // session before those routes run, without treating it as a signed-in session.
+  app.use((async (req: ReqLike, _res: ResLike, next: () => void) => {
+    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/")) {
+      try {
+        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, () => {});
+      } catch (error) {
+        req.openInstanceError = error;
+      }
+    }
+    next();
+  }) as unknown as Parameters<typeof app.use>[0]);
+  const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "person_data",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
+  // Server-wide pages (deployment measurements, shared provider sign-in apps) belong to an admin's own session; any other
+  // signed-in person is refused, so no member reads measurements taken across everyone's data.
+  const requireServerAdmin = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "server_page",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
+  async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
+    if (isLocalPlaygroundRunId(runId)) return await localPlayground?.canAccessLocalRun(runId, subjectId) ?? false;
+    const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
+    if (activeOwner) {
+      const person = await readAuthorityPeople.findBySubject(subjectId);
+      return Boolean(person && person.removedAt === null && activeOwner === person.subjectId);
+    }
+    const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
+    return page.events.length > 0;
+  }
+
+  async function requireRunAccess(req: ReqLike, res: ResLike, next: () => void) {
+    try {
+      const runId = decodeURIComponent(String(req.params?.runId ?? ""));
+      if (!(await canAccessRun(runId, ownDataOwner(req)))) {
+        pdppError(res, 404, "not_found", "Run not found");
+        return;
+      }
+      next();
+    } catch (err) {
+      handleError(res, err as ApiError);
+    }
+  }
+
+  function legacyOwnerSubjectId(req: ReqLike): string {
+    const subjectId = (req.ownerSession as { sub?: string } | null | undefined)?.sub || req.tokenInfo?.subject_id;
+    if (!subjectId && !ownerAuth.enabled) {
+      if (req.openInstanceError) throw req.openInstanceError;
+      if (req.openInstanceSubject) return req.openInstanceSubject.sub;
+    }
+    if (!subjectId) {
+      throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+    }
+    return subjectId;
+  }
+
+  /**
+   * The signed-in person as a storage scope. A request the read authority
+   * resolved carries it; the rest (admin pages, sign-in-less open installs)
+   * resolve the same person the legacy way. Neither falls back to a default owner.
+   */
   function ownerPersonScope(req: ReqLike): PersonScope {
-    return personScopeFromOwnerSession(req, ownerAuth.subjectId);
+    const authority = req.readAuthority;
+    if (authority?.access === "own_data") {
+      return personScopeFromReadAuthority(authority);
+    }
+    return personScopeFromCheckedSubject(legacyOwnerSubjectId(req), "owner_session");
   }
 
   function getOwnerSubjectId(req: ReqLike): string {
@@ -4832,7 +5070,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const device = await (exporterStore.getDevice as (id: unknown) => Promise<Record<string, unknown> | null>)(
         credential.deviceId
       );
-      if (device?.status !== "active") {
+      if (
+        device?.status !== "active" ||
+        typeof device.ownerSubjectId !== "string" ||
+        await isPersonDisabled(device.ownerSubjectId)
+      ) {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
       const marked = await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<boolean>)(
@@ -4882,16 +5124,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family`. Call sites below pass the
   // required context arguments explicitly.
 
-  // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
-  async function getPendingGrantFromRequestUri(requestUri: string, opts: Record<string, unknown> = {}) {
-    const deviceCode = consentStore.parseRequestUri(requestUri);
-    if (!deviceCode) {
-      return { deviceCode: null, pending: null };
-    }
-    const pending = await consentStore.getPendingConsentByDeviceCode(deviceCode, opts);
-    return { deviceCode, pending };
-  }
-
   // agent-connect attempt state — shared between the two agent-connect HTTP
   // routes and the consent approve/deny handlers. Extracted to
   // `server/routes/as-agent-connect.ts` per OpenSpec change
@@ -4923,16 +5155,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     buildTokenUrl: (baseUrl, id) => `${baseUrl}/agent-connect/${encodeURIComponent(id)}/token`,
     generateAttemptId: () => `agc_${randomBytes(16).toString("hex")}`,
     generatePollingCode: () => `agc_poll_${randomBytes(32).toString("hex")}`,
-    async getPendingGrantFromRequestUri(requestUri, opts2 = {}) {
-      const { pending } = await getPendingGrantFromRequestUri(requestUri, opts2);
-      if (!pending) {
-        return null;
-      }
-      const pendingRec = pending as Record<string, unknown>;
-      const pendingReq = (pendingRec.request || {}) as Record<string, unknown>;
-      const pendingClient = (pendingReq.client || {}) as Record<string, unknown>;
-      const pendingClientId = (pendingClient.client_id as string | null | undefined) || null;
-      return { pendingClientId };
+    async getPendingGrantFromRequestUri(requestUri) {
+      // Registration has no signed-in person: the request URI is the whole key. A request that already names a
+      // person is theirs alone, so it is answered as unknown, not handed to a holder. The row is read once, and the
+      // attempt store asks again under the row lock when it stores the registration.
+      const deviceCode = consentStore.parseRequestUri(requestUri);
+      const pending = deviceCode ? await readPendingConsentForRegistration(deviceCode) : null;
+      return pending ? { pendingClientId: pending.clientId } : null;
     },
     handleError: (res, err) => handleError(res as ResLike, err as ApiError),
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
@@ -5019,6 +5248,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL) ||
       null,
     getCimdDocument: getCimdDocument as unknown as Parameters<typeof mountClientMetadata>[1]["getCimdDocument"],
+    requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<typeof mountClientMetadata>[1]["requireOwnerSession"],
+    requireReadAuthority: requireReadAuthority as unknown as Parameters<typeof mountClientMetadata>[1]["requireReadAuthority"],
     resolvePublicUrl: resolvePublicUrl as unknown as Parameters<typeof mountClientMetadata>[1]["resolvePublicUrl"],
   });
   mountClientLogo(app as unknown as Parameters<typeof mountClientLogo>[0]);
@@ -5033,7 +5264,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     >[1]["deleteRegisteredClient"],
     emitSpineEvent: emitSpineEvent as unknown as Parameters<typeof mountAsDcr>[1]["emitSpineEvent"],
     oauthError: (res, status, code, message) => oauthError(res as ResLike, status, code, message),
-    ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,
     pdppError,
     publicDcrRateLimiter: publicDcrRateLimiter as unknown as Parameters<typeof mountAsDcr>[1]["publicDcrRateLimiter"],
     readOwnerSession: ownerAuth.readOwnerSession as unknown as Parameters<typeof mountAsDcr>[1]["readOwnerSession"],
@@ -5043,6 +5273,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<
       typeof mountAsDcr
     >[1]["requireOwnerSession"],
+    requireReadAuthority: requireReadAuthority as unknown as Parameters<typeof mountAsDcr>[1]["requireReadAuthority"],
     resolveInitialAccessTokensForRequest: (req: unknown) =>
       resolveDynamicClientRegistrationInitialAccessTokensForRequest(
         req as ReqLike,
@@ -5143,6 +5374,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["requireOwnerSession"],
+    resolveOwnerSubjectId: async (req) => {
+      const person = await readAuthorityDeps.readSession(req as unknown as ReadAuthorityRequest);
+      if (!person) throw Object.assign(new Error("Sign in to continue."), { code: "authentication_error" });
+      return person.sub;
+    },
     ...(revokeGrantPackage
       ? {
           revokeGrantPackage: revokeGrantPackage as unknown as NonNullable<
@@ -5171,8 +5407,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // same contract metadata, same auth posture (none — public endpoints),
   // same trace-id header wiring, same response envelopes, same status codes.
   const asDeviceAuthContext = {
-    initiateDeviceAuth: (clientId: string, opts2?: Record<string, unknown>) =>
-      ownerDeviceAuthStore.initiate(clientId, opts2),
+    initiateDeviceAuth: async (clientId: string, opts2: { baseUrl: string; loginHint?: string }, req: ReqLike) => {
+      const session = await ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0]);
+      const subjectId = session?.sub ?? null;
+      return ownerDeviceAuthStore.initiate(clientId, { baseUrl: opts2.baseUrl, subjectId });
+    },
     initiateMcpDeviceAuth: async (
       {
         clientId,
@@ -5274,31 +5513,38 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
+  async function withPersonalDeviceCode(userCode: string, scope: PersonScope, decide: () => Promise<unknown>) {
+    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, scope))) {
+      throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+    }
+    return decide();
+  }
   // Wrong codes for a known request are counted on that request's own row; code-only guesses are budgeted in a
   // per-owner window row. Both live in the database, so the bound holds across restarts and server processes.
   mountAsDeviceUi(app, {
     deviceDecision: {
       approve: (
         userCode: string,
-        subjectId: string,
+        scope: PersonScope,
         authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
         approvalId?: string
       ) =>
-        ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence, approvalId),
+        withPersonalDeviceCode(userCode, scope, () =>
+          ownerDeviceAuthStore.approve(userCode, scope, authorizationFence, approvalId)
+        ),
       codeGuessBudget: { reserve: (ownerSubjectId: string) => ownerDeviceAuthStore.reserveCodeGuess(ownerSubjectId) },
-      deny: (userCode: string, subjectId: string) => ownerDeviceAuthStore.deny(userCode, subjectId),
-      getByApprovalId: (approvalId: string) => ownerDeviceAuthStore.getByApprovalId(approvalId),
+      deny: (userCode: string, scope: PersonScope) => withPersonalDeviceCode(userCode, scope, () => ownerDeviceAuthStore.deny(userCode, scope)),
+      getByApprovalId: (approvalId: string, scope: PersonScope) => getPersonalOwnerDeviceAuthorization({ approvalId }, scope),
       recordWrongCode: (approvalId: string) => ownerDeviceAuthStore.recordWrongCode(approvalId),
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
-    getByUserCode: (userCode: string) => ownerDeviceAuthStore.getByUserCode(userCode),
+    getByUserCode: (userCode: string, scope: PersonScope) => ownerDeviceAuthStore.getByUserCode(userCode, scope),
     issueFirstPartyBearer: (
       clientId: string,
-      subjectId: string,
+      scope: PersonScope,
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
-    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, subjectId, authorizationFence),
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence),
     oauthError,
-    ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>
       ownerAuth.readOwnerAuthorizationFence(
@@ -5307,12 +5553,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.ownerDeviceApprovalBeforeDecision
       ? { beforeOwnerDeviceApproval: opts.ownerDeviceApprovalBeforeDecision }
       : {}),
-    ownerSubjectId: ownerAuth.subjectId,
     providerName,
     renderCsrfField: (token: string) => ownerAuth.renderCsrfField(token),
     requireCsrf: ownerAuth.requireCsrf,
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    setReferenceTraceId,
+    requireReadAuthority,    setReferenceTraceId,
     ui: {
       escapeHtml: hostedEscape,
       renderEmptyState,
@@ -5357,7 +5602,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refSpineCorrelationsContext = {
     canonicalConnectorKey,
     handleError,
-    listSpineCorrelations: (kind: string, filters: Record<string, unknown>) => listSpineCorrelations(kind, filters),
+    listSpineCorrelations: (kind: string, filters: Record<string, unknown>, subjectId: string) => listSpineCorrelations(kind, { ...filters, subjectId }),
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };
   mountRefTraces(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefTraces>[1]);
@@ -5366,16 +5612,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
-  mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
+  mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, requireReadAuthority, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req),
+    ownerSubjectId: getOwnerSubjectId,
+    ownerScope: ownerPersonScope,
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
-    revokeGrant,
-    revokePackage: revokeGrantPackage,
+    endAccess: endAppAccess,
     getPackage: getGrantPackageForOwner,
     applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
       getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
@@ -5408,6 +5654,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listGrantPackagesForOwner,
     nowIso: () => new Date().toISOString(),
     pdppError,
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     revokeGrantPackage,
   };
@@ -5437,11 +5684,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§5.2). Behaviour-preserving
   // extraction: same mount points, same handler chain, same envelopes.
   const refWebPushContext = {
+    configuredWebBaseUrl,
     fanoutTestWebPush,
-    getOwnerSubjectId,
+    getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     handleError,
+    ownerAuthEnabled: ownerAuth.enabled,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     webPushConfig,
     webPushStore,
   };
@@ -5482,6 +5732,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           getLexicalBackendPosture: () => getPostgresLexicalBackendState(),
           getLexicalBackfillProgress: () => getLexicalIndexBackfillProgress(),
           getPostgresDerivedIndexMaintenanceReceipt: () => getLastPostgresDerivedIndexMaintenanceReceipt(),
+          getPostgresRelationKeyIndexReport: () =>
+            isPostgresStorageBackend() ? withPostgresRelationKeyIndexSession((session) => readRelationKeyIndexReport(session)) : null,
           getPhysicalFootprint: () => collectPhysicalFootprint(),
           // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
           getRuntimeCapabilityPosture: async () => {
@@ -5548,31 +5800,54 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }
       );
     },
-    collectRecordsTimelineEntries: (input: unknown) =>
-      (collectRecordsTimelineEntries as (i: unknown) => unknown)(input),
-    createCimdDocument: (input: unknown) => (createCimdDocument as (i: unknown) => unknown)(input),
-    deleteCimdDocument: (documentId: string, options: unknown) =>
-      (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
-    getCimdDocument: (documentId: string) => getCimdDocument(documentId),
+    collectRecordsTimelineEntries,
+    createCimdDocument,
+    deleteCimdDocument,
+    getCimdDocument,
+    getMcpResource: () => {
+      const base = trustedResourceBase();
+      return base ? trustedMcpResource(base) : null;
+    },
     getOwnerSubjectId,
+    isServerAdmin: async (scope: PersonScope) => isLiveAdmin(await readAuthorityPeople.findBySubject(requirePersonScope(scope).personId)),
     ownerPersonScope,
-    getPendingApprovalDetail: (approvalId: string) => getPendingApprovalDetail(approvalId),
-    getConsentRequestOutcome: (approvalId: string) => getConsentRequestOutcome(approvalId),
+    getPendingApprovalDetail: (approvalId: string, scope: PersonScope) =>
+      getPendingApprovalDetail(approvalId, scope, "single-person"),
+    getConsentRequestOutcome: (approvalId: string, scope: PersonScope) =>
+      getConsentRequestOutcome(approvalId, scope, "single-person"),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),
-    listCimdDocuments: () => listCimdDocuments(),
+    listCimdDocuments,
     listOwnerIssuedClients: (subjectId: string) => listOwnerIssuedClients(subjectId),
-    listPendingApprovals: () => listPendingApprovals(),
-    listSchedules: async () => (controller ? await controller.listSchedules() : []),
+    listPendingApprovals: (scope: PersonScope) => listPendingApprovals(scope, "single-person"),
+    listSchedules: async (subjectId: string) => {
+      if (!controller) {
+        return [];
+      }
+      const postgres = isPostgresStorageBackend();
+      const owner = postgres ? "$1" : ":owner";
+      const sql = `SELECT schedule.connector_instance_id FROM connector_schedules schedule
+        LEFT JOIN connector_instances connection USING (connector_instance_id)
+        WHERE connection.owner_subject_id = ${owner}
+           OR (connection.connector_instance_id IS NULL AND NOT EXISTS (
+             SELECT 1 FROM people WHERE subject_id <> ${owner}
+           ))`;
+      const rows = postgres
+        ? (await postgresQuery<{ connector_instance_id: string }>(sql, [subjectId])).rows
+        : getDb().prepare(sql).all<{ connector_instance_id: string }>({ owner: subjectId });
+      return [...(await controller.listSchedulesForConnections(rows.map((row) => row.connector_instance_id))).values()];
+    },
     pdppError,
+    requireReadAuthority,
+    requireServerAdmin,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveSingleConnectorIdQueryValue,
     revokeOwnerClientTokenByPublicId: (clientId: string, tokenIdPublic: string, subjectId: string) =>
       revokeOwnerClientTokenByPublicId(clientId, tokenIdPublic, subjectId),
-    searchSpine: (query: string) => searchSpine(query),
+    searchSpine: (query: string, subjectId: string) => searchSpine(query, subjectId),
   };
   mountRefSearch(app, refAdminContext as unknown as Parameters<typeof mountRefSearch>[1]);
   mountRefApprovals(app, refAdminContext as unknown as Parameters<typeof mountRefApprovals>[1]);
@@ -5588,7 +5863,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `ref.spine.events.page` operation continues to own envelope shape
   // and live-bearer redaction.
   const refSpineTimelinesContext = {
-    getRunTerminalStatus: (runId: string) => getRunTerminalStatus(runId),
+    getRunTerminalStatus: (runId: string, subjectId: string) => getRunTerminalStatus(runId, subjectId),
     handleError,
     // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
     listSpineEventsPage: (kind: string, id: string, opts: unknown) =>
@@ -5598,6 +5873,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         opts as Parameters<typeof listSpineEventsPage>[2]
       ),
     pdppError,
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };
   mountRefTraceTimeline(app, refSpineTimelinesContext as unknown as Parameters<typeof mountRefTraceTimeline>[1]);
@@ -5612,17 +5888,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // a typed `not_found` envelope.
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
+    canAccessRun,
     controller,
+    getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
     getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
       getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
-    getRunStartedEvent: (runId: string, connectionId: string | null) => getRunStartedEvent(runId, connectionId),
-    getRunTerminalEvent: (runId: string, connectionId: string | null) => getRunTerminalEvent(runId, connectionId),
+    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
+    getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunStartedEvent(runId, scope.personId, connectionId),
+    getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunTerminalEvent(runId, scope.personId, connectionId),
     handleError,
     listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
     ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountRefRunStatus>[1]);
   // Owner-only statement of the Collection Profile this runtime implements, with what is outstanding.
   app.get(
@@ -5691,6 +5972,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   )({
     app,
     browserSurfaceLeaseManager: opts.browserSurfaceLeaseManager,
+    canAccessRun: (runId: string, req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }) =>
+      canAccessRun(runId, ownDataOwner(req)),
+    canAccessLocalPlaygroundRun: async (runId: string, req: Parameters<typeof ownerAuth.readOwnerSession>[0]) => {
+      const signedIn = await ownerAuth.readOwnerSession(req);
+      return signedIn ? await canAccessRun(runId, signedIn.sub) : false;
+    },
+    hasLocalPlaygroundInteraction: (runId: string, interactionId: string) =>
+      localPlayground?.hasLocalInteraction(runId, interactionId) ?? false,
     clearTimeoutImpl: opts.streamingClearTimeout,
     companionFactory: streamingCompanionFactory,
     controller,
@@ -5721,8 +6010,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         ...(session?.interaction_id === undefined ? {} : { interactionId: session.interaction_id }),
         ...(session?.run_id === undefined ? {} : { runId: session.run_id }),
       }),
-    listRunEventsPage: (runId: string, pageOpts: unknown) =>
-      listSpineEventsPage("run", runId, pageOpts as Parameters<typeof listSpineEventsPage>[2]),
+    listRunEventsPage: (
+      runId: string,
+      pageOpts: Omit<Parameters<typeof listSpineEventsPage>[2], "subjectId">,
+      req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }
+    ) => listSpineEventsPage("run", runId, { ...pageOpts, subjectId: ownDataOwner(req) }),
     logger: opts.streamingLogger || opts.logger || null,
     makeBrowserSessionId: opts.makeStreamingBrowserSessionId,
     makePresentationAttachmentId: opts.makePresentationAttachmentId,
@@ -5775,6 +6067,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
+    requireReadAuthority,
     setTimeoutImpl: opts.streamingSetTimeout,
     streamingSessions,
   });
@@ -5830,6 +6123,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
     };
     if (originalCancelRun) {
       controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+        if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
+          return originalCancelRun(runId, requestingOwnerSubjectId);
+        }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
         // pending INTERACTION. Retire every presentation lifecycle here;
@@ -5866,16 +6162,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     ownerAuth,
     pdppError,
+    requireReadAuthority,
+    requireRunAccess,
   });
 
   mountOwnerLiveAs(app, {
-    isOwnerSessionActive: async (req: Parameters<typeof ownerAuth.readOwnerSession>[0]) =>
-      !ownerAuth.enabled || Boolean(await ownerAuth.readOwnerSession(req)),
+    readCurrentAuthority: async (req: ReadAuthorityRequest) => {
+      const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
+      const scope = result.ok && result.authority.access === "own_data" ? personScopeFromReadAuthority(result.authority) : null;
+      return { admin: scope ? await personSeesInstallTopics(scope) : false, subject: scope?.personId ?? null };
+    },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
     pdppError,
     pingIntervalMs: opts.ownerLivePingIntervalMs,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountOwnerLiveAs>[1]);
 
   // Operator-only stream-playground route. Lazy-launches a long-lived patchright
@@ -5889,20 +6191,21 @@ export function buildAsApp(opts: ServerOpts = {}) {
   //
   // Gated on NODE_ENV !== 'production' unless explicitly enabled. The Docker
   // n.eko SLVP overlay sets PDPP_ENABLE_STREAM_PLAYGROUND=1; hardened
-  // production deployments leave it disabled. Owner session is still required
-  // when owner-auth is enabled — the playground is for the deploying operator,
-  // not unauth'd visitors.
+  // production deployments leave it disabled. The same server-admin
+  // authority used for Deployment admits the deploying operator.
   //
   // Route extracted to `server/routes/run-interaction.ts` per OpenSpec change
-  // `split-reference-server-by-route-family` (§5.1). Behaviour-preserving:
-  // same gate condition, same owner-session posture, same response envelope,
-  // same error mapping.
+  // `split-reference-server-by-route-family` (§5.1).
   const streamPlaygroundEnabled =
     process.env.NODE_ENV !== "production" || process.env.PDPP_ENABLE_STREAM_PLAYGROUND === "1";
   if (streamPlaygroundEnabled && controller) {
-    const playground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
+    const playground = localPlayground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
       controller,
+      ...(opts.localPlaygroundBrowserHelpers ? { browserHelpers: opts.localPlaygroundBrowserHelpers } : {}),
       emitTimelineEvent: emitSpineEvent,
+      isLiveLocalAdmin: async (subjectId: string) => {
+        return isLiveAdmin(await readAuthorityPeople.findBySubject(subjectId));
+      },
       logger: opts.streamingLogger,
       onSessionTerminal: async ({
         interactionId,
@@ -5921,11 +6224,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       },
       runTargetRegistry,
     });
+    app.fastify.addHook("onClose", async () => { await playground.closeLocalSessions(); });
     mountRefDevPlaygroundSession(app, {
       ...(opts.streamingLogger === null ? {} : { logger: opts.streamingLogger }),
       pdppError,
       playground,
       requireOwnerSession: ownerAuth.requireOwnerSession,
+      requireServerAdmin,
     } as unknown as Parameters<typeof mountRefDevPlaygroundSession>[1]);
   }
 
@@ -5944,6 +6249,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    requireRunAccess,
   } as unknown as Parameters<typeof mountRefRunInteraction>[1]);
 
   // Reference-only, owner-only control surface: cancel a single active
@@ -5952,38 +6259,26 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // grants, or connections. Mutation-only; not a public PDPP API.
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
+    canAccessRun,
     cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
-      if (!controller) {
-        return {
-          run_id: runId,
-          status: "no_active_run",
-        } as unknown as Parameters<typeof mountRefRunCancel>[1]["cancelRun"] extends (
-          id: string,
-          owner: string
-        ) => Promise<infer R>
-          ? R
-          : never;
+      const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
+      if (owner === requestingOwnerSubjectId && controller) {
+        return controller.cancelRun(runId, requestingOwnerSubjectId);
       }
-      const controllerResult = await controller.cancelRun(runId, requestingOwnerSubjectId);
-      if (controllerResult.status !== "no_active_run") {
-        return controllerResult as unknown as Parameters<typeof mountRefRunCancel>[1]["cancelRun"] extends (
-          id: string,
-          owner: string
-        ) => Promise<infer R>
-          ? R
-          : never;
+      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
+      if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
+        return scheduled;
       }
-      return ((await opts.cancelScheduledRun?.(runId)) ?? controllerResult) as unknown as Parameters<
-        typeof mountRefRunCancel
-      >[1]["cancelRun"] extends (id: string, owner: string) => Promise<infer R>
-        ? R
-        : never;
+
+      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
+      return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
+
     },
     controller,
     handleError,
-    ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountRefRunCancel>[1]);
 
   // `/_ref/dataset/*` and `/_ref/records/version-stats` routes extracted to
@@ -5991,30 +6286,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // §2.3. Context wires the same substrate functions that previously lived
   // inline here; behaviour is identical.
   const refDatasetContext = {
-    buildRecordVersionStatsEnvelope,
-    createRequestAbortSignal,
-    createRequestConnectorInstanceStore,
-    ensureDatasetSummaryProjectionHealthy,
-    getDatasetBlobBytes,
-    getDatasetRecordChangesBytes,
-    getDatasetRecordsAggregate,
-    getDatasetRecordTimeBounds,
-    getDatasetSummaryProjection,
-    getDatasetSummaryStreamRecordTimeBounds,
-    getRetainedSizeGlobal,
+    forPerson: (scope: PersonScope) => personalDatasetReads(scope, {
+      createRequestAbortSignal: (request, message) => createRequestAbortSignal(request as ReqLike, message),
+      createRequestConnectorInstanceStore,
+    }),
     handleError,
-    isPostgresStorageBackend,
-    listDatasetSummaryStreamProjectionSeeds,
-    listDatasetTopConnectorCandidates,
-    listRetainedSizeConnections,
-    listRetainedSizeStreams,
-    listRetainedSizeTop,
-    listStreamProjections,
-    rebuildDatasetSummaryProjection,
-    rebuildRetainedSize,
-    reconcileDirtyDatasetSummaryRecordTimeBounds,
-    reconcileDirtyRetainedSize,
+    pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   };
   mountRefDatasetSummary(app, refDatasetContext as unknown as Parameters<typeof mountRefDatasetSummary>[1]);
   mountRefDatasetSummaryStreams(
@@ -6063,6 +6342,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    requireReadAuthority,
     canonicalConnectorKey,
     resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
       resetOwnerConnectionAndStartFullSync({ ...input, controller }),
@@ -6072,29 +6352,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     createTraceContext,
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
+      deleteOwnedConnection(connectorInstanceId, {
+        ...(options as DeleteOwnedConnectionOptions),
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
-      } as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1]),
+      }),
     deleteSchedule: (connectorId: string, options: unknown) =>
       controller?.deleteSchedule(
         connectorId,
@@ -6102,14 +6363,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
+    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+      getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async () => {
-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
-      // Inventory and summaries consume one owner-visible snapshot. This
-      // boundary removes internal rows before reconciliation and preserves
-      // the configured owner subject instead of falling back to owner_local.
+    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+      // Inventory and summaries consume one owner-visible snapshot of the
+      // requesting person's own connections. This boundary removes internal
+      // rows before reconciliation.
       const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
@@ -6127,7 +6388,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
         summaries,
       });
     },
-    getOwnerSubjectId,
     getRuntimeStatus,
     getSchedule: async (connectorId: string, options: unknown) =>
       controller
@@ -6384,7 +6644,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     // Reference-only synchronous credential probe (owner-journey flow design
@@ -6394,6 +6653,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
     // Fires ONLY when the capture route detects (before the credential
@@ -6473,11 +6733,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ensureRequestId,
     getConnectorInstance: (connectorInstanceId: string) =>
       createRequestConnectorInstanceStore().get(connectorInstanceId),
-    getOwnerSubjectId,
     handleError,
     invalidateConnectorSummariesCache,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateConnectorInstanceStatus: (connectorInstanceId: string, options: unknown) =>
@@ -6499,11 +6759,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     invalidateConnectorSummariesCache,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateConnectorInstanceStatus: (connectorInstanceId: string, options: unknown) =>
@@ -6523,10 +6783,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateSourceBindingPatch: (connectorInstanceId: string, options: unknown) =>
@@ -6545,10 +6805,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountRefConnectionConfirmCoverageHorizon>[1]);
@@ -6640,6 +6900,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
   } as unknown as Parameters<typeof mountRefStaticSecretSetupStatus>[1]);
@@ -6737,6 +6998,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listProviderIdentityGroups,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireServerAdmin,
     resolveProviderIdentityGroup,
   };
   mountRefProviderAppConfigGet(
@@ -6749,6 +7011,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   );
 
   mountRefDeployment(app, refAdminContext as unknown as Parameters<typeof mountRefDeployment>[1]);
+  mountRefServerAddress(app, refAdminContext as unknown as Parameters<typeof mountRefServerAddress>[1]);
 
   // `/_ref/device-exporters` route family extracted to
   // `server/routes/ref-device-exporters.ts` per
@@ -6764,6 +7027,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceExporterStore,
     emitSpineEvent,
     enforceCollectorProtocolVersion,
+    readSignedInPerson: async (req: unknown) =>
+      ownerAuth.enabled ? ((await readAuthorityDeps.readSession(req as ReadAuthorityRequest))?.sub ?? null) : null,
     enqueueDeviceIndexMaintenance,
     ensureReferenceConnectorCatalogEntry,
     generateReferenceSecret,
@@ -6932,6 +7197,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // `pnpm dev` / test harness can self-register manifests frictionlessly.
     // GET /connectors/:id (manifest read) is unchanged — it exposes no user
     // data and is needed by the unauthenticated client-side connect flow.
+    // Registering a connector is an install-wide change. A one-person install on the open posture keeps its
+    // open registry (`whenShared`); once a second person exists, only an admin's session may register.
+    const requireRegisterAdmin = (whenShared: boolean) => (req: ReqLike, res: ResLike, next: () => void) => {
+      const adminOnly = () =>
+        ownerAuth.requireOwnerSession(req as never, res as never, () => {
+          void Promise.resolve(requireServerAdmin(req as ReadAuthorityRequest, res, next)).catch((err: unknown) => handleError(res, err as ApiError));
+        });
+      if (!whenShared) {
+        adminOnly();
+        return;
+      }
+      void readAuthorityPeople.count().then(
+        (people) => (people > 1 ? adminOnly() : next()),
+        (err: unknown) => handleError(res, err as ApiError),
+      );
+    };
     const asPolyfillConnectorsContext = {
       declarationDigest: connectorDeclarationDigest,
       getAcceptedDeclarationDigest,
@@ -6940,7 +7221,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       normalizeManifestForStorage: normalizeConnectorManifestForStorage,
       pdppError,
       registerConnector,
-      requireOwnerSessionForRegister: lockConnectorRegistry ? ownerAuth.requireOwnerSession : null,
+      requireOwnerSessionForRegister: lockConnectorRegistry ? requireRegisterAdmin(false) : requireRegisterAdmin(true),
       validateManifest: (manifest: Record<string, unknown>) => validateConnectorManifest(manifest),
     };
     mountAsPolyfillConnectorRegister(
@@ -6991,16 +7272,19 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsConsent(app, {
     agentConnectAttemptStore,
     buildPendingConsentRequestUri,
+    canReadPendingConsent,
     consentStore,
     consentUi,
     consumeConsentExchangeCode,
     createConsentExchangeCode,
+    getPersonalPendingConsent,
     handleError,
     issueOAuthAuthorizationCodeForDeviceCode,
     issueOAuthAuthorizationCodeForPackageDeviceCode,
     ownerAuth,
     pdppError,
     providerName,
+    requireReadAuthority,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
@@ -7009,8 +7293,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
-      ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities
     ),
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountAsConsent>[1]);
@@ -7197,31 +7480,30 @@ function createOwnerConnectorInstallService(
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
-        ? (await postgresQuery<{ run_id: string }>(
-            "SELECT run_id FROM controller_active_runs WHERE connector_id=$1 ORDER BY started_at LIMIT 1",
+        ? (await postgresQuery(
+            "SELECT 1 FROM controller_active_runs WHERE connector_id=$1 LIMIT 1",
             [connectorId]
           )).rows[0]
         : getDb()
-            .prepare("SELECT run_id FROM controller_active_runs WHERE connector_id=? ORDER BY started_at LIMIT 1")
-            .get<{ run_id: string }>(connectorId);
+            .prepare("SELECT 1 FROM controller_active_runs WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
       if (activeRun) {
-        throw Object.assign(new Error(`Cannot uninstall ${connectorId} while run ${activeRun.run_id} is active.`), {
+        throw Object.assign(new Error("A sync is using this connector. Wait for the sync to finish before uninstalling."), {
           code: "connector_run_active",
         });
       }
-      const ids = isPostgresStorageBackend()
-        ? (await postgresQuery<{ connector_instance_id: string }>(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=$1 ORDER BY connector_instance_id",
+      const source = isPostgresStorageBackend()
+        ? (await postgresQuery(
+            "SELECT 1 FROM connector_instances WHERE connector_id=$1 LIMIT 1",
             [connectorId]
-          )).rows.map((row) => row.connector_instance_id)
-        : getDb().prepare(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=? ORDER BY connector_instance_id"
-          ).all<{ connector_instance_id: string }>(connectorId).map((row) => row.connector_instance_id);
-      if (ids.length) {
-        const error = new Error(`Cannot uninstall ${connectorId}: ${ids.length} source${ids.length === 1 ? "" : "s"} still use this connector.`) as Error & { code: string; connection_ids: string[] };
-        error.code = "connector_in_use";
-        error.connection_ids = ids;
-        throw error;
+          )).rows[0]
+        : getDb()
+            .prepare("SELECT 1 FROM connector_instances WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
+      if (source) {
+        throw Object.assign(new Error("Some data sources still use this connector."), {
+          code: "connector_in_use",
+        });
       }
     },
   });
@@ -7271,7 +7553,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     return trustedRsResource(trustedBase);
   };
   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
-  const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
   // the password this process was started with, or null when owner auth is
   // disabled. Never mints or mutates a credential.
@@ -7303,7 +7584,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // connector instance, or else the ordinary owner bearer. The credential is
   // recognised only here; every other route authenticates through
   // `requireToken`, where it is an unknown bearer and gets 401.
-  const requireBlobUploadAuth = (req: ReqLike, res: ResLike, next: () => void) => {
+  const requireBlobUploadAuth = async (req: ReqLike, res: ResLike, next: () => void) => {
     const auth = req.headers?.authorization;
     const presented = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : null;
     const binding = presented ? (opts.blobUploadCredentials?.verify(presented) ?? null) : null;
@@ -7323,6 +7604,9 @@ function buildRsApp(opts: ServerOpts = {}) {
         "permission_error",
         "Run upload credential is bound to a different connector instance"
       );
+    }
+    if (await isPersonDisabled(binding.ownerSubjectId)) {
+      return pdppError(res, 401, "authentication_error", "Run upload credential was revoked");
     }
     req.tokenInfo = {
       active: true,
@@ -7681,7 +7965,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
-    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
+    notifyAppRead: (ownerSubjectId: string) => resolveOwnerLive(opts).bumpAppReads(ownerSubjectId),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,
@@ -7721,6 +8005,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveOwnerReadScope,
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
+    resolveDeclaredConnectorSourceId: async (connectorId: string) =>
+      (await declaredSourceForConnector(connectorId, opts.nativeManifest))?.sourceId ?? null,
     validatePairwiseReadBindingOwnership: async ({
       person,
       bindings,
@@ -8160,31 +8446,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     canonicalConnectorKey,
     createTraceContext,
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestConnectorInstanceStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).deleteConnection?.(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
+      deleteOwnedConnection(connectorInstanceId, {
+        ...(options as DeleteOwnedConnectionOptions),
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
       }),
     emitSpineEvent,
     ensureRequestId,
@@ -8233,8 +8497,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
@@ -8333,6 +8597,37 @@ function buildRsApp(opts: ServerOpts = {}) {
   // OCI artifact mutation is intentionally separate from connector-instance
   // setup. The service records executable artifact identity under PDPP_DATA_DIR
   // and registers only a verified installed manifest.
+  // One guard, two purposes. Both need the caller's own cookie session plus its
+  // CSRF pair (the console forwards the token in a header for these internal
+  // requests). `server_page` then also needs the person to be an admin;
+  // `person_data` accepts any signed-in, active person.
+  // The guard itself lives in install-admin-guard.ts, which the remote-access test fixtures also build.
+  const requireSignedInSession = createInstallAdminGuard<ResLike>({
+    ownerAuth: () => opts.recoveryOwnerAuth,
+    refuse: (res, status, code, message) => pdppError(res, status, code, message),
+    fail: (res, error) => handleError(res, error),
+  });
+  const requireInstallAdmin = requireSignedInSession("server_page");
+  // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
+  // cookie is sent there). Runs after `requireToken` and `requireOwner`; a member's bearer gets 403 `not_admin`.
+  // A cookie is never consulted, so a request carrying both a session and a bearer is judged by the bearer alone.
+  const requireInstallAdminBearer = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
+  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
+  // install: digest must be in the verified catalog; update: the catalog's latest), so any
+  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  const requireInstallPerson = requireSignedInSession("person_data");
+  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
+    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
+    const subject =
+      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
+    return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
+  };
+
   mountOwnerConnectorInstall(app, {
     handleError,
     // Installing or removing an implementation flips the summaries'
@@ -8340,6 +8635,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     onImplementationChanged: invalidateConnectorSummariesCache,
     pdppError,
     readinessResolver: ownerConnectorReadinessResolver,
+    requireAdmin: requireInstallAdmin,
+    requirePerson: requireInstallPerson,
+    callerIsAdmin: callerIsInstallAdmin,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -8366,11 +8664,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
     service: opts.reachability?.service ?? null,
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdminBearer: requireInstallAdminBearer, requireCsrf: requireReachabilityMutationCsrf,
   } as unknown as Parameters<typeof mountOwnerRemoteAccess>[1]);
 
   // Owner-authenticated HTTP routes for the generic desktop app-config blob
@@ -8380,17 +8678,24 @@ function buildRsApp(opts: ServerOpts = {}) {
   // it is persisted directly, no Rust-side watcher involved.
   mountOwnerAppConfig(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
+    store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
+  const requireShowOnTodayReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "person_data", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
   mountOwnerShowOnToday(app, {
     handleError,
-    ownerSubjectId: getOwnerTokenSubjectId,
     pdppError,
     requireOwner,
+    // The HTTP adapter supplies headers; retain the original marked middleware.
+    requireReadAuthority: requireShowOnTodayReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
     requireToken,
     store: createOwnerShowOnTodayStore(),
   });
@@ -8401,48 +8706,94 @@ function buildRsApp(opts: ServerOpts = {}) {
   // spawn_autostart_watcher polls and answers. See routes/owner-autostart.ts.
   mountOwnerAutostart(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
+    store: opts.autostartStore ?? createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
       resolveOwnerLive(opts).bump("desktop.autostart")
     ),
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
 
   mountOwnerLiveRs(app, {
+    callerSeesAdminTopics: async (req: ReqLike) => {
+      const scope = personScopeFromOwnerToken(req);
+      return scope ? personSeesInstallTopics(scope) : false;
+    },
     live: resolveOwnerLive(opts),
+    ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,
     requireToken,
   } as unknown as Parameters<typeof mountOwnerLiveRs>[1]);
+
+  // Gate 1 of two on both recovery exports: the caller is an admin's own sign-in. Gate 2, the fresh
+  // password re-entry, is `recoveryPasswordCheck` below, run by the routes after this one.
+  type RecoveryExportAdmin = Parameters<Parameters<typeof recoveryKitAdminRefusal>[2]>[0];
+  const requireRecoveryKeyExport = (req: ReqLike, res: ResLike, next: () => void) => {
+    const auth = opts.recoveryOwnerAuth;
+    if (!auth) return pdppError(res, 401, "no_credential", "Sign in to export recovery keys.");
+    const check = async () => {
+      try {
+        let admin: RecoveryExportAdmin | null = null;
+        const refusal = await recoveryKitAdminRefusal({
+          people: createPeopleStore(),
+          readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]),
+        }, req as unknown as ReadAuthorityRequest, async (person) => {
+          admin = person;
+          return true;
+        });
+        if (refusal) return pdppError(res, refusal.status, refusal.code, refusal.message);
+        (req as { recoveryExportAdmin?: RecoveryExportAdmin | null }).recoveryExportAdmin = admin;
+        return next();
+      } catch (err) {
+        return handleError(res, err as ApiError);
+      }
+    };
+    const checkCsrf = () => {
+      if (!req.headers?.cookie && req.headers?.authorization) return void check();
+      return auth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+        () => { void check(); },
+      );
+    };
+    if (req.headers?.authorization) return requireToken(req, res, checkCsrf);
+    return checkCsrf();
+  };
+  // Gate 2: the admin's own password, typed again just before the export. It is checked against the person
+  // gate 1 admitted, not against an install-wide password, because each person has their own.
+  const recoveryPasswordCheck: OwnerPasswordCheck = {
+    isSet: async () => true,
+    check: async (req, submitted) => {
+      const auth = opts.recoveryOwnerAuth;
+      const admin = (req as { recoveryExportAdmin?: RecoveryExportAdmin | null }).recoveryExportAdmin;
+      if (!(auth && admin)) return { status: "invalid" };
+      return await auth.verifyCurrentPassword(
+        req as unknown as Parameters<typeof auth.verifyCurrentPassword>[0],
+        admin,
+        submitted
+      );
+    },
+  };
 
   // Owner-authenticated HTTP route for exporting the desktop database
   // encryption key as a printable recovery code. See
   // routes/owner-recovery-key.ts for the full rationale: this route is a
   // pure relay over short-lived per-command result files, never a
   // computation of the code itself.
-  // One password re-check (one attempt budget) for both recovery exports below.
-  const rsOwnerPasswordCheck = createOwnerPasswordCheck({
-    loginRateLimit: rsOwnerAuthConfig.loginRateLimit,
-    password: rsOwnerAuthConfig.password,
-    store: opts.ownerPasswordVerifierStore
-      ? { readVerifier: async () => (await opts.ownerPasswordVerifierStore?.read()) ?? null }
-      : null,
-    verifier: opts.ownerAuthPasswordVerifier ?? null,
-  });
   mountOwnerRecoveryKey(app, {
     handleError,
-    ownerPassword: rsOwnerPasswordCheck,
-    requireOwner,
-    requireToken,
+    ownerPassword: recoveryPasswordCheck,
+    requireAdmin: requireRecoveryKeyExport,
     store: createRecoveryKeyStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   } as unknown as Parameters<typeof mountOwnerRecoveryKey>[1]);
 
   mountOwnerRecoveryKit(app, {
     exporter: createServerRecoveryKitExporter(),
     handleError,
-    ownerPassword: rsOwnerPasswordCheck,
-    requireOwner,
-    requireToken,
+    ownerPassword: recoveryPasswordCheck,
+    requireAdmin: requireRecoveryKeyExport,
   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
 
   // Owner-authenticated HTTP route for revealing the owner's own login
@@ -8450,11 +8801,14 @@ function buildRsApp(opts: ServerOpts = {}) {
   // routes/owner-credential-reveal.ts for the full rationale.
   mountOwnerCredentialReveal(app, {
     handleError,
-    isEligibleForReveal: (req: { headers?: Record<string, string | string[] | undefined> }) =>
-      ownerCredentialRevealEnabled && hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof),
+    // Offered only on a one-person install: with several people there is no
+    // single owner password to reveal, so it is refused for everyone, the owner included.
+    isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
+      ownerCredentialRevealEnabled &&
+      hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
+      ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
     readOwnerPassword,
-    requireOwner,
-    requireToken,
+    requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
 
   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
@@ -8500,7 +8854,6 @@ function buildRsApp(opts: ServerOpts = {}) {
           record as Parameters<typeof ingestRecord>[1],
           options as Parameters<typeof ingestRecord>[2]
         ),
-      ownerSubjectId: rsOwnerSubjectId,
       parseSourceWebhookSecrets,
       pdppError,
       projectRunAutomationPolicy,
@@ -8523,6 +8876,9 @@ function buildRsApp(opts: ServerOpts = {}) {
             connectorInstanceStore: createRequestConnectorInstanceStore(),
             ownerSubjectId,
           });
+          if (await isPersonDisabled(namespace.ownerSubjectId)) {
+            throw new ConnectorInstanceResolutionError("person_inactive", "This person cannot receive source webhooks.");
+          }
           return {
             connectorId: namespace.connectorId,
             connectorInstanceId: namespace.connectorInstanceId,
@@ -8563,11 +8919,53 @@ function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabl
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+/** One connection of the interactive pool for the length of `work`, for the relationship-key index reads. */
+async function withPostgresRelationKeyIndexSession<T>(
+  work: (session: Parameters<typeof readRelationKeyIndexReport>[0]) => Promise<T>
+): Promise<T> {
+  const client = await getPostgresPool().connect();
+  try {
+    return await work(client);
+  } finally {
+    client.release();
+  }
+}
+
+/** How long a failed start waits for pairwise backfill work to stop before it reports that it could not. */
+const START_FAILURE_DRAIN_DEADLINE_MS = 10_000;
+
+/**
+ * Starts the servers. The whole start runs under one owner (`createStartOwner`): every listener and service it opens
+ * is registered as it opens, and a start that fails, is cancelled by shutdown, or finishes just as shutdown began
+ * closes all of them through one path and rejects, so no await inside the start needs its own guard.
+ */
 export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
+  const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
+  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const cleanupDeadlineMs = opts.startCleanupDeadlineMs ?? START_FAILURE_DRAIN_DEADLINE_MS;
+  const owner = createStartOwner({
+    cleanupDeadlineMs,
+    // A failed start must not reject while pairwise backfill work is still writing: stop it and wait, within a limit.
+    // Work that ignores the abort past the limit is still running; the error carries a promise for it (`startCleanupOf`).
+    drain: () => pairwiseShutdown.drain(cleanupDeadlineMs),
+    logger,
+    settled: () => pairwiseShutdown.settled(),
+    signal: pairwiseShutdown.signal,
+  });
+  return await owner.run(() => startServerOwned(opts, dependencies, { logger, owner, pairwiseShutdown }));
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+async function startServerOwned(
+  opts: ServerOpts,
+  dependencies: { connectorRegistry?: ConnectorRegistryDependencies },
+  start: { logger: LoggerLike; owner: StartOwner; pairwiseShutdown: PairwiseShutdownHandle }
+) {
+  const { owner, pairwiseShutdown } = start;
   let testTiming: ReturnType<typeof currentTestTimingContext>;
   try {
     testTiming = currentTestTimingContext();
@@ -8589,7 +8987,7 @@ export async function startServer(
     startupProfilePhaseStartedAt = now;
   };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
-  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const logger = start.logger;
   const requestedAsPort = opts.asPort ?? AS_PORT;
   const requestedRsPort = opts.rsPort ?? RS_PORT;
   const ignoreAmbientPublicUrls =
@@ -8672,18 +9070,53 @@ export async function startServer(
     log: (msg: string) => logger.info(msg),
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
+  // Building an index indexes every person's rows, so it is install-wide work, named as such.
+  const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
+  if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
+    // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
+    // are built here, before anything listens or writes: this is the only moment a long build cannot block a write
+    // (sqlite-relation-key-indexes.ts). A store whose rows times indexes passes the start-up bound stays deferred.
+    // While the app runs, only a small store builds them.
+    const preparingMarker = createPreparingRecordsMarker(
+      preparingRecordsMarkerPath(process.env, sqliteInitPath)
+    );
+    preparingMarker.clear();
+    try {
+      settleSqliteRelationKeyIndexes(getDb() as unknown as SqliteIndexDatabase, {
+        log: (message) => logger.info(message),
+        phase: "start",
+        preparing: preparingMarker,
+        scope: relationKeyIndexScope,
+      });
+    } catch (err) {
+      logger.warn?.(
+        { err: err instanceof Error ? err.message : String(err) },
+        "sqlite relationship-key index build at start failed; reads work without them"
+      );
+    }
+  }
   const uninstallRecoveryStore = createConnectorInstallStore();
   const uninstallDataDir = connectorLifecycleDataDir();
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
   const configuredOwnerPassword =
     typeof earlyOwnerAuthConfig.password === "string" && earlyOwnerAuthConfig.password.length > 0;
-  const ownerPasswordStore = createOwnerPasswordVerifierStore();
+  // The install's existing owner becomes person #1 and admin, keeping their
+  // subject, before anything reads a password verifier.
+  const installOwnerSubjectId = earlyOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+
+  const people = createPeopleStore();
+  const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
+  if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
+  await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
+
+  const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;
   const suppliedOwnerPasswordVerifier = opts.ownerAuthPasswordVerifier
     ? parseOwnerPasswordVerifier(opts.ownerAuthPasswordVerifier)
     : null;
   const ownerPasswordDatabaseIsDurable = ownerPasswordStore.isDurable();
-  if (ownerPasswordDatabaseIsDurable) {
+  if (originalOwner.purgedAt === null && ownerPasswordDatabaseIsDurable) {
     const ownerPasswordDbPath = opts.dbPath || process.env.PDPP_DB_PATH || process.env.DB_PATH;
     const legacyOwnerPasswordPath =
       ownerPasswordDbPath && ownerPasswordDbPath !== ":memory:"
@@ -8699,17 +9132,21 @@ export async function startServer(
   } else {
     ownerPasswordVerifier = suppliedOwnerPasswordVerifier ?? (await ownerPasswordStore.read());
   }
+  const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
+    (person) => person.subjectId !== installOwnerSubjectId &&
+      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+  );
+  const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
+  const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
   const ownerExposurePosture = resolveOwnerExposurePosture({
     bindHost: reachabilityContract.bindHost,
     env: process.env,
-    hasOwnerPassword:
-      (typeof earlyOwnerAuthConfig.password === "string" && earlyOwnerAuthConfig.password.length > 0) ||
-      ownerPasswordVerifier !== null,
+    hasOwnerPassword,
     referenceOrigin: reachabilityContract.referenceOrigin,
   });
   const ownerAuthRequired = ownerExposurePosture.ownerAuthRequired ?? ownerExposurePosture.hosted === true;
   const ownerSetupToken =
-    ownerAuthRequired && !configuredOwnerPassword && ownerPasswordVerifier === null
+    ownerAuthRequired && !hasOwnerPassword && !hasActiveHouseholdProvider
       ? (opts.ownerSetupToken ?? randomBytes(32).toString("base64url"))
       : null;
   if (ownerSetupToken) {
@@ -9150,12 +9587,11 @@ export async function startServer(
     onDeviceSilenceOpened: async (result) => {
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
-        connectorDisplayName: async (connectorId) => {
-          const summary = await getConnectorSummaryForRoute(connectorId, controller);
+        connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
-        ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
         store: webPushStore,
       });
     },
@@ -9195,7 +9631,13 @@ export async function startServer(
         "connector-maintenance sweep tick failed"
       );
     },
-    sweep: () => connectorMaintenanceSweep.run(),
+    sweep: async () => {
+      await connectorMaintenanceSweep.run();
+      await sweepExpiredPeople({
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
+      });
+    },
   });
   function stopConnectorMaintenanceSweep() {
     connectorMaintenanceSweepTimer.stop();
@@ -9233,11 +9675,66 @@ export async function startServer(
         },
       })
     : null;
-  function stopPostgresDerivedIndexMaintenance() {
+  // Relationship-key indexes (relation-key-index-declarations.ts): built after start-up, once the manifests are
+  // registered, and again only when a connector's declared set changes (checked on a cheap catalog read, never a build).
+  // PostgreSQL builds in the background on its own connection; SQLite, which has no concurrent build, builds before
+  // listening (see sqlite-relation-key-indexes.ts) and afterwards only on a small table.
+  const relationKeyIndexLog = (message: string) => logger.info(message);
+  const postgresRelationKeyIndexMaintainer =
+    isPostgresStorageBackend() && storageBackend.databaseUrl && opts.relationKeyIndexMaintenance !== false
+      ? (opts.relationKeyIndexMaintainers?.postgres ?? createPostgresRelationKeyIndexMaintainer)({
+          databaseUrl: storageBackend.databaseUrl,
+          includeChildKeyIndex: true,
+          listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session, true)),
+          log: relationKeyIndexLog,
+          readRowEstimate: () =>
+            withPostgresTransaction((client) => readRecordsRowEstimate(client), { bounds: RECORDS_ROW_ESTIMATE_BOUNDS }),
+          scope: relationKeyIndexScope,
+        })
+      : null;
+  const sqliteRelationKeyIndexMaintainer =
+    !isPostgresStorageBackend() && opts.relationKeyIndexMaintenance !== false
+      ? (opts.relationKeyIndexMaintainers?.sqlite ?? createSqliteRelationKeyIndexMaintainer)({
+          getDb: () => getDb() as unknown as SqliteIndexDatabase,
+          log: relationKeyIndexLog,
+          scope: relationKeyIndexScope,
+        })
+      : null;
+  const relationKeyIndexManifestTimer =
+    postgresRelationKeyIndexMaintainer || sqliteRelationKeyIndexMaintainer
+      ? createBrowserSurfaceLeaseSweepTimer({
+          intervalMs: RELATION_KEY_INDEX_MANIFEST_CHECK_INTERVAL_MS,
+          onSweepError: (err: unknown) => {
+            logger.warn?.(
+              { err: err instanceof Error ? err.message : String(err) },
+              "relationship-key index manifest check failed"
+            );
+          },
+          sweep: async () => {
+            await postgresRelationKeyIndexMaintainer?.checkManifests();
+            await sqliteRelationKeyIndexMaintainer?.checkManifests();
+          },
+        })
+      : null;
+  async function stopPostgresDerivedIndexMaintenance() {
     postgresDerivedIndexMaintenanceTimer?.stop();
+    relationKeyIndexManifestTimer?.stop();
+    await postgresRelationKeyIndexMaintainer?.stop();
+    await sqliteRelationKeyIndexMaintainer?.stop();
   }
+  // The first relationship-key index pass is scheduled before the scheduler starts, so a start that fails or is
+  // cancelled after that point can have a pass in flight (holding a pooled connection). The start owner stops the
+  // maintainers and waits for that pass, and a pass still waiting for reconciliation never begins.
+  let relationKeyIndexMaintenanceStopped = false;
+  owner.own("relationship-key index maintenance", async () => {
+    relationKeyIndexMaintenanceStopped = true;
+    await stopPostgresDerivedIndexMaintenance();
+  });
   let schedulerManager: {
-    cancelRun: (runId: string) => { status: string; run_id: string };
+
+    cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<{ status: string; run_id: string }> | { status: string; run_id: string };
+    cancelRunsForPerson: (subjectId: string) => void;
+
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
@@ -9351,32 +9848,21 @@ export async function startServer(
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
-    listAllInstances: async () => {
+    listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
       const store = createRequestConnectorInstanceStore();
-      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+      return rows.map((row) => ({ instances: async () => await store.listByOwner(row.owner_subject_id) }));
     },
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
-  }, {
-    onAttachError: (info, err) => {
-      logger.error?.(
-        { err, grantId: info.grant_id },
-        "pairwise bindings: could not build them for a token check; it was answered without them"
-      );
-    },
-    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
-      logger.error?.(
-        { connectorId, connectorInstanceId, err },
-        "pairwise bindings: could not record one instance's authority at boot; the others went on"
-      );
-    },
-  });
+  }, pairwiseBindingLogHooks(logger));
+  const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
+    onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9411,6 +9897,8 @@ export async function startServer(
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
+    hasOtherPersonPassword,
+    hasActiveHouseholdProvider,
     ownerDeviceApprovalBeforeDecision: opts.ownerDeviceApprovalBeforeDecision,
     ownerSetupToken: ownerSetupToken ?? undefined,
     ownerPasswordVerifierStore: ownerPasswordStore,
@@ -9440,7 +9928,17 @@ export async function startServer(
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
-    cancelScheduledRun: (runId: string) => schedulerManager?.cancelRun?.(runId) ?? null,
+
+    cancelScheduledRun: (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null,
+    onPersonAccessChanged: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => {
+      if (action === "restore") {
+        schedulerManager?.refresh().catch((err) => logger.error({ err }, "could not resume schedules after restoring access"));
+        return;
+      }
+      controller.cancelRunsForPerson(subjectId);
+      schedulerManager?.cancelRunsForPerson(subjectId);
+    },
+
     configuredProviderAuthConnectorKeys,
     logger,
     onScheduleMutation: () => schedulerManager?.refresh(),
@@ -9455,7 +9953,7 @@ export async function startServer(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const bindHost = reachabilityContract.bindHost;
 
-  const asServer = await asApp.listen(requestedAsPort, bindHost);
+  const asServer = await owner.openListener("as", () => asApp.listen(requestedAsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
@@ -9469,18 +9967,56 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
-  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
-  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
-  await startPairwiseAfterListen({
-    backfill: () => pairwiseBindingProducer.backfill(),
-    closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
-    context: pairwiseIdentity,
-    resolveIssuer: async () =>
-      configuredAsIssuer ||
-      (await readPairwiseDeploymentIssuer()) ||
-      configuredAsPublicUrl ||
-      `http://localhost:${asPort}`,
-  });
+  asServer.once("close", () => pairwiseShutdown.abort());
+  // Start-up is owned by `owner` (see startServer): the AS listener above is already registered with it, so a shutdown
+  // or failure at any later point closes it. `checkpoint` below only stops the start early.
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
+  // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
+  // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
+  // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
+  // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
+  await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+      backfill: async () => {
+        const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
+        if (outcome.undeclared.length > 0) {
+          writePairwiseDiagnostic(() =>
+            logger.info?.(
+              { instances: outcome.undeclared },
+              "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
+            )
+          );
+        }
+        if (outcome.failures > 0 && !pairwiseShutdown.signal.aborted) {
+          // Not awaited here, so it cannot hold the AS back; it is the one retry worker, tracked in
+          // pairwiseShutdown so shutdown can wait for it.
+          pairwiseShutdown.track(retryPairwiseBackfill({
+            backfill: (signal) => pairwiseBindingProducer.backfill(signal),
+            delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
+            signal: pairwiseShutdown.signal,
+          })
+            .then((last) => {
+              if (last && last.failures > 0 && !pairwiseShutdown.signal.aborted) {
+                writePairwiseDiagnostic(() =>
+                  logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry")
+                );
+              }
+            })
+            .catch((err) =>
+              writePairwiseDiagnostic(() => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed"))
+            ));
+        }
+      },
+      closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
+      context: pairwiseIdentity,
+      resolveIssuer: () =>
+        resolvePairwiseDeploymentIssuer({
+          configuredIssuer: configuredAsIssuer,
+          configuredPublicUrl: configuredAsPublicUrl,
+          ephemeralIssuer: `http://localhost:${asPort}`,
+          onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
+        }),
+    }));
+  owner.checkpoint("identity preparation");
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
@@ -9519,6 +10055,14 @@ export async function startServer(
     path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
     !!reachability?.service
   );
+  // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
+  const ownedReachability = opts.reachability ? undefined : reachability?.service;
+  if (ownedReachability) {
+    owner.own("reachability", async () => {
+      await ownedReachability.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+    });
+  }
+  owner.checkpoint("reachability setup");
   // A crash or SIGKILL leaves the last owner's route behind. Close it with its
   // retained handle before any start is accepted. The call raises the start
   // fence synchronously and returns at once; readiness does not wait for the
@@ -9536,7 +10080,10 @@ export async function startServer(
     .catch(() => logger.warn("reachability restart reconcile failed"));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
+    appConfigStore: opts.appConfigStore,
+    autostartStore: opts.autostartStore,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,
     asPort,
@@ -9589,9 +10136,11 @@ export async function startServer(
     trustedMetadataHosts,
   } as unknown as ServerOpts);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
-  const rsServer = await rsApp.listen(requestedRsPort, bindHost);
+  const rsServer = await owner.openListener("rs", () => rsApp.listen(requestedRsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
+  // A shutdown that arrived during the bind stops the start here, before any further work on a listener that is closing.
+  owner.checkpoint("resource server bind");
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
   // than routing large NDJSON payloads through the browser-facing web origin.
@@ -9603,6 +10152,7 @@ export async function startServer(
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
+  owner.checkpoint("resource server bound");
 
   // HNSW is a derived acceleration structure. Its durable builder is bounded,
   // advisory-locked, and retryable, but it must never join the readiness await
@@ -9637,6 +10187,24 @@ export async function startServer(
           ? {}
           : { reconcile: opts.reconcilePolyfillManifestsImpl }),
       });
+
+  // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
+  const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone
+    .catch(() => undefined)
+    .then(() =>
+      relationKeyIndexMaintenanceStopped || pairwiseShutdown.signal.aborted
+        ? undefined
+        : Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()])
+    )
+    .then(
+      () => undefined,
+      (err: unknown) => {
+        logger.warn?.(
+          { err: err instanceof Error ? err.message : String(err) },
+          "relationship-key index first pass failed"
+        );
+      }
+    );
 
   // Auto-enroll proven, env-wired connectors before the scheduler manager
   // hydrates. Idempotent: never overrides an existing schedule row, never
@@ -9735,7 +10303,10 @@ export async function startServer(
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
   });
-  await schedulerManager.start();
+  const startingScheduler = schedulerManager;
+  owner.own("scheduler", () => startingScheduler.stop());
+  await startingScheduler.start();
+  owner.checkpoint("scheduler start");
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone
@@ -9931,6 +10502,8 @@ export async function startServer(
   connectorMaintenanceSweepTimer.start();
   postgresDerivedIndexMaintenanceTimer?.stopWhenAllClosed([asServer, rsServer]);
   postgresDerivedIndexMaintenanceTimer?.start();
+  relationKeyIndexManifestTimer?.stopWhenAllClosed([asServer, rsServer]);
+  relationKeyIndexManifestTimer?.start();
   const deliveryWorkerLeases =
     opts.startClientEventDeliveryWorker === false
       ? []
@@ -10039,8 +10612,14 @@ export async function startServer(
     }
   }
   return {
-    abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
+    abortStartupBackfill: (reason: unknown) => {
+      startupBackfillAbortController.abort(reason);
+      pairwiseShutdown.abort(reason);
+    },
     asPort,
+    // Stops the pairwise backfill and waits for the pass in progress and the retry worker to return. Rejects when a
+    // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
+    drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
@@ -10054,6 +10633,7 @@ export async function startServer(
     controller,
     logger,
     manifestReconciliationDone,
+    postgresRelationKeyIndexMaintenanceDone,
     postgresRunHistoryIndexMaintenanceDone,
     postgresSemanticHnswMaintenanceDone,
     rsPort,
@@ -10250,16 +10830,8 @@ export async function resolveNekoBrowserSurfaceControllerOptions({
     options.browserSurfaceAllocatorScopeId = runtimeConfig.host.endpoint;
     options.browserSurfaceReadinessTimeoutMs = DEFAULT_NEKO_READINESS_TIMEOUT_MS;
     options.browserSurfaceLeaseSweepIntervalMs = runtimeConfig.leaseSweepIntervalMs;
-    options.beforeBrowserSurfaceLeaseEnsure = async (args: {
-      readonly connectionId: string | null;
-      readonly runId: string;
-      readonly surfaceId: string;
-    }) => {
-      hostAllocator.bindRunToSurface({
-        migrateConnectorProfile: args.connectionId ? await isOnlyConnectionOfItsConnector(args.connectionId) : false,
-        runId: args.runId,
-        surfaceId: args.surfaceId,
-      });
+    options.beforeBrowserSurfaceLeaseEnsure = ({ runId, surfaceId }: { readonly runId: string; readonly surfaceId: string }) => {
+      hostAllocator.bindRunToSurface({ runId, surfaceId });
     };
     options.beforeBrowserSurfaceLeaseRelease = (args: { readonly runId: string }) => {
       return hostAllocator.releaseRun(args.runId);
@@ -10423,13 +10995,22 @@ export function createReferenceSchedulerManager({
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
-  const directRunCancellations = new Map<string, { runId: string; cancel: () => void }>();
+
+  type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
+  const directRunCancellations = new Map<string, ScheduledRun>();
+
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
 
-  function registerRunCancellation(registration: { runId: string; cancel: () => void }) {
+
+  function registerRunCancellation(registration: ScheduledRun) {
+
     directRunCancellations.set(registration.runId, registration);
+    isPersonDisabled(registration.ownerSubjectId).then(
+      (disabled) => { if (disabled) registration.cancel(); },
+      () => registration.cancel()
+    );
     return () => {
       if (directRunCancellations.get(registration.runId) === registration) {
         directRunCancellations.delete(registration.runId);
@@ -10437,26 +11018,38 @@ export function createReferenceSchedulerManager({
     };
   }
 
-  function cancelRun(runId: string) {
+
+  async function cancelRun(runId: string, requestingOwnerSubjectId: string) {
     const registration = directRunCancellations.get(runId);
-    if (!registration) {
+    const connectionId = registration?.connectorInstanceId;
+    if (!(registration && registration.ownerSubjectId === requestingOwnerSubjectId && connectionId &&
+      await createRequestConnectorInstanceStore().getForOwner(connectionId, requestingOwnerSubjectId))) {
+
       return { run_id: runId, status: "no_active_run" };
     }
     registration.cancel();
     return { run_id: runId, status: "cancel_requested" };
   }
 
+  function cancelRunsForPerson(subjectId: string): void {
+    for (const run of directRunCancellations.values()) {
+      if (run.ownerSubjectId === subjectId) run.cancel();
+    }
+  }
+
   // The SAME connection-scoped setup-material resolver the controller uses for
-  // manual runs, bound to the scheduler's owner subject. Scheduled and manual
+  // manual runs, bound to the admitted connection's owner subject. Scheduled and manual
   // runs MUST resolve credentials/import bindings identically: a connection row
   // satisfies both, and a scheduled launch never falls back to process-global
   // setup material when a connection-scoped binding exists.
   const resolveScheduledConnectionScopedRunEnv = ({
     connectorId,
     connectorInstanceId,
+    ownerSubjectId,
   }: {
     connectorId: string;
     connectorInstanceId: string;
+    ownerSubjectId: string;
   }) =>
     connectionScopedRunEnvResolver({
       connectorId,
@@ -10510,11 +11103,15 @@ export function createReferenceSchedulerManager({
         // Scheduler rows are not capabilities. Authorize their exact stored
         // connection (or materialize this owner's default only when the legacy
         // row lacks a selector) before the scheduler can create run.started.
+        const connectorInstanceStore = createRequestConnectorInstanceStore();
+        const instanceId = schedule.connector_instance_id;
+        const instance = instanceId ? await connectorInstanceStore.get(instanceId) : null;
+        if (instanceId && !instance) continue;
         const namespace = await admitOwnerRunConnection({
           connectorId,
-          connectorInstanceId: schedule.connector_instance_id ?? null,
-          connectorInstanceStore: createRequestConnectorInstanceStore(),
-          ownerSubjectId,
+          connectorInstanceId: instanceId ?? null,
+          connectorInstanceStore,
+          ownerSubjectId: instance?.ownerSubjectId ?? ownerSubjectId,
         });
         connectors.push({
           connectorId: namespace.connectorId,
@@ -10522,8 +11119,8 @@ export function createReferenceSchedulerManager({
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
           manifest,
-          ownerSubjectId,
-          ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
+          ownerSubjectId: namespace.ownerSubjectId,
+          ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
         });
       } catch (err) {
         logScheduleRefreshSkip(logger, schedule, err);
@@ -10581,7 +11178,7 @@ export function createReferenceSchedulerManager({
           // From here the run exists: whatever ends it is the outcome of an attempt.
           opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
-          const terminalEvent = await getRunTerminalEvent(handle.run_id);
+          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId);
           const terminalData =
             terminalEvent?.data && typeof terminalEvent.data === "object"
               ? (terminalEvent.data as Record<string, unknown>)
@@ -10703,9 +11300,9 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);
+          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {
@@ -10853,10 +11450,18 @@ export function createReferenceSchedulerManager({
       // so a push delivery failure never crashes the scheduler loop. The shared
       // consumer re-checks `shouldDeliver` after its verdict projection, so an
       // escalation from a stopped scheduler or a disabled schedule sends no push.
+      // Recipients are the people who hold the connection, not the install owner.
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller,
         logger,
         ownerSubjectId,
+        resolveRecipients: (connectorId, connectorInstanceId) =>
+          resolvePushRecipients({
+            connectorId,
+            instanceId: connectorInstanceId,
+            log: logger,
+            store: createRequestConnectorInstanceStore(),
+          }),
         webPushConfig,
         webPushSubscriptionStore,
       }),
@@ -10875,11 +11480,14 @@ export function createReferenceSchedulerManager({
               : "Connector";
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const runId = typeof interaction?.run_id === "string" ? (interaction.run_id as string) : null;
+        const instanceId = interaction?.connector_instance_id;
+        const connectorId = typeof interaction?.connector_id === "string" ? interaction.connector_id : "";
         if (runId) {
+          const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: typeof instanceId === "string" ? instanceId : null, store: createRequestConnectorInstanceStore(), log: logger });
           try {
-            await fanoutPendingInteractionWebPush({
+            await Promise.all(recipients.map((ownerSubjectId) => fanoutPendingInteractionWebPush({
               config: webPushConfig,
-              connectorDisplayName,
+              connectorDisplayName: instanceOwner ? connectorDisplayName : (connectorId || "Connector"),
               interaction: interaction as import("../server/web-push-notifications.ts").PendingInteractionInput,
               log: logger,
               ownerSubjectId,
@@ -10890,7 +11498,7 @@ export function createReferenceSchedulerManager({
               // own the per-run writer instance) can address it. A non-default
               // factory is only used by tests, which do not flow through this
               // production push path.
-              recordOutcome: async ({ state, reason }) => {
+              recordOutcome: instanceOwner ? async ({ state, reason }) => {
                 const requestId =
                   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                   typeof interaction?.request_id === "string" ? (interaction.request_id as string) : null;
@@ -10907,15 +11515,15 @@ export function createReferenceSchedulerManager({
                   outcome: state,
                   reason: reason || null,
                 });
-              },
+              } : null,
               // Scheduled interactions are immediately marked needs-human and
               // cancelled so the scheduler does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
-              routeTo: "run",
+              routeTo: instanceOwner ? "run" : "connector",
               runId,
               store: webPushSubscriptionStore,
-            });
+            })));
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             logger?.warn?.(`[scheduler] web push fire for run ${runId} failed: ${message}`);
@@ -10995,17 +11603,26 @@ export function createReferenceSchedulerManager({
     });
   }
 
-  return { cancelRun, refresh, start: refresh, stop };
+  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };
 }
 
 export interface ShutdownStorageCloseDependencies {
   readonly closeDb: () => void;
   readonly closePostgresStorage: () => Promise<void>;
   readonly drainConnectorInstanceIndexWork: (timeoutMs?: number) => Promise<void>;
+  /** Waits for the pairwise identity backfill to stop; rejects when a write outlasts the deadline. */
+  readonly drainPairwiseBackfill?: (timeoutMs: number) => Promise<void>;
   readonly onDrainTimeout?: (err: unknown) => void;
 }
 
-export type ShutdownStorageCloseOutcome = { readonly closed: true } | { readonly closed: false; readonly err: unknown };
+export type ShutdownStorageCloseOutcome =
+  | { readonly closed: true }
+  | {
+      readonly closed: false;
+      readonly err: unknown;
+      /** Set when a storage backend's own close failed, as opposed to a drain that did not finish. */
+      readonly closeFailed?: true;
+    };
 
 /**
  * Pure (dependency-injected, no process.exit/no module-scope state) decision
@@ -11037,15 +11654,122 @@ export async function shutdownStorageClose(
   deps: ShutdownStorageCloseDependencies
 ): Promise<ShutdownStorageCloseOutcome> {
   try {
+    await deps.drainPairwiseBackfill?.(2000);
     await deps.drainConnectorInstanceIndexWork(2000);
   } catch (err) {
     deps.onDrainTimeout?.(err);
     return { closed: false, err };
   }
-  await deps.closePostgresStorage();
-  deps.closeDb();
+  // A backend that fails to close is reported, not thrown: a caller that is already handling another failure (a
+  // startup error) must not lose it to this one. closeDb is not attempted after a Postgres close failure, so a
+  // failed close never leaves the process half closed under work it did not wait for.
+  try {
+    await deps.closePostgresStorage();
+    deps.closeDb();
+  } catch (err) {
+    return { closeFailed: true, closed: false, err };
+  }
   return { closed: true };
 }
+
+/**
+ * The guarded storage close for a host that embeds `startServer` and closes its own servers: it stops the pairwise
+ * identity backfill, waits for it, drains the deferred index work, and closes storage only if both finished. A host
+ * that called `closeDb()` straight after closing the servers could close it under a running identity write. On
+ * timeout nothing is closed, the reason is logged through `onDrainTimeout`, and the outcome says so.
+ */
+export async function closeStartedServerStorage(
+  started: Pick<Awaited<ReturnType<typeof startServer>>, "abortStartupBackfill" | "drainPairwiseBackfill">,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  started.abortStartupBackfill("shutdown");
+  return await shutdownStorageClose({
+    closeDb: deps.closeDb ?? closeDb,
+    closePostgresStorage: deps.closePostgresStorage ?? closePostgresStorage,
+    drainConnectorInstanceIndexWork: deps.drainConnectorInstanceIndexWork ?? drainConnectorInstanceIndexWork,
+    drainPairwiseBackfill: started.drainPairwiseBackfill,
+    onDrainTimeout:
+      deps.onDrainTimeout ??
+      ((err) => {
+        buildLogger().warn?.({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
+      }),
+  });
+}
+
+/**
+ * The CLI's guarded storage close: abort the pairwise work through the handle the CLI made before it registered its
+ * signal listeners, wait for it, drain the deferred index work, and close storage only if both finished. The handle
+ * is the CLI's own, not one published by `startServer`, so the drain is present whenever the signal arrives.
+ */
+export async function closeStorageOnCliShutdown(
+  handle: PairwiseShutdownHandle,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  return await closeStartedServerStorage(
+    { abortStartupBackfill: (reason) => handle.abort(reason), drainPairwiseBackfill: (ms) => handle.drain(ms) },
+    deps
+  );
+}
+
+/**
+ * The one guarded close every CLI exit uses, signal or startup failure. It is made once, from the handle the CLI
+ * created before it registered its signal listeners, and it is idempotent: a second caller (a signal during a failed
+ * start, or a failure after a signal) gets the first call's outcome and storage is closed once.
+ */
+export function createCliStorageClose(
+  handle: PairwiseShutdownHandle,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): () => Promise<ShutdownStorageCloseOutcome> {
+  let closing: Promise<ShutdownStorageCloseOutcome> | null = null;
+  return () => {
+    closing ??= closeStorageOnCliShutdown(handle, deps);
+    return closing;
+  };
+}
+
+/**
+ * The CLI's startup, with `startServer` passed in as `start`: a result goes to `onStarted`; a failure first closes
+ * storage through the guarded close (which waits for pairwise work already running) and then goes to `onFailed`
+ * with the original error and the close outcome, so the process never closes storage under a running identity write
+ * on this path either. A failed start's error carries a promise for clean-up that ran out of time (`startCleanupOf`):
+ * storage is closed only after it settles, and is left open, with the reason in the outcome, if it is still running
+ * after `cleanupWaitMs`. A close that fails, or rejects, becomes a failed outcome carrying its own error, so the
+ * startup error is never lost. It always ends in an explicit result.
+ */
+export async function runCliStartup<T>(steps: {
+  cleanupWaitMs?: number;
+  closeStorage: () => Promise<ShutdownStorageCloseOutcome>;
+  onFailed: (error: unknown, closeOutcome: ShutdownStorageCloseOutcome) => void;
+  onStarted: (result: T) => void;
+  start: () => Promise<T>;
+}): Promise<{ readonly ok: boolean }> {
+  let result: T;
+  try {
+    result = await steps.start();
+  } catch (error) {
+    let closeOutcome: ShutdownStorageCloseOutcome;
+    try {
+      closeOutcome = (await awaitStartCleanup(error, steps.cleanupWaitMs ?? CLI_START_CLEANUP_WAIT_MS))
+        ? await steps.closeStorage()
+        : {
+            closed: false,
+            err: new Error("the failed start's clean-up is still running; storage was left open to avoid closing it under that work"),
+          };
+    } catch (closeError) {
+      closeOutcome = { closeFailed: true, closed: false, err: closeError };
+    }
+    steps.onFailed(error, closeOutcome);
+    return { ok: false };
+  }
+  steps.onStarted(result);
+  return { ok: true };
+}
+
+/** How long the CLI waits for a failed start's clean-up to finish before it leaves storage open and exits. */
+const CLI_START_CLEANUP_WAIT_MS = 30_000;
+
+const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
+  "work still running did not stop before shutdown; skipping storage close to avoid closing a handle under an active write";
 
 // ─── CLI entrypoint ──────────────────────────────────────────────────────────
 //
@@ -11058,6 +11782,14 @@ export async function shutdownStorageClose(
 // run directly as `node server/index.ts`.
 if (isMainModule(import.meta.url, process.argv[1])) {
   const cliLogger = buildLogger();
+  // Made before any listener below is registered and handed to startServer, so the close path always has it.
+  const pairwiseShutdown = createPairwiseShutdownHandle();
+  // The one guarded storage close for every exit below (signal, startup failure); idempotent.
+  const closeCliStorage = createCliStorageClose(pairwiseShutdown, {
+    onDrainTimeout: (err) => {
+      cliLogger.warn({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
+    },
+  });
   let shuttingDown = false;
   let pipeWarnEmitted = false;
   // Every containment is logged (not deduplicated like the pipe warning):
@@ -11221,6 +11953,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // checks the abort flag between page transactions and at the
     // top of each connector iteration, so this releases on a clean
     // boundary. Bounded await with a 2s timeout matches the HTTP drain.
+    pairwiseShutdown.abort("shutdown");
     try {
       server.abortStartupBackfill?.("shutdown");
       // biome-ignore lint/suspicious/noEmptyBlockStatements: The empty handler intentionally absorbs this best-effort cleanup failure.
@@ -11237,7 +11970,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     } catch {}
     server.stopBrowserSurfaceLeaseSweep?.();
     server.stopConnectorMaintenanceSweep?.();
-    server.stopPostgresDerivedIndexMaintenance?.();
+    await server.stopPostgresDerivedIndexMaintenance?.();
     await server.stopClientEventDeliveryWorker?.();
     // In-flight connector runs are deliberately NOT drained here.
     //
@@ -11272,30 +12005,29 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // invariant and why exit(1) here does not mean the in-flight job
     // finishes safely -- only that this process is not the one that raced
     // it with a controlled close.
-    const closeOutcome = await shutdownStorageClose({
-      closeDb,
-      closePostgresStorage,
-      drainConnectorInstanceIndexWork,
-      onDrainTimeout: (err) => {
-        cliLogger.warn(
-          { err },
-          "deferred index work did not drain before shutdown; skipping storage close to avoid closing a handle under an active job"
-        );
-      },
-    });
+    const closeOutcome = await closeCliStorage();
+    if (!closeOutcome.closed && closeOutcome.closeFailed) {
+      cliLogger.error({ err: closeOutcome.err }, "storage close failed during shutdown");
+    }
     process.exit(closeOutcome.closed ? 0 : 1);
   };
   process.on("SIGTERM", exitOnSignal("SIGTERM"));
   process.on("SIGINT", exitOnSignal("SIGINT"));
 
-  startServer({
-    ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
-    logger: cliLogger,
-    warmConnectorCatalog: true,
-    // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
-    reachabilityProfile: "server",
-  })
-    .then((result) => {
+  // Startup failure takes the same guarded close as a signal (see runCliStartup), so a failure after the pairwise
+  // work began never closes storage under it.
+  // biome-ignore lint/complexity/noVoid: the CLI entrypoint is fire-and-forget; every path inside exits the process.
+  void runCliStartup({
+    closeStorage: closeCliStorage,
+    onFailed: (err, closeOutcome) => {
+      // Both errors are kept: the startup failure, and a storage close that also failed.
+      cliLogger.fatal(
+        { closeErr: closeOutcome.closed ? undefined : closeOutcome.err, err, storageClosed: closeOutcome.closed },
+        "startup failed"
+      );
+      process.nextTick(() => process.exit(1));
+    },
+    onStarted: (result) => {
       server.asServer = result.asServer;
       server.rsServer = result.rsServer;
       server.abortStartupBackfill = result.abortStartupBackfill;
@@ -11309,10 +12041,16 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       server.stopConnectorMaintenanceSweep = result.stopConnectorMaintenanceSweep;
       server.stopPostgresDerivedIndexMaintenance = result.stopPostgresDerivedIndexMaintenance;
       server.stopReachability = result.stopReachability;
-    })
-    .catch((err) => {
-      closePostgresStorage().finally(() => closeDb());
-      cliLogger.fatal({ err }, "startup failed");
-      process.nextTick(() => process.exit(1));
-    });
+    },
+    start: () =>
+      startServer({
+        ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
+        // The handle made above, before the listeners: a SIGTERM at any point drains the pairwise work.
+        pairwiseShutdown,
+        logger: cliLogger,
+        warmConnectorCatalog: true,
+        // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
+        reachabilityProfile: "server",
+      }),
+  });
 }

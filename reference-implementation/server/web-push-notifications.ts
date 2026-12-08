@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Agent as HttpsAgent } from "node:https";
 
 import { allowUnboundedReadAcknowledged, exec, getOne, referenceQueries } from "../lib/db.ts";
@@ -36,12 +36,14 @@ export interface WebPushPlatformInput {
   device_label?: unknown;
   platform?: unknown;
   user_agent?: unknown;
+  web_origin?: unknown;
 }
 
 interface NormalizedWebPushPlatform {
   device_label: string | null;
   platform: string | null;
   user_agent: string | null;
+  web_origin: string | null;
 }
 
 /**
@@ -59,6 +61,8 @@ export interface WebPushSubscriptionRecord extends NormalizedWebPushPlatform {
   last_success_at: string | null;
   last_used_at: string | null;
   owner_subject_id: string;
+  owner_session_hash?: string | null;
+  registration_revision?: string;
   p256dh: string;
   revoked_at: string | null;
   updated_at: string;
@@ -93,6 +97,16 @@ export interface WebPushMarkFailureOptions {
   revoke?: boolean;
 }
 
+export interface WebPushDispatchSnapshot {
+  owner_session_hash: string | null;
+  owner_subject_id: string;
+  registration_revision: string;
+}
+
+export type WebPushDispatchOutcome =
+  | { kind: "sent" }
+  | { kind: "failed"; reason: string; revoke: boolean };
+
 /**
  * The store surface the fanout paths depend on. The three concrete stores
  * (memory / SQLite / Postgres) differ in sync-vs-async return types, so the
@@ -106,8 +120,10 @@ export interface WebPushSubscriptionStore {
     options?: WebPushListOptions
   ) => (PublicWebPushSubscription | null)[] | Promise<(PublicWebPushSubscription | null)[]>;
   listActiveRaw: (ownerSubjectId: unknown) => RawWebPushSubscription[] | Promise<RawWebPushSubscription[]>;
-  markFailure: (endpoint: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
-  markSuccess: (endpoint: string) => void | Promise<void>;
+  isEligibleForDispatch: (record: WebPushDispatchSnapshot & Pick<WebPushSubscriptionRecord, "id">) => boolean | Promise<boolean>;
+  completeDispatch: (snapshot: WebPushDispatchSnapshot & Pick<WebPushSubscriptionRecord, "id">, outcome: WebPushDispatchOutcome) => void | Promise<void>;
+  markFailure: (id: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
+  markSuccess: (id: string) => void | Promise<void>;
   revoke: (
     ownerSubjectId: string,
     endpoint: unknown
@@ -115,7 +131,8 @@ export interface WebPushSubscriptionStore {
   upsert: (
     ownerSubjectId: string,
     subscription: WebPushSubscriptionInput,
-    platform?: WebPushPlatformInput
+    platform?: WebPushPlatformInput,
+    ownerSessionHash?: string | null
   ) => PublicWebPushSubscription | null | Promise<PublicWebPushSubscription | null>;
 }
 
@@ -196,8 +213,14 @@ export type EnabledWebPushConfig = Extract<WebPushConfig, { enabled: true }>;
 export type WebPushSender = (
   subscription: NormalizedWebPushSubscription,
   payload: unknown,
-  config: EnabledWebPushConfig
+  config: EnabledWebPushConfig,
+  dispatchGuard?: WebPushDispatchGuard
 ) => Promise<unknown>;
+
+export interface WebPushDispatchGuard {
+  isStillEligible: () => Promise<boolean>;
+  markDispatchStarted: () => void;
+}
 
 /**
  * `web-push`'s `sendNotification` surface, as this module drives it. Declared
@@ -296,11 +319,23 @@ function normalizeSubscription(input: WebPushSubscriptionInput | null | undefine
   return { endpoint, keys: { auth, p256dh } };
 }
 
+function normalizeWebOrigin(value: unknown): string | null {
+  const origin = nonEmptyString(value);
+  if (!origin || origin.length > 300) {
+    return null;
+  }
+  const url = URL.parse(origin);
+  // A browser sends a serialized origin, not a URL with a path, credentials,
+  // query or fragment. This is display metadata, never a navigation target.
+  return url?.origin === origin && (url.protocol === "https:" || url.protocol === "http:") ? origin : null;
+}
+
 function normalizePlatform(input: WebPushPlatformInput = {}): NormalizedWebPushPlatform {
   return {
     device_label: nonEmptyString(input.device_label) || null,
     platform: nonEmptyString(input.platform) || null,
     user_agent: nonEmptyString(input.user_agent) || null,
+    web_origin: normalizeWebOrigin(input.web_origin),
   };
 }
 
@@ -326,6 +361,7 @@ function publicRecord(
     revoked_at: record.revoked_at,
     updated_at: record.updated_at,
     user_agent: record.user_agent,
+    web_origin: record.web_origin,
   };
 }
 
@@ -342,7 +378,8 @@ function rawSubscriptionRecord(record: WebPushSubscriptionRecord): RawWebPushSub
 function buildSubscriptionRecord(
   ownerSubjectId: string,
   subscription: WebPushSubscriptionInput,
-  platform: WebPushPlatformInput = {}
+  platform: WebPushPlatformInput = {},
+  ownerSessionHash: string | null = null
 ): WebPushSubscriptionRecord {
   const normalized = normalizeSubscription(subscription);
   const metadata = normalizePlatform(platform);
@@ -351,12 +388,14 @@ function buildSubscriptionRecord(
     auth: normalized.keys.auth,
     created_at: timestamp,
     endpoint: normalized.endpoint,
-    id: `wps_${createHash("sha256").update(normalized.endpoint).digest("base64url").slice(0, 32)}`,
+    id: `wps_${createHash("sha256").update(JSON.stringify([ownerSubjectId, normalized.endpoint])).digest("base64url").slice(0, 32)}`,
     last_failure_at: null,
     last_failure_reason: null,
     last_success_at: null,
     last_used_at: null,
     owner_subject_id: ownerSubjectId,
+    owner_session_hash: nonEmptyString(ownerSessionHash) || null,
+    registration_revision: randomUUID(),
     p256dh: normalized.keys.p256dh,
     revoked_at: null,
     updated_at: timestamp,
@@ -366,6 +405,7 @@ function buildSubscriptionRecord(
 
 export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore {
   const byEndpoint = new Map<string, RawWebPushSubscription>();
+  const key = (owner: string, endpoint: string) => JSON.stringify([owner, endpoint]);
 
   return {
     clearForTests() {
@@ -390,8 +430,33 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
         (record) => record.owner_subject_id === normalizedOwnerSubjectId && !record.revoked_at
       );
     },
-    markFailure(endpoint: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
-      const record = byEndpoint.get(endpoint);
+    isEligibleForDispatch(candidate): boolean {
+      const record = [...byEndpoint.values()].find((item) => item.id === candidate.id);
+      return Boolean(
+        record &&
+          record.owner_subject_id === candidate.owner_subject_id &&
+          (record.owner_session_hash ?? null) === candidate.owner_session_hash &&
+          (record.registration_revision ?? "") === candidate.registration_revision &&
+          !record.revoked_at
+      );
+    },
+    completeDispatch(snapshot, outcome): void {
+      const record = [...byEndpoint.values()].find((item) => item.id === snapshot.id);
+      if (!record || !this.isEligibleForDispatch(snapshot)) return;
+      const timestamp = nowIso();
+      record.last_used_at = timestamp;
+      record.updated_at = timestamp;
+      if (outcome.kind === "sent") {
+        record.last_success_at = timestamp;
+        record.last_failure_reason = null;
+      } else {
+        record.last_failure_at = timestamp;
+        record.last_failure_reason = String(outcome.reason || "push_send_failed").slice(0, 240);
+        if (outcome.revoke) record.revoked_at = timestamp;
+      }
+    },
+    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      const record = [...byEndpoint.values()].find((item) => item.id === id);
       if (!record) {
         return;
       }
@@ -404,8 +469,8 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       }
       record.updated_at = timestamp;
     },
-    markSuccess(endpoint: string): void {
-      const record = byEndpoint.get(endpoint);
+    markSuccess(id: string): void {
+      const record = [...byEndpoint.values()].find((item) => item.id === id);
       if (!record) {
         return;
       }
@@ -420,23 +485,26 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       if (!normalizedEndpoint) {
         return null;
       }
-      const existing = byEndpoint.get(normalizedEndpoint);
+      const existing = byEndpoint.get(key(ownerSubjectId, normalizedEndpoint));
       if (!existing || existing.owner_subject_id !== ownerSubjectId) {
         return null;
       }
       existing.revoked_at = nowIso();
       existing.updated_at = existing.revoked_at;
+      existing.registration_revision = randomUUID();
       return publicRecord(existing);
     },
     upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      platform: WebPushPlatformInput = {}
+      platform: WebPushPlatformInput = {},
+      ownerSessionHash?: string | null
     ): PublicWebPushSubscription | null {
-      const recordInput = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
-      const existing = byEndpoint.get(recordInput.endpoint);
+      const recordInput = buildSubscriptionRecord(ownerSubjectId, subscription, platform, ownerSessionHash);
+      const existing = byEndpoint.get(key(ownerSubjectId, recordInput.endpoint));
       const record = {
         ...recordInput,
+        web_origin: recordInput.web_origin ?? (existing?.owner_subject_id === ownerSubjectId ? existing.web_origin : null),
         created_at: existing?.created_at || recordInput.created_at,
         id: existing?.id || recordInput.id,
         keys: { auth: recordInput.auth, p256dh: recordInput.p256dh },
@@ -446,15 +514,15 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
         last_used_at: existing?.last_used_at || null,
         revoked_at: null,
       };
-      byEndpoint.set(record.endpoint, record);
+      byEndpoint.set(key(ownerSubjectId, record.endpoint), record);
       return publicRecord(record);
     },
   };
 }
 
 export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore {
-  function getByEndpoint(endpoint: string): WebPushSubscriptionRecord | null {
-    return getOne<WebPushSubscriptionRecord>(referenceQueries.webPushGetByEndpoint, [endpoint]);
+  function getByEndpoint(ownerSubjectId: string, endpoint: string): WebPushSubscriptionRecord | null {
+    return getOne<WebPushSubscriptionRecord>(referenceQueries.webPushGetByEndpoint, [ownerSubjectId, endpoint]);
   }
 
   return {
@@ -482,9 +550,44 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         [normalizedOwnerSubjectId]
       ).map(rawSubscriptionRecord);
     },
-    markFailure(endpoint: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    isEligibleForDispatch(candidate): boolean {
+      const row = getOne<{ eligible: number }>(referenceQueries.webPushIsEligibleForDispatch, [
+        candidate.id,
+        candidate.owner_subject_id,
+        candidate.owner_session_hash,
+        candidate.registration_revision,
+      ]);
+      return row?.eligible === 1;
+    },
+    completeDispatch(snapshot, outcome): void {
+      const timestamp = nowIso();
+      if (outcome.kind === "sent") {
+        exec(referenceQueries.webPushCompleteDispatchSuccess, [
+          timestamp,
+          timestamp,
+          timestamp,
+          snapshot.id,
+          snapshot.owner_subject_id,
+          snapshot.owner_session_hash,
+          snapshot.registration_revision,
+        ]);
+        return;
+      }
+      exec(referenceQueries.webPushCompleteDispatchFailure, [
+        timestamp,
+        String(outcome.reason || "push_send_failed").slice(0, 240),
+        timestamp,
+        outcome.revoke ? timestamp : null,
+        timestamp,
+        snapshot.id,
+        snapshot.owner_subject_id,
+        snapshot.owner_session_hash,
+        snapshot.registration_revision,
+      ]);
+    },
+    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -494,16 +597,16 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         timestamp,
         revoke ? timestamp : null,
         timestamp,
-        normalizedEndpoint,
+        normalizedId,
       ]);
     },
-    markSuccess(endpoint: string): void {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    markSuccess(id: string): void {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
-      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedEndpoint]);
+      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedId]);
     },
     revoke(ownerSubjectId: string, endpoint: unknown): PublicWebPushSubscription | null {
       const normalizedEndpoint = nonEmptyString(endpoint);
@@ -514,20 +617,22 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
       const result = exec(referenceQueries.webPushRevokeSubscription, [
         timestamp,
         timestamp,
+        randomUUID(),
         ownerSubjectId,
         normalizedEndpoint,
       ]);
       if (!result.changes) {
         return null;
       }
-      return publicRecord(getByEndpoint(normalizedEndpoint));
+      return publicRecord(getByEndpoint(ownerSubjectId, normalizedEndpoint));
     },
     upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      platform: WebPushPlatformInput = {}
+      platform: WebPushPlatformInput = {},
+      ownerSessionHash?: string | null
     ): PublicWebPushSubscription | null {
-      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
+      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform, ownerSessionHash);
       exec(referenceQueries.webPushUpsertSubscription, [
         record.id,
         record.owner_subject_id,
@@ -539,19 +644,22 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.user_agent,
         record.platform,
         record.device_label,
+        record.owner_session_hash ?? null,
+        record.registration_revision ?? "",
+        record.web_origin,
       ]);
-      return publicRecord(getByEndpoint(record.endpoint));
+      return publicRecord(getByEndpoint(ownerSubjectId, record.endpoint));
     },
   };
 }
 
 export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
-  async function getByEndpoint(endpoint: string): Promise<WebPushSubscriptionRecord | null> {
+  async function getByEndpoint(ownerSubjectId: string, endpoint: string): Promise<WebPushSubscriptionRecord | null> {
     const result = await postgresQuery(
-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
+      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
        FROM web_push_subscriptions
-       WHERE endpoint = $1`,
-      [endpoint]
+       WHERE owner_subject_id = $1 AND endpoint = $2`,
+      [ownerSubjectId, endpoint]
     );
     return (result.rows[0] as WebPushSubscriptionRecord | undefined) || null;
   }
@@ -565,11 +673,19 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
     ): Promise<(PublicWebPushSubscription | null)[]> {
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
-         FROM web_push_subscriptions
-         WHERE owner_subject_id = $1
-           AND ($2::boolean = FALSE OR revoked_at IS NULL)
-         ORDER BY updated_at DESC, id ASC`,
+        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
+         FROM web_push_subscriptions AS push
+         WHERE push.owner_subject_id = $1
+           AND ($2::boolean = FALSE OR (
+             push.revoked_at IS NULL
+             AND (push.owner_session_hash IS NULL OR EXISTS (
+               SELECT 1 FROM owner_sessions AS session
+               WHERE session.id_hash = push.owner_session_hash
+                 AND session.subject_id = push.owner_subject_id
+                 AND session.revoked_at IS NULL
+             ))
+           ))
+         ORDER BY push.updated_at DESC, push.id ASC`,
         [ownerSubjectId, Boolean(activeOnly)]
       );
       return result.rows.map((record: WebPushSubscriptionRecord) => publicRecord(record, { includeEndpoint }));
@@ -580,22 +696,93 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
         return [];
       }
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
-         FROM web_push_subscriptions
-         WHERE owner_subject_id = $1
-           AND revoked_at IS NULL
-         ORDER BY updated_at DESC, id ASC`,
+        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
+         FROM web_push_subscriptions AS push
+         WHERE push.owner_subject_id = $1
+           AND push.revoked_at IS NULL
+           AND (push.owner_session_hash IS NULL OR EXISTS (
+             SELECT 1 FROM owner_sessions AS session
+             WHERE session.id_hash = push.owner_session_hash
+               AND session.subject_id = push.owner_subject_id
+               AND session.revoked_at IS NULL
+           ))
+         ORDER BY push.updated_at DESC, push.id ASC`,
         [normalizedOwnerSubjectId]
       );
       return result.rows.map((record: WebPushSubscriptionRecord) => rawSubscriptionRecord(record));
     },
+    async isEligibleForDispatch(candidate): Promise<boolean> {
+      const result = await postgresQuery<{ eligible: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM web_push_subscriptions AS push
+           WHERE push.id = $1
+             AND push.owner_subject_id = $2
+             AND push.owner_session_hash IS NOT DISTINCT FROM $3
+             AND push.registration_revision = $4
+             AND push.revoked_at IS NULL
+             AND (push.owner_session_hash IS NULL OR EXISTS (
+               SELECT 1 FROM owner_sessions AS session
+               WHERE session.id_hash = push.owner_session_hash
+                 AND session.subject_id = push.owner_subject_id
+                 AND session.revoked_at IS NULL
+             ))
+         ) AS eligible`,
+        [candidate.id, candidate.owner_subject_id, candidate.owner_session_hash, candidate.registration_revision]
+      );
+      return result.rows[0]?.eligible === true;
+    },
+    async completeDispatch(snapshot, outcome): Promise<void> {
+      const timestamp = nowIso();
+      if (outcome.kind === "sent") {
+        await postgresQuery(
+          `UPDATE web_push_subscriptions AS push
+           SET last_success_at = $1,
+               last_used_at = $2,
+               last_failure_reason = NULL,
+               updated_at = $3
+           WHERE push.id = $4
+             AND push.owner_subject_id = $5
+             AND push.owner_session_hash IS NOT DISTINCT FROM $6
+             AND push.registration_revision = $7
+             AND push.revoked_at IS NULL
+             AND (push.owner_session_hash IS NULL OR EXISTS (
+               SELECT 1 FROM owner_sessions AS session
+               WHERE session.id_hash = push.owner_session_hash
+                 AND session.subject_id = push.owner_subject_id
+                 AND session.revoked_at IS NULL
+             ))`,
+          [timestamp, timestamp, timestamp, snapshot.id, snapshot.owner_subject_id, snapshot.owner_session_hash, snapshot.registration_revision]
+        );
+        return;
+      }
+      await postgresQuery(
+        `UPDATE web_push_subscriptions AS push
+         SET last_failure_at = $1,
+             last_failure_reason = $2,
+             last_used_at = $3,
+             revoked_at = COALESCE($4, push.revoked_at),
+             updated_at = $5
+         WHERE push.id = $6
+           AND push.owner_subject_id = $7
+           AND push.owner_session_hash IS NOT DISTINCT FROM $8
+           AND push.registration_revision = $9
+           AND push.revoked_at IS NULL
+           AND (push.owner_session_hash IS NULL OR EXISTS (
+             SELECT 1 FROM owner_sessions AS session
+             WHERE session.id_hash = push.owner_session_hash
+               AND session.subject_id = push.owner_subject_id
+               AND session.revoked_at IS NULL
+           ))`,
+        [timestamp, String(outcome.reason || "push_send_failed").slice(0, 240), timestamp, outcome.revoke ? timestamp : null, timestamp, snapshot.id, snapshot.owner_subject_id, snapshot.owner_session_hash, snapshot.registration_revision]
+      );
+    },
     async markFailure(
-      endpoint: string,
+      id: string,
       reason: string,
       { revoke = false }: WebPushMarkFailureOptions = {}
     ): Promise<void> {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -606,20 +793,20 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $3,
              revoked_at = COALESCE($4, revoked_at),
              updated_at = $5
-         WHERE endpoint = $6`,
+         WHERE id = $6`,
         [
           timestamp,
           String(reason || "push_send_failed").slice(0, 240),
           timestamp,
           revoke ? timestamp : null,
           timestamp,
-          normalizedEndpoint,
+          normalizedId,
         ]
       );
     },
-    async markSuccess(endpoint: string): Promise<void> {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    async markSuccess(id: string): Promise<void> {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -629,8 +816,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $2,
              last_failure_reason = NULL,
              updated_at = $3
-         WHERE endpoint = $4`,
-        [timestamp, timestamp, timestamp, normalizedEndpoint]
+         WHERE id = $4`,
+        [timestamp, timestamp, timestamp, normalizedId]
       );
     },
     async revoke(ownerSubjectId: string, endpoint: unknown): Promise<PublicWebPushSubscription | null> {
@@ -641,36 +828,39 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       const timestamp = nowIso();
       const result = await postgresQuery(
         `UPDATE web_push_subscriptions
-         SET revoked_at = $1, updated_at = $2
+           SET revoked_at = $1, updated_at = $2, registration_revision = $5
          WHERE owner_subject_id = $3
            AND endpoint = $4`,
-        [timestamp, timestamp, ownerSubjectId, normalizedEndpoint]
+        [timestamp, timestamp, ownerSubjectId, normalizedEndpoint, randomUUID()]
       );
       if (!result.rowCount) {
         return null;
       }
-      return publicRecord(await getByEndpoint(normalizedEndpoint));
+      return publicRecord(await getByEndpoint(ownerSubjectId, normalizedEndpoint));
     },
     async upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      platform: WebPushPlatformInput = {}
+      platform: WebPushPlatformInput = {},
+      ownerSessionHash?: string | null
     ): Promise<PublicWebPushSubscription | null> {
-      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
+      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform, ownerSessionHash);
       await postgresQuery(
         `INSERT INTO web_push_subscriptions(
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
-           user_agent, platform, device_label
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
-         ON CONFLICT(endpoint) DO UPDATE SET
-           owner_subject_id = EXCLUDED.owner_subject_id,
+           user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT(owner_subject_id, endpoint) DO UPDATE SET
            p256dh = EXCLUDED.p256dh,
            auth = EXCLUDED.auth,
            updated_at = EXCLUDED.updated_at,
            revoked_at = NULL,
            user_agent = EXCLUDED.user_agent,
            platform = EXCLUDED.platform,
-           device_label = EXCLUDED.device_label`,
+           device_label = EXCLUDED.device_label,
+           owner_session_hash = EXCLUDED.owner_session_hash,
+           registration_revision = EXCLUDED.registration_revision,
+           web_origin = COALESCE(EXCLUDED.web_origin, web_push_subscriptions.web_origin)`,
         [
           record.id,
           record.owner_subject_id,
@@ -682,9 +872,12 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.user_agent,
           record.platform,
           record.device_label,
+          record.owner_session_hash,
+          record.registration_revision,
+          record.web_origin,
         ]
       );
-      return publicRecord(await getByEndpoint(record.endpoint));
+      return publicRecord(await getByEndpoint(ownerSubjectId, record.endpoint));
     },
   };
 }
@@ -703,6 +896,29 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
     defaultWebPushSubscriptionStoreBackend = backend;
   }
   return defaultWebPushSubscriptionStore;
+}
+
+/**
+ * Stop push for the ending browser session. Older unbound rows cannot be attributed
+ * to a browser, so revoke this person's unbound rows; another active device can
+ * re-register. Match the binding in the update, not by a prior endpoint lookup:
+ * another session may have re-registered the same endpoint since that lookup.
+ */
+export async function revokeWebPushForSignedOutSession(subjectId: string, sessionIdHash: string): Promise<void> {
+  const timestamp = nowIso();
+  const args = [timestamp, timestamp, randomUUID(), subjectId, sessionIdHash];
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(
+      `UPDATE web_push_subscriptions
+         SET revoked_at = $1, updated_at = $2, registration_revision = $3
+       WHERE owner_subject_id = $4
+         AND revoked_at IS NULL
+         AND (owner_session_hash = $5 OR owner_session_hash IS NULL)`,
+      args
+    );
+    return;
+  }
+  exec(referenceQueries.webPushRevokeSignedOutSession, args);
 }
 
 export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
@@ -825,7 +1041,7 @@ export interface PendingInteractionInput {
   [key: string]: unknown;
 }
 
-export type PushRouteTo = "interaction" | "run";
+export type PushRouteTo = "interaction" | "run" | "connector";
 
 /** Lock-screen text uses the service identity, never the owner's connection label. */
 export function buildSchedulerPushText(
@@ -861,6 +1077,7 @@ export function buildPendingInteractionPushPayload({
       ? `/syncs/${encodedRunId}/stream?interaction_id=${encodedInteractionId}`
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
+  if (routeTo === "connector") return buildSharedSourcePushPayload(connectorDisplayName);
   const text = buildSchedulerPushText({ connector_display_name: connectorDisplayName }, interaction ?? {});
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
@@ -1035,8 +1252,12 @@ export async function defaultSendNotification(
   {
     guardWebPushEndpointImpl = guardWebPushEndpoint,
     webPushModuleImpl,
+    isStillEligible,
+    markDispatchStarted,
   }: {
     guardWebPushEndpointImpl?: (endpoint: string) => Promise<GuardWebPushEndpointResult>;
+    isStillEligible?: () => Promise<boolean>;
+    markDispatchStarted?: () => void;
     webPushModuleImpl?: unknown;
   } = {}
 ): Promise<unknown> {
@@ -1051,6 +1272,8 @@ export async function defaultSendNotification(
   const webPush = resolveWebPushModuleApi(webPushModule);
   webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
   try {
+    if (isStillEligible && !(await isStillEligible())) return false;
+    markDispatchStarted?.();
     // `web-push` builds VAPID headers and the encrypted body itself from
     // `subscription`/`payload`/these options — unchanged from before this
     // guard. `agent`, `timeout` and `urgency` are the only additions: none alters
@@ -1109,22 +1332,43 @@ async function sendPayloadToOwnerSubscriptions({
 }: SendPayloadToOwnerSubscriptionsArgs): Promise<WebPushFanoutResult> {
   const subscriptions = await store.listActiveRaw(ownerSubjectId);
   let sent = 0;
+  let attempted = 0;
   const failures: string[] = [];
   await Promise.all(
     subscriptions.map(async (record) => {
+      const snapshot = {
+        id: record.id,
+        owner_subject_id: record.owner_subject_id,
+        owner_session_hash: record.owner_session_hash ?? null,
+        registration_revision: record.registration_revision ?? "",
+      };
+      let dispatchCounted = false;
       try {
-        await sender({ endpoint: record.endpoint, keys: record.keys }, payload, config);
-        await store.markSuccess(record.endpoint);
+        const dispatchGuard: WebPushDispatchGuard = {
+          isStillEligible: async () => await store.isEligibleForDispatch(snapshot),
+          markDispatchStarted: () => {
+            if (!dispatchCounted) attempted += 1;
+            dispatchCounted = true;
+          },
+        };
+        if (!(await dispatchGuard.isStillEligible())) return;
+        const result = await sender({ endpoint: record.endpoint, keys: record.keys }, payload, config, dispatchGuard);
+        if (result === false) return;
+        if (!dispatchCounted) {
+          attempted += 1;
+          dispatchCounted = true;
+        }
+        await store.completeDispatch(snapshot, { kind: "sent" });
         sent += 1;
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         failures.push(reason);
-        await store.markFailure(record.endpoint, reason, { revoke: shouldRevokeForWebPushError(err) });
+        await store.completeDispatch(snapshot, { kind: "failed", reason, revoke: shouldRevokeForWebPushError(err) });
         log.warn?.(`[controller] web push ${logContext} failed: ${reason}`);
       }
     })
   );
-  return { attempted: subscriptions.length, failureReasons: failures, sent, unavailable: false };
+  return { attempted, failureReasons: failures, sent, unavailable: false };
 }
 
 /**
@@ -1137,7 +1381,8 @@ async function sendPayloadToOwnerSubscriptions({
  *   - `attempted === 0 && suppressed`             → policy suppression (quiet hours, etc.). Record `suppressed`.
  *   - `attempted === 0`                           → no opted-in subscriptions. Record `suppressed`.
  *   - `sent > 0`                                  → at least one delivery accepted. Record `sent`.
- *   - `attempted > 0 && sent === 0`               → every subscription rejected. Record `failed`.
+ *   - `failureReasons`                             → preparation or transport failed. Record `failed`.
+ *   - `attempted > 0 && sent === 0`               → every dispatched subscription rejected. Record `failed`.
  */
 /**
  * Accepts `unknown` rather than `WebPushFanoutResult` because the
@@ -1158,15 +1403,18 @@ export function classifyPushFanoutOutcome(result: unknown): PushFanoutOutcome {
   }
   const attempted = Number(fanout.attempted || 0);
   const sent = Number(fanout.sent || 0);
-  if (attempted === 0) {
-    return { reason: "no_opted_in_channel", state: "suppressed" };
-  }
   if (sent > 0) {
     return { reason: null, state: "sent" };
   }
   const failures = Array.isArray(fanout.failureReasons) ? fanout.failureReasons.filter(Boolean) : [];
   const [top] = failures;
-  return { reason: top ? `transport: ${top.slice(0, 120)}` : "transport_failed", state: "failed" };
+  if (top) {
+    return { reason: `transport: ${top.slice(0, 120)}`, state: "failed" };
+  }
+  if (attempted === 0) {
+    return { reason: "no_opted_in_channel", state: "suppressed" };
+  }
+  return { reason: "transport_failed", state: "failed" };
 }
 
 /**
@@ -1396,17 +1644,33 @@ export async function fanoutTestWebPush({
 
 export type EscalationReason = "blocked" | "needs_attention";
 
+function buildSharedSourcePushPayload(connectorDisplayName: string): Readonly<{
+  body: string; connector_display_name: string; title: string; type: string; url: string;
+  interaction_id?: never; interaction_sensitivity?: never; escalation_reason?: never;
+}> {
+  return Object.freeze({
+    body: "A source needs attention.",
+    connector_display_name: connectorDisplayName,
+    title: `PDPP ${connectorDisplayName}: action needed`,
+    type: "pdpp.escalation",
+    url: "/deployment",
+  });
+}
+
 export interface BuildEscalationPushPayloadArgs {
   connectionUrl?: string;
   connectorDisplayName: string;
   reason: EscalationReason;
+  shared?: boolean;
 }
 
 export function buildEscalationPushPayload({
   connectorDisplayName,
   reason,
   connectionUrl,
+  shared = false,
 }: BuildEscalationPushPayloadArgs) {
+  if (shared) return buildSharedSourcePushPayload(connectorDisplayName);
   // Body copy is deliberately generic and reason-independent: whatever
   // caused the escalation (blocked credentials, repeated failures,
   // dead-but-429ing provider), the only actionable message is "check the
@@ -1441,6 +1705,7 @@ export interface FanoutEscalationWebPushArgs {
   ownerSubjectId: unknown;
   reason: EscalationReason;
   renderedVerdict?: EscalationRenderedVerdict;
+  shared?: boolean;
   sender?: WebPushSender;
   store?: WebPushSubscriptionStore;
 }
@@ -1460,6 +1725,7 @@ export async function fanoutEscalationWebPush({
   reason,
   connectionUrl = "/",
   renderedVerdict,
+  shared = false,
   log = console,
 }: FanoutEscalationWebPushArgs): Promise<WebPushFanoutResult> {
   await Promise.resolve();
@@ -1474,7 +1740,7 @@ export async function fanoutEscalationWebPush({
     log.warn?.(`[controller] escalation push skipped: missing owner subject (reason=${reason})`);
     return { attempted: 0, sent: 0, unavailable: false };
   }
-  const payload = buildEscalationPushPayload({ connectionUrl, connectorDisplayName, reason });
+  const payload = buildEscalationPushPayload({ connectionUrl, connectorDisplayName, reason, shared });
   return sendPayloadToOwnerSubscriptions({
     config,
     log,

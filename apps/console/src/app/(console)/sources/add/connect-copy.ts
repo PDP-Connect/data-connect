@@ -18,6 +18,8 @@ export const installFailureCopy = {
 } as const;
 
 export const gettingReadyCopy = {
+  add: (name: string) => `Add ${name}`,
+  installingNext: "The first time this can take up to a minute. The form opens by itself when it is ready.",
   installing: (name: string) => `Installing support for ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {

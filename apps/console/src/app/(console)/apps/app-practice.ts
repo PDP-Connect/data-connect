@@ -89,7 +89,7 @@ export function buildAppPractice(demo: string) {
     const ended = demo === "expired" || demo === "app-ended";
     const many = demo === "app-twelve" ? 12 : demo === "thirty" ? 2 : 1;
     const suffix = index === 0 ? "" : `-${index}`;
-    const verified = !["app-unverified", "same-name", "no-address"].includes(demo);
+    const verified = !["app-unverified", "same-name", "no-address", "thirty"].includes(demo);
     const returnHost =
       demo === "no-address"
         ? null
@@ -104,6 +104,7 @@ export function buildAppPractice(demo: string) {
       client_name:
         demo === "unnamed" ? "" : demo === "no-address" ? "Northwind Notes" : names[product] || "Northwind Notes",
       return_host: returnHost,
+      return_host_from: returnHost ? "web_redirect" : null,
       returns_to_this_computer: product === 2,
       domain_control_verified: verified,
       reads_last_7_days: demo === "app-never-read" ? 0 : 2,

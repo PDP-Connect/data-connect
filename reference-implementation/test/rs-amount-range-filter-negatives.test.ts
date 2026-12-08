@@ -81,7 +81,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<{ status:
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -90,7 +90,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   const device = deviceBody as DeviceAuthorizationResponse;
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -195,7 +195,7 @@ test("amount range filters are enforced across zero (negatives, combined date+am
   await withHarness(async ({ asUrl, rsUrl }) => {
     const manifest = readManifest("chase");
     await registerManifest(asUrl, manifest);
-    const ownerToken = await issueOwnerToken(asUrl, "amount_range_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedStream(rsUrl, ownerToken, manifest.connector_id, "transactions", CHASE_RECORDS);
 
     // gte=0 must EXCLUDE negative amounts (the live-reported defect).

@@ -27,6 +27,9 @@ export interface AddSourceRow {
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
   readonly publicTier: ConnectorCatalogEntry["publicTier"];
+  readonly serviceId?: string | null;
+  readonly serviceName?: string | null;
+  readonly way?: { readonly title: string; readonly summary: string };
 }
 
 export interface AddSourceListModel {
@@ -195,6 +198,21 @@ function setupMethod(entry: ConnectorCatalogEntry): string | null {
   return SETUP_METHOD[group];
 }
 
+function describeWay(entry: ConnectorCatalogEntry, group: SetupGroup): AddSourceRow["way"] {
+  if (entry.modality === "browser_bound") {
+    return entry.browserExport
+      ? { title: "Request a full export", summary: "Sign in in your browser and wait for the service to prepare its export." }
+      : { title: "From your signed-in browser", summary: "Copy records the service makes available in your browser session." };
+  }
+  if (group === "file") {
+    return { title: "From an export file", summary: "Choose a file you already exported from the service." };
+  }
+  if (group === "key" && entry.singlePastedKey) {
+    return { title: "With an access token", summary: "Copy the records your token allows." };
+  }
+  return undefined;
+}
+
 function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
   return SETUP_GROUP_ORDER[a.group] - SETUP_GROUP_ORDER[b.group] || compareByName(a, b);
 }
@@ -241,7 +259,15 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   for (const [identity, aliases] of groups) {
     // Keep a development alias from displacing a public alias in ordinary mode.
     const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
-    const entry = selectCatalogAlias(publicAliases.length ? publicAliases : aliases, input)!;
+    const visibleAliases = publicAliases.length ? publicAliases : aliases;
+    const entry = selectCatalogAlias(visibleAliases, input)!;
+    // Setup readiness selects the actionable variant, not the service identity.
+    // A registry/bundled variant may omit metadata known by its catalog alias.
+    const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
+    const serviceId = entry.serviceId ?? (serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
+    const serviceName = entry.serviceName ?? visibleAliases.find(
+      (alias) => serviceId && alias.serviceId === serviceId && alias.serviceName,
+    )?.serviceName;
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
     const firstAccount = serviceAccounts?.entries().next().value;
@@ -263,6 +289,9 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
+      serviceId,
+      serviceName,
+      way: describeWay(entry, setupGroup(entry)),
     };
     // Keep known services visible when the catalog couldn't confirm a package.
     if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
@@ -304,14 +333,23 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
+  const rank = (row: AddSourceRow) => {
+    const names = [row.displayName, row.serviceName]
+      .filter((label): label is string => typeof label === "string")
+      .map((label) => label.toLowerCase());
+    if (names.includes(needle)) return 4;
+    if (names.some((name) => name.includes(needle))) return 3;
+    const way = row.way?.title.toLowerCase();
+    if (way === needle) return 2;
+    return way?.includes(needle) ? 1 : 0;
+  };
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
-  const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
+  const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
   return { blocked, kind: "rows", rows };
 }

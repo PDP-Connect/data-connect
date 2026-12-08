@@ -219,7 +219,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {data.allAppsLink}
         </Link>
       ) : null}
-      {data.activeTokenCount > 0 ? (
+      {data.activeTokenCount !== null && data.activeTokenCount > 0 ? (
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
           className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
@@ -231,6 +231,14 @@ export function AppsBlock({ data }: { data: HomeData }) {
       {data.appsState === "empty" && !lead ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
           No app can read your data yet.
+        </Text>
+      ) : null}
+      {data.appsState === "incomplete" ? (
+        <Text as="p" className={SECOND_LINE}>
+          Some apps may not be listed here.{" "}
+          <Link className="text-primary underline-offset-4 hover:underline" href={data.allAppsHref}>
+            See all apps.
+          </Link>
         </Text>
       ) : null}
       {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
@@ -263,7 +271,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null, language }: { data: HomeData; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title="Today">
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -280,7 +288,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? "Nothing needs you · No data sources yet" : activitySlot ?? data.subtitle}
+      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : activitySlot ?? data.subtitle}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
@@ -290,7 +298,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
         <div className="rr-g-split__lead">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
-          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>
         <div className="rr-g-split__aside">
           {appsSlot ?? <AppsBlock data={data} />}

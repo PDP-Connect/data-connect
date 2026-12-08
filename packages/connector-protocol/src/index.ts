@@ -105,16 +105,12 @@ export {
 } from "./scope-filters.ts";
 
 export {
-  ATTACHMENTS_ROLE,
-  type AttachmentField,
-  attachmentFields,
   type BelongsTo,
   type ChildTitleSource,
   type FeedRole,
   type FeedStream,
   parseFeedRole,
   streamBelongsTo,
-  streamContentFields,
   streamFeedRole,
   streamTitleFromChild,
 } from "./stream-display.ts";

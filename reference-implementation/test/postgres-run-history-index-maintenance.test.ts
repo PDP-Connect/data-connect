@@ -60,15 +60,43 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
     await pool.query(`DROP INDEX IF EXISTS ${name}`);
   }
   const holder = await pool.connect();
-  await holder.query("BEGIN");
-  await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
-  const build = runPostgresRunHistoryIndexMaintenance();
+  let build: Promise<unknown> | null = null;
+  try {
+    await holder.query("BEGIN");
+    await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
+    build = runPostgresRunHistoryIndexMaintenance();
+    await waitForBuildBehindWriter(pool);
+    return { build, holder };
+  } catch (error) {
+    // The caller never receives the holder, so end the writer here: left open,
+    // it would keep the build, and pool.end(), waiting forever. Destroying the
+    // connection makes the server abort its transaction without waiting on a
+    // ROLLBACK reply. The build is not awaited: the caller's
+    // closePostgresStorage() cancels it within its bounded close.
+    holder.release(true);
+    build?.catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Resolves once the first index's build has committed its invalid catalog row
+ * and is blocked on a lock (the open writer). A transient I/O or LWLock wait
+ * earlier in the build does not count: cancelling then leaves no index at all.
+ */
+async function waitForBuildBehindWriter(pool: InstanceType<typeof Pool>): Promise<void> {
   const deadline = Date.now() + 15_000;
   let waiting = false;
   while (!waiting && Date.now() < deadline) {
     // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
     const activity = await pool.query(
-      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+      `SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type = 'Lock'
+          AND EXISTS (
+            SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+             WHERE c.relname = $1 AND NOT i.indisvalid
+          )`,
+      [INDEX_NAMES[0]]
     );
     waiting = (activity.rowCount ?? 0) > 0;
     if (!waiting) {
@@ -76,7 +104,6 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
     }
   }
   assert.equal(waiting, true, "the build is waiting behind the open writer transaction");
-  return { build, holder };
 }
 
 if (POSTGRES_URL) {
@@ -200,19 +227,7 @@ if (POSTGRES_URL) {
         await holder.query("BEGIN");
         await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
         const build = runPostgresRunHistoryIndexMaintenance();
-        const deadline = Date.now() + 15_000;
-        let waiting = false;
-        while (!waiting && Date.now() < deadline) {
-          // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
-          const activity = await pool.query(
-            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
-          );
-          waiting = (activity.rowCount ?? 0) > 0;
-          if (!waiting) {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-        }
-        assert.equal(waiting, true, "the build is waiting behind the open writer transaction");
+        await waitForBuildBehindWriter(pool);
 
         const closeStartedAt = Date.now();
         await closePostgresStorage();

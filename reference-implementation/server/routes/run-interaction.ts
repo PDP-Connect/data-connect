@@ -20,6 +20,7 @@
 //     owner-auth is enabled.
 
 import { isNullish } from "../../lib/nullish.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in transport
@@ -31,6 +32,7 @@ interface RouteRequest {
   readonly body?: unknown;
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, unknown>>;
+  readonly readAuthority?: ReadAuthority;
 }
 
 interface RouteResponse {
@@ -60,6 +62,8 @@ export interface MountRefRunInteractionContext {
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
+  requireRunAccess: MiddlewareHandler;
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
@@ -72,6 +76,8 @@ export function mountRefRunInteraction(app: AppLike, ctx: MountRefRunInteraction
     "/_ref/runs/:runId/interaction",
     { contract: "refRunInteraction" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
+    ctx.requireRunAccess,
     (req: RouteRequest, res: RouteResponse) => {
       try {
         if (!ctx.controller || typeof ctx.controller.respondToInteraction !== "function") {
@@ -125,6 +131,7 @@ export interface PlaygroundLike {
     assistance?: boolean | undefined;
     backend?: string | undefined;
     fresh?: boolean | undefined;
+    ownerSubjectId?: string | undefined;
     registerTarget?: boolean | undefined;
     streamDebug?: string | undefined;
   }) => Promise<PlaygroundSession> | PlaygroundSession;
@@ -139,10 +146,11 @@ export interface MountRefDevPlaygroundSessionContext {
   pdppError: PdppErrorFn;
   playground: PlaygroundLike;
   requireOwnerSession: MiddlewareHandler;
+  requireServerAdmin: MiddlewareHandler;
 }
 
 export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlaygroundSessionContext): void {
-  app.post("/_ref/dev/playground/session", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  async function createSession(req: RouteRequest, res: RouteResponse) {
     try {
       const body = req.body !== null && typeof req.body === "object" ? (req.body as Record<string, unknown>) : null;
       let backend: string | undefined;
@@ -178,10 +186,13 @@ export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlayg
       } else if (body && typeof body.stream_debug === "string") {
         streamDebug = body.stream_debug;
       }
+      const authority = req.readAuthority;
+      const ownerSubjectId = authority?.access === "server_pages_only" ? authority.reader.subjectId : undefined;
       const session = await ctx.playground.getOrCreatePlaygroundSession({
         assistance,
         backend,
         fresh,
+        ...(ownerSubjectId ? { ownerSubjectId } : {}),
         registerTarget,
         streamDebug,
       });
@@ -196,5 +207,6 @@ export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlayg
       ctx.logger?.warn?.({ err: message }, "stream_playground_session_failed");
       return ctx.pdppError(res, 500, "playground_failed", message);
     }
-  });
+  }
+  app.post("/_ref/dev/playground/session", ctx.requireOwnerSession, ctx.requireServerAdmin, createSession);
 }

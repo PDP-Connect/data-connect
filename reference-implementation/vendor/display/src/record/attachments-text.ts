@@ -15,7 +15,8 @@ function nameOf(item: unknown, nameKey: string | undefined): string | undefined 
     return undefined;
   }
   const value = (item as Record<string, unknown>)[nameKey];
-  const name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  if (typeof value !== "string" || /^(?:[a-z][a-z0-9+.-]*:\/\/|data:|blob:)/iu.test(value.trim()) || /\p{Cf}/u.test(value)) return undefined;
+  const name = (value.split(/[\\/]/u).at(-1) ?? "").replace(/\s+/g, " ").trim();
   if (!name) {
     return undefined;
   }
@@ -59,4 +60,39 @@ export function attachmentsText(data: Record<string, unknown>, declared: readonl
     return `${shown.join(", ")} and ${rest} more`;
   }
   return shown.length === 2 ? `${shown[0]} and ${shown[1]}` : (shown[0] as string);
+}
+
+// Only explicitly declared arrays count. An item label's field also has to be declared.
+export const ATTACHMENTS_ROLE = "attachments";
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+function attachmentNameKey(items: unknown): string | undefined {
+  const properties = asObject(asObject(items)?.properties);
+  const roled = Object.entries(properties ?? {}).filter(([, schema]) => asObject(schema)?.x_pdpp_role !== undefined);
+  if (roled.length !== 1) return undefined;
+  const [name, raw] = roled[0]!;
+  const field = asObject(raw);
+  const type = field?.type;
+  const text = type === "string" || (Array.isArray(type) && type.length === 2 && type.includes("string") && type.includes("null"));
+  return field?.x_pdpp_role === "primary-title" && text ? name : undefined;
+}
+export function attachmentFields(properties: Readonly<Record<string, unknown>> | undefined): DeclaredAttachment[] {
+  return Object.entries(properties ?? {}).flatMap(([field, raw]) => {
+    const schema = asObject(raw);
+    if (schema?.x_pdpp_role !== ATTACHMENTS_ROLE || schema.type !== "array") return [];
+    const nameKey = attachmentNameKey(schema.items);
+    return [nameKey === undefined ? { field } : { field, nameKey }];
+  });
+}
+
+type AttachmentCapability = { granted?: boolean | undefined; role?: unknown; schema?: unknown };
+export function declaredAttachmentsFromMetadata(
+  metadata: { field_capabilities?: Readonly<Record<string, AttachmentCapability>> | undefined } | null | undefined,
+): DeclaredAttachment[] {
+  const properties = Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).flatMap(([name, cap]) => {
+    const schema = asObject(cap.schema);
+    return cap.granted === false || !schema ? [] : [[name, { ...schema, x_pdpp_role: cap.role ?? schema.x_pdpp_role }]];
+  }));
+  return attachmentFields(properties);
 }

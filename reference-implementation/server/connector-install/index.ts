@@ -1025,6 +1025,15 @@ async function installStagedEntry(options: {
   }
 }
 
+/**
+ * `currentVersionOnly` limits an install to the catalog's current approved target, the one `update` picks.
+ * An install without it may choose any version the verified catalog still lists, which is also the
+ * deliberate rollback path, so the caller must be an admin.
+ */
+export interface ConnectorInstallOptions {
+  readonly currentVersionOnly?: boolean;
+}
+
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
@@ -1054,7 +1063,12 @@ export interface ConnectorInstallService {
     signal?: AbortSignal,
     onPendingChange?: () => void
   ) => Promise<void>;
-  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
+  install: (
+    connectorId: string,
+    digest: string,
+    mode?: "add" | "pinned",
+    options?: ConnectorInstallOptions
+  ) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1065,7 +1079,7 @@ export interface ConnectorInstallService {
   removeLocalSource?: (sourceId: string) => Promise<void>;
   selectLocalSource?: (connectorKey: string, sourceId: string | null) => Promise<void>;
   status: () => Promise<readonly ConnectorInstallRecord[]>;
-  update: (connectorId: string) => Promise<ConnectorInstallRecord>;
+  update: (connectorId: string, options?: ConnectorInstallOptions) => Promise<ConnectorInstallRecord>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1426,15 +1440,19 @@ export function createConnectorInstallService(options: {
         }
       );
   };
+  /** The target `update` picks: the catalog's current entry for this connector. */
+  const currentCatalogTarget = async (connectorId: string, signal?: AbortSignal): Promise<ConnectorCatalogEntry | undefined> =>
+    connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
   function installEntry(
-    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
+    stopSignal?: AbortSignal, options?: ConnectorInstallOptions
   ): Promise<ConnectorInstallRecord>;
   function installEntry(
     connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
-    stopSignal?: AbortSignal
+    stopSignal?: AbortSignal, installOptions: ConnectorInstallOptions = {}
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
@@ -1475,6 +1493,13 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
+            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
+            // when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
+                code: "connector_version_not_current",
+              });
+            }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
@@ -1500,9 +1525,9 @@ export function createConnectorInstallService(options: {
     });
     return result.record;
   }
-  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned", options) => {
     if (mode === "add") {
-      return await installEntry(connectorId, { addDigest: digest });
+      return await installEntry(connectorId, { addDigest: digest }, false, undefined, options);
     }
     const entries = await freshCatalog();
     const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
@@ -1510,7 +1535,7 @@ export function createConnectorInstallService(options: {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
-    return await installEntry(connectorId, entry);
+    return await installEntry(connectorId, entry, false, undefined, options);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
     connectorIds, report, signal, onPendingChange
@@ -1740,14 +1765,14 @@ export function createConnectorInstallService(options: {
     installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
-    async update(connectorId) {
+    async update(connectorId, options) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      return await installEntry(connectorId, candidate);
+      return await installEntry(connectorId, candidate, false, undefined, options);
     },
   };
 }
