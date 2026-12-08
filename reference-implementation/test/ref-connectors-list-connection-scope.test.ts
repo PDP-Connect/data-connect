@@ -168,7 +168,7 @@ function buildHarness({
     },
     ...(page
       ? {
-          listConnectorSummaryPage(_ownerSubjectId, request) {
+          listConnectorSummaryPage(_scope, request) {
             calls.listConnectorSummaryPage += 1;
             return typeof page === "function" ? page(request) : page;
           },

@@ -37,6 +37,7 @@ import test from "node:test";
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test unlisted-connection-visibility cursor key";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   getConnectorSummaryForRoute,
   listConnectorSummaries,
@@ -47,6 +48,7 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 const LISTED_CONNECTOR_ID = "https://test.pdpp.dev/connectors/listed-source";
 const UNLISTED_CONNECTOR_ID = "https://test.pdpp.dev/connectors/unlisted-source";
 const OWNER_SUBJECT_ID = "owner_local";
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 const NOW = "2026-05-20T12:00:00.000Z";
 
 function withTmpDb(fn: () => Promise<void>): () => Promise<void> {
@@ -146,7 +148,7 @@ test(
     }
 
     const limit = 4;
-    const page = await listConnectorSummaryPage(null, { limit, ownerSubjectId: OWNER_SUBJECT_ID });
+    const page = await listConnectorSummaryPage(null, { limit, scope: scopeOf(OWNER_SUBJECT_ID) });
 
     // The SQL LIMIT counted 4 rows; all 4 must actually be returned. Before the
     // fix the 3 unlisted rows were dropped after the LIMIT, so a limit-4 request

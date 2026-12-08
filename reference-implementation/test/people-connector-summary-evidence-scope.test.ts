@@ -9,8 +9,14 @@
 
 import assert from "node:assert/strict";
 
-import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
-import { listConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
+import {
+  __testOnlyRepairWithDiscoveredRow,
+  reconcileConnectorSummaryEvidence,
+} from "../server/connector-summary-evidence-engine.ts";
+import {
+  listConnectorSummaryEvidence,
+  markAllConnectorSummaryEvidenceDirty,
+} from "../server/connector-summary-read-model.ts";
 import { getDb } from "../server/db.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
@@ -20,26 +26,26 @@ const CONNECTOR = "test.connector";
 const A_CONNECTION = "cin_summary_a";
 const B_CONNECTION = "cin_summary_b";
 
-async function exec(sql: string, params: unknown[] = []): Promise<void> {
+async function query(sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
   if (isPostgresStorageBackend()) {
     let index = 0;
-    await postgresQuery(
+    const result = await postgresQuery(
       sql.replace(/\?/gu, () => `$${++index}`),
       params
     );
-    return;
+    return result.rows as Record<string, unknown>[];
   }
-  getDb()
+  return getDb()
     .prepare(sql)
-    .run(...params);
+    .all(...params) as Record<string, unknown>[];
 }
 
 async function addConnection(id: string, owner: string): Promise<void> {
-  await exec(`INSERT INTO connectors(connector_id, manifest) VALUES(?, ?) ON CONFLICT (connector_id) DO NOTHING`, [
+  await query(`INSERT INTO connectors(connector_id, manifest) VALUES(?, ?) ON CONFLICT (connector_id) DO NOTHING`, [
     CONNECTOR,
     JSON.stringify({ connector_id: CONNECTOR, streams: [] }),
   ]);
-  await exec(
+  await query(
     `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind,
        source_binding_key, created_at, updated_at)
      VALUES(?, ?, ?, 'Test', 'account', ?, '2026-01-01', '2026-01-01')`,
@@ -74,15 +80,29 @@ eachBackend("repairing one person's connection leaves the other person's evidenc
   await addConnection(A_CONNECTION, "person_a");
   await addConnection(B_CONNECTION, "person_b");
   await reconcileConnectorSummaryEvidence(install(), null);
-  const before = await listConnectorSummaryEvidence(person("person_a"), {});
+  // Both connections stay live, and both have evidence that needs repair.
+  await markAllConnectorSummaryEvidenceDirty(install(), "test: both people's evidence needs repair");
+  const rowOf = async (id: string) =>
+    JSON.stringify(await query("SELECT * FROM connector_summary_evidence WHERE connector_instance_id = ?", [id]));
+  const isDirty = async (id: string) =>
+    Number((await query("SELECT dirty FROM connector_summary_evidence WHERE connector_instance_id = ?", [id]))[0]?.dirty);
+  const aBefore = await rowOf(A_CONNECTION);
+  const bBefore = await rowOf(B_CONNECTION);
+  assert.equal(await isDirty(A_CONNECTION), 1, "premise: A's evidence needs repair");
+  assert.equal(await isDirty(B_CONNECTION), 1, "premise: B's evidence needs repair");
 
-  await exec("DELETE FROM connector_instances WHERE connector_instance_id = ?", [B_CONNECTION]);
-  await reconcileConnectorSummaryEvidence(install(), null);
+  // The install-wide repair acts on A's connection as A.
+  await reconcileConnectorSummaryEvidence(install(), [A_CONNECTION]);
+  assert.notEqual(await rowOf(A_CONNECTION), aBefore, "A's evidence was repaired");
+  assert.equal(await isDirty(A_CONNECTION), 0);
+  assert.equal(await rowOf(B_CONNECTION), bBefore, "B's evidence rows are byte for byte unchanged");
 
-  assert.deepEqual(
-    await listConnectorSummaryEvidence(person("person_b"), {}),
-    [],
-    "B's evidence goes with B's connection"
-  );
-  assert.deepEqual(await listConnectorSummaryEvidence(person("person_a"), {}), before, "A's evidence is unchanged");
+  // A repair that acts for A but is pointed at B's connection finds it is not A's and writes nothing.
+  await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION, "person_a");
+  assert.equal(await rowOf(B_CONNECTION), bBefore, "a repair acting for A leaves B's connection alone");
+
+  // The same repair acting for B, who owns the connection, does repair it: the check above can fail.
+  await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION, "person_b");
+  assert.notEqual(await rowOf(B_CONNECTION), bBefore, "a repair acting for B repairs B's connection");
+  assert.equal(await isDirty(B_CONNECTION), 0);
 });

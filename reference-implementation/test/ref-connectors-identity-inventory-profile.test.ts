@@ -58,8 +58,9 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "identity-inventory-profile test cursor key";
 
@@ -338,7 +339,7 @@ withBothBackends(
     // N=0: an owner-scoped page for a subject with no connections.
     const emptyPage = await listConnectorSummaryPage(null, {
       limit: 25,
-      ownerSubjectId: "owner_with_no_connections",
+      scope: scopeOf("owner_with_no_connections"),
       profile: "identity_inventory",
     });
     assert.deepEqual(emptyPage.data, []);
@@ -347,7 +348,7 @@ withBothBackends(
     // N=1.
     const onePage = await listConnectorSummaryPage(null, {
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(onePage.data.length, 1);
@@ -357,7 +358,7 @@ withBothBackends(
     // N=25: one bounded page short of the full seeded set.
     const page25 = await listConnectorSummaryPage(null, {
       limit: 25,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(page25.data.length, 25);
@@ -366,7 +367,7 @@ withBothBackends(
     // N=100: the full seeded set, exactly at the reference's own page-limit cap.
     const page100 = await listConnectorSummaryPage(null, {
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(page100.data.length, 100);
@@ -404,7 +405,7 @@ withBothBackends(
       try {
         await listConnectorSummaryPage(null, {
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "identity_inventory",
         });
       } finally {
@@ -426,7 +427,7 @@ withBothBackends(
       try {
         await listConnectorSummaryPage(null, {
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "identity_inventory",
         });
       } finally {
@@ -453,7 +454,7 @@ withBothBackends("identity inventory keeps equal account captions distinct acros
   for (const id of [DECLARED_ONLY_INSTANCE_ID, OBSERVED_UNEXPECTED_INSTANCE_ID]) {
     await seedInstance({ connectorInstanceId: id, displayName: "Household" });
   }
-  const options = { limit: 1, ownerSubjectId: OWNER_SUBJECT_ID, profile: "identity_inventory" } as const;
+  const options = { limit: 1, scope: scopeOf(OWNER_SUBJECT_ID), profile: "identity_inventory" } as const;
   const first = await listConnectorSummaryPage(null, options);
   assert.ok(first.next_cursor);
   const after = decodeConnectorSummaryPageCursor(first.next_cursor, OWNER_SUBJECT_ID);

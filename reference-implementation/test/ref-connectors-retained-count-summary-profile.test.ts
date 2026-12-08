@@ -76,8 +76,9 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "retained-count-summary-profile test cursor key";
 
@@ -437,7 +438,7 @@ withBothBackends(
     const emptyPage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 25,
-      ownerSubjectId: FOREIGN_OWNER_SUBJECT_ID,
+      scope: scopeOf(FOREIGN_OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.deepEqual(emptyPage.data, []);
@@ -447,7 +448,7 @@ withBothBackends(
     const onePage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(onePage.data.length, 1);
@@ -458,7 +459,7 @@ withBothBackends(
     const page25 = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 25,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(page25.data.length, 25);
@@ -476,7 +477,7 @@ withBothBackends(
         after,
         connectorId: [CONNECTOR_A],
         limit: 100,
-        ownerSubjectId: OWNER_SUBJECT_ID,
+        scope: scopeOf(OWNER_SUBJECT_ID),
         profile: "retained_count_summary",
       });
       rows.push(...page.data);
@@ -517,7 +518,7 @@ withBothBackends(
     const page = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B, CONNECTOR_EMPTY],
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
 
@@ -567,7 +568,7 @@ withBothBackends(
     const page = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B],
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
 
@@ -648,7 +649,7 @@ withBothBackends(
     const firstPage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(firstPage.has_more, true);
@@ -662,7 +663,7 @@ withBothBackends(
       after: reorderedAfter,
       connectorId: [CONNECTOR_B, CONNECTOR_A],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.ok(reordered.data.length >= 0); // resolves without throwing
@@ -728,7 +729,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -748,7 +749,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -809,7 +810,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -829,7 +830,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {

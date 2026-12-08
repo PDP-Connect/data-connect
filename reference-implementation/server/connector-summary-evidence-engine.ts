@@ -1623,6 +1623,18 @@ async function repairCandidate(
 const CONNECTION_NOT_OWNED = Symbol("connection-not-owned");
 
 /**
+ * Test only: repair one connection with the discovery row the caller supplies, so a test can name an owner that does
+ * not own it and show the repair writes nothing to that connection.
+ */
+export async function __testOnlyRepairWithDiscoveredRow(
+  system: SystemScope,
+  connectorInstanceId: string,
+  discoveredOwner: string
+): Promise<void> {
+  await repairCandidate(system, connectorInstanceId, { owner_subject_id: discoveredOwner } as Row);
+}
+
+/**
  * A connection with no live owner on record: drop its leftover evidence if the
  * connection is really gone, else leave it dirty for the next pass.
  */
@@ -4068,6 +4080,10 @@ export function reconcileConnectorSummaryEvidence(
   // owner on record) is never repaired under a made-up person.
   const discoveredByInstance = new Map<string, Row>();
   const discover = async (ids: readonly string[] | null, deadline: number | null) => {
+    // Pages are handled one at a time, and a page is repaired and pruned before
+    // the next is discovered, so the rows of the page before are no longer
+    // needed. Keeping them would grow memory with the number of connections.
+    discoveredByInstance.clear();
     const found = await discoverCandidates(system, ids, deadline);
     for (const row of found.instanceRows) {
       discoveredByInstance.set(String(row.connector_instance_id), row);
