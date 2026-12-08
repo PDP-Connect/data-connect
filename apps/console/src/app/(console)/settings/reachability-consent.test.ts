@@ -391,9 +391,10 @@ test("an input whose approval could not be read offers a retry and cannot be all
   const action = {
     id: "name", kind: "provide-value" as const, digest: "name-digest", label: "Provide your account name",
     disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
+    effects: { writes: ["/example/config"], networkOrigins: [], requiresPrivilege: false, restartRequired: false },
   };
   const dom = renderAllowCard(inputDraft([action], [{
-    id: "name", actionId: action.id, kind: "text", label: "Name", help: "", required: true, secret: false, obtainUrl: null, validation: "syntax-only",
+    id: "name", actionId: action.id, kind: "text", label: "Name", help: "", required: false, secret: false, obtainUrl: null, validation: "syntax-only",
   }]));
   try {
     const { document } = dom.window;
@@ -401,8 +402,78 @@ test("an input whose approval could not be read offers a retry and cannot be all
     const buttons = [...document.querySelectorAll("button")];
     assert.equal(buttons.find((button) => button.textContent === "Allow")?.disabled, true);
     assert.equal(buttons.find((button) => button.textContent === "Try again")?.disabled, false);
-    assert.equal(document.querySelector("details"), null);
+    const fold = document.querySelector("details");
+    const visible = document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /\/example\/config/);
+    assert.equal(fold?.open, false);
+    assert.equal(fold?.querySelector("summary")?.textContent, "What is known so far about this approval");
+    assert.match(fold?.textContent ?? "", /Changes \/example\/config\./);
   } finally {
     dom.window.close();
+  }
+});
+
+const helpAction = {
+  id: "account-name", kind: "provide-value" as const, digest: "name-digest", label: "Provide your account name",
+  help: "Use your account settings.",
+  disclosure: { revision: "one", text: "This connection keeps your current address.", links: [] },
+};
+const nameRequirement = {
+  id: "name", actionId: helpAction.id, kind: "text" as const, label: "Name",
+  help: "Paste the name shown under Profile.", required: true, secret: false, obtainUrl: null, validation: "syntax-only" as const,
+};
+
+test("a setup shows both directions once when the field's help differs from the action's help", () => {
+  const dom = renderAllowCard(inputDraft([actionWithConsent(helpAction, [])], [nameRequirement]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    const text = visible.textContent ?? "";
+    assert.equal(text.split(nameRequirement.help).length - 1, 1);
+    assert.equal(text.split(helpAction.help).length - 1, 1);
+    assert.equal(visible.querySelector("input")?.parentElement?.querySelector(".pdpp-field__hint")?.textContent, nameRequirement.help);
+    assert.match(text, /This way does not say who can read what passes through\./);
+    assert.doesNotMatch(text, /This connection keeps your current address\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("an HTTPS source for an input is linked, using the field's source before the action's", () => {
+  const url = "https://example.test/profile";
+  for (const [actionUrl, fieldUrl] of [
+    [url, null],
+    ["https://other.example.test/account", url],
+  ] as const) {
+    const action = actionWithConsent({ ...helpAction, obtainUrl: actionUrl }, []);
+    const dom = renderAllowCard(inputDraft([action], [{ ...nameRequirement, obtainUrl: fieldUrl }]));
+    try {
+      const link = dom.window.document.querySelector("a");
+      assert.equal(link?.textContent, "Where to get it");
+      assert.equal(link?.getAttribute("href"), url);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("non-HTTPS input sources are shown as text and an absent source leaves no line", () => {
+  for (const address of ["http://example.test/profile", "javascript:void(0)", null]) {
+    const dom = renderAllowCard(inputDraft([actionWithConsent(helpAction, [])], [{ ...nameRequirement, obtainUrl: address }]));
+    try {
+      const { document } = dom.window;
+      assert.equal(document.querySelector("a"), null);
+      if (address) {
+        assert.ok([...document.querySelectorAll("p")].some((line) =>
+          line.textContent?.includes("Where to get it") && line.textContent.includes(address)
+        ), address);
+      } else {
+        assert.doesNotMatch(document.body.textContent ?? "", /Where to get it/);
+      }
+    } finally {
+      dom.window.close();
+    }
   }
 });
