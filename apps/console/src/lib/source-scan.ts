@@ -104,7 +104,7 @@ function walk(absolute: string, out: string[]): void {
   }
   for (const entry of readdirSync(absolute, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (!SKIP_DIR.has(entry.name) && entry.name !== "test" && entry.name !== "scan-allowlists") walk(join(absolute, entry.name), out);
+      if (!SKIP_DIR.has(entry.name) && entry.name !== "test" && entry.name !== "scan-allowlists" && entry.name !== "scan-rules") walk(join(absolute, entry.name), out);
     } else if (entry.isFile()) {
       out.push(join(absolute, entry.name));
     }
