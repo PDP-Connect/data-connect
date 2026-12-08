@@ -1029,6 +1029,7 @@ export interface RefVerdictPill {
     | "Can't collect"
     | "Checking"
     | "Collected, not independently checked"
+    | "Expired while waiting for you"
     | "Healthy"
     | "Import complete"
     | "Missing data"
