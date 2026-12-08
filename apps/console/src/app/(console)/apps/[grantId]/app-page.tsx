@@ -17,7 +17,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
-import { earlierRowsAfterRemoval } from "../app-presentation.ts";
+import { earlierRowKey, earlierRowsAfterRemoval } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -36,7 +36,7 @@ export function AppPage({
 }: {
   app: AppAccess;
   demo?: string;
-  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly technicalHref: string; readonly clientId: string | null }[];
+  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly technicalHref: string; readonly clientId: string | null; readonly grantIds?: readonly string[] }[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -273,7 +273,7 @@ export function AppPage({
         </RowGroup>
       ) : null}
       <EarlierConnections rows={earlierRowsAfterRemoval(earlier, removal.removed).flatMap((row) => {
-        const key = `earlier:${row.rowId}`;
+        const key = earlierRowKey(row);
         const clientId = row.clientId;
         if (row.removed || !clientId) return [{ key, words: row.words, href: row.href }];
         const remove = () => void removal.remove(key, undefined, [clientId]);

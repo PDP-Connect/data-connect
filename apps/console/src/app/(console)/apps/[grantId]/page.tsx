@@ -8,7 +8,7 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { earlierAppRegistrations, earlierConnectionHref, earlierConnectionTechnicalHref, earlierConnectionWords, earlierRemovalClientId } from "../app-presentation.ts";
+import { earlierAppRegistrations, earlierConnectionHref, earlierConnectionTechnicalHref, earlierConnectionWords, earlierRemovalClientId, earlierRemovalGrantIds } from "../app-presentation.ts";
 import { AppPage } from "./app-page.tsx";
 export const dynamic = "force-dynamic";
 export default async function AppDetailPage({ params, searchParams }: { params: Promise<{ grantId: string }>; searchParams: Promise<{ demo?: string }> }) {
@@ -36,6 +36,7 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
       words: earlierConnectionWords({ connectedAt: connection?.since ?? null, lastRead: registration.lastRead, primaryConnectedAt },
         zone, language, loaded.now),
       clientId: earlierRemovalClientId(registration),
+      grantIds: earlierRemovalGrantIds(registration),
     };
   });
   return <RecordroomShellWithPalette>

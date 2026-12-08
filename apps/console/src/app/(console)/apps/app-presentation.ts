@@ -94,12 +94,27 @@ export function earlierConnectionTechnicalHref(hrefId: string, demo?: string): s
   return `/apps/${encodeURIComponent(hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
 }
 
+/**
+ * The removal key of an earlier row. It names the active grants the person removes, so a new grant on the same
+ * registration (another tab, a refreshed page) is a different key and its Remove button is not hidden.
+ */
+export function earlierRowKey(row: { readonly rowId: string; readonly grantIds?: readonly string[] }): string {
+  return `earlier:${row.rowId}:${[...(row.grantIds ?? [])].sort().join(",")}`;
+}
+
+/** The grants a removal of this earlier registration ends: its one active connection's, or none when it is not removable. */
+export function earlierRemovalGrantIds(registration: Parameters<typeof earlierRemovalClientId>[0] & {
+  readonly connections?: readonly { readonly clientId: string; readonly inForce: boolean; readonly grantIds?: readonly string[] }[];
+}): string[] {
+  return earlierRemovalClientId(registration) === null ? [] : [...(registration.connections?.[0]?.grantIds ?? [])];
+}
+
 /** A removed earlier row keeps its link to its own page; only its action goes. */
-export function earlierRowsAfterRemoval<T extends { readonly rowId: string }>(
+export function earlierRowsAfterRemoval<T extends { readonly rowId: string; readonly grantIds?: readonly string[] }>(
   rows: readonly T[],
   removedKeys: readonly string[],
 ): (T & { readonly removed: boolean })[] {
-  return rows.map((row) => ({ ...row, removed: removedKeys.includes(`earlier:${row.rowId}`) }));
+  return rows.map((row) => ({ ...row, removed: removedKeys.includes(earlierRowKey(row)) }));
 }
 
 /**

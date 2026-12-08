@@ -5,7 +5,7 @@ import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { projectAppAccess } from "pdpp-reference-implementation/app-access";
-import { earlierConnectionHref, earlierRemovalClientId } from "./app-presentation.ts";
+import { earlierConnectionHref, earlierConnectionTechnicalHref, earlierRemovalClientId, earlierRemovalGrantIds } from "./app-presentation.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/apps/x", pretendToBeVisual: true });
 for (const name of [
@@ -24,11 +24,12 @@ Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[] }[] = [];
+let failRemoval = false;
 mock.module("./remove-app-action.ts", {
   namedExports: {
     removeAppAction: (input: { client_ids: string[] }) => {
       calls.push(input);
-      return Promise.resolve({ ok: true, message: null });
+      return Promise.resolve(failRemoval ? { ok: false, message: "No." } : { ok: true, message: null });
     },
   },
 });
@@ -37,6 +38,7 @@ const { groupGrantAccessByApp } = await import("./app-access.ts");
 afterEach(() => {
   cleanup();
   calls = [];
+  failRemoval = false;
 });
 after(() => dom.window.close());
 
@@ -250,20 +252,51 @@ test("mixed or ambiguous registrations are each their own row: no first-host col
   assert.equal(groupOf("cli_local_1")?.localSignIns, true);
 });
 
+const earlierRows = [
+  { rowId: "earlier-reading", words: "Connected earlier, on Nov 12", clientIds: ["earlier-reading"], connections: [{ clientId: "earlier-reading", inForce: true, grantIds: ["g1"] }] },
+  { rowId: "earlier-stopped", words: "Connected earlier · never used", clientIds: ["earlier-stopped"], connections: [{ clientId: "earlier-stopped", inForce: false, grantIds: [] }] },
+];
+const earlierProps = (rows = earlierRows) => rows.map((row) => ({
+  rowId: row.rowId,
+  words: row.words,
+  href: earlierConnectionHref(row.rowId),
+  technicalHref: earlierConnectionTechnicalHref(row.rowId),
+  clientId: earlierRemovalClientId(row),
+  grantIds: earlierRemovalGrantIds(row),
+}));
+
 test("AppPage links both earlier details but only removes the single active registration", async () => {
-  const rows = [
-    { rowId: "earlier-reading", words: "Connected earlier, on Nov 12", clientIds: ["earlier-reading"], connections: [{ clientId: "earlier-reading", inForce: true }] },
-    { rowId: "earlier-stopped", words: "Connected earlier · never used", clientIds: ["earlier-stopped"], connections: [{ clientId: "earlier-stopped", inForce: false }] },
-  ];
-  render(React.createElement(AppPage, {
-    app: group,
-    earlier: rows.map((row) => ({ rowId: row.rowId, words: row.words, href: earlierConnectionHref(row.rowId), clientId: earlierRemovalClientId(row) })),
-  }));
+  const rows = earlierRows;
+  render(React.createElement(AppPage, { app: group, earlier: earlierProps() }));
   assert.equal(screen.getByRole("link", { name: rows[0]!.words }).getAttribute("href"), "/apps/earlier-reading");
   assert.equal(screen.getByRole("link", { name: rows[1]!.words }).getAttribute("href"), "/apps/earlier-stopped");
   fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
   const question = await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
   fireEvent.click(within(question).getByRole("button", { name: "Remove connection" }));
   await waitFor(() => assert.deepEqual(calls, [{ client_ids: ["earlier-reading"] }]));
+  await waitFor(() => assert.equal(screen.queryByRole("button", { name: "Remove connection" }), null));
+  assert.ok(screen.getByRole("link", { name: rows[0]!.words }));
   assert.ok(screen.getByRole("link", { name: rows[1]!.words }));
+});
+
+test("a failed earlier removal opens that row's own technical page", async () => {
+  failRemoval = true;
+  render(React.createElement(AppPage, { app: group, earlier: earlierProps() }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  const question = await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
+  fireEvent.click(within(question).getByRole("button", { name: "Remove connection" }));
+  const link = await screen.findByRole("link", { name: "What went wrong" });
+  assert.equal(link.getAttribute("href"), "/apps/earlier-reading/technical");
+});
+
+test("a removal does not hide the button of a later grant on the same earlier registration", async () => {
+  const view = render(React.createElement(AppPage, { app: group, earlier: earlierProps() }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  const question = await screen.findByRole("alertdialog", { name: "Remove this earlier connection?" });
+  fireEvent.click(within(question).getByRole("button", { name: "Remove connection" }));
+  await waitFor(() => assert.equal(screen.queryByRole("button", { name: "Remove connection" }), null));
+  const renewed = earlierRows.map((row) => row.rowId === "earlier-reading"
+    ? { ...row, connections: [{ clientId: "earlier-reading", inForce: true, grantIds: ["g2"] }] } : row);
+  view.rerender(React.createElement(AppPage, { app: group, earlier: earlierProps(renewed) }));
+  assert.ok(screen.getByRole("button", { name: "Remove connection" }));
 });
