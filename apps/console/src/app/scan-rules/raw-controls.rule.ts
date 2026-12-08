@@ -7,25 +7,107 @@ import type { ScanRule } from "../../lib/source-scan.ts";
 const COMPONENTS = "apps/console/src/app/(console)/components/";
 const INPUT_NATIVE_TYPES = new Set(["hidden", "checkbox", "radio"]);
 
-function literalAttribute(tag: ts.JsxOpeningLikeElement, name: string): string | undefined {
-  const attribute = tag.attributes.properties.find(
-    (prop): prop is ts.JsxAttribute => ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name
-  );
-  const value = attribute?.initializer;
-  if (!value) {
-    return undefined;
+/** What is known of an attribute value: the leading text and whether that is all of it. */
+interface Known {
+  text: string;
+  complete: boolean;
+}
+
+function plain(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isNonNullExpression(current)) {
+    current = current.expression;
   }
-  if (ts.isStringLiteral(value)) {
-    return value.text;
+  return current;
+}
+
+/** Evaluate string literals, templates and `+` joins; stop at the first part that is not fixed. */
+function knownText(expression: ts.Expression): Known {
+  const node = plain(expression);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return { text: node.text, complete: true };
   }
-  const expression = ts.isJsxExpression(value) ? value.expression : undefined;
-  if (expression && (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression))) {
-    return expression.text;
+  if (ts.isTemplateExpression(node)) {
+    let text = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = knownText(span.expression);
+      if (!part.complete) {
+        return { text: text + part.text, complete: false };
+      }
+      text += part.text + span.literal.text;
+    }
+    return { text, complete: true };
   }
-  if (name === "href" && expression && ts.isTemplateExpression(expression)) {
-    return expression.head.text;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = knownText(node.left);
+    if (!left.complete) {
+      return left;
+    }
+    const right = knownText(node.right);
+    return { text: left.text + right.text, complete: right.complete };
+  }
+  return { text: "", complete: false };
+}
+
+function propertyName(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+    return name.text;
+  }
+  if (ts.isComputedPropertyName(name)) {
+    const inner = knownText(name.expression);
+    return inner.complete ? inner.text : undefined;
   }
   return undefined;
+}
+
+const UNKNOWN: Known = { text: "", complete: false };
+
+function applyObject(values: Map<string, Known>, object: ts.ObjectLiteralExpression): void {
+  for (const property of object.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      const inner = plain(property.expression);
+      if (ts.isObjectLiteralExpression(inner)) {
+        applyObject(values, inner);
+      }
+    } else if (ts.isPropertyAssignment(property)) {
+      const name = propertyName(property.name);
+      if (name !== undefined) {
+        values.set(name.toLowerCase(), knownText(property.initializer));
+      }
+    } else if (ts.isShorthandPropertyAssignment(property)) {
+      values.set(property.name.text.toLowerCase(), UNKNOWN);
+    }
+  }
+}
+
+/** Attribute values in source order, so a later attribute or object spread wins. */
+function attributeValues(tag: ts.JsxOpeningLikeElement): Map<string, Known> {
+  const values = new Map<string, Known>();
+  for (const prop of tag.attributes.properties) {
+    if (ts.isJsxAttribute(prop)) {
+      if (!ts.isIdentifier(prop.name)) {
+        continue;
+      }
+      const value = prop.initializer;
+      if (value && ts.isStringLiteral(value)) {
+        values.set(prop.name.text.toLowerCase(), { text: value.text, complete: true });
+      } else if (value && ts.isJsxExpression(value) && value.expression) {
+        values.set(prop.name.text.toLowerCase(), knownText(value.expression));
+      } else {
+        values.set(prop.name.text.toLowerCase(), UNKNOWN);
+      }
+    } else if (ts.isJsxSpreadAttribute(prop)) {
+      const inner = plain(prop.expression);
+      if (ts.isObjectLiteralExpression(inner)) {
+        applyObject(values, inner);
+      }
+    }
+  }
+  return values;
+}
+
+function completeText(value: Known | undefined): string | undefined {
+  return value?.complete ? value.text : undefined;
 }
 
 function breaksRule(tag: ts.JsxOpeningLikeElement): boolean {
@@ -38,12 +120,14 @@ function breaksRule(tag: ts.JsxOpeningLikeElement): boolean {
     case "textarea":
       return true;
     case "input":
-      return !INPUT_NATIVE_TYPES.has(literalAttribute(tag, "type")?.toLowerCase() ?? "");
-    case "a":
+      return !INPUT_NATIVE_TYPES.has(completeText(attributeValues(tag).get("type"))?.trim().toLowerCase() ?? "");
+    case "a": {
+      const values = attributeValues(tag);
       return (
-        literalAttribute(tag, "target")?.toLowerCase() === "_blank" ||
-        /^https?:\/\//iu.test(literalAttribute(tag, "href")?.trimStart() ?? "")
+        completeText(values.get("target"))?.trim().toLowerCase() === "_blank" ||
+        /^https?:\/\//iu.test(values.get("href")?.text.trimStart() ?? "")
       );
+    }
     default:
       return false;
   }

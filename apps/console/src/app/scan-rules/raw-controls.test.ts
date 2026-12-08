@@ -22,6 +22,17 @@ test("source: raw controls report real JSX and direct external navigation", () =
     "<a href={'https://example.com'}>Help</a>",
     "<a href={`https://${host}`}>Help</a>",
     "<a target={'_blank'} href={href}>Help</a>",
+    "<a href={'https://' + host}>Help</a>",
+    "<a href={('https://' + host)}>Help</a>",
+    "<a href={\"http\" + \"s://example.com\"}>Help</a>",
+    "<a {...{ target: '_blank' }} href={href}>Help</a>",
+    "<a {...{ target: '_blank' }}>Help</a>",
+    "<a href='/x' {...{ ['target']: '_blank' }}>Help</a>",
+    "<a target={'_' + 'blank'} href={href}>Help</a>",
+    "<input type='hidden' {...{ type: 'search' }} />",
+    "<input type='hidden' type={kind} />",
+    "<input type='hidden' {...{ type }} />",
+    "<input type={prefix + 'hidden'} />",
   ]) {
     assert.equal(rule.violations(sample, path).length, 1, sample);
   }
@@ -38,6 +49,12 @@ test("source: shared controls, local anchors, comments, and native hidden and ch
     "<input type={'radio'} />",
     "<input type='checkbox' />",
     "<a href='/settings'>Settings</a>",
+    "<a href={'/' + page}>Settings</a>",
+    "<a href='/x' {...{ target: '_self' }}>Settings</a>",
+    "<a target='_blank' {...{ target: '_self' }} href='/x'>Settings</a>",
+    "<input type='search' {...{ type: 'hidden' }} />",
+    "<input {...{ type: 'checkbox' }} />",
+    "<input type={'hid' + 'den'} />",
     "<main>{/* <button>Save</button> */}</main>",
     "const example = '<input />';",
   ]) {
