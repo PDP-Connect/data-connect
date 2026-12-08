@@ -374,6 +374,16 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Queued re-derivation of manifest-derived record columns after a manifest publication. Loss leaves those columns derived from the previous manifest until the connector is installed again.",
   },
+  record_live_count_seeds: {
+    classification: "backup_required",
+    reason:
+      "Marks which connections' live counts were seeded from a grouped count (server/record-live-counts.ts). A restore of a consistent snapshot keeps it valid; a restore without the records triggers drops every seed at boot.",
+  },
+  record_live_counts: {
+    classification: "backup_required",
+    reason:
+      "Per-connection, per-stream live record counts kept by triggers on records (server/record-live-counts.ts). A consistent snapshot restores them exact with the records they count.",
+  },
   record_rejection_quota: {
     classification: "backup_required",
     reason: "Hosted rejection quota counters bound durable rejection accounting and replay.",
