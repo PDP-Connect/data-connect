@@ -80,3 +80,23 @@ for (const value of ["0", "-1", "two", "1.5", "65", "99999999999999999999"]) {
     );
   });
 }
+
+test("PDPP_NODE_TEST_SHARD runs one slice of the files", () => {
+  assert.deepEqual(localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_SHARD: "2/3" }), [
+    "--test",
+    "--test-concurrency=2",
+    "--test-shard=2/3",
+    "a.test.ts",
+  ]);
+  const explicit = ["--test", "--test-concurrency=8", "--test-shard=1/2", "a.test.ts"];
+  assert.deepEqual(localNodeTestArgs(explicit, { PDPP_NODE_TEST_SHARD: "2/2" }), explicit);
+});
+
+for (const value of ["0/2", "3/2", "1", "a/b", "1/0"]) {
+  test(`rejects PDPP_NODE_TEST_SHARD=${JSON.stringify(value)}`, () => {
+    assert.throws(
+      () => localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_SHARD: value }),
+      /must be "index\/total"/
+    );
+  });
+}
