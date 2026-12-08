@@ -77,6 +77,7 @@ test("an update refused over the source's identity returns its own reason, match
   const cases: { body: unknown; status: number; reason: string; message: string }[] = [
     { body: { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } }, status: 409, reason: "source_identity", message: "wording that must not matter" },
     { body: { error: { code: "connector_source_identity_collision", message: "wording that must not matter" } }, status: 409, reason: "source_collision", message: "wording that must not matter" },
+    { body: { error: { code: "connector_update_release_changed", message: "wording that must not matter" } }, status: 409, reason: "release_changed", message: "wording that must not matter" },
     // An unknown or missing code is not proof of either refusal, so it keeps the neutral reason.
     { body: { error: { code: "some_future_conflict", message: "future wording" } }, status: 409, reason: "unknown", message: "future wording" },
     { body: { error: { message: "no code at all" } }, status: 409, reason: "unknown", message: "no code at all" },
@@ -92,6 +93,15 @@ test("an update refused over the source's identity returns its own reason, match
       request.mock.restore();
     }
   }
+});
+
+test("an update carries the release the person saw, so the server can refuse a different one", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: installed, object: "connector_install" }, { status: 200 }));
+  const { updateConnectorAction } = await actions;
+  assert.deepEqual(await updateConnectorAction("github", installed.digest), { ok: true, version: installed.version });
+  const init = request.mock.calls[0]?.arguments[1] as { body: string };
+  assert.deepEqual(JSON.parse(init.body), { connector_id: "github", digest: installed.digest });
 });
 
 test("the action returns an install failure when the server cannot register the manifest", async (t) => {

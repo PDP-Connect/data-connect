@@ -21,6 +21,10 @@ export async function AddAnotherAccount({
   if (!catalog) {
     return null;
   }
+  // A kept list may be out of date, so it cannot say whether another account can be added.
+  if (catalog.catalogNotFresh) {
+    return <p role="status">Could not confirm whether another account can be added. Reload this page to try again.</p>;
+  }
   const entry = findCatalogEntry(catalog, connectorKey);
   if (!(entry && isConnectableEntry(entry, catalog.lifecycleFor(entry), catalog.catalogTransientlyUnavailable))) {
     return null;

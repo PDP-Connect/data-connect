@@ -44,7 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1032,11 +1032,26 @@ async function installStagedEntry(options: {
  */
 export interface ConnectorInstallOptions {
   readonly currentVersionOnly?: boolean;
+  /**
+   * The release the person was shown when they asked to update. `update` resolves the target from a fresh
+   * catalog, so without this a withdrawn or superseded release could install a different version than shown.
+   */
+  readonly expectedDigest?: string;
 }
 
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
+
+/** An update refused because the current target is not the release the person saw. Nothing was installed. */
+export class ConnectorUpdateRefusal extends Error {
+  readonly code = UPDATE_RELEASE_CHANGED;
+
+  constructor() {
+    super("The newest version of this service changed after this page loaded. Nothing was updated. Reload the page to see the current version.");
+    this.name = "ConnectorUpdateRefusal";
+  }
+}
 
 export class ConnectorAddInstallRefusal extends Error {
   readonly code: typeof ADD_RELEASE_CHANGED | typeof ADD_RELEASE_NOT_OFFERED;
@@ -1811,6 +1826,9 @@ export function createConnectorInstallService(options: {
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
+      }
+      if (options?.expectedDigest !== undefined && candidate.digest !== options.expectedDigest) {
+        throw new ConnectorUpdateRefusal();
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate, false, undefined, options);

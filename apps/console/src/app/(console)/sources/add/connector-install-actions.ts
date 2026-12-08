@@ -8,6 +8,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateReleaseChangedError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
   installConnectorForAdd,
@@ -62,7 +63,8 @@ export async function installConnectorAction(
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+/** `expectedDigest` is the release the person was shown. Without it the server updates to whatever is current. */
+export async function updateConnectorAction(connectorId: string, expectedDigest?: string): Promise<ConnectorUpdateResult> {
   await requireDashboardAccess("/settings/data-source-updates");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
@@ -73,10 +75,13 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
     };
   }
   try {
-    const installed = await updateConnector(normalizedConnectorId);
+    const installed = await updateConnector(normalizedConnectorId, expectedDigest);
     revalidatePath("/data-sources/add");
     return { ok: true, version: installed.version };
   } catch (err) {
+    if (err instanceof ConnectorUpdateReleaseChangedError) {
+      return { message: actionMessage(err), ok: false, reason: "release_changed" };
+    }
     if (err instanceof ConnectorUpdateSourceIdentityError) {
       return { message: actionMessage(err), ok: false, reason: "source_identity" };
     }

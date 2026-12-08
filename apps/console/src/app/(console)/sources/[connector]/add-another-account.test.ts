@@ -11,12 +11,14 @@ Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 let available = true;
 let failed = false;
+let notFresh = false;
 mock.module(new URL("../add/add-source-catalog-read.ts", import.meta.url).href, {
   namedExports: {
     readAddSourceCatalog: async () => {
       if (failed) throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" });
       return {
         catalog: [available ? amazon : { ...whoop, connectorKey: "amazon" }],
+        catalogNotFresh: notFresh ? { fetchedAt: "2026-12-01T00:00:00Z" } : null,
         catalogTransientlyUnavailable: false,
         lifecycleFor: () => installed("amazon"),
       };
@@ -48,4 +50,17 @@ test("an unavailable catalog leaves the existing source usable without offering 
   const { AddAnotherAccount } = await component;
   assert.match(renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" })), /Could not check whether another account can be added/);
   failed = false;
+});
+
+test("a kept catalog cannot say whether another account can be added, so the page says it is unknown", async () => {
+  available = true;
+  notFresh = true;
+  try {
+    const { AddAnotherAccount } = await component;
+    const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
+    assert.match(html, /Could not confirm whether another account can be added/);
+    assert.doesNotMatch(html, /Add another Amazon account/);
+  } finally {
+    notFresh = false;
+  }
 });

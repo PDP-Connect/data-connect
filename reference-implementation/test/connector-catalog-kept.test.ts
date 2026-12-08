@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
+  ConnectorUpdateRefusal, createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
 } from "../server/connector-install/index.ts";
 
 const entry: ConnectorCatalogEntry = {
@@ -65,6 +65,30 @@ test("source catalog waits on first read and serves last verified copy while one
   } finally {
     first.resolve([entry]);
     refresh.resolve([entry]);
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("an update asked for the release the person saw is refused, with nothing installed, when the current target is another release", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-update-expected-"));
+  const newer: ConnectorCatalogEntry = { ...entry, digest: `sha256:${"c".repeat(64)}`, latest: true, version: "1.1.0" };
+  let registered = 0;
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [newer],
+    dataDir,
+    registerManifest: async () => { registered += 1; return undefined; },
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(
+      service.update("fixture", { expectedDigest: entry.digest }),
+      (error: unknown) => error instanceof ConnectorUpdateRefusal
+        && error.code === "connector_update_release_changed"
+        && /changed after this page loaded\. Nothing was updated/.test(error.message),
+    );
+    assert.equal(registered, 0);
+    assert.deepEqual(await service.status(), []);
+  } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
 });

@@ -128,5 +128,10 @@ export const updateFailureDetails = {
     retry: false,
     checks: true,
   },
+  release_changed: {
+    note: "A different version became the newest while this page was open. Nothing changed. Reload this page to see it.",
+    retry: false,
+    checks: false,
+  },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
