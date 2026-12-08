@@ -8,10 +8,12 @@ import { APP, pageFilledButtons, pageRepoPaths } from "../(console)/components/g
 // A screen has one primary action (GRAMMAR.md §3). The rule reads each page and counts the filled
 // buttons it shows at once, the files it reaches included.
 export const rule: ScanRule = {
+  ratchet: "shrink-only",
   rule: "page-filled-buttons",
   scope: pageRepoPaths(),
   violations(_source, file) {
     const filled = pageFilledButtons(relative(APP, join(REPO_ROOT, file)));
-    return filled > 1 ? [`${filled} filled buttons on one screen`] : [];
+    // One break for each button past the first, so a page that adds a third button grows.
+    return Array.from({ length: Math.max(0, filled - 1) }, () => `a filled button past the first (${filled} on one screen)`);
   },
 };

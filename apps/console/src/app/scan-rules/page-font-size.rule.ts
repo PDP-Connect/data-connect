@@ -7,6 +7,7 @@ import { PATTERNS, reachedRepoPaths } from "../(console)/components/grammar-sour
 // A page does not size its own type: it uses the text components and the shapes' type scale.
 // The rule reads every file some page reaches.
 export const rule: ScanRule = {
+  ratchet: "shrink-only",
   rule: "page-font-size",
   scope: reachedRepoPaths(),
   violations: (source) => matchLines(withoutComments(source), PATTERNS.ownFontSize),

@@ -7,6 +7,7 @@ import { PATTERNS, rawListItems, reachedRepoPaths } from "../(console)/component
 // Every list uses Row (GRAMMAR.md §3). A divided list, a table or a raw list item breaks it; an `li`
 // that holds a Row is only the semantic wrapper. The rule reads every file some page reaches.
 export const rule: ScanRule = {
+  ratchet: "shrink-only",
   rule: "page-list-row",
   scope: reachedRepoPaths(),
   violations: (source) => [...matchLines(withoutComments(source), PATTERNS.listWithoutRow), ...rawListItems(source)],
