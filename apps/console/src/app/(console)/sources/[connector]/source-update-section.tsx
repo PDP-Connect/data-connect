@@ -78,7 +78,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   const [notice, setNotice] = useState<string | null>(null);
   return (
     <div className="mb-6">
-      <p className="pdpp-body text-muted-foreground">{offerSentence(model, displayName, mayFix)}</p>
+      <p className="pdpp-body text-muted-foreground">{notice ?? offerSentence(model, displayName, mayFix)}</p>
       {model.otherSources.length > 0 ? (
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
@@ -110,7 +110,6 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
         >
           {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
         </Button>
-        {notice ? <p className="pdpp-body text-muted-foreground" role="status">{notice}</p> : null}
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">

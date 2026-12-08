@@ -226,10 +226,11 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      const updated = await options.service.update(connectorId, {
-        ...((await options.callerIsAdmin(req)) ? {} : { currentVersionOnly: true }),
-        ...(expectedDigest === undefined ? {} : { expectedDigest }),
-      });
+      const restriction = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
+      const updated = await options.service.update(
+        connectorId,
+        expectedDigest === undefined ? restriction : { ...restriction, expectedDigest }
+      );
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
