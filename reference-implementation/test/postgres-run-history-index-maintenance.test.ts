@@ -60,11 +60,21 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
     await pool.query(`DROP INDEX IF EXISTS ${name}`);
   }
   const holder = await pool.connect();
-  await holder.query("BEGIN");
-  await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
-  const build = runPostgresRunHistoryIndexMaintenance();
-  await waitForBuildBehindWriter(pool);
-  return { build, holder };
+  let build: Promise<unknown> | null = null;
+  try {
+    await holder.query("BEGIN");
+    await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
+    build = runPostgresRunHistoryIndexMaintenance();
+    await waitForBuildBehindWriter(pool);
+    return { build, holder };
+  } catch (error) {
+    // The caller never receives the holder or the build, so end both here:
+    // an open writer would keep the build, and pool.end(), waiting forever.
+    await holder.query("ROLLBACK").catch(() => undefined);
+    holder.release();
+    await build?.catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
