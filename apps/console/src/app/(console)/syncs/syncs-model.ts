@@ -275,10 +275,14 @@ export interface SyncsViewModel {
   totalStreamCount: number;
 }
 
-
 const NEUTRAL_TERMINAL_RUN_STATUSES = new Set(["deferred"]);
 const DUPLICATE_SYNC_GROUP_MIN_UNNAMED = 3;
 const RECENT_RUN_LIMIT = 7;
+
+// The Syncs feed recognizes only the canonical spelling "cancelled".
+function isFailedSyncStatus(status: string): boolean {
+  return isFailedRunStatus(status) || (status !== "canceled" && isDetailStoppedRunStatus(status));
+}
 
 /**
  * Reduce a run status to a Rhythm tick. Partial (`succeeded_with_gaps`) counts
@@ -286,10 +290,6 @@ const RECENT_RUN_LIMIT = 7;
  * any remaining gap needs owner attention. Non-terminal runs are skipped by the
  * caller.
  */
-function isFailedSyncStatus(status: string): boolean {
-  return isFailedRunStatus(status) || (status !== "canceled" && isDetailStoppedRunStatus(status));
-}
-
 function runTick(status: string): SyncRhythmTick {
   if (isFailedSyncStatus(status)) {
     return "fail";
@@ -674,7 +674,7 @@ function buildSyncRows(input: { connector: RefConnectorSummary; connectionRuns: 
 } {
   const { connector, connectionRuns } = input;
   const lastRun = connectionRuns.find((r) => isTerminalRunStatus(r.status)) ?? connectionRuns[0] ?? null;
-  const lastFailed = lastRun ? FAILED_RUN_STATUSES.has(lastRun.status) : false;
+  const lastFailed = lastRun ? isFailedSyncStatus(lastRun.status) : false;
 
   // Index collection_report by stream name for O(1) per-row lookup.
   const reportByStream: Map<string, RefCollectionReportEntry> = indexCollectionReportByStream(

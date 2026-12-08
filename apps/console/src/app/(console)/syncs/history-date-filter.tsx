@@ -8,9 +8,10 @@ export function HistoryDateFilter({ date }: { date?: string }) {
   const [open, setOpen] = useState(Boolean(date))
   return (
     <>
-      <Button tone="link"
+      <Button
         aria-expanded={open}
         className="rr-x-datechip__trigger"
+        tone="link"
         type="button"
         onClick={() => setOpen(!open)}
       >
