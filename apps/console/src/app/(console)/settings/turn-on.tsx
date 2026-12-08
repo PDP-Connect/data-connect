@@ -4,10 +4,11 @@
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
-import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
+import { TechnicalDisclosure } from "../components/page-kinds.tsx";
+import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain, withoutVendorName } from "./plain-text.ts";
-import { serviceName } from "./way-text.ts";
+import { serviceName, SETUP_APPROVAL_DETAILS } from "./way-text.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -195,6 +196,7 @@ export function AllowCard({
     fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
   );
   const effects = effectLines(action);
+  const shown = [action.label, help ?? "", fieldLabel ?? ""];
   const effectList = (lines: string[]) => (
     <ul className="grid gap-1">
       {lines.map((line) => (
@@ -236,7 +238,7 @@ export function AllowCard({
           {complete ? (
             <PlainDisclosure
               value={reader ? { text: reader.value } : action.disclosure}
-              except={[action.label, help ?? "", fieldLabel ?? ""]}
+              except={shown}
               providerId={consent.scope.providerId}
             />
           ) : null}
@@ -272,14 +274,17 @@ export function AllowCard({
         ) : null}
       </div>
       {field && complete ? (
-        <details>
-          <summary className="rr-g-text-body cursor-pointer text-muted-foreground">Everything this approval covers</summary>
-          <div className="grid gap-3">
+        <TechnicalDisclosure label={SETUP_APPROVAL_DETAILS}>
+          <div className="rr-g-stack">
             {action.effects || action.artifact ? effectList(effects.filter((line) => line !== withoutVendorName(action.disclosure.text))) : null}
-            <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} />
-            <DisclosureDetails open value={consent.disclosures} providerId={consent.scope.providerId} />
+            <ApprovalDisclosure
+              actionDisclosure={action.disclosure}
+              consent={consent}
+              showStructured
+              shown={[...shown, ...effects]}
+            />
           </div>
-        </details>
+        </TechnicalDisclosure>
       ) : null}
     </section>
   );

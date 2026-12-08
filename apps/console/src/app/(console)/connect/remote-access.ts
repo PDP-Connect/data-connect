@@ -8,6 +8,8 @@ export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this compu
 /** What a member of someone else's server is told when it has no address an assistant can reach: the admin sets that up. */
 export const MEMBER_ADDRESS_ASK = "Ask the person who runs this server to give it an address your assistant can reach.";
 export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this server is reached.";
+export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
+export const awaitingAddress = (step: number) => `The address to paste appears here once step ${step} is done.`;
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";
 

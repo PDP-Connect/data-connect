@@ -21,7 +21,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { awaitingAddress, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -313,7 +313,7 @@ export function ConnectView({
           ) : null}
           {explainLoopback ? (
             <p className="rr-g-second">
-              <Link className="underline" href="/connect-an-app">Apps on this computer can connect now.</Link>
+              <Link className="underline" href="/connect-an-app">{LOCAL_APP_GUIDANCE}</Link>
             </p>
           ) : null}
         </>
@@ -324,7 +324,7 @@ export function ConnectView({
     title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
     content: blocked || passwordMissing || !mcpUrl ? (
-      <p className="rr-g-second">The address to paste appears here once step {steps.length} is done.</p>
+      <p className="rr-g-second">{awaitingAddress(steps.length)}</p>
     ) : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}

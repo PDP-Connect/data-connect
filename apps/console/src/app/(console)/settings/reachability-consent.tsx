@@ -203,14 +203,17 @@ export function ApprovalDisclosure({
   consent,
   actionDisclosure,
   shown = [],
+  showStructured = false,
 }: {
   consent: ApprovalConsent;
   actionDisclosure?: unknown;
   shown?: readonly string[];
+  /** An outer fold can hold the structured view even when its sentences were readable. */
+  showStructured?: boolean;
 }) {
   const bound = { disclosure: actionDisclosure, disclosures: consent.disclosures };
   const readable = readDisclosure(bound, consent.scope.providerId);
-  const open = readable.unreadable || readable.sentences.length === 0;
+  const open = showStructured || readable.unreadable || readable.sentences.length === 0;
   return (
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />

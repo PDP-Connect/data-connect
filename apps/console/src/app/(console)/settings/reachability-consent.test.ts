@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import type { Action as SetupAction } from "@tnunamak/gozar";
-import { projectAction, projectCandidate } from "pdpp-reference-implementation/reachability-projection";
+import { projectAction, projectCandidate, projectDraft } from "pdpp-reference-implementation/reachability-projection";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
   type: "json",
 };
-import { ConsentDisclosures, ConsentFacts, PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
+import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { AllowCard, TurnOnCard } from "./turn-on.tsx";
 
@@ -229,7 +229,47 @@ test("canary private fields are absent from projected setup and route snapshots"
   assert.ok(!JSON.stringify({ setup, route }).includes(canary));
 });
 
-// The real-shapes fixture has no domain action. These are the projected fields shown in walk 1.
+type RawDraft = Parameters<typeof projectDraft>[0];
+type SetupConsent = NonNullable<SetupAction["consent"]>;
+
+function actionWithConsent(
+  action: SetupConsent["disclosures"]["action"],
+  facts: SetupConsent["facts"],
+  providerId = base.consent!.scope.providerId,
+): SetupAction {
+  return {
+    ...action,
+    consent: {
+      ...base.consent!,
+      facts,
+      disclosures: { action },
+      scope: {
+        ...base.consent!.scope,
+        providerId,
+        actionId: action.id,
+        actionDigest: action.digest,
+        disclosureRevision: action.disclosure.revision,
+      },
+    },
+  };
+}
+
+function inputDraft(actions: SetupAction[], inputRequirements: RawDraft["configuration"]["inputRequirements"]) {
+  const rawDraft = fixture as RawDraft;
+  const projected = projectDraft({ ...rawDraft, configuration: { ...rawDraft.configuration, actions, inputRequirements } });
+  // The console receives the response over HTTP, where absent optional properties are omitted.
+  return JSON.parse(JSON.stringify(projected)) as typeof projected;
+}
+
+function renderAllowCard(draft: ReturnType<typeof projectDraft>, index = 0) {
+  return new JSDOM(renderToStaticMarkup(createElement(AllowCard, {
+    action: draft.configuration.actions[index]!,
+    draft,
+    busy: false, onAllow: () => {}, onOther: () => {}, onRetry: () => {},
+  })));
+}
+
+// The real-shapes fixture has no domain action. These are the fields shown in walk 1.
 test("a domain setup shows one help line and keeps the full approval in a closed fold", () => {
   const help = "Copy the assigned development domain from your account; it is valid on Free. The reserved ngrok-branded domains are distinct from bring-your-own domains; use either only if your account already permits it.";
   const disclosure = {
@@ -239,41 +279,33 @@ test("a domain setup shows one help line and keeps the full approval in a closed
   };
   const inputAction = {
     id: "provide-domain",
-    kind: "provide-value",
+    kind: "provide-value" as const,
+    digest: "domain-digest",
     label: "Provide your assigned development or reserved domain",
     help,
     disclosure,
     required: true,
-    valueFormat: "domain",
+    valueFormat: "domain" as const,
     valueLabel: "Assigned development or reserved domain",
     valuePlaceholder: "example.ngrok.app",
   };
-  const providerId = "ngrok-https-edge";
-  const facts = [{
+  const reader = "The ngrok edge can read the traffic.";
+  const source = "adapter architecture: the ngrok HTTPS edge terminates TLS and forwards HTTP to the host gate (adapters/providers/ngrok-https-edge/index.mjs)";
+  const action = actionWithConsent(inputAction, [{
     id: "payload-readers",
     group: "privacy",
     known: true,
-    value: "The ngrok edge can read the traffic.",
+    value: reader,
     label: "Payload readers",
-    source: "adapter architecture: the ngrok HTTPS edge terminates TLS and forwards HTTP to the host gate (adapters/providers/ngrok-https-edge/index.mjs)",
-    reason: null,
+    source,
     asOf: null,
     affectsConsent: true,
-  }];
-  const disclosures = { action: inputAction };
-  const markup = renderToStaticMarkup(createElement(AllowCard, {
-    action: {
-      ...inputAction,
-      consent: { facts, disclosures, scope: { providerId } },
-    } as unknown as Parameters<typeof AllowCard>[0]["action"],
-    draft: {
-      configuration: {
-        inputRequirements: [{ actionId: inputAction.id, label: inputAction.valueLabel, help, required: true, secret: false }],
-      },
-    } as Parameters<typeof AllowCard>[0]["draft"],
-    busy: false, onAllow: () => {}, onOther: () => {}, onRetry: () => {},
-  }));
-  const dom = new JSDOM(markup);
+  }], "ngrok-https-edge");
+  const draft = inputDraft([action], [{
+    id: "domain", actionId: action.id, kind: "domain", label: inputAction.valueLabel,
+    help, required: true, secret: false, obtainUrl: null, validation: "syntax-only",
+  }]);
+  const dom = renderAllowCard(draft);
   try {
     const card = dom.window.document.querySelector("section")!;
     const visible = card.cloneNode(true) as HTMLElement;
@@ -283,7 +315,7 @@ test("a domain setup shows one help line and keeps the full approval in a closed
     assert.equal(visibleText.split(help).length - 1, 1);
     assert.deepEqual(
       [...visible.children].map((node) => node.textContent),
-      [inputAction.label, help, inputAction.valueLabel, facts[0]!.value, "AllowChoose another way"],
+      [inputAction.label, help, inputAction.valueLabel, reader, "AllowChoose another way"],
     );
     const input = visible.querySelector("input")!;
     assert.equal(input.labels?.[0]?.textContent, inputAction.valueLabel);
@@ -294,8 +326,82 @@ test("a domain setup shows one help line and keeps the full approval in a closed
     assert.equal(fold.open, false);
     assert.equal(fold.querySelector("summary")?.textContent, "Everything this approval covers");
     assert.equal(card.lastElementChild, fold);
-    assert.ok(fold.innerHTML.includes(renderToStaticMarkup(createElement(ConsentFacts, { facts, providerId }))));
-    assert.ok(fold.innerHTML.includes(renderToStaticMarkup(createElement(ConsentDisclosures, { value: disclosures, providerId }))));
+    // Match the structured rows recorded before the change, including the traffic fact's evidence.
+    assert.deepEqual(
+      [...fold.querySelectorAll("[data-disclosure] dt + dd > [data-consent-value]")].map((node) => [
+        node.parentElement?.previousElementSibling?.textContent,
+        node.textContent,
+      ]),
+      [
+        ["Text", disclosure.text],
+        ["Help", help],
+        ["Label", inputAction.label],
+        ["Required", "true"],
+        ["Value format", "domain"],
+        ["Value label", inputAction.valueLabel],
+        ["Value placeholder", inputAction.valuePlaceholder],
+      ],
+    );
+    assert.deepEqual(
+      [...fold.querySelectorAll('section[aria-label="privacy"] h4, section[aria-label="privacy"] dt, section[aria-label="privacy"] dd')].map((node) => node.textContent),
+      ["privacy", "Payload readers", reader, `${source} · Date not recorded`],
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("a way with several inputs shows only the current field and keeps its approval available", () => {
+  const token = actionWithConsent({
+    id: "account-token", kind: "provide-secret", digest: "token-digest", label: "Provide your account token",
+    help: "Copy the token from your account.", secretLabel: "Account token",
+    disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
+  }, []);
+  const name = actionWithConsent({
+    id: "account-name", kind: "provide-value", digest: "name-digest", label: "Provide your account name",
+    help: "Use the name from your account.", valueLabel: "Account name",
+    disclosure: { revision: "two", text: "The relay can see the traffic.", links: [] },
+  }, []);
+  const draft = inputDraft([token, name], [
+    { id: "token", actionId: token.id, kind: "text", label: "Token", help: token.help!, required: true, secret: true, obtainUrl: null, validation: "syntax-only" },
+    { id: "name", actionId: name.id, kind: "text", label: "Name", help: name.help!, required: true, secret: false, obtainUrl: null, validation: "syntax-only" },
+  ]);
+  for (const [index, label, type, otherHelp] of [
+    [0, token.secretLabel, "password", name.help],
+    [1, name.valueLabel, "text", token.help],
+  ] as const) {
+    const dom = renderAllowCard(draft, index);
+    try {
+      const { document } = dom.window;
+      const inputs = document.querySelectorAll("input");
+      assert.equal(inputs.length, 1);
+      assert.equal(inputs[0]?.type, type);
+      assert.equal(inputs[0]?.labels?.[0]?.textContent, label);
+      assert.ok(!document.body.textContent?.includes(otherHelp!));
+      const fold = document.querySelector("details");
+      assert.equal(fold?.open, false);
+      assert.ok(fold?.textContent?.includes(label!));
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("an input whose approval could not be read offers a retry and cannot be allowed", () => {
+  const action = {
+    id: "name", kind: "provide-value" as const, digest: "name-digest", label: "Provide your account name",
+    disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
+  };
+  const dom = renderAllowCard(inputDraft([action], [{
+    id: "name", actionId: action.id, kind: "text", label: "Name", help: "", required: true, secret: false, obtainUrl: null, validation: "syntax-only",
+  }]));
+  try {
+    const { document } = dom.window;
+    assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /couldn't load this service's details/);
+    const buttons = [...document.querySelectorAll("button")];
+    assert.equal(buttons.find((button) => button.textContent === "Allow")?.disabled, true);
+    assert.equal(buttons.find((button) => button.textContent === "Try again")?.disabled, false);
+    assert.equal(document.querySelector("details"), null);
   } finally {
     dom.window.close();
   }

@@ -75,3 +75,5 @@ export const wayTitle = (providerId: string): string | null => WAY_TEXT[provider
 export const serviceHeading = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "The service";
 /** Who may read what passes through, as the subject of a sentence. */
 export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceHeading(providerId);
+
+export const SETUP_APPROVAL_DETAILS = "Everything this approval covers";
