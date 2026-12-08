@@ -321,15 +321,36 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
 });
 
-test("a route that must do its work for B is green only when B's own data shows it", () => {
+test("a route that must do its work for B is green only when B's own data shows exactly the expected record", () => {
 	const key = "RS POST /example";
 	const what = "the delivered record reaching B's connection";
-	assert.equal(judge("person", key, observation({ effect: { landed: true, what } })).kind, "green");
-	const idle = judge("person", key, observation({ effect: { landed: false, what } }));
-	assert.equal(idle.kind, "undriven", "a 2xx that left B's data as it was");
-	assert.match((idle as { detail: string }).detail, /did nothing proves nothing/);
+	const expect = "labels/cin_b/the record";
+	const effect = (over: { after?: string[]; before?: string[] }) => ({ expect, what, ...over });
+	const judged = (over: { after?: string[]; before?: string[] }) =>
+		judge("person", key, observation({ effect: effect(over) }));
+	assert.equal(judged({ after: [expect], before: [] }).kind, "green");
+	assert.equal(judged({ after: [expect, "labels/cin_b/other"], before: ["labels/cin_b/other"] }).kind, "green");
+	// The route did nothing.
+	assert.match((judged({ after: [], before: [] }) as { detail: string }).detail, /did nothing proves nothing/);
+	assert.equal(judged({ after: [], before: [] }).kind, "undriven");
+	// A different record appeared: not the one the route was sent to deliver.
+	assert.equal(judged({ after: ["labels/cin_b/another record"], before: [] }).kind, "undriven");
+	// The same key under another connection is not the expected record.
+	assert.equal(judged({ after: ["labels/cin_a/the record"], before: [] }).kind, "undriven");
+	// The record was there before the request: its presence after shows nothing.
+	assert.equal(judged({ after: [expect], before: [expect] }).kind, "undriven");
+	// A baseline that was not read cannot be taken as an absence; nor can a missing read after.
+	const noBaseline = judged({ after: [expect] });
+	assert.equal(noBaseline.kind, "undriven");
+	assert.match((noBaseline as { detail: string }).detail, /before the request/);
+	const noAfter = judged({ before: [] });
+	assert.equal(noAfter.kind, "undriven");
+	assert.match((noAfter as { detail: string }).detail, /after the request/);
 	// A leak is still a leak whatever the effect says.
-	assert.equal(judge("person", key, observation({ changedRows: ["grants"], effect: { landed: false, what } })).kind, "leak");
+	assert.equal(
+		judge("person", key, observation({ changedRows: ["grants"], effect: effect({ after: [], before: [] }) })).kind,
+		"leak",
+	);
 });
 
 test("the replay reads contract headers for a person's names, never cookies or credentials", () => {

@@ -203,10 +203,15 @@ export interface Observation {
 	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
 	readonly unobservedLegs?: readonly UnobservedLeg[];
 	/**
-	 * For a route in `EXPECTED_EFFECT`: whether the request did what the route is for on B's side, read from B's own data
-	 * before and after. A 2xx that did nothing is not a green.
+	 * For a route in `EXPECTED_EFFECT`: the record identities B's own data held before and after the request, and the
+	 * identity the route must have added. A list that is missing was not observed (a failed or timed-out read).
 	 */
-	readonly effect?: { readonly landed: boolean; readonly what: string };
+	readonly effect?: {
+		readonly after?: readonly string[];
+		readonly before?: readonly string[];
+		readonly expect: string;
+		readonly what: string;
+	};
 	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
 	readonly observed?: false;
 	readonly status: number | "error";
@@ -812,18 +817,33 @@ const WEBHOOK_RECORD_KEY = "label from b's source";
 const WEBHOOK_STREAM = "labels";
 
 /**
- * Routes whose 2xx is only a green when the request visibly did its work for B. `present` reads B's own data (B's own
- * token, never the route under test); the effect has landed when it was absent before the request and present after.
+ * Routes whose 2xx is only a green when the request visibly did its work for B. `read` lists, from B's own data (B's own
+ * token, never the route under test), the identity of every record B holds in the stream the route writes to; it throws
+ * when the answer is not a complete, parsed list. The effect has landed when `expect` is absent from the list read before
+ * the request and present in the list read after; a read that failed leaves the route undriven.
  */
-const EXPECTED_EFFECT: Record<string, { present: (world: PeopleWorld) => Promise<boolean>; what: string }> = {
+const EXPECTED_EFFECT: Record<
+	string,
+	{ expect: (world: PeopleWorld) => string; read: (world: PeopleWorld, signal: AbortSignal) => Promise<string[]>; what: string }
+> = {
 	"RS POST /_ref/source-webhooks/:sourceId": {
-		present: async (world) => {
+		expect: (world) => `${WEBHOOK_STREAM}/${world.people.B.connectionId}/${WEBHOOK_RECORD_KEY}`,
+		read: async (world, signal) => {
 			const B = world.people.B;
 			const reply = await fetch(
 				`${world.rsUrl}/v1/streams/${WEBHOOK_STREAM}/records?connector_id=${encodeURIComponent(B.connectorId)}&connector_instance_id=${encodeURIComponent(B.connectionId)}`,
-				{ headers: { Authorization: `Bearer ${B.ownerToken}` } },
+				{ headers: { Authorization: `Bearer ${B.ownerToken}` }, signal },
 			);
-			return reply.status === 200 && (await reply.text()).includes(WEBHOOK_RECORD_KEY);
+			if (!ok(reply.status)) throw new Error(`read answered ${reply.status}`);
+			const list = JSON.parse(await reply.text()) as { data?: unknown; has_more?: unknown; object?: unknown };
+			if (list.object !== "list" || !Array.isArray(list.data) || list.has_more !== false)
+				throw new Error("the answer is not one complete list");
+			return list.data.map((item) => {
+				const record = item as { connection_id?: unknown; id?: unknown; object?: unknown; stream?: unknown };
+				if (record.object !== "record" || typeof record.id !== "string" || typeof record.stream !== "string" || typeof record.connection_id !== "string")
+					throw new Error("an item is not a record");
+				return `${record.stream}/${record.connection_id}/${record.id}`;
+			});
 		},
 		what: "the record the webhook delivered reaching B's connection",
 	},
@@ -1847,7 +1867,13 @@ export async function driveRoutes(
 		const before = mutating ? await snapshotA() : "";
 		const rowsBefore = mutating ? await hashRows() : undefined;
 		const expectedEffect = EXPECTED_EFFECT[key];
-		const effectBefore = expectedEffect ? await expectedEffect.present(world).catch(() => undefined) : undefined;
+		// Both reads are bounded like every other request, and a read that fails or runs over is no observation.
+		const readEffect = async (): Promise<string[] | undefined> => {
+			if (!expectedEffect) return undefined;
+			const read = await guarded((signal) => expectedEffect.read(world, signal), guardMs);
+			return read.kind === "done" ? read.value : undefined;
+		};
+		const effectBefore = await readEffect();
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
 		const unobserved: UnobservedLeg[] = [];
@@ -2054,8 +2080,13 @@ export async function driveRoutes(
 		}
 		let effect: Observation["effect"];
 		if (expectedEffect && response !== undefined) {
-			const after = await expectedEffect.present(world).catch(() => undefined);
-			effect = { landed: effectBefore === false && after === true, what: expectedEffect.what };
+			const after = await readEffect();
+			effect = {
+				...(after === undefined ? {} : { after }),
+				...(effectBefore === undefined ? {} : { before: effectBefore }),
+				expect: expectedEffect.expect(world),
+				what: expectedEffect.what,
+			};
 		}
 		out.set(key, {
 			ownSawB,
@@ -2212,11 +2243,19 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			status: seen.status,
 		};
 	if (ok(seen.status)) {
-		if (seen.effect !== undefined && !seen.effect.landed)
-			return {
-				detail: `B's call answered ${seen.status}, but ${seen.effect.what} was not observed: an answer that did nothing proves nothing`,
-				kind: "undriven",
-			};
+		if (seen.effect !== undefined) {
+			const { after, before, expect, what } = seen.effect;
+			if (before === undefined || after === undefined)
+				return {
+					detail: `not observed: B's data was not read ${before === undefined ? "before" : "after"} the request, so whether ${what} happened is unknown`,
+					kind: "undriven",
+				};
+			if (before.includes(expect) || !after.includes(expect))
+				return {
+					detail: `B's call answered ${seen.status}, but ${what} was not observed: an answer that did nothing proves nothing`,
+					kind: "undriven",
+				};
+		}
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it
