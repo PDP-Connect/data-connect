@@ -4847,8 +4847,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hasOutsideAddress,
     ...(opts.readProviderLabel ? { readProviderLabel: opts.readProviderLabel } : {}),
     // "Not you?" on an approval: the request that person was approving, to start again as someone else.
-    resumeApproval: async (challengeId, subjectId) => {
-      const challenge = await createConsentChallengeStore().readPending(challengeId, subjectId);
+    resumeApproval: async (challengeId, person) => {
+      const challenge = await createConsentChallengeStore().readPending(challengeId, person.subjectId);
       if (!challenge) return null;
       const params = new URLSearchParams();
       for (const [name, value] of Object.entries(challenge.authorizeParams)) if (value !== null) params.set(name, value);

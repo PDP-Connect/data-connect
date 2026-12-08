@@ -6,7 +6,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../owner-session-constants.ts";
-import { createPeopleStore, type FenceTransaction, isUniqueViolation, newPersonId } from "./people-store.ts";
+import { createPeopleStore, type FenceTransaction, isUniqueViolation, newPersonId, type PersonRecord } from "./people-store.ts";
 import { createOwnerPasswordVerifier, parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
   isPostgresStorageBackend,
@@ -39,6 +39,8 @@ export class SignInNameTakenError extends Error {
  * saw cannot change before the write. `check` returns why the write must not happen, or null to go ahead.
  */
 export interface FirstPasswordFence {
+  /** The signed-in person the first password is for: the write is made for this person and no one else. */
+  readonly person: PersonRecord;
   readonly lockTables: readonly string[];
   check: (tx: FenceTransaction) => Promise<string | null>;
 }
@@ -123,13 +125,13 @@ function withDurableSqliteWrite<T>(write: (database: ReturnType<typeof getDb>) =
  */
 async function writeFirstPasswordUnderFence(input: {
   serialized: string;
-  subjectId: string;
   keepSessionIdHash: string | null;
   signInName: string | undefined;
   fence: FirstPasswordFence;
   now: number;
 }): Promise<boolean> {
-  const { serialized, subjectId, keepSessionIdHash, signInName, fence, now } = input;
+  const { serialized, keepSessionIdHash, signInName, fence, now } = input;
+  const { subjectId } = fence.person;
   const run = () =>
     createPeopleStore().withPeopleWriteFence(fence.lockTables, async (tx) => {
       if (isPostgresStorageBackend()) await tx.exec("SET LOCAL synchronous_commit = on");
@@ -292,7 +294,10 @@ export function createOwnerPasswordVerifierStore(
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
-      if (fence) return await writeFirstPasswordUnderFence({ serialized, subjectId, keepSessionIdHash, signInName, fence, now });
+      if (fence) {
+        if (fence.person.subjectId !== subjectId) throw new Error("The fence checks a different person than the one written.");
+        return await writeFirstPasswordUnderFence({ serialized, keepSessionIdHash, signInName, fence, now });
+      }
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
           await lockOwnerPasswordVerifierRevision(client);

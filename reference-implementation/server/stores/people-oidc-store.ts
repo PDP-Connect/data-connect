@@ -6,7 +6,7 @@ import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type FenceTransaction, canSignInWithPassword, type PeopleStore, sqlAll, withSqlitePeopleFence } from "./people-store.ts";
+import { type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll, withSqlitePeopleFence } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -143,13 +143,12 @@ export async function hasActiveOidcLink(revision: string, subjectId: string): Pr
 }
 
 /** Whether this person, of any role, already has a sign-in at the active provider. */
-export async function isPersonLinkedToActiveOidc(revision: string, subjectId: string): Promise<boolean> {
+export async function isPersonLinkedToActiveOidc(revision: string, person: PersonRecord): Promise<boolean> {
 	const [link] = await sqlAll(
 		`SELECT 1 FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer
-		JOIN people p ON p.person_id = i.person_id
-		WHERE c.slot = 'active' AND c.revision = ? AND p.subject_id = ? LIMIT 1`,
-		[revision, subjectId],
+		WHERE c.slot = 'active' AND c.revision = ? AND i.person_id = ? LIMIT 1`,
+		[revision, person.personId],
 	);
 	return Boolean(link);
 }
@@ -236,7 +235,7 @@ export async function enableOidc(people: PeopleStore, input: {
 export async function disableOidc(people: PeopleStore, input: {
 	revision: string;
 	/** The admin who asked, and the session they asked with: both are checked again inside the fence. */
-	subjectId: string;
+	admin: PersonRecord;
 	sessionHash: string;
 	passwordBackedInstallOwner: string | null;
 }): Promise<"disabled" | "stale" | "admin_required" | "provider_only_people"> {
@@ -244,13 +243,13 @@ export async function disableOidc(people: PeopleStore, input: {
 		// Same order as enable: config, People, then the exact session. An admin demoted, paused, removed or signed
 		// out while the request waited cannot turn sign-in off for everyone.
 		const [admin] = yield* providerQuery<{ person_id: string }>(
-			`SELECT person_id FROM people WHERE subject_id = ? AND ${activeAdmin}`, [input.subjectId],
+			`SELECT person_id FROM people WHERE person_id = ? AND ${activeAdmin}`, [input.admin.personId],
 		);
 		if (!admin) return "admin_required" as const;
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
 		const [session] = yield* providerQuery<{ expires_at: number | string; revoked_at: number | string | null }>(
 			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
-			[input.sessionHash, input.subjectId],
+			[input.sessionHash, input.admin.subjectId],
 		);
 		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
 			return "admin_required" as const;
@@ -313,7 +312,8 @@ function runProviderWriteFence<T>(people: PeopleStore, makeSteps: () => Provider
 
 export async function unlinkOidcIdentity(people: PeopleStore, input: {
 	revision: string;
-	subjectId: string;
+	/** The signed-in person taking the provider out of their own sign-in. */
+	person: PersonRecord;
 	/** The install owner's password lives outside the people table; their subject counts as having one. */
 	passwordBackedInstallOwner: string | null;
 }): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in"> {
@@ -322,17 +322,17 @@ export async function unlinkOidcIdentity(people: PeopleStore, input: {
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
 		);
 		if (!active) return "stale" as const;
-		const [person] = yield* providerQuery<{ person_id: string; has_password: number | boolean }>(
+		const [stored] = yield* providerQuery<{ person_id: string; has_password: number | boolean }>(
 			`SELECT person_id, (verifier_json IS NOT NULL) AS has_password FROM people
-			 WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.subjectId],
+			 WHERE person_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.person.personId],
 		);
-		if (!person) return "stale" as const;
+		if (!stored) return "stale" as const;
 		const [linked] = yield* providerQuery(
-			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id],
+			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, stored.person_id],
 		);
 		if (!linked) return "not_linked" as const;
-		if (!(person.has_password || input.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in" as const;
-		yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id]);
+		if (!(stored.has_password || input.person.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in" as const;
+		yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, stored.person_id]);
 		return "unlinked" as const;
 	});
 }
@@ -426,18 +426,20 @@ export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof
  * it: the same proof as `linkOidcIdentity`, and that the provider account is still this person's. Any failure
  * writes nothing.
  */
-export function providerPasswordFence(input: ProviderProof): FirstPasswordFence {
+export function providerPasswordFence(person: PersonRecord, input: Omit<ProviderProof, "subjectId">): FirstPasswordFence {
+	const proof: ProviderProof = { ...input, subjectId: person.subjectId };
 	return {
+		person,
 		lockTables: ["people_oidc_config", "people", "people_oidc_identities"],
 		async check(tx) {
-			const proof = await checkLiveProviderProof(tx, input);
-			if (typeof proof === "string") return proof;
+			const live = await checkLiveProviderProof(tx, proof);
+			if (typeof live === "string") return live;
 			const [linked] = await tx.query(
 				"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND person_id = ?",
-				[input.identity.issuer, input.identity.subject, proof.personId],
+				[proof.identity.issuer, proof.identity.subject, live.personId],
 			);
 			if (!linked) return "not_linked";
-			return proofRunsOut(input.deadline, proof.sessionEndsAt) ? "expired" : null;
+			return proofRunsOut(proof.deadline, live.sessionEndsAt) ? "expired" : null;
 		},
 	};
 }

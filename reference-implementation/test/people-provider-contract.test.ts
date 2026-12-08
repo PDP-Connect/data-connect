@@ -563,7 +563,7 @@ peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", (
 	assert.equal((await state(mayaSession)).linked, true, "nothing was removed");
 	const active = await readOidcConfig("active");
 	assert.ok(active);
-	assert.equal(await unlinkOidcIdentity(people, { revision: active.revision, subjectId: "person_maya_unlink", passwordBackedInstallOwner: null }), "no_other_way_in");
+	assert.equal(await unlinkOidcIdentity(people, { revision: active.revision, person: maya, passwordBackedInstallOwner: null }), "no_other_way_in");
 
 	// Kit has a password too: unlinking works, leaves the password, and is Kit's alone.
 	const kitSession = await signInAs(world.origin, "kit", password);
@@ -862,12 +862,12 @@ peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside
 		else getDb().prepare(text).run(...params);
 	};
 	const password = "a password for the second admin";
-	await people.createPerson({ isAdmin: true, name: "Kai", signInName: "kai", subjectId: "person_kai_off", verifier: await createOwnerPasswordVerifier(password) });
+	const kaiRecord = await people.createPerson({ isAdmin: true, name: "Kai", signInName: "kai", subjectId: "person_kai_off", verifier: await createOwnerPasswordVerifier(password) });
 	const kai = await signInAs(world.origin, "kai", password);
 	const hash = sessionHash(kai);
 	const active = await readOidcConfig("active");
 	assert.ok(active);
-	const turnOff = () => disableOidc(people, { revision: active.revision, subjectId: "person_kai_off", sessionHash: hash, passwordBackedInstallOwner: ownerSubject });
+	const turnOff = () => disableOidc(people, { revision: active.revision, admin: kaiRecord, sessionHash: hash, passwordBackedInstallOwner: ownerSubject });
 	const stillOn = async () => (await readOidcConfig("active")) !== null;
 
 	// Each of these happens after the route's own checks and before the write: none may turn sign-in off.
@@ -884,7 +884,7 @@ peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside
 	assert.equal(await turnOff(), "admin_required", "session over");
 	// Someone else's session is not this admin's.
 	await sql("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) + 3600, hash]);
-	assert.equal(await disableOidc(people, { revision: active.revision, subjectId: "person_kai_off", sessionHash: sessionHash(admin), passwordBackedInstallOwner: ownerSubject }), "admin_required");
+	assert.equal(await disableOidc(people, { revision: active.revision, admin: kaiRecord, sessionHash: sessionHash(admin), passwordBackedInstallOwner: ownerSubject }), "admin_required");
 	assert.equal(await stillOn(), true, "sign-in is still on after every refusal");
 	// With the admin and the session both live again it goes through.
 	assert.equal(await turnOff(), "disabled");
@@ -1090,11 +1090,11 @@ async function firstPasswordWrite(world: World) {
 	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", [tokenId, person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
 	const proof = {
 		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null },
-		subjectId: person.subjectId, sessionHash: sessionHash(maya),
+		sessionHash: sessionHash(maya),
 	};
 	return {
 		maya, otherDevice, person, proof,
-		write: async (fence = providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 })) =>
+		write: async (fence = providerPasswordFence(person, { ...proof, deadline: Date.now() + 60_000 })) =>
 			createOwnerPasswordVerifierStore().writeAndRevokeAccess(
 				await createOwnerPasswordVerifier(FIRST_PASSWORD), person.subjectId, proof.sessionHash, undefined, true, "maya", fence,
 			),
@@ -1130,11 +1130,11 @@ const refusal = (reason: string) => (error: unknown) => error instanceof FirstPa
 peopleTest("a-first-password-is-not-written-once-the-providers-proof-has-run-out", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const first = await firstPasswordWrite(world);
 	// Already past the deadline on the way in.
-	await assert.rejects(first.write(providerPasswordFence({ ...first.proof, deadline: Date.now() - 1 })), refusal("expired"));
+	await assert.rejects(first.write(providerPasswordFence(first.person, { ...first.proof, deadline: Date.now() - 1 })), refusal("expired"));
 	await first.assertNothingWritten("past the deadline");
 
 	// The proof runs out during a slow lookup inside the write: the last read is slow, the deadline passes, nothing is written.
-	const slow = providerPasswordFence({ ...first.proof, deadline: Date.now() + 300 });
+	const slow = providerPasswordFence(first.person, { ...first.proof, deadline: Date.now() + 300 });
 	const slowed = { ...slow, check: (tx: Parameters<typeof slow.check>[0]) => slow.check({
 		...tx,
 		query: async (sql: string, params?: readonly unknown[]) => {

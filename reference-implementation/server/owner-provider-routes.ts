@@ -281,7 +281,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	 * The proof's deadline, the provider's revision and the session are checked inside the write itself.
 	 */
 	setFirstPassword(
-		subjectId: string,
+		person: PersonRecord,
 		verifier: OwnerPasswordVerifier,
 		keepSessionIdHash: string,
 		signInName: string | undefined,
@@ -289,7 +289,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		proof: { revision: string; identity: OidcIdentity; deadline: number },
 	): Promise<boolean>;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
-	resumeApproval(challengeId: string, subjectId: string): Promise<string | null>;
+	resumeApproval(challengeId: string, person: PersonRecord): Promise<string | null>;
 	endSession(req: R, res: S): Promise<void>;
 }): void {
 	const callback = `${deps.origin}${BASE}/callback`;
@@ -414,12 +414,13 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		// A signed-in person also learns whether the provider is already part of their sign-in.
 		const session = await deps.readSession(req);
+		const person = session ? await deps.people.findBySubject(session.sub) : null;
 		res.json({
 			provider: { label: active.label },
 			csrfToken: deps.ensureCsrfToken(req, res),
 			...(session ? {
-				linked: await isPersonLinkedToActiveOidc(active.revision, session.sub),
-				hasPassword: session.sub === deps.passwordBackedInstallOwner() || (await deps.people.findBySubject(session.sub))?.hasVerifier === true,
+				linked: person ? await isPersonLinkedToActiveOidc(active.revision, person) : false,
+				hasPassword: session.sub === deps.passwordBackedInstallOwner() || person?.hasVerifier === true,
 			} : {}),
 		});
 	});
@@ -510,7 +511,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const session = await deps.readSession(req);
 		if (!session) return error(res, 401, "provider_admin_required");
 		const admin = await deps.people.findBySubject(session.sub);
-		if (!admin?.isAdmin) return error(res, 403, "provider_admin_required");
+		if (!admin || !isLiveAdmin(admin)) return error(res, 403, "provider_admin_required");
 		const password = await deps.verifyCurrentPassword(req, admin, field(req.body, "currentPassword"));
 		if (password.status === "rate_limited") {
 			res.setHeader("Retry-After", String(password.retryAfterSeconds));
@@ -518,7 +519,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
 		const result = await disableOidc(deps.people, {
-			revision: field(req.body, "revision"), subjectId: session.sub, sessionHash: session.idHash,
+			revision: field(req.body, "revision"), admin, sessionHash: session.idHash,
 			passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
 		if (result === "admin_required") return error(res, 403, "provider_admin_required");
@@ -534,7 +535,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!deps.csrfAuthorized(req, res)) return;
 		const session = await deps.readSession(req);
 		if (!session) return error(res, 401, "provider_session_required");
-		const resume = await deps.resumeApproval(field(req.body, "challenge"), session.sub);
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person || person.removedAt !== null || person.pausedAt !== null) return error(res, 401, "provider_session_required");
+		const resume = await deps.resumeApproval(field(req.body, "challenge"), person);
 		if (!resume) return error(res, 404, "approval_unavailable");
 		const returnTo = deps.returnTo(resume);
 		const active = await readOidcConfig("active");
@@ -566,7 +569,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
 		const result = await unlinkOidcIdentity(deps.people, {
-			revision: active.revision, subjectId: session.sub, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			revision: active.revision, person, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
 		if (result === "no_other_way_in") return replyLinkFailure(req, res, 409, "provider_no_other_way_in");
 		if (result !== "unlinked") return replyLinkFailure(req, res, 409, "stale_provider_config");
@@ -588,7 +591,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		const active = await readOidcConfig("active");
 		if (!active) return replyLinkFailure(req, res, 404, "provider_disabled");
-		if (await isPersonLinkedToActiveOidc(active.revision, session.sub)) {
+		if (await isPersonLinkedToActiveOidc(active.revision, person)) {
 			return replyLinkFailure(req, res, 409, "provider_already_linked");
 		}
 		const password = await deps.verifyCurrentPassword(req, person, field(req.body, "currentPassword"));
@@ -615,7 +618,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const active = await readOidcConfig("active");
 		if (!active) return replyPasswordFailure(req, res, 404, "provider_disabled");
 		if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
-		if (!(await isPersonLinkedToActiveOidc(active.revision, session.sub))) {
+		if (!(await isPersonLinkedToActiveOidc(active.revision, person))) {
 			return replyPasswordFailure(req, res, 409, "provider_not_linked");
 		}
 		const newPassword = field(req.body, "newPassword");
@@ -758,7 +761,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			if (person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
 			let written: boolean;
 			try {
-				written = await deps.setFirstPassword(person.subjectId, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
+				written = await deps.setFirstPassword(person, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
 					revision, identity, deadline: attempt.expires,
 				});
 			} catch (cause) {

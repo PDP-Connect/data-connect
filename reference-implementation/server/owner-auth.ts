@@ -246,7 +246,7 @@ export interface OwnerAuthPlaceholderOptions {
   /** Reads the active provider's button label. Defaults to the stored settings; tests replace it. */
   readProviderLabel?: () => Promise<string | undefined>;
   /** The authorize request behind a pending approval, as a path, or null when this person has none by that id. */
-  resumeApproval?: (challengeId: string, subjectId: string) => Promise<string | null>;
+  resumeApproval?: (challengeId: string, person: PersonRecord) => Promise<string | null>;
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
@@ -2213,11 +2213,11 @@ export function createOwnerAuthPlaceholder({
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
         canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
-        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName, proof) {
+        async setFirstPassword(person, verifier, keepSessionIdHash, signInName, proof) {
           if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
           return await passwordVerifierStore.writeAndRevokeAccess(
-            verifier, subjectId, keepSessionIdHash, undefined, true, signInName,
-            providerPasswordFence({ ...proof, subjectId, sessionHash: keepSessionIdHash }),
+            verifier, person.subjectId, keepSessionIdHash, undefined, true, signInName,
+            providerPasswordFence(person, { ...proof, sessionHash: keepSessionIdHash }),
           );
         },
       });
