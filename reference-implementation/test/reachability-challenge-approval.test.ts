@@ -306,15 +306,22 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
   const scenario = fakeRouteScenarios().find(route =>
     route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
   const validUntil = new Date(Date.now() + validForMs).toISOString()
-  const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
+  const fresh: FakeRoute = {
+    ...scenario,
+    expiresAt: { known: true, value: validUntil },
+    verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } },
+  }
   const library = {
     current: fresh,
     statusError: null as Error | null,
+    // When set, a status read waits on it: the check stays in flight until the test releases it.
+    statusGate: null as Promise<void> | null,
     failWatch: (() => {}) as (error: Error) => void,
     endWatch: () => {},
   }
   const api = {
     routeStatus: async () => {
+      if (library.statusGate) await library.statusGate
       if (library.statusError) throw library.statusError
       return library.current
     },
@@ -338,7 +345,9 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
   })
   t.after(() => service.closeObservers())
   await service.reconcileKnownHandle(fresh.handle, false)
-  return { fresh, library, origin: new URL(fresh.published!).origin, service, validUntil }
+  // What the owner's reachability view shows for the cached row, as the owner route projects it.
+  const ownerLabel = () => service.presentation(service.state().routes.find(route => route.handle.id === fresh.handle.id)!).label
+  return { fresh, library, origin: new URL(fresh.published!).origin, ownerLabel, service, validUntil }
 }
 
 test("a held route's origin is published while its proof is current and withdrawn once it is lost", async (t) => {
@@ -375,6 +384,43 @@ test("when the change watch ends without a stop, the route's address is withdraw
   assert.deepEqual(service.publishedOrigins(), [], "a route no one is watching no longer vouches for its address")
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("a check in flight when the watch is lost cannot republish the address it observed before the loss", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  assert.equal(ownerLabel(), "Verified")
+  let release = () => {}
+  library.statusGate = new Promise<void>(resolve => { release = resolve })
+  const inFlight = service.check(fresh.handle.id, fresh.handle.generation)
+  await new Promise(resolve => setImmediate(resolve))
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [])
+  release()
+  await inFlight
+  assert.deepEqual(service.publishedOrigins(), [], "a verified answer read before the loss does not restore the address")
+  assert.notEqual(ownerLabel(), "Verified", "the owner is not told the address works while discovery hides it")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable")
+  library.statusGate = null
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a check started after the loss restores it")
+  assert.equal(ownerLabel(), "Verified")
+  assert.equal(service.state().reasons[fresh.handle.id], undefined, "the outage reason clears with that recovery")
+})
+
+test("the owner's view stops showing Verified once the route's address is withdrawn", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  assert.equal(ownerLabel(), "Verified")
+  library.failWatch(new Error("watch lost"))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [])
+  assert.equal(ownerLabel(), "Unpublished")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable")
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable", "a failed check is no recovery")
+  assert.equal(ownerLabel(), "Unpublished")
 })
 
 test("a failed check withdraws the route's address", async (t) => {

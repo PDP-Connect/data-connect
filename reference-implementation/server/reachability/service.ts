@@ -149,9 +149,12 @@ export class ReachabilityService {
   private readonly reviews = new Map<string, Review>();
   private readonly routes = new Map<string, Route>();
   // Routes (by exact handle) whose latest observation or proof check failed. The cached row
-  // no longer vouches for its address, so `publishedOrigins` skips it until a fresh
-  // observation of the same handle arrives.
+  // no longer vouches for its address, so `publishedOrigins` and the owner's view skip it until
+  // a fresh observation of the same handle arrives.
   private readonly proofLost = new Set<string>();
+  // Per exact handle, bumped by every withdrawal. A check that started under an older
+  // generation observed the route before the loss, so its answer cannot republish it.
+  private readonly proofGenerations = new Map<string, number>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
@@ -788,18 +791,28 @@ export class ReachabilityService {
     }
     return origins;
   }
-  // The cached row still proves its address: owned, usable, verified, its proof not past its
-  // validity (the same rule `state()` applies to the lifecycle), and no failure observed since.
+  // A held route vouches for its address while it is owned, usable and its proof is current.
   private vouchesForAddress(route: Route, now: number): boolean {
+    return route.ownership === "gozar-owned" && route.state === "usable" && this.proofCurrent(route, now);
+  }
+  // The cached proof still stands: verified, not past its validity (the same rule `state()`
+  // applies to the lifecycle), and no failed observation or check since. Discovery and the
+  // owner's view both use this, so the owner never sees Verified for an address discovery hides.
+  private proofCurrent(route: Route, now: number): boolean {
     const until = route.verification.validUntil;
     return (
-      route.ownership === "gozar-owned" &&
-      route.state === "usable" &&
       route.verification.status === "verified" &&
       until.known &&
       Date.parse(until.value) > now &&
       !this.proofLost.has(handleKey(route.handle))
     );
+  }
+  // The route can no longer be shown to be at its address: stop trusting it now and fence off
+  // any check still in flight that observed it earlier.
+  private withdrawProof(handle: Handle): void {
+    const key = handleKey(handle);
+    this.proofLost.add(key);
+    this.proofGenerations.set(key, (this.proofGenerations.get(key) ?? 0) + 1);
   }
   approvesChallengeAuthority(authority: string): boolean {
     const origins = [
@@ -1017,7 +1030,10 @@ export class ReachabilityService {
           target: this.servedTarget ?? this.host.query.target,
         }
       : null;
-    return routePresentation(route, current, Date.now(), this.reasons.get(route.handle.id));
+    const now = Date.now();
+    const shown = routePresentation(route, current, now, this.reasons.get(route.handle.id));
+    // The owner sees what discovery uses: a proof that no longer stands is not Verified.
+    return shown.label === "Verified" && !this.proofCurrent(route, now) ? { ...shown, label: "Unpublished" as const } : shown;
   }
   observeHostConfinement(confinement: import("@tnunamak/gozar").Observation<boolean>): void {
     this.transition({ confinement, type: "host-confinement" });
@@ -1312,7 +1328,7 @@ export class ReachabilityService {
     // Only a stop, a terminal event or shutdown aborts the watch on purpose. A watch that
     // failed or simply ended leaves the route unobserved, so its address stops counting.
     if (!signal.aborted) {
-      this.proofLost.add(handleKey(handle));
+      this.withdrawProof(handle);
       this.reasons.set(handle.id, "route_observation_unavailable");
       if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
     }
@@ -1343,6 +1359,7 @@ export class ReachabilityService {
     const epoch = this.lifecycle.epoch;
     const proofCall = { handle: route.handle };
     this.proofCalls.set(handleKey(route.handle), proofCall);
+    const proofGeneration = this.proofGenerations.get(handleKey(route.handle)) ?? 0;
     try {
       const current = await this.api.routeStatus({ handle: route.handle, home: this.host.query.home });
       await this.observeServedTarget();
@@ -1351,8 +1368,19 @@ export class ReachabilityService {
       if (epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking") {
         return this.route(id, generation);
       }
+      // The route was withdrawn while this check waited. What it saw predates the loss, so it
+      // fails instead of republishing; only a check started after the loss can restore it.
+      if ((this.proofGenerations.get(handleKey(route.handle)) ?? 0) !== proofGeneration) {
+        const failed = reduceLifecycle(this.lifecycle, { type: "proof-failed" });
+        if (failed.accepted) this.lifecycle = failed.state;
+        return this.route(id, generation);
+      }
       this.routes.set(id, current);
       this.proofLost.delete(handleKey(current.handle));
+      // A fresh passing proof is the recovery that ends an observation outage.
+      if (current.verification.status === "verified" && current.published && this.reasons.get(id) === "route_observation_unavailable") {
+        this.reasons.delete(id);
+      }
       this.unsettled.delete(id);
       this.transition({
         epoch: this.lifecycle.epoch,
@@ -1363,7 +1391,7 @@ export class ReachabilityService {
       // A check that failed could not re-observe the target, so the last one no longer vouches for
       // the label, and the cached row no longer vouches for the address.
       this.servedTarget = null;
-      this.proofLost.add(handleKey(route.handle));
+      this.withdrawProof(route.handle);
       if ((error as { code?: string }).code === "route_not_found") this.unsettled.delete(id);
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");
