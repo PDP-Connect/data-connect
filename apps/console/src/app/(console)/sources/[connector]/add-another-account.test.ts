@@ -12,6 +12,7 @@ mock.module("server-only", { namedExports: {} });
 let available = true;
 let failed = false;
 let notFresh = false;
+let installedHere = true;
 mock.module(new URL("../add/add-source-catalog-read.ts", import.meta.url).href, {
   namedExports: {
     readAddSourceCatalog: async () => {
@@ -20,7 +21,7 @@ mock.module(new URL("../add/add-source-catalog-read.ts", import.meta.url).href, 
         catalog: [available ? amazon : { ...whoop, connectorKey: "amazon" }],
         catalogNotFresh: notFresh ? { fetchedAt: "2026-12-01T00:00:00Z" } : null,
         catalogTransientlyUnavailable: false,
-        lifecycleFor: () => installed("amazon"),
+        lifecycleFor: () => (installedHere ? installed("amazon") : { catalog: installed("amazon").catalog, installed: null }),
       };
     },
     findCatalogEntry: (read: { catalog: typeof amazon[] }) => read.catalog[0],
@@ -52,14 +53,30 @@ test("an unavailable catalog leaves the existing source usable without offering 
   failed = false;
 });
 
-test("a kept catalog cannot say whether another account can be added, so the page says it is unknown", async () => {
+test("a kept catalog cannot say whether a source that is not installed can be added, so the page says it is unknown", async () => {
   available = true;
   notFresh = true;
+  installedHere = false;
   try {
     const { AddAnotherAccount } = await component;
     const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
     assert.match(html, /Could not confirm whether another account can be added/);
     assert.doesNotMatch(html, /Add another Amazon account/);
+  } finally {
+    notFresh = false;
+    installedHere = true;
+  }
+});
+
+test("an installed source keeps its Add another account link while the catalog is a kept copy", async () => {
+  available = true;
+  notFresh = true;
+  try {
+    const { AddAnotherAccount } = await component;
+    const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
+    assert.match(html, /href="\/data-sources\/add\/amazon"/);
+    assert.match(html, />Add another Amazon account</);
+    assert.doesNotMatch(html, /Could not confirm/);
   } finally {
     notFresh = false;
   }

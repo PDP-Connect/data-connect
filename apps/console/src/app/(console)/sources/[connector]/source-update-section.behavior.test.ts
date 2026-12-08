@@ -77,3 +77,51 @@ test("after a refusal the reason stays beside the current offer, which names its
     container.remove();
   }
 });
+
+const mount = async () => {
+  const { SourceUpdateSlot } = await component;
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  const render = (model: SourceUpdateModel | null) =>
+    act(async () => root.render(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: null })));
+  const done = async () => { await act(async () => root.unmount()); container.remove(); };
+  return { container, done, render };
+};
+
+test("the refusal stays on the page when the refresh leaves no offer, because the release was withdrawn", async () => {
+  asked.length = 0;
+  answers = [{ ok: false, message: REASON, reason: "release_changed" }];
+  const { container, done, render } = await mount();
+  try {
+    await render(offer("1.5.0", "b"));
+    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    // The page re-reads and finds no update to offer.
+    await render(null);
+    const text = container.textContent ?? "";
+    assert.ok(text.includes(NOTICE), "the person still reads that nothing was updated");
+    assert.equal(container.querySelector("button"), null, "there is nothing to confirm");
+  } finally {
+    await done();
+  }
+});
+
+test("after a refusal, a different release the page could not confirm does not enable Update and does not say version", async () => {
+  asked.length = 0;
+  answers = [{ ok: false, message: REASON, reason: "release_changed" }];
+  const { container, done, render } = await mount();
+  try {
+    await render(offer("1.5.0", "b"));
+    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    await render({ ...offer("1.6.0", "c"), confirmed: false });
+    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, true);
+    await render(offer("1.5.0", "b"));
+    assert.doesNotMatch(container.textContent ?? "", /version/i, "the waiting words name no version");
+    await render({ ...offer("1.6.0", "c"), confirmed: true });
+    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, false, "a confirmed, different release can be confirmed");
+    assert.match(container.textContent ?? "", /A newer update for Northwind is ready\./);
+  } finally {
+    await done();
+  }
+});

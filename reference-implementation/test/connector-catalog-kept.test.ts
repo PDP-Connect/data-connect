@@ -133,3 +133,26 @@ test("an update is refused under the lifecycle lock when the shown release stopp
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("a person who may only install the current release gets the changed-release refusal, not the admin-only one, when the shown release stopped being current under the lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-update-postlock-member-"));
+  const current: ConnectorCatalogEntry = { ...entry, latest: true };
+  const replacement: ConnectorCatalogEntry = { ...entry, digest: `sha256:${"d".repeat(64)}`, latest: true, version: "1.2.0" };
+  let reads = 0;
+  const service = createConnectorInstallService({
+    catalogTtlMs: 0,
+    catalogLoader: async () => (++reads === 1 ? [current] : [replacement]),
+    dataDir,
+    installArtifact: async () => { throw new Error("fixture: must not install"); },
+    registerManifest: async () => undefined,
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(
+      service.update("fixture", { currentVersionOnly: true, expectDigest: current.digest }),
+      ConnectorUpdateReleaseChangedError,
+    );
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

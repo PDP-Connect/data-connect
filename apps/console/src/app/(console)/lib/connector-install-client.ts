@@ -101,7 +101,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
         throw new ConnectorAddReleaseChangedError(path, response.status, message);
       }
     }
-    // Only these two codes carry the documented rollback. Any other 409 stays an ordinary failure.
+    // Only these three codes carry the documented rollback. Any other 409 stays an ordinary failure.
     if (path === UPDATE_PATH && response.status === 409) {
       const code = refErrorCode(body);
       if (code === UPDATE_RELEASE_CHANGED) throw new ConnectorUpdateReleaseChangedError(path, response.status, message);

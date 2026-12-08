@@ -1551,21 +1551,23 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
+            // The release the person was shown must still be the catalog's current one: the check before the lock
+            // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
+            // that names a release gets this, an admin included. It comes first, so a person who may only install
+            // the current release hears "the update changed" (which the page answers by reloading), not the
+            // admin-only refusal for the same cause.
+            if (installOptions.expectDigest !== undefined) {
+              const current = await currentCatalogTarget(connectorId, signal);
+              if (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest) {
+                throw new ConnectorUpdateReleaseChangedError();
+              }
+            }
             // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
             // when the request arrived cannot install after it stopped being current.
             if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
               throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
                 code: "connector_version_not_current",
               });
-            }
-            // The release the person was shown must still be the catalog's current one: the check before the lock
-            // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
-            // that names a release gets this, an admin included.
-            if (installOptions.expectDigest !== undefined) {
-              const current = await currentCatalogTarget(connectorId, signal);
-              if (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest) {
-                throw new ConnectorUpdateReleaseChangedError();
-              }
             }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
