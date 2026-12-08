@@ -9,13 +9,16 @@ import { relativeTime } from "./relative-time.ts";
 const now = Date.parse("2026-03-15T12:00:00Z");
 const zone = "America/New_York";
 
-test("relative labels change at the seconds, minutes, hours and skew boundaries", () => {
+test("relative labels change at the seconds, minutes, hours and the future boundary", () => {
   for (const language of ["en-US", "de-DE"]) {
     const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
     const justNow = language === "en-US" ? "just now" : format.format(0, "second");
     const options = { now, zone, language };
-    for (const offset of [-59_000, 0, 60_000]) assert.equal(relativeTime(now + offset, options), justNow);
+    for (const offset of [-59_000, 0]) assert.equal(relativeTime(now + offset, options), justNow);
     assert.equal(relativeTime(now - 60_000, options), format.format(-1, "minute"));
+    assert.equal(relativeTime(now - 95_000, options), format.format(-1, "minute"));
+    assert.equal(relativeTime(now + 1, options), personDate(now + 1, zone, language, now));
+    assert.equal(relativeTime(now + 5 * 60_000, options), personDate(now + 5 * 60_000, zone, language, now));
     assert.equal(relativeTime(now - 5 * 60_000, options), format.format(-5, "minute"));
     assert.equal(relativeTime(now - 59 * 60_000, options), format.format(-59, "minute"));
     assert.equal(relativeTime(now - 60 * 60_000, options), format.format(-1, "hour"));
