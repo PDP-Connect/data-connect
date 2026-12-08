@@ -2596,7 +2596,7 @@ interface ManifestMetadata {
    */
   contentFields: Map<string, readonly string[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
-  childTitles: Map<string, ChildTitleSource>;
+  childTitles: Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
   /**
@@ -2872,7 +2872,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   const maps = {
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
-    childTitles: new Map<string, ChildTitleSource>(),
+    childTitles: new Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
@@ -2897,7 +2897,12 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.contentFields.set(key, ownRecordContentFields(stream));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
-        maps.childTitles.set(key, childTitle);
+        // The bounded server projection reads only parent-declared has_many edges.
+        // A reverse-only child declaration still needs the exact-connection lookup.
+        const indexed = stream.relationships?.some((relation) =>
+          relation.cardinality === "has_many" && relation.stream === childTitle.stream &&
+          relation.foreign_key === childTitle.foreignKey);
+        maps.childTitles.set(key, { ...childTitle, allowTimelineLookup: !indexed });
       }
     }
   }
@@ -2942,8 +2947,9 @@ function titleText(value: unknown): string | undefined {
 
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
- * (`streamTitleFromChild`). The lookup is only for non-timeline records; timeline rows already carry
- * the bounded server projection when available. The lookup asks the source once per record, only for records whose
+ * (`streamTitleFromChild`). Timeline rows with a parent-declared indexed edge use only the bounded
+ * server projection. A reverse-only edge is not eligible for that projection and uses the legacy
+ * lookup. The lookup asks the source once per record, only for records whose
  * own title is empty and whose connection is known exactly (a record whose connection is missing or only
  * matched by source type could read another account's parent), and a failed or empty answer leaves
  * the record as it was.
@@ -2959,8 +2965,10 @@ async function nameEntriesFromFirstChild(
   }
   const wanted = entries
     .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
-    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
-      item.source !== undefined && !Object.hasOwn(item.entry, "timelineInstanceId") && item.entry.connectionKnown === true &&
+    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource & { allowTimelineLookup: boolean } } =>
+      item.source !== undefined &&
+      (!Object.hasOwn(item.entry, "timelineInstanceId") || item.source.allowTimelineLookup) &&
+      item.entry.connectionKnown === true &&
       !titleText(item.entry.preview?.title) && !item.entry.snippet)
     .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
   if (wanted.length === 0) {
