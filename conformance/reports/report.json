@@ -4,9 +4,9 @@
   "suite": {
     "name": "pdpp-conformance-suite",
     "version": "0.2.0",
-    "revision": "6fd2097beaaa074b1b1e763abffac22777153db4",
+    "revision": "3fe23437519666be62f6d5fdee0cf8c992261e48",
     "dirty": false,
-    "sha256": "732fb4785e1ea22ba7b652d5d2e4e55fe6feb0a58d9a6b16fcdab06a8f672db4"
+    "sha256": "847d17f84e164d14b29558cfb4bbdc1ab511c61c0bb880f48c14b7c5405ee393"
   },
   "processingProfileClaim": {
     "status": "undeclared"
@@ -589,7 +589,7 @@
     },
     {
       "clauseId": "8.12-17",
-      "gapNote": "Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session."
+      "gapNote": "Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. A client-token session is observed by the resumed-session horizon case 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions, which deletes a record after page one and checks the old session's later pages. Deletion followed by reinsertion during the session is judged under 8.L2255d. See 8.12-28 for the next session."
     },
     {
       "clauseId": "8.12-29",
@@ -659,10 +659,10 @@
   "target": {
     "id": "sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132",
     "version": "sha256:e32794d28d9073ca865ae6648b014b67e5fa3ffef2ba54fed85b2f9d9bb25fd2",
-    "baseUrl": "sha256:906b83e3de2f0957654c8e367e4fb44d24fbb118b6192c96e9a76d3a3ed2690d",
+    "baseUrl": "sha256:a63bab232bd6a02619ae4b80b9921f84b65fbedc581f96b3e72b9d8ff60b677a",
     "reviewIdentity": {
       "deploymentSha256": "8c30e6e030b4c4690a919973f8e053052ae50f6367c4d08f0617045018ecf695",
-      "adapterFixtureSha256": "6b0a18afd59a2afa6f9d4b9d4cc14df84a4f7423856e0541b73b669ea3c3c2d1"
+      "adapterFixtureSha256": "28dd69a85f5c52bba1ea0b1025a63ccac880a0e6812e42d7e9b2fc84b08e06db"
     },
     "roles": [
       "resource-server",
@@ -670,8 +670,8 @@
     ]
   },
   "run": {
-    "startedAt": "2026-12-08T19:23:21.243Z",
-    "finishedAt": "2026-12-08T19:23:24.388Z",
+    "startedAt": "2026-12-08T23:43:09.595Z",
+    "finishedAt": "2026-12-08T23:43:17.738Z",
     "timestampsFixed": false
   },
   "coverage": [
@@ -3071,7 +3071,7 @@
         },
         {
           "clauseId": "6.15-7",
-          "gapNote": "Exercises date minimum errors and an untimed stream. Run the corresponding date-time minimum grammar and private declaration capability variants separately."
+          "gapNote": "Exercises date minimum errors against a retained date consent_time_field, including a date-time range and date-time minimum on it, which only the declaration makes wrong, beside a valid date-bounded request. Under per-owner declaration acceptance that variant fails only on a client-visible refusal beside its accepted control or a grant issued in review; otherwise it is Not verified, because the suite does not establish the privacy equivalence of Core 1216, 1228 and 1232. A stream with no consent_time_field is a different duty (6.15-9). Run the corresponding date-time minimum grammar and private declaration capability variants separately."
         },
         {
           "clauseId": "6.15-9",

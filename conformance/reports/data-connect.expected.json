@@ -3,11 +3,11 @@
     "target": "sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132",
     "targetVersion": "sha256:e32794d28d9073ca865ae6648b014b67e5fa3ffef2ba54fed85b2f9d9bb25fd2",
     "deploymentSha256": "8c30e6e030b4c4690a919973f8e053052ae50f6367c4d08f0617045018ecf695",
-    "adapterFixtureSha256": "6b0a18afd59a2afa6f9d4b9d4cc14df84a4f7423856e0541b73b669ea3c3c2d1",
+    "adapterFixtureSha256": "28dd69a85f5c52bba1ea0b1025a63ccac880a0e6812e42d7e9b2fc84b08e06db",
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "732fb4785e1ea22ba7b652d5d2e4e55fe6feb0a58d9a6b16fcdab06a8f672db4",
+    "suiteSha256": "847d17f84e164d14b29558cfb4bbdc1ab511c61c0bb880f48c14b7c5405ee393",
     "reportVersion": "2"
   },
   "numbered": {

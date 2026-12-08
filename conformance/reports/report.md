@@ -1,14 +1,14 @@
 # Conformance report: sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132
 
-Suite: pdpp-conformance-suite v0.2.0 (SHA-256 732fb4785e1ea22ba7b652d5d2e4e55fe6feb0a58d9a6b16fcdab06a8f672db4)
+Suite: pdpp-conformance-suite v0.2.0 (SHA-256 847d17f84e164d14b29558cfb4bbdc1ab511c61c0bb880f48c14b7c5405ee393)
 Spec: PDPP Core v0.1.0 locked text (27 October 2026), Section 9 (packages/conformance-suite/spec/spec-core.md)
 Spec SHA-256: 176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297
 Clause inventory: spec revision v0.1 (the adopted draft)
-Target ID, version and endpoint digests: sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132, sha256:e32794d28d9073ca865ae6648b014b67e5fa3ffef2ba54fed85b2f9d9bb25fd2, sha256:906b83e3de2f0957654c8e367e4fb44d24fbb118b6192c96e9a76d3a3ed2690d (roles: resource-server, authorization-server)
+Target ID, version and endpoint digests: sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132, sha256:e32794d28d9073ca865ae6648b014b67e5fa3ffef2ba54fed85b2f9d9bb25fd2, sha256:a63bab232bd6a02619ae4b80b9921f84b65fbedc581f96b3e72b9d8ff60b677a (roles: resource-server, authorization-server)
 Deployment and fixture pins are declared by the operator and not observed from the target.
 Operator-supplied deployment SHA-256: 8c30e6e030b4c4690a919973f8e053052ae50f6367c4d08f0617045018ecf695
-Operator-supplied adapter and fixture SHA-256: 6b0a18afd59a2afa6f9d4b9d4cc14df84a4f7423856e0541b73b669ea3c3c2d1
-Run: started 2026-12-08T19:23:21.243Z, finished 2026-12-08T19:23:24.388Z
+Operator-supplied adapter and fixture SHA-256: 28dd69a85f5c52bba1ea0b1025a63ccac880a0e6812e42d7e9b2fc84b08e06db
+Run: started 2026-12-08T23:43:09.595Z, finished 2026-12-08T23:43:17.738Z
 
 Technical result: failed MUST finding
 
@@ -674,7 +674,7 @@ Uncovered MUST clauses:
 - `6.14-9`: Checks controlled English labels for an optional stream whose schema has a required field. Inspect alternative wording, implicit choices, localized review, and other consent layouts.
 - `6.15-4`: Covers one field minimum and a finite date window. Repeat for unbounded requests, fractional instant windows, and multi-stream choices.
 - `6.15-5`: Distinguishes the authorized client's named minimum from the retained schema floor in one resolved row. Repeat with no explicit minimum and inspect the recorded minimum inputs.
-- `6.15-7`: Exercises date minimum errors and an untimed stream. Run the corresponding date-time minimum grammar and private declaration capability variants separately.
+- `6.15-7`: Exercises date minimum errors against a retained date consent_time_field, including a date-time range and date-time minimum on it, which only the declaration makes wrong, beside a valid date-bounded request. Under per-owner declaration acceptance that variant fails only on a client-visible refusal beside its accepted control or a grant issued in review; otherwise it is Not verified, because the suite does not establish the privacy equivalence of Core 1216, 1228 and 1232. A stream with no consent_time_field is a different duty (6.15-9). Run the corresponding date-time minimum grammar and private declaration capability variants separately.
 - `6.15-9`: Exercises date minimum errors and an untimed stream. Run the corresponding date-time minimum grammar and private declaration capability variants separately.
 - `6.15-10`: Covers one field minimum and a finite date window. Repeat for unbounded requests, fractional instant windows, and multi-stream choices.
 - `6.15-13`: Compares OAuth error descriptions with four private fixture identifiers. Indirect descriptions of existence still need review.
@@ -1604,7 +1604,7 @@ Uncovered MUST clauses:
 - `8.5-4`: Checks for a granularity declaration when sampled client responses or ordinary collection captures attach freshness.
 - `8.5-6`: Observes discovery when the metadata response carries no PDPP-Version header or an unrelated one, against a matching-header control. Discovery through a 401 challenge's resource_metadata parameter and whether the application sends PDPP-Version on the metadata request remain unobserved.
 - `8.12-4`: Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved.
-- `8.12-17`: Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session.
+- `8.12-17`: Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. A client-token session is observed by the resumed-session horizon case 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions, which deletes a record after page one and checks the old session's later pages. Deletion followed by reinsertion during the session is judged under 8.L2255d. See 8.12-28 for the next session.
 - `8.12-29`: Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved.
 - `8.13-6`: Partial. RS-23/client-detail-refuses-instance-outside-grant names a handle the grant never lists, which need not exist. It does not name an existing instance outside the grant, so a server that serves a record from another instance it recognises is not caught. Owner scope is not exercised.
 - `8.13-7`: Checks the wire refusal defined in §8.12 for one ordinary client detail read with expand[]. Declaration lookup order and other detail contexts require further evidence.
