@@ -1672,8 +1672,7 @@ export function RemoteAccessSetting({
               {/* The cleanup advice is for support only: the card's own sentence says what to do. */}
               {route.cleanup.nextAction ? (
                 <p className="whitespace-pre-wrap break-words">
-                  Cleanup advice: {plain(route.cleanup.nextAction.label)}
-                  {route.cleanup.nextAction.supportCode ? <> (support code: {route.cleanup.nextAction.supportCode})</> : null}
+                  {`Cleanup advice: ${plain(route.cleanup.nextAction.label)}${route.cleanup.nextAction.supportCode ? ` (support code: ${route.cleanup.nextAction.supportCode})` : ""}`}
                 </p>
               ) : null}
               <p>
