@@ -2529,6 +2529,8 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   computed_at                   TEXT,
   measured_at                   TEXT,
   measured_bytes                INTEGER,
+  -- The row's generation when measured_at/measured_bytes were published. A later write moves generation past it.
+  measured_generation           INTEGER NOT NULL DEFAULT 0,
   -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
   -- bound to it). A person's total storage sums this column.
   blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
@@ -3431,6 +3433,7 @@ function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
   // Do not infer a full measurement from inherited mutable figures or a timestamp.
   addColumnIfMissing(raw, "retained_size_connection", "measured_at", "TEXT");
   addColumnIfMissing(raw, "retained_size_connection", "measured_bytes", "INTEGER");
+  addColumnIfMissing(raw, "retained_size_connection", "measured_generation", "INTEGER NOT NULL DEFAULT 0");
   for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
     addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
   }

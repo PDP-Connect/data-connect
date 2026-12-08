@@ -200,12 +200,13 @@ async function normalPath(dialect: Dialect) {
   assert.equal((await listPeopleRetainedBytes()).get("person_n"), first);
 
   // New data and a pending recount: the last full sum stays until the reconcile completes, then the new one shows.
+  // A second successful write to a measured, clean connection, with no explicit dirty mark.
   assert.equal((await save("a much larger payload than before".repeat(10), "row2")).accepted, true);
-  await markRetainedSizeConnectionDirty({ connectorInstanceId: "cin_n_data" });
-  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first, "last full sum while the recount is pending");
+  assert.equal(Number((await storedSize(dialect, "cin_n_data"))?.dirty), 0, "an ordinary write leaves a clean row clean");
+  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first, "last full sum until the reconcile runs");
   await reconcileAll();
   const second = Number((await listPeopleRetainedBytes()).get("person_n"));
-  assert.ok(second > first, "the completed reconcile published the new measurement");
+  assert.ok(second > first, "the reconcile after a second write published the new measurement");
   assert.equal(Number((await storedSize(dialect, "cin_n_data"))?.dirty), 0);
 }
 

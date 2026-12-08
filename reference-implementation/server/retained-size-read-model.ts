@@ -516,6 +516,10 @@ function getRetainedSizeStore() {
  * A measurement writes a zero row for each owned connection that holds nothing, so People can tell "measured zero"
  * from "never measured". That marker is not a connection to list or rank in the size and top views. A connection that
  * still owns blob bytes (a second connection may keep them bound) holds something, so it is not a marker.
+ *
+ * Two attributions of a blob, both intended: People counts a blob against the connection it is bound to (measured_bytes
+ * includes bound blob bytes), while Storage counts it against the connection that stored it (blob_owned_bytes). A
+ * connection that owns a blob only another connection binds is therefore listed under Storage, at zero in People.
  */
 const EMPTY_MEASURED_CONNECTION_SQL =
   "(dirty = 0 AND measured_bytes = 0 AND record_count = 0 AND record_history_count = 0 AND blob_count = 0 AND record_rejection_count = 0 AND blob_owned_bytes = 0)";
@@ -2488,7 +2492,7 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
 
   const connections = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id FROM retained_size_connection
-      WHERE (dirty <> 0 OR (initialised <> 0 AND measured_at IS NULL))
+      WHERE (dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner]
   );
@@ -2720,6 +2724,7 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
             blob_owned_bytes = ?,
             measured_at = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_at END,
             measured_bytes = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_bytes END,
+            measured_generation = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_generation END,
             dirty = CASE WHEN EXISTS (
               SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0
             ) THEN 1 ELSE 0 END,
@@ -2734,6 +2739,8 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
       at,
       id,
       totalBytesFromMeasures(numbers),
+      id,
+      Number(current.generation) + 1,
       id,
       at,
       id,
