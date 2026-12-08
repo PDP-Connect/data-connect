@@ -2898,6 +2898,7 @@ export function ExploreCanvas({
     order,
     rememberedViewScope,
     router,
+    timeZone,
   ]);
 
   // Server exact-filterable field names (declared `field_capabilities`). A
