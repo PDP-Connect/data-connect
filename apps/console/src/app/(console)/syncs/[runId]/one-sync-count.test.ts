@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { oneSyncPractice, runCountSentence, storedSourceKindSentence } from "./one-sync-model.ts";
+import { currentSourceWords } from "../../history/current-source-words.ts";
+import { buildSourcesDemoSummaries } from "../../sources/sources-demo-data.ts";
+import { toSourceInstanceView } from "../../sources/sources-view-model.ts";
+import type { RefConnectorStreamRecord, RefConnectorSummary } from "../../lib/ref-client.ts";
+import { oneSyncPractice, runCountSentence, storedSourceCountSentence } from "./one-sync-model.ts";
 
 test("a finished run states its plain count", () => {
   assert.equal(runCountSentence("finished", 7000), "Copied 7,000 records.");
@@ -17,32 +21,50 @@ test("an interrupted run never states a count it cannot vouch for", () => {
   assert.equal(runCountSentence("finished", 0), "Nothing to copy.");
 });
 
-test("a syncing run states the source's stored total as the sum of every kind, in the page's language", () => {
-  const run = oneSyncPractice("syncing");
-  run.currentSource = { id: "fixture-source", connector: "northwind", name: "Northwind", currentKinds: {
-    messages: { count: 3, storedCount: 12_400, line: "12,400 records", missing: false },
-    threads: { count: 3, storedCount: 500, line: "500 records", missing: false },
-  } };
-  assert.equal(storedSourceKindSentence(run, "en-US"), "12,900 records in Northwind.");
-  assert.equal(storedSourceKindSentence(run, "de-DE"), "12.900 records in Northwind.");
-  assert.equal(storedSourceKindSentence({ ...run, outcome: "finished" }, "en-US"), null);
+const tally = (stream: string, count_state: RefConnectorStreamRecord["count_state"], record_count: number, retained_record_count = 0) =>
+  ({ stream, count_state, record_count, retained_record_count, last_updated: null });
+
+function modelFor(totals: Pick<RefConnectorSummary, "total_records" | "total_records_state" | "stream_records">) {
+  const [base] = buildSourcesDemoSummaries("mixed");
+  assert.ok(base);
+  const row = { ...base, ...totals, connector_id: "northwind", streams: ["messages", "threads", "attachments"] };
+  const source = { id: row.connector_instance_id || row.connection_id, connector: row.connector_id, name: "Northwind" };
+  return { row, run: { ...oneSyncPractice("syncing"), currentSource: { ...source, ...currentSourceWords(row, source, [source]) } } };
+}
+
+test("a syncing run and the Data sources row use the same held count, never a false zero", () => {
+  const { row, run } = modelFor({
+    total_records: 0, total_records_state: "known_zero",
+    stream_records: [tally("messages", "known_zero", 0, 300)],
+  });
+  const dataSources = toSourceInstanceView(row);
+  assert.equal(dataSources.totalRecords, 300);
+  assert.ok(dataSources.accountLine.includes("300 records"));
+  assert.equal(storedSourceCountSentence(run), "300 records in Northwind.");
 });
 
-test("no total is stated while any kind's stored count is unknown, but a measured empty kind counts as zero", () => {
-  const run = oneSyncPractice("syncing");
-  assert.equal(storedSourceKindSentence(run, "en-US"), null);
-  const kind = { count: 12_400, line: "12,400 records", missing: false };
-  // The largest kind is known, another is not: summing the known ones would understate the source.
-  run.currentSource = { id: "fixture-source", connector: "northwind", name: "Northwind", currentKinds: {
-    messages: { ...kind, storedCount: 12_400 }, attachments: { ...kind, storedCount: null }, threads: { ...kind },
-  } };
-  assert.equal(storedSourceKindSentence(run, "en-US"), null);
-  run.currentSource = { id: "fixture-source", connector: "northwind", name: "Northwind", currentKinds: { messages: { ...kind } } };
-  assert.equal(storedSourceKindSentence(run, "en-US"), null, "a copy receipt alone is not a stored count");
-  run.currentSource = { id: "fixture-source", connector: "northwind", name: "Northwind", currentKinds: {
-    messages: { ...kind, storedCount: 0 }, threads: { ...kind, storedCount: 0 },
-  } };
-  assert.equal(storedSourceKindSentence(run, "en-US"), "0 records in Northwind.");
-  run.currentSource = { id: "fixture-source", connector: "northwind", name: "Northwind", currentKinds: { messages: { ...kind, storedCount: 1 } } };
-  assert.equal(storedSourceKindSentence(run, "en-US"), "1 record in Northwind.");
+test("a syncing run uses the authoritative total and the shared count format", () => {
+  const { row, run } = modelFor({
+    total_records: 12_900, total_records_state: "known",
+    stream_records: [tally("messages", "known", 10), tally("threads", "known_zero", 0)],
+  });
+  assert.equal(storedSourceCountSentence(run), "12,900 records in Northwind.");
+  assert.equal(toSourceInstanceView(row).totalRecords, 12_900);
+  assert.ok(toSourceInstanceView(row).accountLine.includes(`${(12_900).toLocaleString()} records`));
+  assert.equal(storedSourceCountSentence({ ...run, outcome: "finished" }), null);
+});
+
+test("a mixed known, known-zero and stale source has no current total when its aggregate is stale", () => {
+  const { run } = modelFor({
+    total_records: 160, total_records_state: "stale",
+    stream_records: [tally("messages", "known", 160), tally("threads", "known_zero", 0), tally("attachments", "stale", 20)],
+  });
+  assert.equal(storedSourceCountSentence(run), null);
+  assert.equal(storedSourceCountSentence(oneSyncPractice("syncing")), null);
+  const empty = modelFor({ total_records: 0, total_records_state: "known_zero",
+    stream_records: [tally("messages", "known_zero", 0)] });
+  assert.equal(storedSourceCountSentence(empty.run), "0 records in Northwind.");
+  const single = modelFor({ total_records: 1, total_records_state: "known",
+    stream_records: [tally("messages", "known", 1)] });
+  assert.equal(storedSourceCountSentence(single.run), "1 record in Northwind.");
 });
