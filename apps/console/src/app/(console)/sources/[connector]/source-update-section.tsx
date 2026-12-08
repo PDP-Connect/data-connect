@@ -75,16 +75,16 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(false);
-  // The release the server refused, with its reason. It stays beside the offer after the page re-reads, so the person
-  // sees what changed and the version that is current now before confirming anything.
-  const [refused, setRefused] = useState<{ digest: string; message: string } | null>(null);
+  // The release the server refused. The notice stays beside the offer after the page re-reads, so the person sees
+  // that it changed and reads the current offer before confirming anything.
+  const [refused, setRefused] = useState<{ digest: string } | null>(null);
   // Until the page shows a different release than the refused one, the button would ask for it again: it waits.
   const awaitingCurrentOffer = refused !== null && refused.digest === model.targetDigest;
   return (
     <div className="mb-6 pdpp-body text-muted-foreground">
       <p>
-        {refused ? <span role="status">{refused.message} </span> : null}
-        {awaitingCurrentOffer ? "Checking the current version…" : offerSentence(model, displayName, mayFix)}
+        {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
+        {awaitingCurrentOffer ? "Checking the current version…" : offerSentence(model, displayName, mayFix, refused !== null)}
       </p>
       {model.otherSources.length > 0 && !awaitingCurrentOffer ? (
         <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
@@ -101,7 +101,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
               const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
                 if (result.reason === "release_changed") {
-                  setRefused({ digest: model.targetDigest, message: result.message });
+                  setRefused({ digest: model.targetDigest });
                   router.refresh();
                   return;
                 }
@@ -131,15 +131,20 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   );
 }
 
-/** The sentence always names the release that Update will ask for. */
-function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean): string {
+/**
+ * The words of an offer. This page says no version numbers (the words contract keeps them to Settings), so the
+ * release is told apart by what the person has already seen: after a refusal the offer that follows is "newer".
+ */
+function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean, afterRefusal: boolean): string {
   if (!model.confirmed) {
-    return `DataConnect could not confirm the newest version of ${displayName}. The last list it saw offered version ${model.targetVersion}${mayFix ? ", which may fix this" : ""}. It checks again before updating, and stops if a different version is now current.`;
+    return `DataConnect could not confirm the newest update for ${displayName}.${mayFix ? " The last list it saw has one that may fix this." : " The last list it saw has one."} It checks again before updating, and stops if a different one is now current.`;
   }
-  return mayFix
-    ? `An update for ${displayName} is available and may fix this: version ${model.targetVersion}.`
-    : `An update for ${displayName} is ready: version ${model.targetVersion}.`;
+  const noun = afterRefusal ? "A newer update" : "An update";
+  return mayFix ? `${noun} for ${displayName} is available and may fix this.` : `${noun} for ${displayName} is ready.`;
 }
+
+/** Shown beside the offer after the server refused the release this page showed. */
+const RELEASE_CHANGED_NOTICE = "The update changed after this page loaded. Nothing was updated.";
 
 function formatNames(names: readonly string[]): string {
   if (names.length < 2) return names[0] ?? "";
