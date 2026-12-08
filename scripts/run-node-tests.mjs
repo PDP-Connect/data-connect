@@ -54,8 +54,8 @@ export function localNodeTestArgs(args, env = process.env) {
   if (!hasOption(args, "--test-concurrency")) {
     added.push(`--test-concurrency=${testConcurrency(env)}`);
   }
-  const shard = testShard(env);
-  if (shard !== null && !hasOption(args, "--test-shard")) {
+  const shard = hasOption(args, "--test-shard") ? null : testShard(env);
+  if (shard !== null) {
     added.push(`--test-shard=${shard}`);
   }
   const bounded = [...args];
