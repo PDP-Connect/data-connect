@@ -46,6 +46,7 @@ const SHIM_SOURCES: Record<string, string> = {
     export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
 	react: `export function cache(fn) { return fn; }`,
+	"next/cache": "export function revalidatePath() {}",
 	"server-only": "",
 };
 
@@ -81,7 +82,15 @@ const CONSOLE_LIB = new URL(
 	import.meta.url,
 );
 
+/** The before-invite actions the page calls (people-actions.ts), as the console runs them against the real server. */
+export interface PeopleActionsModule {
+	checkFirstInvite(signInName: string, displayName: string): Promise<Record<string, unknown>>;
+	claimUnassigned(checked: { displayName: string; signInName: string }): Promise<Record<string, unknown>>;
+}
+
 export interface ConsoleHarness {
+	/** The console's People actions, loaded on first use so a test that does not call them never loads them. */
+	peopleActions(): Promise<PeopleActionsModule>;
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
 	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
@@ -131,7 +140,7 @@ export interface OwnerTokenModule {
 }
 
 export async function startConsoleHarness(
-	world: PeopleWorld,
+	world: Pick<PeopleWorld, "asUrl" | "rsUrl"> & { people?: Partial<PeopleWorld["people"]> },
 ): Promise<ConsoleHarness> {
 	process.env.PDPP_AS_URL = world.asUrl;
 	process.env.PDPP_RS_URL = world.rsUrl;
@@ -149,8 +158,15 @@ export async function startConsoleHarness(
 	return {
 		exportRecoveryKitAction: action.exportRecoveryKitAction,
 		asCookie: (cookie, fn) => scope.run({ cookie }, fn),
-		asRequest: (person, fn) =>
-			scope.run({ cookie: world.people[person].sessionCookie }, fn),
+		asRequest: (person, fn) => {
+			const found = world.people?.[person];
+			if (!found) throw new Error("this world has no seeded people");
+			return scope.run({ cookie: found.sessionCookie }, fn);
+		},
+		peopleActions: async () =>
+			(await import(
+				pathToFileURL(new URL("../settings/people/people-actions.ts", CONSOLE_LIB).pathname).href
+			)) as PeopleActionsModule,
 		asSession: (cookie, fn) => scope.run({ cookie }, fn),
 		refClient,
 		bootstrap,
