@@ -763,6 +763,7 @@ export interface CollectorRunResult {
    * drain. Terminal dead letters stay dead-lettered and are not counted here.
    */
   autoRecoveredTransientDeadLetters: number;
+  /** Effective run outcome. The raw connector DONE is still delivered to onMessage. */
   done: Extract<EmittedMessage, { type: "DONE" }> | null;
   enqueuedBatches: number;
   /**
@@ -991,6 +992,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       priorState,
     });
     const { done, bufferedState } = streamResult;
+    const hasRetryableSkip = streamResult.retryableSkippedStreams.size > 0;
     const enqueueResult = {
       enqueuedBatches: streamResult.enqueuedBatches,
       recordsQueued: streamResult.recordsQueued,
@@ -1067,7 +1069,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       client,
       config,
       deferRecoveredGapCleanup:
-        streamResult.scanBudgetExceeded || done?.status !== "succeeded" || !coverageCheckpointCommitted,
+        streamResult.scanBudgetExceeded || hasRetryableSkip || done?.status !== "succeeded" || !coverageCheckpointCommitted,
       outbox,
     });
 
@@ -1108,7 +1110,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         }),
         records_pending: recordsPending,
         source_instance_id: config.sourceInstanceId,
-        status: streamResult.scanBudgetExceeded
+        status: streamResult.scanBudgetExceeded || hasRetryableSkip
           ? "retrying"
           : heartbeatStatusForSummary(finalSummary, policy, countOpenBacklogGaps(outbox, config.sourceInstanceId)),
       });
@@ -1116,7 +1118,9 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
 
     return {
       autoRecoveredTransientDeadLetters,
-      done,
+      done: hasRetryableSkip && done
+        ? { type: "DONE", status: "failed", records_emitted: done.records_emitted }
+        : done,
       enqueuedBatches: enqueueResult.enqueuedBatches,
       flushedState: checkpointResult.flushedState,
       outboxSummary: finalSummary,
@@ -1381,6 +1385,7 @@ interface StreamConnectorIntoOutboxResult {
   recordsObservedByStream: ReadonlyMap<string, number>;
   recordsQueued: number;
   scanBudgetExceeded: boolean;
+  retryableSkippedStreams: ReadonlySet<string>;
   skipCountByStream: ReadonlyMap<string, number>;
   streamEvidenceByStream: ReadonlyMap<string, Extract<EmittedMessage, { type: "STREAM_EVIDENCE" }>>;
 }
@@ -1443,9 +1448,9 @@ function buildTypedTerminalCoverageFacts(input: {
       evidenceDebt = 1;
     }
     const detailComplete = skipCount === 0 && evidenceDebt === 0;
-    // Completeness and checkpoint eligibility are separate: this signal only
-    // reflects whether the runtime admitted this run's durable effects.
-    const checkpointEligible = input.durableAdmission;
+    // A terminally retryable stream cannot vouch for its checkpoint even if
+    // its already-delivered record effects were durably admitted.
+    const checkpointEligible = input.durableAdmission && !input.streamResult.retryableSkippedStreams.has(stream.stream);
     return {
       artifact_digest: input.connector.artifactDigest as string,
       manifest_fingerprint: input.connector.manifestFingerprint as string,
@@ -1595,6 +1600,7 @@ async function streamConnectorIntoOutbox(
   let pendingRecords: Extract<EmittedMessage, { type: "RECORD" }>[] = [];
   const recordsObservedByStream = new Map<string, number>();
   const skipCountByStream = new Map<string, number>();
+  const retryableSkippedStreams = new Set<string>();
   const streamEvidenceByStream = new Map<string, Extract<EmittedMessage, { type: "STREAM_EVIDENCE" }>>();
   const duplicateStreamEvidence = new Set<string>();
   let bufferHighWaterMark = 0;
@@ -1709,6 +1715,9 @@ async function streamConnectorIntoOutbox(
         throw new Error(`${input.config.connector.connector_id} emitted SKIP_RESULT outside its requested streams`);
       }
       skipCountByStream.set(message.stream, (skipCountByStream.get(message.stream) ?? 0) + 1);
+      if (message.recovery_hint?.retryable === true) {
+        retryableSkippedStreams.add(message.stream);
+      }
       return;
     }
     if (message.type === "DETAIL_GAP" || message.type === "DETAIL_COVERAGE") {
@@ -1872,6 +1881,12 @@ async function streamConnectorIntoOutbox(
 
   flushPendingBatch();
 
+  // A SKIP can arrive before or after STATE. This runtime has no validated
+  // continuation contract here, so retain the previous cursor for that stream.
+  for (const stream of retryableSkippedStreams) {
+    delete bufferedState[stream];
+  }
+
   return {
     bufferedState: Object.freeze(scanBudgetExceeded ? {} : { ...bufferedState }),
     bufferHighWaterMark,
@@ -1882,6 +1897,7 @@ async function streamConnectorIntoOutbox(
     recordsObservedByStream,
     recordsQueued,
     scanBudgetExceeded,
+    retryableSkippedStreams,
     skipCountByStream,
     streamEvidenceByStream,
   };
@@ -2078,7 +2094,7 @@ async function maybeCommitCheckpoint(input: {
   const kind = terminalCommitIdentity ? "terminal_run_commit" : "checkpoint";
   const checkpointId = buildLocalDeviceOutboxId({
     kind,
-    parts: terminalCommitIdentity ? [commitId] : [input.config.connector.connector_id, input.bufferedState],
+    parts: terminalCommitIdentity ? [commitId] : [input.config.connector.connector_id, runId, input.bufferedState],
     sourceInstanceId: input.config.sourceInstanceId,
   });
   input.outbox.enqueue({

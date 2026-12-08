@@ -1652,6 +1652,110 @@ test("runCollectorConnector.onMessage errors are swallowed and never break the r
   }
 });
 
+test("retryable stream skips hold the cursor in either order without dropping a sibling checkpoint", async (t) => {
+  for (const order of ["state-first", "skip-first"] as const) {
+    await t.test(order, async () => {
+      const harness = await startCollectorHarness({ priorState: { messages: "prior", attachments: "old" } });
+      try {
+        const fixture = await writeFixtureConnector({
+          script: `
+            let buf = "";
+            await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
+            const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+            const state = { type: "STATE", stream: "messages", cursor: "must-not-commit" };
+            const skip = { type: "SKIP_RESULT", stream: "messages", reason: "synthetic_retry",
+              recovery_hint: { action: "retry_by_runtime", retryable: true } };
+            for (const message of ${JSON.stringify(order)} === "state-first" ? [state, skip] : [skip, state]) send(message);
+            send({ type: "STATE", stream: "attachments", cursor: "sibling" });
+            send({ type: "DONE", status: "succeeded", records_emitted: 0 });
+          `,
+        });
+        const result = await runCollectorConnector({
+          baseUrl: harness.url,
+          connector: {
+            args: [fixture],
+            command: "node",
+            connector_id: "fixture-skip-checkpoint",
+            protocol_capabilities: [],
+            runtime_requirements: { bindings: {} },
+            streams: ["messages", "attachments"],
+          },
+          deviceId: "device-1",
+          deviceToken: "device-token",
+          executionRoot: TEST_EXECUTION_ROOT,
+          queuePath: await tempQueuePath(),
+          sourceInstanceId: "src-1",
+        });
+        assert.equal(result.recordsQueued, 0);
+        assert.deepEqual(result.priorState, { messages: "prior", attachments: "old" });
+        assert.deepEqual(result.flushedState, { attachments: "sibling" });
+        assert.equal(result.done?.status, "failed");
+        assert.equal(harness.heartbeats.at(-1)?.status, "retrying");
+        assert.equal(harness.terminalCommits.length, 1);
+        assert.deepEqual(harness.terminalCommits[0]?.state_delta, { attachments: "sibling" });
+      } finally {
+        await harness.close();
+      }
+    });
+  }
+});
+
+test("plain outbox checkpoints write A, B, and fresh A across runs", async () => {
+  const harness = await startCollectorHarness({ connectorInstanceId: "", priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const capture = join(await createTempDir("pdpp-checkpoint-recurrence-"), "start.json");
+    const run = async (runId: string, cursor?: string) => {
+      const fixture = await writeFixtureConnector({
+        script: `
+          const fs = await import("node:fs/promises");
+          let buf = "";
+          await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
+          const start = JSON.parse(buf.split("\\n")[0]);
+          await fs.writeFile(${JSON.stringify(capture)}, JSON.stringify(start));
+          const cursor = ${JSON.stringify(cursor ?? null)};
+          if (cursor !== null) {
+            process.stdout.write(JSON.stringify({ type: "STATE", stream: "messages", cursor }) + "\\n");
+          }
+          process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0 }) + "\\n");
+        `,
+      });
+      return runCollectorConnector({
+        baseUrl: harness.url,
+        connector: {
+          args: [fixture],
+          command: "node",
+          connector_id: "fixture-plain-checkpoint-recurrence",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        queuePath,
+        runId,
+        sourceInstanceId: "src-1",
+      });
+    };
+    await run("checkpoint-run-a", "A");
+    await run("checkpoint-run-a", "A"); // Exact retry of this run and payload.
+    await run("checkpoint-run-b", "B");
+    const third = await run("checkpoint-run-fresh-a", "A");
+    assert.deepEqual(third.priorState, { messages: "B" });
+    assert.deepEqual(third.flushedState, { messages: "A" });
+    const next = await run("checkpoint-run-reader");
+    assert.deepEqual(next.priorState, { messages: "A" });
+    assert.equal(JSON.parse(await readFile(capture, "utf8")).state.messages, "A");
+    assert.deepEqual(harness.stateOps.filter((op) => op.method === "PUT").map((op) =>
+      (op.body as PutSourceInstanceStateRequest).state), [{ messages: "A" }, { messages: "B" }, { messages: "A" }]);
+    assert.equal(harness.terminalCommits.length, 0);
+    assert.equal(harness.ingestedBatches.length, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("runCollectorConnector rejects failed terminal DONE, preserves records, and leaves a durable recovery gap", async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   try {
@@ -3730,6 +3834,7 @@ test("runCollectorConnector accepts exactly one terminal DONE and checkpoints no
 });
 
 interface CollectorHarnessOptions {
+  connectorInstanceId?: string;
   /** When set, the heartbeat endpoint returns this status instead of 200. */
   heartbeatStatus?: number;
   /** Per-heartbeat status overrides. Entries are consumed in request order. */
@@ -3823,7 +3928,7 @@ async function startCollectorHarness(options: CollectorHarnessOptions): Promise<
           return;
         }
         sendJson(res, 200, {
-          connector_instance_id: "cin_fake",
+          connector_instance_id: options.connectorInstanceId ?? "cin_fake",
           device_id: "device-1",
           object: "device_source_instance_state",
           source_instance_id: "src-1",
@@ -3845,7 +3950,7 @@ async function startCollectorHarness(options: CollectorHarnessOptions): Promise<
         persistedState = { ...persistedState, ...next };
       }
       sendJson(res, 200, {
-        connector_instance_id: "cin_fake",
+        connector_instance_id: options.connectorInstanceId ?? "cin_fake",
         device_id: "device-1",
         object: "device_source_instance_state",
         source_instance_id: "src-1",
