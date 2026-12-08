@@ -326,3 +326,21 @@ test("the Apps page filtered to one data source lists only its apps, under its h
   // An unknown source id is no filter: the page falls back to the normal, unfiltered list.
   assert.equal(appsReadingConnection(apps, inventory, "no-such-source"), null);
 });
+
+test("the source filter uses owner inventory and exact current connection rows, not a shared label", () => {
+  const inventory = new Map([["work", "Mail"], ["personal", "Mail"], ["empty", "Unused source"]]);
+  const [reader] = groupGrantAccessByApp([registration("synthetic-reader", { client_name: "Reader" })]);
+  assert.ok(reader);
+  const [row] = reader.sourceAccess;
+  assert.ok(row);
+  const work = { ...reader, name: "Work only", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "work" } }] };
+  const personal = { ...reader, name: "Personal only", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "personal" } }] };
+  const multiple = { ...reader, name: "Both", sourceAccess: [{ ...row, source: { ...row.source, connection_id: null }, connection_ids: ["work", "personal"] }] };
+  const ended = { ...work, name: "Ended work access", sourceAccess: [{ ...work.sourceAccess[0]!, in_force: false }] };
+  const outOfInventory = { ...work, name: "Outside inventory", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "not-listed" } }] };
+  const applications = [work, personal, multiple, ended, outOfInventory];
+  assert.deepEqual(appsReadingConnection(applications, inventory, "work")?.apps.map(({ name }) => name), ["Work only", "Both"]);
+  assert.deepEqual(appsReadingConnection(applications, inventory, "personal")?.apps.map(({ name }) => name), ["Personal only", "Both"]);
+  assert.deepEqual(appsReadingConnection(applications, inventory, "empty"), { name: "Unused source", apps: [] });
+  assert.equal(appsReadingConnection(applications, inventory, "not-listed"), null);
+});

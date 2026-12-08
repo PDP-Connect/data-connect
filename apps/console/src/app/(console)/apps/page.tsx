@@ -24,7 +24,7 @@ const currentTime = () => Date.now();
 export default async function AppsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string; source?: string }>;
+  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string; source?: string | string[] }>;
 }) {
   const query = await searchParams;
   const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
@@ -49,8 +49,8 @@ export default async function AppsPage({
   const language = await readPersonLanguage();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
-  // source id is no filter at all, so the normal page shows.
-  const forSource = query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
+  // source id or repeated source parameter leaves the normal page unfiltered.
+  const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
   const fullAccess: ListGroupData = {
     id: "full-access",
     heading: "Full access",
