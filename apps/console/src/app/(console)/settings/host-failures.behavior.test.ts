@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { unsafeStateFolderError, libraryWayWords } from "./real-gozar-shapes.fixture.ts";
+import { unsafeStateFolderError, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 import { publicReachabilityError } from "../../../../../../reference-implementation/server/routes/owner-reachability.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -48,7 +48,7 @@ const candidate = {
 const review = { id: "rev-1", kind: "route", candidate };
 const provider = {
   providerId: "localhost-run",
-  ...libraryWayWords("localhost-run"),
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",

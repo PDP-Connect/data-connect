@@ -219,18 +219,20 @@ const wayKnown = <T,>(value: T) => ({ known: true as const, value });
 const wayUnknown = (reason: string) => ({ known: false as const, reason });
 
 /**
- * A catalog row's words for a person and its `offered` fact, in the library's shape. `ngrok-tcp-passthrough` is
- * the one way the library does not offer (detect-only). Spread into a hand-built row; a way with no approved words
- * gets the library's "not declared" answer for each, which lists nothing for it.
+ * A catalog row's words for a person, its `offered` fact and its address stability, in the library's shape.
+ * `ngrok-tcp-passthrough` is the one way the library does not offer (detect-only); `localhost-run` is the one
+ * whose address can stop within minutes. Spread into a hand-built row; a way with no approved words gets the
+ * library's "not declared" answer for each, which lists nothing for it.
  */
-export function libraryWayWords(providerId: string) {
+export function libraryWayFacts(providerId: string) {
   const words = (approvedWayWords as Record<string, (typeof approvedWayWords)[keyof typeof approvedWayWords]>)[providerId];
   if (!words) {
     const none = wayUnknown("not-declared");
-    return { person: { title: none, line: none, sentenceName: none, reader: none }, offered: none };
+    return { person: { title: none, line: none, sentenceName: none, reader: none }, offered: none, addressStability: none };
   }
   return {
     person: { title: wayKnown<string>(words.title), line: wayKnown<string>(words.line), sentenceName: wayKnown<string>(words.sentenceName), reader: wayKnown<string>(words.reader) },
     offered: wayKnown(providerId !== "ngrok-tcp-passthrough"),
+    addressStability: wayKnown<"stable" | "ephemeral">(providerId === "localhost-run" ? "ephemeral" : "stable"),
   };
 }

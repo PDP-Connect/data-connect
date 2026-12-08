@@ -18,7 +18,7 @@ import { knownFalseConditions } from "./known-false-conditions.ts";
 import { ConsentDisclosures, ConsentFacts } from "./reachability-consent.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { projectCatalogFixture, libraryWayWords } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -50,7 +50,7 @@ const available = { reason: "admitted", state: "available" };
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
-  ...libraryWayWords(providerId),
+  ...libraryWayFacts(providerId),
   label: `Label ${providerId}`,
   reach: providerId === "lan" ? "lan" : "internet",
   transport: "https",
@@ -803,7 +803,7 @@ test("for an assistant on the internet the page selects a ready way that keeps i
     assert.ok(other, "an Other ways fold");
     const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.match(rows.at(-1) ?? "", /Temporary address/);
-    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes\. You then have to add the new address to ChatGPT\./);
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
@@ -871,7 +871,7 @@ test("an inventory without new facts renders the integration way list", async ()
       ["Your own address", "Needs a web address you already use.", true, false],
       ["Cloudflare", "Needs a domain you own.", false, false],
       ["ngrok", "Free. Needs an ngrok account.", false, false],
-      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Example Assistant.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
     assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");

@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { libraryWayWords } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -69,7 +69,7 @@ const stateWith = (r: unknown, phase = "verified") =>
 
 const provider = {
   providerId: "localhost-run",
-  ...libraryWayWords("localhost-run"),
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",

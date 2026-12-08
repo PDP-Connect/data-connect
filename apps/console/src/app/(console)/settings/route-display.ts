@@ -4,7 +4,7 @@
 // already reports; it never creates publication, proof or cleanup claims.
 
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
-import { type AddressStability, addressPortNote, wayAddressStability } from "./way-words.ts";
+import { type AddressStability, addressPortNote, capitalized, wayAddressStability } from "./way-words.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -305,7 +305,8 @@ export function routeAttention(
 
 /** What happened and what to do, for a route that needs the owner. */
 export function attentionSentence(attention: Attention, route: RouteDisplayInput, service: string, options: TimeOptions): string {
-  const name = service;
+  // The way's name starts the sentence, so it takes its capital here.
+  const name = capitalized(service);
   if ((attention === "lost" || attention === "recheck-failed") && isTemporaryStopped(route)) return TEMPORARY_STOPPED_SENTENCE;
   if (attention === "lost") {
     return `Your address stopped working. ${name} closed the connection. Turn it on again to get a new address, then update it wherever you pasted the old one.`;

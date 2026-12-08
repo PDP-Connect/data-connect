@@ -9,7 +9,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { libraryWayWords } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -45,7 +45,7 @@ const candidate = {
 const review = { id: "rev-1", kind: "route", candidate };
 const provider = {
   providerId: "localhost-run",
-  ...libraryWayWords("localhost-run"),
+  ...libraryWayFacts("localhost-run"),
   label: "Temporary address",
   reach: "internet",
   transport: "https",

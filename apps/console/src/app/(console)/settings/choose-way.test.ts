@@ -11,7 +11,7 @@ import { lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way
 import { stableAddressNeeded } from "./way-words.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
-import { approvedWayWords, libraryWayWords, projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
+import { approvedWayWords, libraryWayFacts, projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 
@@ -43,7 +43,7 @@ const available = { reason: "admitted", state: "available" };
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
-  ...libraryWayWords(providerId),
+  ...libraryWayFacts(providerId),
   label: `Label ${providerId}`,
   // The reach each way declares in the dependency's own definition.
   reach: ({ lan: "lan", "tailscale-private": "tailnet", "own-address": "unknown" } as Record<string, string>)[providerId] ?? "internet",
@@ -104,7 +104,7 @@ test("without Tailscale the temporary address is recommended", () => {
 
 test("the stable hosted address names its account requirement", () => {
   const row = allRows(inv(noTailscale)).find((item) => item.providerId === "tunnl-gg");
-  assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
+  assert.equal(row?.line, "Free. Needs a free tunnl.gg account. Keeps the same address.");
 });
 
 test("Tailscale being ready never moves it or selects it: the temporary address stays first and selected", () => {
@@ -225,7 +225,7 @@ test("the page lists the ways the library offers, in its order, with the way's o
 
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {
   const unknown = { known: false as const, reason: "not-declared" };
-  const field = (name: string) => ({ ...libraryWayWords("lan").person, [name]: unknown });
+  const field = (name: string) => ({ ...libraryWayFacts("lan").person, [name]: unknown });
   const project = (over: Record<string, unknown>) => allRows(projectCatalogFixture({ ...noTailscale, providers: [way("lan", over)] }) as unknown as Inv).map((row) => row.providerId);
   assert.deepEqual(project({}), ["lan"]);
   for (const name of ["title", "line", "sentenceName", "reader"]) assert.deepEqual(project({ person: field(name) }), [], `${name} unknown`);
@@ -649,7 +649,7 @@ test("for an internet assistant the temporary address sits last under Other ways
   assert.ok(!featured.some((row) => row.providerId === "localhost-run"), "never up front");
   assert.equal(featured.length, 3);
   assert.equal(more.at(-1)!.providerId, "localhost-run");
-  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Claude.");
+  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Claude.");
   const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
   assert.match(unnamed.line, /add a new one to your assistant\.$/);
 });

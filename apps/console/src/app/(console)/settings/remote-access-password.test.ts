@@ -8,7 +8,7 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import type { requestReachability } from "./reachability-client.ts"
-import { libraryWayWords } from "./real-gozar-shapes.fixture.ts"
+import { libraryWayFacts } from "./real-gozar-shapes.fixture.ts"
 
 const windowCalls: string[] = []
 let passwordWindowAvailable = true
@@ -39,7 +39,7 @@ async function mount(passwordSet: boolean | undefined, hash = "") {
         schemaVersion: 1,
         providers: [{
           providerId: "localhost-run",
-          ...libraryWayWords("localhost-run"),
+          ...libraryWayFacts("localhost-run"),
           label: "Temporary address",
           reach: "internet",
           transport: "https_tunnel",

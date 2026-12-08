@@ -190,17 +190,20 @@ export function AllowCard({
   const field = draft.configuration.inputRequirements.find((item) => item.actionId === action.id);
   const consent = action.consent;
   const complete = consent?.facts !== undefined && consent.disclosures != null;
-  // What a person reads is the step's own words. The library's engineer text for the step stays in the closed fold.
+  // A step that has its own words shows them; the library's engineer text for it moves into the closed fold.
+  // A step with none (a library that does not write them yet) shows the library's text, as before.
   const words = stepWords(action, field);
-  const help = words.obtainHelp;
+  const own = words.title !== null;
   const libraryHelp = action.help ?? field?.help;
   const libraryFieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
-  const libraryLines = [...new Set([action.label, libraryHelp, libraryFieldLabel].filter((line): line is string => Boolean(line?.trim())))];
+  const help = own ? words.obtainHelp : libraryHelp;
+  const fieldLabel = (own ? words.fieldLabel : null) ?? libraryFieldLabel;
+  const libraryLines = own ? [...new Set([action.label, libraryHelp, libraryFieldLabel].filter((line): line is string => Boolean(line?.trim())))] : [];
   const reader = consent?.facts?.find((fact) =>
     fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
   );
   const effects = effectLines(action);
-  const shown = [...libraryLines, help ?? ""];
+  const shown = [action.label, libraryHelp ?? "", libraryFieldLabel ?? "", help ?? "", fieldLabel ?? ""];
   const effectList = (lines: string[]) => (
     <ul className="grid gap-1">
       {lines.map((line) => (
@@ -225,11 +228,11 @@ export function AllowCard({
   }
   return (
     <section aria-label="Allow this step" className="grid gap-3 rounded-xl border p-4">
-      <h3 className="pdpp-label">{plain(words.title ?? "Next step")}</h3>
+      <h3 className="pdpp-label">{plain(words.title ?? action.label)}</h3>
       {field ? (
         <>
           {help ? <p className="rr-g-text-body">{help}</p> : null}
-          <Field id="turn-on-field" label={plain(words.fieldLabel ?? "Your answer")}>
+          <Field id="turn-on-field" label={plain(fieldLabel ?? field.label)}>
             <input
               autoComplete="off"
               id="turn-on-field"
@@ -280,7 +283,7 @@ export function AllowCard({
       {field && complete ? (
         <TechnicalDisclosure label={SETUP_APPROVAL_DETAILS}>
           <div className="rr-g-stack">
-            {effectList(libraryLines)}
+            {libraryLines.length > 0 ? effectList(libraryLines) : null}
             {action.effects || action.artifact ? effectList(effects.filter((line) => line !== withoutVendorName(action.disclosure.text))) : null}
             <ApprovalDisclosure
               actionDisclosure={action.disclosure}

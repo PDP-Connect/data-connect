@@ -14,7 +14,7 @@ import ts from "typescript";
 import { formatLocalTime } from "./plain-text.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { projectCatalogFixture, projectRouteFixture, libraryWayWords } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, projectRouteFixture, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -85,7 +85,7 @@ const offState = ok({ routes: [], reasons: {}, starting: false, services: [] });
 
 const provider = {
   providerId: "localhost-run",
-  ...libraryWayWords("localhost-run"),
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",

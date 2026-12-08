@@ -23,7 +23,7 @@ import { ProviderSetup } from "./provider-setup.tsx";
 import { ConsentDisclosures, PlainDisclosure, RuntimeRouteConsentCard, SetupApprovalCard } from "./reachability-consent.tsx";
 import { diagnosticsText } from "./diagnostics.tsx";
 import { setupCards } from "./setup-services.ts";
-import { libraryWayWords, projectCatalogFixture, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayFacts, projectCatalogFixture, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
 import { serviceHeading, wayWordsById } from "./way-words.ts";
 import { TurnOnCard } from "./turn-on.tsx";
 
@@ -331,7 +331,7 @@ const isoA = "2026-11-18T13:00:01.000Z";
 const isoB = "2026-11-18T13:05:42.477Z";
 const provider = (providerId: string, label: string, reach: string) => ({
   providerId,
-  ...libraryWayWords(providerId),
+  ...libraryWayFacts(providerId),
   label,
   reach,
   transport: "https_tunnel",
