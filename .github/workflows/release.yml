@@ -411,15 +411,19 @@ jobs:
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
         with:
-          # Pull requests pack the Windows installer with zlib instead of the
-          # default LZMA: LZMA takes about 17 minutes on this bundle, zlib a
-          # fraction of that. Releases and the merge-candidate build keep LZMA.
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
+          # Pull requests only need to prove that the app bundles and that the
+          # bundle verifies, so they skip packaging work nobody consumes:
+          # the Windows installer is packed with zlib (LZMA takes about 17
+          # minutes on this bundle; stored uncompressed it exceeds NSIS's
+          # 2 GB limit), and Linux builds the AppImage only, not the deb.
+          # Releases and the merge-candidate build keep all of it.
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
 
       - name: Finalize platform bundles
         shell: bash
         run: |
           set -euo pipefail
+          PR_BUILD="${{ github.event_name == 'pull_request' }}"
           bundle_root="src-tauri/target/${{ matrix.target }}/release/bundle"
           if [ "${{ matrix.verify_reference_stacks }}" = "true" ]; then
             stack_verification_enabled=true
@@ -452,19 +456,25 @@ jobs:
 
               node scripts/package-macos-node-helper.mjs "$app"
 
-              version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-              arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
-              dmg_path="$bundle_root/dmg/DataConnect_${version}_${arch}.dmg"
-              staging_dir="$RUNNER_TEMP/dmg-${arch}"
-              rm -rf "$staging_dir"
-              mkdir -p "$bundle_root/dmg"
-              find "$bundle_root/dmg" -maxdepth 1 -type f -name '*.dmg' -delete
-              mkdir -p "$staging_dir"
-              cp -R "$app" "$staging_dir/"
-              ln -s /Applications "$staging_dir/Applications"
-              node scripts/create-macos-dmg.mjs --volume-name DataConnect --source-folder "$staging_dir" --output "$dmg_path"
+              # Pull requests verify the finalized .app and skip the DMG.
+              if [ "$PR_BUILD" != "true" ]; then
+                version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+                arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
+                dmg_path="$bundle_root/dmg/DataConnect_${version}_${arch}.dmg"
+                staging_dir="$RUNNER_TEMP/dmg-${arch}"
+                rm -rf "$staging_dir"
+                mkdir -p "$bundle_root/dmg"
+                find "$bundle_root/dmg" -maxdepth 1 -type f -name '*.dmg' -delete
+                mkdir -p "$staging_dir"
+                cp -R "$app" "$staging_dir/"
+                ln -s /Applications "$staging_dir/Applications"
+                node scripts/create-macos-dmg.mjs --volume-name DataConnect --source-folder "$staging_dir" --output "$dmg_path"
+              fi
             done
             verification_args=(--platform macos --expected-arch "${{ matrix.expected_arch }}" --bundle-root "$bundle_root")
+            if [ "$PR_BUILD" = "true" ]; then
+              verification_args+=(--skip-dmg)
+            fi
             if [ "$stack_verification_enabled" = "true" ]; then
               verification_args+=(--verify-reference-stacks)
             fi
@@ -473,11 +483,14 @@ jobs:
 
           if [ "${{ matrix.os_family }}" = "linux" ]; then
             node scripts/finalize-linux-appimage.js --appimage-dir "$bundle_root/appimage"
+            verification_args=(--platform linux --bundle-root "$bundle_root")
             if [ "$stack_verification_enabled" = "true" ]; then
-              node scripts/verify-bundled-personal-server.mjs --platform linux --bundle-root "$bundle_root" --verify-reference-stacks
-            else
-              node scripts/verify-bundled-personal-server.mjs --platform linux --bundle-root "$bundle_root"
+              verification_args+=(--verify-reference-stacks)
             fi
+            if [ "$PR_BUILD" = "true" ]; then
+              verification_args+=(--skip-deb)
+            fi
+            node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi
 
           if [ "${{ matrix.os_family }}" = "windows" ]; then

@@ -614,8 +614,15 @@ describe("release workflow", () => {
       artifact_key: "macos-x64",
       pkg_target: "node22-macos-x64",
     })
-    // The Windows installer uses zlib on pull requests only.
+    // The Windows installer is packed with zlib, and Linux bundles only the
+    // AppImage, on pull requests only.
     const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
+    expect(build).toContain(
+      "${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}"
+    )
+    expect(build).toContain(
+      "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
+    )
     expect(build).toContain(
       "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
     )
@@ -627,6 +634,29 @@ describe("release workflow", () => {
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )
     expect(releaseConfig.bundle.windows.nsis.compression).toBeUndefined()
+    expect(releaseConfig.bundle.targets).toEqual(
+      expect.arrayContaining(["dmg", "app", "nsis", "appimage", "deb"])
+    )
+
+    // Pull requests skip the DMG and the deb; the verifier is told so, and
+    // every other event keeps both and verifies them.
+    const finalize = readWorkflowStep(workflow, "Finalize platform bundles")
+    expect(finalize).toContain(
+      `PR_BUILD="\${{ github.event_name == 'pull_request' }}"`
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" != "true" \]; then\n\s+version=[\s\S]*?node scripts\/create-macos-dmg\.mjs[^\n]*\n\s+fi\n\s+done/
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-dmg\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    // Both verifier shortcuts run the verifier on the produced bundle.
+    expect(finalize).toContain(
+      'node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"'
+    )
   })
 
   it("builds manual-install artifacts on demand without an updater", () => {
@@ -641,7 +671,7 @@ describe("release workflow", () => {
     expect(workflow).toContain("macos-15")
     expect(workflow).toContain("macos-15-intel")
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform linux"
+      "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
       "verify-bundled-personal-server.mjs --platform windows"
