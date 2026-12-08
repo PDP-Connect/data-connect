@@ -1053,6 +1053,7 @@ async function seedPerson(
 	const approvals = (await asCaller("/_ref/approvals")).body as {
 		data?: { approval_id?: string }[];
 	};
+	// The named seeded consent is link-only until owner review; replay must also tolerate an empty list.
 	ids.approvalId = approvals.data?.[0]?.approval_id ?? "no-approval";
 	const traces = (await asCaller("/_ref/traces")).body as {
 		data?: { id?: string; trace_id?: string }[];
