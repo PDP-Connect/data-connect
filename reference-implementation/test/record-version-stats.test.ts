@@ -1452,6 +1452,23 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
     };
     await seed(ownerA, instanceA, "only_a");
     await seed(ownerB, instanceB, "only_b");
+    // A row whose connection was never registered belongs to no one: nobody's stats count it.
+    const orphanInstance = `cin_vstats_orphan_${id}`;
+    const orphanParams = [connectorId, orphanInstance, "orphan_stream", "key", '{"id":"key"}', NOW];
+    const live = pg ? "FALSE" : "0";
+    await query(
+      `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, ${live})`,
+      orphanParams
+    );
+    await query(
+      pg
+        ? `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, FALSE, 'key')`
+        : `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, 0)`,
+      orphanParams
+    );
 
     const allStreams = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     assert.deepEqual(
@@ -1476,6 +1493,21 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
       rows
     );
     assert.deepEqual(await listInstallRecordVersionGroundTruthStreams(diagnosticScope, { person: scope }), rows);
+    // A stream-only read counts rows only when their connection exists and B owns it.
+    assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { stream: "orphan_stream" }), []);
+    assert.deepEqual(
+      await listPersonRecordVersionGroundTruthForKeys(scope, {
+        keys: [{ connectorInstanceId: orphanInstance, stream: "orphan_stream" }],
+      }),
+      []
+    );
+    // The old selector: B's scope with A's subject. The reader takes no subject, so it ignores one,
+    // and what comes back is exactly B's rows, none of A's.
+    const withSubjectOfA = await (
+      listRecordVersionGroundTruthStreams as (scope: unknown, filters: Record<string, unknown>) => Promise<typeof rows>
+    )(scope, { subjectId: ownerA });
+    assert.deepEqual(withSubjectOfA, rows);
+    assert.ok(withSubjectOfA.every((row) => row.connector_instance_id !== instanceA));
     // B's scope with only A's connection, or only A's stream, still shows none of A's rows.
     assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { connectorInstanceId: instanceA }), []);
     assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { stream: "only_a" }), []);
@@ -1492,16 +1524,29 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
       listGroundTruthForKeys: (params?: { keys?: StreamKey[] }) => listPersonRecordVersionGroundTruthForKeys(scope, params),
       listGroundTruthStreams: (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
         listRecordVersionGroundTruthStreams(scope, filters),
-      listStreams: async () => [],
+      // One candidate (history, no current) so the bounded reader runs on the unfiltered path.
+      listStreams: async () => [
+        {
+          connector_id: connectorId,
+          connector_instance_id: instanceB,
+          dirty: 0,
+          record_count: 0,
+          record_history_count: 1,
+          stream: "only_b",
+        },
+      ],
     };
     const filteredByA = await buildRecordVersionStatsEnvelope({ connectorInstanceId: instanceA }, readers);
     assert.deepEqual(filteredByA.data, []);
     const unfiltered = await buildRecordVersionStatsEnvelope({}, readers);
     assert.ok(!JSON.stringify(unfiltered).includes(instanceA), "B's version stats never name A's connection");
+    assert.ok(!JSON.stringify(unfiltered).includes("orphan_stream"), "an unregistered connection is counted for no one");
+    assert.equal(unfiltered.data.find((row: { stream: string }) => row.stream === "only_b")?.record_history_count, 1);
   } finally {
     if (pg) {
-      await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id IN ($1, $2)", [instanceA, instanceB]);
-      await postgresQuery("DELETE FROM records WHERE connector_instance_id IN ($1, $2)", [instanceA, instanceB]);
+      const orphan = `cin_vstats_orphan_${id}`;
+      await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id IN ($1, $2, $3)", [instanceA, instanceB, orphan]);
+      await postgresQuery("DELETE FROM records WHERE connector_instance_id IN ($1, $2, $3)", [instanceA, instanceB, orphan]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id IN ($1, $2)", [instanceA, instanceB]);
       await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
     }

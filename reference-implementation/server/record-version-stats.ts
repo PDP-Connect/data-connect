@@ -139,6 +139,11 @@ export function classifyRecordVersionChurn({
   return { riskLevel: "normal", riskReasons, versionsPerRecord };
 }
 
+/** Opens the "connection exists and is owned by" test; the caller adds the bound person and `)`. */
+function ownedConnection(column: string): string {
+  return `${column} IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id`;
+}
+
 function buildGroundTruthWhere(
   { connectorInstanceId, stream, person }: InstallStreamFilter,
   dialect: "sqlite" | "postgres"
@@ -160,11 +165,14 @@ function buildGroundTruthWhere(
     if (dialect === "postgres") {
       const filter = postgresPersonConnectionFilter(person, params.length + 1);
       clauses.push(filter.sql);
+      // A row counts only when its connection exists and this person owns it.
+      clauses.push(`${ownedConnection("connector_instance_id")} = $${params.length + 1})`);
       params.push(filter.param);
     } else {
       const filter = sqlitePersonConnectionFilter(person);
       clauses.push(filter.sql);
-      params.push(...filter.binds);
+      clauses.push(`${ownedConnection("connector_instance_id")} = ?)`);
+      params.push(...filter.binds, ...filter.binds);
     }
   }
   return {
@@ -269,7 +277,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                 JOIN wanted w
                   ON w.connector_instance_id = rc.connector_instance_id
                  AND w.stream = rc.stream
-               WHERE ${historyPerson.sql}
+               WHERE ${historyPerson.sql} AND ${ownedConnection("rc.connector_instance_id")} = $${params.length})
                GROUP BY rc.connector_instance_id, rc.connector_id, rc.stream
             ),
             current_records AS (
@@ -280,7 +288,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                 JOIN wanted w
                   ON w.connector_instance_id = r.connector_instance_id
                  AND w.stream = r.stream
-               WHERE r.deleted = FALSE AND ${currentPerson.sql}
+               WHERE r.deleted = FALSE AND ${currentPerson.sql} AND ${ownedConnection("r.connector_instance_id")} = $${params.length})
                GROUP BY r.connector_instance_id, r.stream
             )
             SELECT history.connector_instance_id, history.connector_id, history.stream,
@@ -432,7 +440,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                   JOIN _vstats_wanted_keys w
                     ON w.connector_instance_id = rc.connector_instance_id
                    AND w.stream = rc.stream
-                 WHERE ${historyPerson.sql}
+                 WHERE ${historyPerson.sql} AND ${ownedConnection("rc.connector_instance_id")} = ?)
                  GROUP BY rc.connector_instance_id, rc.connector_id, rc.stream
               ),
               current_records AS (
@@ -443,7 +451,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                   JOIN _vstats_wanted_keys w
                     ON w.connector_instance_id = r.connector_instance_id
                    AND w.stream = r.stream
-                 WHERE r.deleted = 0 AND ${currentPerson.sql}
+                 WHERE r.deleted = 0 AND ${currentPerson.sql} AND ${ownedConnection("r.connector_instance_id")} = ?)
                  GROUP BY r.connector_instance_id, r.stream
               )
               SELECT history.connector_instance_id, history.connector_id, history.stream,
@@ -457,7 +465,7 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
                   ON current_records.connector_instance_id = history.connector_instance_id
                  AND current_records.stream = history.stream`
           )
-          .all(...historyPerson.binds, ...currentPerson.binds);
+          .all(...historyPerson.binds, ...historyPerson.binds, ...currentPerson.binds, ...currentPerson.binds);
         db.prepare("DELETE FROM _vstats_wanted_keys").run();
         return rows;
       })();
