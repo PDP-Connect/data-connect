@@ -1029,14 +1029,14 @@ if (process.argv[2] === "rebuild") {
 }
 `
     )
-    const previous = { npm: process.env.npm_execpath, cache: process.env.PDPP_NATIVE_REBUILD_CACHE, node: process.env.PDPP_NODE_VERSION }
+    const previous = { npm: process.env.npm_execpath, cache: process.env.NATIVE_REBUILD_CACHE_DIR, node: process.env.PDPP_NODE_VERSION }
     process.env.npm_execpath = recorderPath
-    process.env.PDPP_NATIVE_REBUILD_CACHE = cacheRoot
+    process.env.NATIVE_REBUILD_CACHE_DIR = cacheRoot
     process.env.PDPP_NODE_VERSION = "24.22.1"
     try {
       installStagedDependencies(project, stage, process.execPath)
     } finally {
-      for (const [key, name] of [["npm", "npm_execpath"], ["cache", "PDPP_NATIVE_REBUILD_CACHE"], ["node", "PDPP_NODE_VERSION"]]) {
+      for (const [key, name] of [["npm", "npm_execpath"], ["cache", "NATIVE_REBUILD_CACHE_DIR"], ["node", "PDPP_NODE_VERSION"]]) {
         if (previous[key] === undefined) delete process.env[name]
         else process.env[name] = previous[key]
       }

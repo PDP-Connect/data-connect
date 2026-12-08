@@ -533,9 +533,11 @@ export function pruneForeignLibcPackages(stageRoot, libc = hostLibc()) {
 }
 
 // Packages rebuilt from source for the bundled Node. Building them takes over a
-// minute on Windows; PDPP_NATIVE_REBUILD_CACHE names a directory that keeps the
+// minute on Windows; NATIVE_REBUILD_CACHE_DIR names a directory that keeps the
 // rebuilt packages, keyed by their installed versions, the Node version they
 // target, and this platform, so an unchanged set is copied instead of rebuilt.
+// The name avoids the PDPP_ prefix: the Console stack hashes PDPP_* variables
+// into its inputs, and this one is set only while staging.
 export const REBUILT_PACKAGES = ["better-sqlite3", "sqlite-vec", "patchright", "patchright-core"]
 
 export function rebuiltPackagesKey(stageRoot, target) {
@@ -594,7 +596,7 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
     }
   )
   const target = process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary)
-  const cacheRoot = process.env.PDPP_NATIVE_REBUILD_CACHE
+  const cacheRoot = process.env.NATIVE_REBUILD_CACHE_DIR
   const cached = cacheRoot
     ? join(cacheRoot, rebuiltPackagesKey(stageRoot, target))
     : null

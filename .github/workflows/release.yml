@@ -420,7 +420,7 @@ jobs:
       - name: Stage reference-stack roots
         shell: bash
         env:
-          PDPP_NATIVE_REBUILD_CACHE: ${{ runner.temp }}/native-rebuild
+          NATIVE_REBUILD_CACHE_DIR: ${{ runner.temp }}/native-rebuild
         run: |
           set -euo pipefail
           node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
