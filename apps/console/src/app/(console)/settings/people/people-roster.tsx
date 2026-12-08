@@ -194,7 +194,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  <p className={styles.signInName}>{[person.signInContact, person.signInName].filter(Boolean).join(" · ") || "—"}</p>
+                  <p className={styles.signInName}>{[...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ") || "—"}</p>
                 </div>
               </div>
               <div className={styles.signInDetails}>

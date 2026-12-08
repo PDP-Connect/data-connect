@@ -214,7 +214,7 @@ export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
 	/** Where the name came from. Default: the person chose it. */
-	readonly nameSource?: "invite" | "typed";
+	readonly nameSource?: "invite" | "provider" | "typed";
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
@@ -587,8 +587,10 @@ interface ProviderInviteIdentity {
 	issuer: string;
 	subject: string;
 	revision: string;
-	/** The service's email for the person, else its username. The invitation's name stays the person's name. */
+	/** The service's email for the person, else its username. */
 	contact?: string | null;
+	/** The name the service gave (see `profileFromClaims`). It replaces the invitation's name; with none, the invitation's stays. */
+	name?: string | null;
 }
 
 // Throw inside the transaction so a conflict never spends the invitation.
@@ -615,12 +617,18 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const tokenHash = hashInviteToken(input.token);
 	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
 	const provider = "provider" in input ? input.provider : null;
+	// Where a new person's name comes from. The service's verified name replaces the admin's invitation name.
+	// A name typed on the join form is the person's own only when it differs from the invitation's: the form
+	// arrives filled with the invitation's name, and sending it back untouched is not a choice.
+	const nameFor = (invitedName: string): { name: string; nameSource: "invite" | "typed" | "provider" } => {
+		if (provider?.name) return { name: provider.name, nameSource: "provider" };
+		if ("name" in input && input.name && input.name !== invitedName) return { name: input.name, nameSource: "typed" };
+		return { name: invitedName, nameSource: "invite" };
+	};
 	const values = (invitedName: string) =>
 		personValues(personId, {
 			isAdmin: false,
-			name: "name" in input ? input.name || invitedName : invitedName,
-			// Only a name the person typed themself is theirs; otherwise it is the admin's invitation name.
-			nameSource: "name" in input && input.name ? "typed" : "invite",
+			...nameFor(invitedName),
 			signInName: "signInName" in input ? input.signInName : null,
 			subjectId,
 			verifier: "verifier" in input ? input.verifier : null,

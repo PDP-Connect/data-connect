@@ -105,6 +105,18 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.equal(providerPerson.name, "Provider guest", "the invitation's name stays the person's name");
   const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE subject_id = ?", [providerPerson.subjectId]);
   assert.equal(source?.name_source, "invite", "an invitation's name is the admin's, not the person's own choice");
+  // The first redemption through the service takes the service's verified name at once.
+  const named = await createPeopleInvite(A.subject, "Named guest");
+  assert.ok(named);
+  const namedJoin = await redeemPeopleInvite({
+    token: named.token,
+    provider: { issuer, subject: "people-admin-named-guest", revision, contact: "named@provider.example.test", name: "Guest At Pocket" },
+  });
+  assert.equal(namedJoin.kind, "joined");
+  if (namedJoin.kind !== "joined") throw new Error("provider invite fixture must create its person");
+  assert.equal(namedJoin.person.name, "Guest At Pocket", "the person's first visit already shows the service's name");
+  const [namedSource] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE subject_id = ?", [namedJoin.person.subjectId]);
+  assert.equal(namedSource?.name_source, "provider");
 
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;

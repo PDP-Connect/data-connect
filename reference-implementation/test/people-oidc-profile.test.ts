@@ -67,6 +67,11 @@ test("the name and contact come from the claims: name, then username, then email
 	assert.deepEqual(profileFromClaims({ name: 7, email: ["a"] }), { name: null, contact: null, email: null });
 });
 
+test("C1 control characters such as U+0085 are cleaned out of a name", () => {
+  assert.equal(profileFromClaims({ name: "Sam\u0085Rivera" }).name, "Sam Rivera");
+  assert.equal(profileFromClaims({ name: "Sam\u009fRivera\u0080" }).name, "Sam Rivera");
+});
+
 test("a claim that is blank, too long or the word Admin is not used as a name", () => {
 	assert.equal(profileFromClaims({ name: "   ", preferred_username: "sam" }).name, "sam");
 	assert.equal(profileFromClaims({ name: "x".repeat(101), preferred_username: "sam" }).name, "sam");
@@ -162,6 +167,11 @@ eachBackend("the name on an invitation stays when the service gives no name", as
 	assert.deepEqual(await stored("invited-quiet"), { name: "Mom", name_source: "invite", contact: null });
 });
 
+eachBackend("a name_source that is not one of the four is refused", async () => {
+	const person = await createPeopleStore().createPerson({ isAdmin: false, name: "Pat", signInName: null, subjectId: "bad-source", verifier: null });
+	await assert.rejects(sqlAll("UPDATE people SET name_source = 'guess' WHERE person_id = ? RETURNING person_id", [person.personId]));
+});
+
 eachBackend("a sign-in updates only the person it belongs to", async () => {
 	const store = createPeopleStore();
 	const first = await store.adoptInstallOwner("owner-one");
@@ -205,6 +215,14 @@ async function assertLegacyNamesUpgrade(options: {
 		{ subject_id: "upgrade-owner", name_source: "default" },
 	], "only the install owner's placeholder is the default name; a person who chose Admin keeps it; a person with no password who signs in through a service has an invitation name");
 	await sqlAll("SELECT contact FROM people_oidc_identities LIMIT 1");
+	if (options.adopted) {
+		// A name that upgraded to 'typed' survives the first sign-in through a service.
+		const [blake] = await sqlAll<{ person_id: string }>("SELECT person_id FROM people WHERE subject_id = 'upgrade-blake'");
+		assert.ok(blake);
+		await link(blake.person_id, "sub-upgrade-blake");
+		await applyServiceProfile(signIn("sub-upgrade-blake", { name: "Someone Else" }));
+		assert.equal((await stored("upgrade-blake")).name, "Blake Chen");
+	}
 }
 
 for (const adopted of [true, false]) {

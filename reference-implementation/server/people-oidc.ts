@@ -34,7 +34,8 @@ function claimText(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	const printable = Array.from(value, (character) => {
 		const code = character.codePointAt(0) ?? 0;
-		return code < 0x20 || code === 0x7f ? " " : character;
+		// C0 controls, DEL and the C1 range (U+0080 to U+009F, which includes U+0085).
+		return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : character;
 	}).join("");
 	const text = printable.replace(/\s+/gu, " ").trim();
 	return text.length >= 1 && text.length <= MAX_CLAIM_LENGTH ? text : null;

@@ -444,7 +444,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await body<{ isAdmin: boolean }>(await get("/owner/sessions", member))).isAdmin, false);
 		assert.equal((await get("/owner/provider/config", member)).status, 404);
 		const replacementWarning = await body<{ providerOnlyPeople: string[] }>(await get("/owner/provider/config", admin));
-		assert.deepEqual(replacementWarning.providerOnlyPeople, ["Maya"]);
+		assert.deepEqual(replacementWarning.providerOnlyPeople, ["Maya Rivera"]);
 		assert.equal((await post("/owner/provider/config", {}, member)).status, 404);
 		assert.equal((await post("/owner/provider/test", {}, member)).status, 404);
 		assert.equal((await post("/owner/provider/enable", {}, member)).status, 404);
