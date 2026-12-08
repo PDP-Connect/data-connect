@@ -13,7 +13,7 @@ import test from "node:test";
 
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
-import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
+import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -348,6 +348,26 @@ test("rollback uses the first eligible sync even after more than 500 newer sibli
       })();
       assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["rolled-back"]);
       assert.equal((await service.status())[0]?.digest, digestOf(1));
+    } finally {
+      closeDb();
+    }
+  }));
+
+test("the owners of a connector's sources are read from the instance rows, one entry per person", () =>
+  withWorld(async (w) => {
+    initDb(join(w.dataDir, "owners.sqlite"));
+    try {
+      const at = new Date(w.clock).toISOString();
+      getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(ID, JSON.stringify(manifestV("1.0.0")), at);
+      const put = getDb().prepare(`INSERT INTO connector_instances
+        (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+         source_binding_key, source_binding_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'active', 'account', ?, '{}', ?, ?)`);
+      for (const [id, owner] of [["s1", "person-a"], ["s2", "person-b"], ["s3", "person-b"], ["s4", "person-c"]] as const) {
+        put.run(id, owner, ID, id, id, at, at);
+      }
+      assert.deepEqual([...(await ownersOfSources(["s2", "s3", "s1", "missing"]))].sort(), ["person-a", "person-b"]);
+      assert.deepEqual(await ownersOfSources([]), []);
     } finally {
       closeDb();
     }
