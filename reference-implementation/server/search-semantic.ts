@@ -33,7 +33,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { Page } from "../lib/db.ts";
+import type { BindValue, Page } from "../lib/db.ts";
 import {
   allowUnboundedReadAcknowledged,
   getMany as dbGetMany,
@@ -412,7 +412,7 @@ interface SemanticIndex {
  * ` AND <column> is not another person's connection`, with its binds, for a
  * statement this module composes at call time.
  */
-function sqlitePersonClause(scope: PersonScope, column = "connector_instance_id"): { sql: string; binds: string[] } {
+function sqlitePersonClause(scope: PersonScope, column = "connector_instance_id"): { sql: string; binds: readonly string[] } {
   const filter = sqlitePersonConnectionFilter(scope, column);
   return { binds: filter.binds, sql: ` AND ${filter.sql}` };
 }
@@ -460,7 +460,7 @@ function requireSystemScope(scope: SystemScope): void {
 }
 
 /** The binds of `searchSemantic*Upsert` and `searchSemanticRowidInsert`: the row, then the guard on its connection. */
-function guardedInsertBinds(row: readonly unknown[], connectorInstanceId: string, scope: PersonScope): unknown[] {
+function guardedInsertBinds(row: readonly BindValue[], connectorInstanceId: string, scope: PersonScope): BindValue[] {
   return [...row, connectorInstanceId, requirePersonScope(scope).personId];
 }
 
@@ -2190,8 +2190,20 @@ export function resetVectorIndexForTests(kind?: "blob-flat") {
 
 // ─── Index maintenance (called from records.js) ────────────────────────────
 
-/** The owner a connection's own row names, or null when it has none (or no row). */
-async function readSemanticConnectionOwner(connectorInstanceId: string): Promise<string | null> {
+/**
+ * Stands in for the owner of a connection whose own row names none (or that has
+ * no row: provider-native records keyed by the default-account id). It is not a
+ * person: the person filters admit a connection that has no owner row to every
+ * scope, so this only gives that work a non-empty scope to run under.
+ */
+const UNOWNED_CONNECTION_SUBJECT = "connection_without_owner";
+
+/** The owner a connection's own row names, or the unowned stand-in when it has none. */
+async function readSemanticConnectionOwner(connectorInstanceId: string): Promise<string> {
+  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? UNOWNED_CONNECTION_SUBJECT;
+}
+
+async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Promise<string | null> {
   if (isPostgresStorageBackend()) {
     const { rows } = await postgresQuery<{ owner_subject_id: string | null }>(
       "SELECT owner_subject_id FROM connector_instances WHERE connector_instance_id = $1",
@@ -2211,13 +2223,12 @@ async function readSemanticConnectionOwner(connectorInstanceId: string): Promise
  * The scope a record write acts under: the person the connection's own row
  * names. A write has no request and no install-wide sweep above it, so the
  * connection is the only thing that says whose index rows these are. A
- * connection with no owner on record (provider-native records keyed by the
- * default-account id) belongs to the install's default owner, the same
- * reading the person filters give it.
+ * connection with no owner on record runs under the unowned stand-in, which
+ * the person filters treat as no one's, the same reading they always gave it.
  */
 export async function resolveSemanticConnectionScope(connectorInstanceId: string): Promise<PersonScope> {
   return personScopeFromCheckedSubject(
-    (await readSemanticConnectionOwner(connectorInstanceId)) ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,
+    await readSemanticConnectionOwner(connectorInstanceId),
     "connection_owner"
   );
 }
@@ -2569,7 +2580,7 @@ export function applySemanticEntriesSync(
     computed: ComputedSemanticEntries;
   }
 ): void {
-  const { personId } = requirePersonScope(scope);
+  requirePersonScope(scope);
   assertSemanticRepairBackend(computed);
   assertConnectorManifestStreamSubsetSync(connectorId, computed.publicationManifest);
   const index = ensureVectorIndex();
@@ -4560,7 +4571,7 @@ async function backfillSemanticIndexForConnectorInstance(
   // person its own row names (a connection with no owner is the default owner's).
   const person = personScopeForConnectionOwner(
     system,
-    (await readSemanticConnectionOwner(fencedConnectorInstanceId)) ?? OWNER_AUTH_DEFAULT_SUBJECT_ID
+    await readSemanticConnectionOwner(fencedConnectorInstanceId)
   );
   activeBackfillCount += 1;
   const participatingStreams = manifest.streams.filter((mStream: SemanticManifestStream) => {

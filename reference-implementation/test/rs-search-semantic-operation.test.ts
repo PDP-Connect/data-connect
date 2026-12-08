@@ -49,6 +49,7 @@ import {
   type SearchSemanticSnapshotResult,
 } from "../operations/rs-search-semantic/index.ts";
 import { buildSemanticSearchPlanForGrant } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 
 const ownerActor: SearchSemanticActor = { kind: "owner", subject_id: "subj_owner" };
 const clientGrant = {
@@ -593,7 +594,8 @@ test("disclosure data block carries query_shape:search_semantic plus record_coun
 
 test("a stale grant for a dormant stream rejects before semantic storage/index dependencies", async () => {
   const deps = makeDeps({
-    buildSearchPlanForGrant: buildSemanticSearchPlanForGrant as SearchSemanticDependencies["buildSearchPlanForGrant"],
+    buildSearchPlanForGrant: ((args: Parameters<SearchSemanticDependencies["buildSearchPlanForGrant"]>[0]) =>
+      buildSemanticSearchPlanForGrant({ ...(args as object), scope: TEST_PERSON_SCOPE } as never)) as SearchSemanticDependencies["buildSearchPlanForGrant"],
     buildSnapshot: () => assert.fail("dormant stream must not reach semantic storage/index snapshot"),
     persistSnapshot: () => assert.fail("dormant stream must not persist a snapshot"),
     resolveClientManifest: () => ({ streams: [{ name: "pay_statements" }] }),

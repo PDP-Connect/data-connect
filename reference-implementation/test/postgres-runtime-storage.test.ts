@@ -75,7 +75,7 @@ import {
   semanticIndexBackfillForManifest,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
-import { TEST_PERSON_SCOPE, TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { createBlobStore } from "../server/stores/blob-store.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -1637,7 +1637,7 @@ if (POSTGRES_URL) {
         ["shared"]
       );
 
-      await semanticIndexUpsert(TEST_PERSON_SCOPE, {
+      await semanticIndexUpsert(scopeFor(ownerSubjectId), {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {
@@ -1649,7 +1649,7 @@ if (POSTGRES_URL) {
         recordKey: "a",
         stream,
       });
-      await semanticIndexUpsert(TEST_PERSON_SCOPE, {
+      await semanticIndexUpsert(scopeFor(ownerSubjectId), {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {
