@@ -1,0 +1,5 @@
+# Files in home-components that still break "page-filled-buttons", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/notifications/page.tsx 2
+apps/console/src/app/(console)/page.tsx 2
+apps/console/src/app/(console)/stream-playground/page.tsx 3
+apps/console/src/app/design-system/page.tsx 13

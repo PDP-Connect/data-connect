@@ -1,0 +1,12 @@
+# Files in settings-deployment that still break "page-list-row", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/deployment/server-checks.tsx 2
+apps/console/src/app/(console)/deployment/tokens/plain-token-list.tsx 1
+apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx 1
+apps/console/src/app/(console)/settings/diagnostics.tsx 1
+apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx 1
+apps/console/src/app/(console)/settings/on-card.tsx 1
+apps/console/src/app/(console)/settings/origin-form.tsx 2
+apps/console/src/app/(console)/settings/people/people-roster.tsx 2
+apps/console/src/app/(console)/settings/provider-setup.tsx 1
+apps/console/src/app/(console)/settings/reachability-consent.tsx 2
+apps/console/src/app/(console)/settings/turn-on.tsx 4
