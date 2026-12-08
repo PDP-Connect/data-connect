@@ -1,11 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import { personDate, personDay, personHistoryTime, type PersonClock, type PersonZone, zoneOfClock } from "../history/day-cut.ts";
+import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
-import { type AppAccess, appActiveConnections } from "./app-access.ts";
+import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
 import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
@@ -28,20 +28,8 @@ export function appReadsPhrase(app: AppAccess): string {
 }
 
 /** When an app last read, in the words a row shows: a time, or "Never read". */
-function appReadTime(value: string, now: number, zone: PersonZone, language: string): string {
-  if (!Number.isFinite(Date.parse(value))) return "Time not available";
-  return personDay(value, zone) === personDay(now, zone)
-    ? personHistoryTime(value, zone, language, now)
-    : personDate(value, zone, language, now);
-}
-
-export function appLastReadPhrase(
-  app: Pick<AppAccess, "lastRead">,
-  now: number,
-  zone: PersonZone = 0,
-  language = "en-US"
-): string {
-  return app.lastRead ? `Read ${appReadTime(app.lastRead, now, zone, language)}` : "Never read";
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
+  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
 }
 
 /** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
@@ -78,15 +66,14 @@ export function appRowData(
   }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
-  const zone = clock ? zoneOfClock(clock) : 0;
   const detail = [
     appOriginLine(app),
-    appLastReadPhrase(grouped ?? app, now, zone, language),
+    appLastReadPhrase(grouped ?? app, now),
     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
     grouped ? "" : appAccessEndingSoon(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${appReadTime(app.stoppedAt, now, zone, language)}` : ""}`
+    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
     : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

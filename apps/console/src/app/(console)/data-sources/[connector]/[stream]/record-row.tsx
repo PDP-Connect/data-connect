@@ -3,8 +3,8 @@
 
 import { parseTimestampValue, type RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
-import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
-import { personDateWithYear, personDay, personTime, type PersonZone } from "../../../history/day-cut.ts";
+import { exploreRecordMoment, exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
+import type { PersonZone } from "../../../history/day-cut.ts";
 
 /**
  * One record row of a single stream's page. The page already says whose records
@@ -38,7 +38,9 @@ export function StreamRecordRow({
 }) {
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
   const eventAt = parseTimestampValue(preview?.eventAt);
-  const eventTime = eventAt?.kind === "instant" ? eventAt.dateTime : undefined;
+  const eventTime = eventAt?.kind === "instant"
+    ? { dateTime: eventAt.dateTime, label: exploreRecordMoment(eventAt.dateTime, now, zone, language) }
+    : undefined;
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row
@@ -50,11 +52,7 @@ export function StreamRecordRow({
       time={
         <span>
           {preview?.amount ? <span className="rr-g-record-figure">{preview.amount}</span> : null}
-          {eventTime ? (
-            <time dateTime={eventTime}>
-              {personDateWithYear(personDay(eventTime, zone), language, true)}, {personTime(eventTime, zone, language)}
-            </time>
-          ) : row.time}
+          {eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : row.time}
         </span>
       }
     />
