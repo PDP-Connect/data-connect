@@ -35,9 +35,12 @@ async function query(sql: string, params: unknown[] = []): Promise<Record<string
     );
     return result.rows as Record<string, unknown>[];
   }
-  return getDb()
-    .prepare(sql)
-    .all(...params) as Record<string, unknown>[];
+  const statement = getDb().prepare(sql);
+  if (/^\s*SELECT\b/iu.test(sql)) {
+    return statement.all(...params) as Record<string, unknown>[];
+  }
+  statement.run(...params);
+  return [];
 }
 
 async function addConnection(id: string, owner: string): Promise<void> {

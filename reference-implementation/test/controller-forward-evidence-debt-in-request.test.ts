@@ -217,7 +217,7 @@ async function syncNow(t: TestContext, { inRequest }: { inRequest: boolean }) {
     detailGapStore: {
       listPendingGapsForConnector: () => [pendingGap],
       listPendingGapsForConnectorInstance: () => [pendingGap],
-    } as unknown as NonNullable<Parameters<typeof createController>[0]["detailGapStore"]>,
+    } as unknown as NonNullable<NonNullable<Parameters<typeof createController>[0]>["detailGapStore"]>,
     logger: { error: () => undefined, warn: () => undefined },
     ownerSubjectId: OWNER,
     runConnectorImpl: (opts) => {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { seedSqliteRecordLiveCounts } from "../server/record-live-counts.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import {
@@ -61,7 +61,7 @@ test("Sources reads seeded live counts immediately but preserves the unseeded re
     await save(UNSEEDED, "first");
     await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
-    const options = { includeRunSummaries: false as const, limit: 10, ownerSubjectId: OWNER };
+    const options = { includeRunSummaries: false as const, limit: 10, scope: personScopeFromCheckedSubject(OWNER, "owner_session") };
     const full = async (id: string) => {
       const page = await listConnectorSourcesSummaryPage(null, options);
       const row = page.data.find((summary) => summary.connection_id === id);
