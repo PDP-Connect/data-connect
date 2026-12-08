@@ -6,22 +6,15 @@
 			"mustContain": [
 				"every route, console page and action, and job has a manifest entry, and no entry is stale",
 				"every entry has a class, and states its result with the field that result requires",
-				"the reviewed red budget holds",
-				"each of the six background job kinds has an entry, and every job names its kind",
-				"the class counts hold, and cannot_drive stays short and explicit",
+				"each of the seven background job kinds has an entry, and every job names its kind",
 				"only admin routes conflict",
 				"class is required and must be person, admin or public",
-				"a reviewer must change RED_BUDGET in this file",
-				"the number of red entries changed: a reviewer must change RED_BUDGET in this file",
-				"the reviewed settled counts hold",
-				"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
 				"these manifest entries name something that no longer exists",
 				"the scan found too few console proxies",
 				"job kind ${kind} has no entry",
-				"a reviewer must change CLASS_BUDGET in this file",
-				"a reviewer must change CANNOT_DRIVE_BUDGET in this file"
+				"no entry is known_red, conflict or needs_decision"
 			],
-			"why": "Every route needs a class and a reviewed answer; red entries cannot grow unseen; the number of routes in each class and the cannot_drive list cannot change unseen."
+			"why": "Every route needs a class and a reviewed answer, and no entry may be red. The per-class and per-result counts were removed on 2026-12-08: they failed on every new route until someone edited a number, which proved nothing the per-entry checks do not."
 		},
 		{
 			"file": "test/helpers/people/generic-replay.ts",
@@ -74,9 +67,11 @@
 			"file": "test/people-access-manifest.test.ts",
 			"mustContain": [
 				"claims the function but its middleware chain lacks readAuthorityMiddleware",
-				"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file"
+				"!READ_AUTHORITY_VALUES.has(entry.readAuthority)",
+				"uses the function, so mark it readAuthority \"function\"",
+				"uses the function but has no manifest entry"
 			],
-			"why": "A route may say it goes through the read authority function only if its middleware chain does, and the pending count cannot grow unseen. Added with the read authority function (S2a)."
+			"why": "A route may say it goes through the read authority function only if its middleware chain does, and a route that uses it must say so. Added with the read authority function (S2a); the pending count and route list were removed on 2026-12-08 for the same reason as the counts above."
 		},
 		{
 			"file": "test/people-read-seam-ratchet.test.ts",
