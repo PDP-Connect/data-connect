@@ -102,14 +102,11 @@ const recorder: ConnectorInstallService = {
 	removeLocalSource: async () => { calls.push("local-remove"); },
 	selectLocalSource: async () => { calls.push("local-select"); },
 	status: async () => [],
-	// Only the test that reads the automatic-update answer turns this on; the other tests run against a recorder with no update state.
-	get autoUpdateState() { return exposeUpdateState ? real.autoUpdateState : undefined; },
 	uninstall: async () => { calls.push("uninstall"); },
 	update: (_connectorId, options) => { calls.push("update"); updateOptions.push(options); return Promise.resolve(installed); },
 };
 
 let world: PeopleWorld;
-let exposeUpdateState = false;
 
 before(async () => {
 	dataDir = mkdtempSync(join(tmpdir(), "people-install-person-"));
@@ -270,7 +267,9 @@ test("a stopped sync is reported only to the person whose sync it was, an admin 
 		const row = (JSON.parse(text) as { data: { connectors: Record<string, { may_be_cause: { affects_you: boolean } | null; skipped: { affects_you: boolean } | null }> } }).data.connectors[CONNECTOR];
 		return { row, text };
 	};
-	exposeUpdateState = true;
+	// Only this test gives the recorder the real update state; the others run against a recorder with none.
+	const withState = recorder as { autoUpdateState?: ConnectorInstallService["autoUpdateState"] };
+	withState.autoUpdateState = real.autoUpdateState;
 	try {
 		assert.ok(!world.people.B.admin && world.people.A.admin, "control: A is the admin, B a member");
 		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
@@ -295,7 +294,7 @@ test("a stopped sync is reported only to the person whose sync it was, an admin 
 		assert.equal((await read("B")).row?.may_be_cause?.affects_you, false);
 	} finally {
 		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, maybeCause: undefined, skipped: undefined }));
-		exposeUpdateState = false;
+		delete withState.autoUpdateState;
 	}
 });
 
