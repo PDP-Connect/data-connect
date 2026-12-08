@@ -581,7 +581,7 @@ describe("release workflow", () => {
       artifact_key: "macos-x64",
       pkg_target: "node22-macos-x64",
     })
-    // The Windows installer is stored uncompressed, and Linux bundles only the
+    // The Windows installer is packed with zlib, and Linux bundles only the
     // AppImage, on pull requests only.
     const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
     expect(build).toContain(
@@ -596,7 +596,7 @@ describe("release workflow", () => {
     const prConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
     )
-    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "none" } } } })
+    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )

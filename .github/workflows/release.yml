@@ -408,9 +408,10 @@ jobs:
         with:
           # Pull requests only need to prove that the app bundles and that the
           # bundle verifies, so they skip packaging work nobody consumes:
-          # the Windows installer is stored uncompressed (LZMA takes about 17
-          # minutes on this bundle), and Linux builds the AppImage only, not
-          # the deb. Releases and the merge-candidate build keep all of it.
+          # the Windows installer is packed with zlib (LZMA takes about 17
+          # minutes on this bundle; stored uncompressed it exceeds NSIS's
+          # 2 GB limit), and Linux builds the AppImage only, not the deb.
+          # Releases and the merge-candidate build keep all of it.
           args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
 
       - name: Finalize platform bundles
