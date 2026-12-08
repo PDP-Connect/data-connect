@@ -85,6 +85,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   record_acquisition_provenance: "connector_instance_id",
   record_changes: "connector_instance_id",
   record_derived_repair_pending: "connector_instance_id",
+  record_live_count_offsets: "connector_instance_id",
   record_live_count_seeds: "connector_instance_id",
   record_live_counts: "connector_instance_id",
   records: "connector_instance_id",
