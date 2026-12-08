@@ -369,9 +369,9 @@ export async function seedPostgresRecordLiveCounts(
         difference.set(row.stream, BigInt(row.n));
       }
       for (const row of maintained.rows) {
-        difference.set(row.stream, (difference.get(row.stream) ?? 0n) - BigInt(row.n));
+        difference.set(row.stream, (difference.get(row.stream) ?? BigInt(0)) - BigInt(row.n));
       }
-      return [...difference].filter(([, delta]) => delta !== 0n);
+      return [...difference].filter(([, delta]) => delta !== BigInt(0));
     });
     await hooks.afterSnapshot?.();
     return await inTransaction(client, "BEGIN", async () => {
