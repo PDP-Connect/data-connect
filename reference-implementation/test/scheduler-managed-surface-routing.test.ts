@@ -945,6 +945,54 @@ test("T2b: scheduled managed-connector recovery dispatch preserves recoveryOnly"
   }
 });
 
+test("T2c: a scheduler resume of a saving stop carries its ordinal to the controller route", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-"));
+  try {
+    const connectorPath = writeDummyConnector(tmpDir);
+    const connectorId = "chatgpt";
+    const calls: { id: string; opts: ManagedRunOpts }[] = [];
+    const completedRuns: RunRecord[] = [];
+
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId,
+          connectorInstanceId: connectorId,
+          connectorPath,
+          // A day: the ordinary schedule is not due, so only the saving resume can start this run.
+          intervalMs: 24 * 60 * 60 * 1000,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: 0,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "owner-token",
+        },
+      ],
+      // The newest run stopped because DataConnect could not save; it was the first automatic try.
+      getSavingStop: () => ({ endedAt: Date.now() - 60 * 60 * 1000, tries: 1 }),
+      isManagedConnector: (id) => id === connectorId,
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: (record) => completedRuns.push(record),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: (id, opts) => {
+        calls.push({ id, opts });
+        return { run_id: `run_${Date.now()}`, status: "succeeded", trace_id: "trace-saving-resume" };
+      },
+      schedulerStore: anchorStore(connectorId, Date.now() - 60_000),
+    });
+
+    try {
+      scheduler.start();
+      await waitFor(() => completedRuns.length >= 1, 5000);
+      scheduler.stop();
+      assert.equal(calls[0]?.opts.savingResumeTry, 2, "the second automatic try is stamped as the second");
+    } finally {
+      scheduler.stop();
+    }
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
 // ── T3: browser_surface_queued → SKIP not failure ──────────────────────────
 
 test("T3: waiting_for_browser_surface status maps to skipped RunRecord (not failure-retry)", async () => {
