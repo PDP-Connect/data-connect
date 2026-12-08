@@ -4,6 +4,7 @@
 // Real HTTP/session + durable store boundary, beyond the route's fake adapter.
 // Collection Profile 3.4 and 5.12: advertise support before any run, and keep
 // diagnostic records on the owner surface, uncached and namespace-scoped.
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { REFERENCE_COLLECTION_PROFILE_SUPPORT } from "../runtime/collection-profile-support.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -97,7 +98,7 @@ test("owner can discover profile support and read diagnostics through the real s
       ownerSubjectId: "owner_local",
     });
     const runId = "owner_diagnostic_run";
-    await getDefaultConnectorObservationStore().put({
+    await getDefaultConnectorObservationStore().put(personScopeFromCheckedSubject("owner_local", "owner_session"), {
       connectorId,
       connectorInstanceId: namespace.connectorInstanceId,
       descriptors: { expectations: [], rules: [], steps: [] },

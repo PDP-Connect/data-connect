@@ -34,6 +34,7 @@ import {
   signInAs,
 } from "./world.ts";
 import { scopeFor } from "../scope-for.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 
 const DATASET_COUNT_PATHS = new Map<string, readonly string[]>([
   ["AS GET /_ref/dataset/summary", ["record_count"]],
@@ -360,7 +361,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     ids.receiptId = receipt.receiptId;
   }
   if (template.endsWith("/observations")) {
-    await getDefaultConnectorObservationStore().put({
+    await getDefaultConnectorObservationStore().put(personScopeFromCheckedSubject(p.subject, "owner_session"), {
       connectorId: p.connectorId,
       connectorInstanceId: p.connectionId,
       descriptors: { expectations: [], rules: [], steps: [] },

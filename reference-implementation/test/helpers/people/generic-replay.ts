@@ -1142,7 +1142,7 @@ async function seedPerson(
 		stream: "messages",
 	});
 	ids.receiptId = receipt.receiptId;
-	await getDefaultConnectorObservationStore().put({
+	await getDefaultConnectorObservationStore().put(personScopeFromCheckedSubject(P.subject, "owner_session"), {
 		connectorId: P.connectorId,
 		connectorInstanceId: P.connectionId,
 		descriptors: { expectations: [], rules: [], steps: [] },

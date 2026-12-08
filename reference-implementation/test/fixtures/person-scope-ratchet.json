@@ -477,6 +477,7 @@
     "server/routes/ref-grants.ts#mountRefGrantPackagesGet.app.get(callback)": 1,
     "server/routes/ref-grants.ts#mountRefGrantPackagesList.app.get(callback)": 1,
     "server/routes/ref-grants.ts#mountRefGrantPackagesRevoke.app.post(callback)": 2,
+    "server/routes/ref-run-observations.ts#mountRefRunObservations.app.get(callback)": 1,
     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildRecordsListDeps.queryRecords": 1,
@@ -490,7 +491,8 @@
     "server/routes/rs-read.ts#mountRsRecordDetail.app.get(callback)": 1,
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
-    "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
+    "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
+    "server/stores/connector-observation-store.ts#(module)": 1
   },
   "serverWorkOwnerScopes": {},
   "unscopedPersonalSql": {
@@ -1301,7 +1303,6 @@
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.updateStaticSecretBinding.withPostgresTransaction(callback)": 1,
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.updateStatus.withPostgresTransaction(callback)": 3,
     "server/stores/connector-instance-store.ts#createPostgresConnectorInstanceStore.upsert.withPostgresTransaction(callback)": 2,
-    "server/stores/connector-observation-store.ts#(module)": 14,
     "server/stores/connector-state-store.ts#createPostgresConnectorStateStore.getState": 2,
     "server/stores/connector-state-store.ts#createPostgresConnectorStateStore.putState.withPostgresTransaction(callback)": 3,
     "server/stores/connector-state-store.ts#createSqliteConnectorStateStore.putStateSync.writeTransaction(callback)": 3,

@@ -36,6 +36,7 @@ import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
@@ -6937,8 +6938,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     function writeObservationRecord(snapshot: ObservationSnapshot): Promise<void> {
+      // The person is the owner the run's admitted connection names, not a value from the connector.
       return getDefaultConnectorObservationStore()
-        .put({
+        .put(personScopeFromCheckedSubject(admittedConnection.ownerSubjectId, "owner_session"), {
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
           descriptors: profileDeclaration.descriptors,

@@ -19,6 +19,7 @@ import test, { after, before, mock } from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -212,7 +213,7 @@ async function runStub(
 }
 
 function persistedRecord(runId: string) {
-  return getDefaultConnectorObservationStore().get({
+  return getDefaultConnectorObservationStore().get(personScopeFromCheckedSubject("owner_local", "owner_session"), {
     connectorId: CONNECTOR_ID,
     connectorInstanceId: INSTANCE_ID,
     runId,
@@ -794,11 +795,11 @@ async function terminalEventSeenAtStoreWrite(stub: Stub, runId: string): Promise
   const store = getDefaultConnectorObservationStore();
   const put = store.put.bind(store);
   let terminalSeen: boolean | null = null;
-  const spy = mock.method(store, "put", async (input: Parameters<typeof store.put>[0]) => {
+  const spy = mock.method(store, "put", async (scope: Parameters<typeof store.put>[0], input: Parameters<typeof store.put>[1]) => {
     // PostgreSQL returns a promise here, SQLite a page; await covers both.
     const page = await listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 500 });
     terminalSeen = page.events.some((event) => event.event_type === "run.failed");
-    return put(input);
+    return put(scope, input);
   });
   try {
     await runStub(stub, runId, manifest());
@@ -894,9 +895,9 @@ test("a cancel that lands while the record is being stored cannot split the reco
   const abort = new AbortController();
   const store = getDefaultConnectorObservationStore();
   const put = store.put.bind(store);
-  const spy = mock.method(store, "put", async (input: Parameters<typeof store.put>[0]) => {
+  const spy = mock.method(store, "put", async (scope: Parameters<typeof store.put>[0], input: Parameters<typeof store.put>[1]) => {
     abort.abort();
-    return put(input);
+    return put(scope, input);
   });
   try {
     await runStub(stub, "run_c020_cancel_during_put", manifest(), {}, { cancelSignal: abort.signal });
