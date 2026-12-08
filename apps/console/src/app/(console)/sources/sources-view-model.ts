@@ -656,6 +656,8 @@ export function toSourceInstanceView(
     language?: string;
     now?: Date;
     offset?: number;
+    /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -718,7 +720,7 @@ export function toSourceInstanceView(
   const manifest = options.manifests
     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
     : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -917,6 +919,7 @@ export function toSourcesView(
     language?: string;
     now?: Date;
     offset?: number;
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
