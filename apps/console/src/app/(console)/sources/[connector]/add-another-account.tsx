@@ -15,7 +15,7 @@ export async function AddAnotherAccount({
   connectorKey: string;
   deadlineMs?: number;
 }) {
-  const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false }), deadlineMs));
+  const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false, preferKept: true }), deadlineMs));
   if (!read.available) return <p role="alert">Could not check whether another account can be added. Reload this page to try again.</p>;
   const catalog = read.data;
   if (!catalog) {

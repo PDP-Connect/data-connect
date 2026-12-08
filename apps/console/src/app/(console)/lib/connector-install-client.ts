@@ -116,7 +116,7 @@ function warnSkippedCatalogEntries(skipped: number): void {
   }
 }
 
-async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string): Promise<{
+async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string, preferKept = false): Promise<{
   entries: ConnectorInstallCatalogEntry[];
   fetchedAt: string | null;
   fresh: boolean;
@@ -126,6 +126,7 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string)
 }> {
   const params = new URLSearchParams();
   if (boundedCatalog) { params.set("bounded", "1"); }
+  if (preferKept) { params.set("kept", "1"); }
   if (retryToken) { params.set("retry", retryToken); }
   const query = params.toString();
   const payload = await connectorInstallFetch(`/v1/owner/connector-install/catalog${query ? `?${query}` : ""}`);
@@ -177,10 +178,10 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * when asked for.
  */
 export async function getConnectorInstallSnapshot(
-  { boundedCatalog = false, retryToken, includeLocalSources = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean } = {}
+  { boundedCatalog = false, retryToken, includeLocalSources = false, preferKept = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean; preferKept?: boolean } = {}
 ): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources);
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -189,12 +190,12 @@ export async function getConnectorInstallSnapshot(
   }
 }
 
-async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    fetchInstallCatalog(boundedCatalog, retryToken).catch((err: unknown) => {
+    fetchInstallCatalog(boundedCatalog, retryToken, preferKept).catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
         return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };

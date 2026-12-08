@@ -146,7 +146,10 @@ export function mountOwnerConnectorInstall(
     const bounded = req.query?.bounded === "1";
     let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
-      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+      const viewForRequest = req.query?.kept === "1"
+        ? options.service.displayCatalogView ?? options.service.catalogView
+        : options.service.catalogView;
+      read = viewForRequest?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
         options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
       const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
       if (view === "loading") {
