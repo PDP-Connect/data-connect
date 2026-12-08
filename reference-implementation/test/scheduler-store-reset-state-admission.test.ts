@@ -27,6 +27,8 @@ import {
   createPostgresSchedulerStore,
   createSchedulerStore,
   createSqliteSchedulerStore,
+  postgresResetCursorsStatement,
+  sqliteResetCursorsStatement,
 } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -187,5 +189,32 @@ eachBackend("person B's reset of person A's connection deletes none of A's curso
     await scheduler.getActiveRun(personA, scope.connectorInstanceId),
     null,
     "no run admitted on A's connection"
+  );
+
+  // Inside the reset, the refused claim rolls the cursor delete back, so the delete's own owner filter is checked
+  // alone: the same statement, run with B's scope, deletes none of A's cursors; run with A's, it deletes them.
+  await state.putState(scope, { $collection_scope: { since: "2026-01-01T00:00:00.000Z" } });
+  const resetCursors = async (person: typeof personA) => {
+    if (isPostgresStorageBackend()) {
+      const statement = postgresResetCursorsStatement(person, scope.connectorInstanceId);
+      await postgresQuery(statement.sql, [...statement.params]);
+    } else {
+      const statement = sqliteResetCursorsStatement(person, scope.connectorInstanceId);
+      getDb()
+        .prepare(statement.sql)
+        .run(...statement.binds);
+    }
+  };
+  await resetCursors(personB);
+  assert.deepEqual(
+    (await state.getState(scope)).state,
+    { $collection_scope: { since: "2026-01-01T00:00:00.000Z" }, issues: { cursor: "a-cursor" } },
+    "B's cursor delete leaves A's cursor"
+  );
+  await resetCursors(personA);
+  assert.deepEqual(
+    (await state.getState(scope)).state,
+    { $collection_scope: { since: "2026-01-01T00:00:00.000Z" } },
+    "A's own cursor delete clears A's cursor and keeps the collection boundary"
   );
 });

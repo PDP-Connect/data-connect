@@ -544,6 +544,35 @@ interface SchedulerRunHistoryRow extends Record<string, unknown> {
 }
 
 /**
+ * The cursor delete a reset runs before it claims the run: the person's own
+ * connection only, and never the owner-declared collection boundary. A test
+ * runs it alone, because inside the reset a refused claim rolls it back and
+ * would hide a missing owner filter.
+ */
+export function sqliteResetCursorsStatement(
+  scope: PersonScope,
+  connectorInstanceId: string
+): { readonly binds: readonly string[]; readonly sql: string } {
+  const person = sqlitePersonConnectionFilter(scope);
+  return {
+    binds: [connectorInstanceId, ...person.binds],
+    sql: `DELETE FROM connector_state WHERE connector_instance_id = ? AND stream <> '$collection_scope' AND ${person.sql}`,
+  };
+}
+
+/** The PostgreSQL form of `sqliteResetCursorsStatement`. */
+export function postgresResetCursorsStatement(
+  scope: PersonScope,
+  connectorInstanceId: string
+): { readonly params: readonly string[]; readonly sql: string } {
+  const person = postgresPersonConnectionFilter(scope, 2);
+  return {
+    params: [connectorInstanceId, person.param],
+    sql: `DELETE FROM connector_state WHERE connector_instance_id = $1 AND stream <> '$collection_scope' AND ${person.sql}`,
+  };
+}
+
+/**
  * Schedules whose generation change failed to reach the database. The change is
  * what invalidates the automatic runs a stop left queued, so until it lands the
  * schedule is reported as `invalidationPending` and admission refuses it.
@@ -1464,16 +1493,14 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     resetStateAndUpsertActiveRun(scope, record) {
-      const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
-      const person = sqlitePersonConnectionFilter(scope);
-      const resetSql = `DELETE FROM connector_state WHERE connector_instance_id = ? AND stream <> '$collection_scope' AND ${person.sql}`;
+      const reset = sqliteResetCursorsStatement(scope, record.connector_instance_id ?? record.connector_id);
       const claim = sqliteActiveRunClaim(scope, record);
       return withConnectorLifecycleLockSync(connectorLifecycleDataDir(), record.connector_id, () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
         try {
           return writeTransaction(() => {
             // REVIEWED-DYNAMIC: the former reset-connector-state-by-instance.sql with the person filter.
-            execDynamicSqlAcknowledged(resetSql, [connectorInstanceId, ...person.binds]);
+            execDynamicSqlAcknowledged(reset.sql, reset.binds);
             // REVIEWED-DYNAMIC: built by sqliteActiveRunClaim; every value is bound.
             const result = execDynamicSqlAcknowledged(claim.sql, claim.binds);
             if (result.changes === 0) throw new ActiveRunConflictRollback();
@@ -2292,15 +2319,13 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     },
 
     async resetStateAndUpsertActiveRun(scope, record) {
-      const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
-      const person = postgresPersonConnectionFilter(scope, 2);
-      const resetSql = `DELETE FROM connector_state WHERE connector_instance_id = $1 AND stream <> '$collection_scope' AND ${person.sql}`;
+      const reset = postgresResetCursorsStatement(scope, record.connector_instance_id ?? record.connector_id);
       const claim = postgresActiveRunClaim(scope, record);
       return await withConnectorLifecycleLock(connectorLifecycleDataDir(), record.connector_id, async () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
         try {
           await withPostgresTransaction(async (client) => {
-            await client.query(resetSql, [connectorInstanceId, person.param]);
+            await client.query(reset.sql, [...reset.params]);
             const result = await client.query(claim.sql, claim.params);
             if ((result.rowCount ?? 0) === 0) throw new ActiveRunConflictRollback();
           });
