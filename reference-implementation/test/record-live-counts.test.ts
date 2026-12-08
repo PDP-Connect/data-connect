@@ -26,7 +26,9 @@ import {
   installPostgresRecordLiveCounts,
   installSqliteRecordLiveCounts,
   readPostgresRecordLiveCounts,
+  readPostgresRecordLiveCountsBatch,
   readSqliteRecordLiveCounts,
+  readSqliteRecordLiveCountsBatch,
   seedPostgresRecordLiveCounts,
   seedSqliteRecordLiveCounts,
 } from "../server/record-live-counts.ts";
@@ -243,6 +245,26 @@ const INSERT_CONNECTOR = "INSERT INTO connectors (connector_id, manifest) VALUES
 const INSERT_CONNECTION = `INSERT INTO connector_instances
   (connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
   VALUES (?, 'owner', 'probe', 'Probe', 'account', ?, '${NOW}', '${NOW}')`;
+
+test("SQLite: a batch read matches the single reads, including unseeded and empty connections", () => {
+  initDb(":memory:");
+  try {
+    sqliteRun("INSERT_LIVE", [SOURCE, "messages", "m1"]);
+    sqliteRun("INSERT_LIVE", [SOURCE, "photos", "p1"]);
+    seedSqlite(SOURCE);
+    seedSqlite("empty");
+    const ids = [SOURCE, OTHER, "empty"];
+    const batch = readSqliteRecordLiveCountsBatch(SCOPE, sqlite(), ids);
+    assert.deepEqual(
+      [...batch],
+      ids.map((id) => [id, readSqliteRecordLiveCounts(SCOPE, sqlite(), id)])
+    );
+    assert.deepEqual(batch.get("empty"), []);
+    assert.equal(batch.get(OTHER), null);
+  } finally {
+    closeDb();
+  }
+});
 
 test("SQLite: the maintenance round seeds every connection without a trusted count, within its limit", async () => {
   initDb(":memory:");
@@ -536,6 +558,31 @@ test("PostgreSQL: the maintenance round seeds every connection without a trusted
         "a connection with no records counts zero"
       );
       assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, "orphan"), null);
+    });
+  });
+});
+
+test("PostgreSQL: a batch read matches the single reads, including offsets, unseeded and empty connections", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 1, async ([client]) => {
+      assert.ok(client);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "photos", "p1"]);
+      await loseCounts(client, SOURCE);
+      assert.equal(await seedPg(client, SOURCE), "seeded");
+      assert.equal(await seedPg(client, "empty"), "seeded");
+      const ids = [SOURCE, OTHER, "empty"];
+      const batch = await readPostgresRecordLiveCountsBatch(SCOPE, client, ids);
+      const singles = await Promise.all(ids.map(async (id) => [id, await readPostgresRecordLiveCounts(SCOPE, client, id)]));
+      assert.deepEqual([...batch], singles);
+      assert.deepEqual(batch.get(SOURCE), [
+        { liveCount: 1, stream: "messages" },
+        { liveCount: 1, stream: "photos" },
+      ]);
+      assert.deepEqual(batch.get("empty"), []);
+      assert.equal(batch.get(OTHER), null);
     });
   });
 });
