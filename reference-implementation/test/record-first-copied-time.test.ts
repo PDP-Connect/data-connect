@@ -19,7 +19,7 @@ import {
 } from "../server/explore-timeline-substrate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, forgetPostgresReadIndexValidity, initPostgresStorage, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
 import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -110,6 +110,11 @@ async function makePreColumnRow(backend: Backend, key: string): Promise<void> {
 
 async function contract(backend: Backend) {
   const registeredConnectorId = await registerConnector(manifest);
+  if (backend === "postgres") {
+    // The undated count waits for its partial index; build the read-path indexes as a start-up does.
+    await runPostgresRunHistoryIndexMaintenance();
+    forgetPostgresReadIndexValidity();
+  }
   const instances = backend === "postgres" ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
   await instances.upsert({ connectorId, connectorInstanceId, createdAt: T1, displayName: "Fixture", ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     sourceBinding: { account: "fixture" }, sourceBindingKey: "fixture", sourceKind: "account", status: "active", updatedAt: T1 });
