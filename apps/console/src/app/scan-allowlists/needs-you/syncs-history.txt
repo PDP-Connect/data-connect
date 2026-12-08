@@ -1,0 +1,9 @@
+# Files in syncs-history that still break "needs-you". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/schedules/schedule-presentation.ts
+apps/console/src/app/(console)/schedules/schedule-row.tsx
+apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+apps/console/src/app/(console)/syncs/[runId]/run-detail-labels.ts
+apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+apps/console/src/app/(console)/syncs/history-runs.tsx
+apps/console/src/app/(console)/syncs/syncs-model.ts
+apps/console/src/app/(console)/syncs/syncs-view.tsx
