@@ -370,7 +370,7 @@ test("disable uses operator-supplied reason when provided", async () => {
   const store = makeStore();
   const id = seedSubscription(store);
   const out = await executeRefClientEventSubscriptionsDisable(
-    { reason: "loop_suspected", subscriptionId: id },
+    { reason: "loop_suspected", scope: DISABLE_SCOPE, subscriptionId: id },
     disableDeps(store)
   );
   assert.equal(out.disabledReason, "loop_suspected");
@@ -384,7 +384,7 @@ test("disable is idempotent on already-disabled subscriptions", async () => {
     status: "disabled",
   });
   const out = await executeRefClientEventSubscriptionsDisable(
-    { reason: "should_be_ignored", subscriptionId: id },
+    { reason: "should_be_ignored", scope: DISABLE_SCOPE, subscriptionId: id },
     disableDeps(store)
   );
   assert.equal(out.wasAlreadyDisabled, true);

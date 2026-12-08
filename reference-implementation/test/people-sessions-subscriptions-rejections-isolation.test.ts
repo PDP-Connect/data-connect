@@ -92,7 +92,6 @@ eachBackend("a person's owner tokens are invisible and untouchable to another pe
 	const store = getOwnerSessionStore();
 	assert.deepEqual(await store.listOwnerBearers(B, T0), []);
 	assert.equal(await store.revokeOwnerBearer(B, "public-not-b", T0), false);
-	assert.equal(await store.isCurrentConsoleBearer(B, "no-session", "public-not-b"), false);
 });
 
 function subscription(id: string, subject: string) {

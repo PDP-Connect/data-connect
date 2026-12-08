@@ -1838,7 +1838,7 @@ test("SQLite deleteConnection rolls back record-rejection receipt and quota when
       connectorId: "reddit",
       connectorInstanceId: "cin_atomic",
       inputIndex: 0,
-      ownerSubjectId: "owner_1",
+      scope: personScopeFromCheckedSubject("owner_1", "owner_session"),
       rawLine: '{"id":"bad"}',
       reasonCode: "invalid_record_identity",
       stream: "s",
