@@ -25,6 +25,7 @@ test("only the admin can read and change host settings through the console reach
 	};
 	let changes = 0;
 	const service = {
+		publishedOrigins: () => [],
 		hostSettings: async () => ({ known: true, value: settings }),
 		applyHostSettings: async ({ mode, port }: Pick<HostSettings, "mode"> & { port: number | null }) => {
 			changes++;

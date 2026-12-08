@@ -1067,3 +1067,76 @@ test("an expired proof is not On while an unrelated stop prevents its recheck", 
     await act(async () => {});
   }, t);
 })
+
+// What the relay library wrote for a temporary address it still holds but cannot prove (rehearsal picture 50).
+const libraryText = "Verify the public HTTPS trial. Gozar requires an independent challenge over TLS; the SSH process and known-hosts are fine.";
+const stuckState = (remedyId: string, providerId: string | null = null) => {
+  const route = routeAt({ providerId });
+  return ok({
+    routes: [{
+      ...route,
+      presentation: { label: "Unpublished", actions: [], reason: null },
+      binding: { ...route.binding, remedy: { id: remedyId, label: "Verify trial", instructions: libraryText, disclosure: { text: "" } } },
+      verification: { ...route.verification, status: "unverified" },
+    }],
+    reasons: {},
+    starting: false,
+    services: [],
+    lifecycle: lifecycle("unknown"),
+    operations: [],
+  });
+};
+
+test("a temporary address that stopped says so in our words, and the main button turns it on again", async (t) => {
+  // The way decides, not the library's remedy id: this one is an id the console has never heard of.
+  await withScreen(host({ "/state": () => stuckState("some-future-remedy", "localhost-run") }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./);
+    assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
+    assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+    assert.ok(![...container.querySelectorAll("button")].some((node) => node.textContent === "Check again"), "a check of the same address cannot help");
+    const copies = [...container.querySelectorAll("button")].filter((node) => node.textContent === "Copy details for support");
+    assert.equal(copies.length, 1, "the library's text goes only to the card's one support copy");
+    assert.ok((await copySupport(container)).includes(libraryText));
+  }, t);
+});
+
+test("a cause we have no sentence for reads the plain sentence, never the library's text", async (t) => {
+  await withScreen(host({ "/state": () => stuckState("verify-trial", "made-up-lasting-way") }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /This address stopped working\. Turn it on again\./);
+    assert.doesNotMatch(text(), /temporary address stopped|Not confirmed yet|Gozar|TLS|known-hosts/);
+    assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+  }, t);
+});
+
+test("the cleanup advice is in the support details, not on the card", async (t) => {
+  const route = {
+    ...routeAt({ state: "released", expiresAt: null }),
+    routeState: "inactive",
+    cleanup: { state: "unconfirmed", nextAction: { id: "retry-route-cleanup", label: "Made-up cleanup advice", supportCode: "made-up-close" } },
+    verification: { ...routeAt().verification, status: "unverified" },
+  };
+  const state = ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle("unknown"), operations: [] });
+  await withScreen(host({ "/state": () => state }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    const card = container.cloneNode(true) as Element;
+    for (const node of card.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.doesNotMatch(card.textContent ?? "", /Made-up cleanup advice|made-up-close/);
+    assert.ok((await copySupport(container)).includes("Cleanup advice: Made-up cleanup advice (support code: made-up-close)"));
+  }, t);
+});
+
+test("while the first check after turning on runs, the card says Turning on and that it is checking", async (t) => {
+  const route = routeAt();
+  const checking = ok({
+    // The server's presentation calls a route that has not passed its check unpublished.
+    routes: [{ ...route, routeState: "detected", presentation: { label: "Unpublished", actions: [], reason: null }, verification: { ...route.verification, status: "unverified", observedAt: null } }],
+    reasons: {}, starting: false, services: [], lifecycle: lifecycle("checking"), operations: [],
+  });
+  await withScreen(host({ "/state": () => checking }), async ({ text }) => {
+    assert.match(text(), /Turning on/);
+    assert.match(text(), /Checking that the address works…/);
+    assert.doesNotMatch(text(), /Not confirmed yet|Needs your action/);
+  }, t);
+});

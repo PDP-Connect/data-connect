@@ -1,0 +1,6 @@
+# Files in vendor-server that still break "dates". Delete a line when its file is fixed; never add one.
+reference-implementation/vendor/display/src/identity/approval-words.ts
+reference-implementation/vendor/display/src/record/record-preview.ts
+reference-implementation/vendor/display/src/time/timestamp.ts
+reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts
+reference-implementation/vendor/operator-ui/src/explore/over-time-chart.ts

@@ -158,6 +158,8 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal(everyone.length, 2);
   const invited = everyone.find((person) => person.signInName === result.signInName);
   assert.equal(invited?.hasRecoveryCode, true);
+  const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE person_id = ?", [invited?.personId]);
+  assert.equal(source?.name_source, "invite", "joining without typing a name keeps the admin's invitation name, which is not the person's own choice");
   assert.equal(invited?.isAdmin, false);
   assert.ok(invited?.lastSignedInAt);
   assert.equal((await request(previewPath, { token })).status, 404);
@@ -168,6 +170,22 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 404);
   assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
+});
+
+test("a name left as the invitation made it stays the admin's; an edited name is the person's own", async () => {
+  const untouched = await issue("Pat");
+  const edited = await issue("Quinn");
+  const same = await request(acceptPath, { token: untouched.token, name: "Pat", signInName: "pat-untouched", password });
+  const changed = await request(acceptPath, { token: edited.token, name: "Quinn Rivera", signInName: "quinn-edited", password });
+  assert.equal(same.status, 201);
+  assert.equal(changed.status, 201);
+  const sources = await sqlAll<{ sign_in_name: string; name: string; name_source: string }>(
+    "SELECT sign_in_name, name, name_source FROM people WHERE sign_in_name IN ('pat-untouched', 'quinn-edited') ORDER BY sign_in_name",
+  );
+  assert.deepEqual(sources, [
+    { sign_in_name: "pat-untouched", name: "Pat", name_source: "invite" },
+    { sign_in_name: "quinn-edited", name: "Quinn Rivera", name_source: "typed" },
+  ]);
 });
 
 test("the invite names the admin who made it, and no one while the admin still has the placeholder name", async () => {
