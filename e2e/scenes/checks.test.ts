@@ -47,9 +47,12 @@ test("approval order finds the keep sentence with the real app name in the middl
   try {
     await page.setContent(`
       <main>
-        <div data-account-head>Steam</div>
+        <h2>Who is asking</h2>
         <h2>For how long</h2>
+        <h2>After you allow</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+        <h2>What it can read</h2>
+        <div data-account-head>Steam</div>
         <div><button>Allow</button><button>Don't allow</button></div>
       </main>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
