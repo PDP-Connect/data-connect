@@ -1075,7 +1075,7 @@ const stuckState = (remedyId: string) => {
   return ok({
     routes: [{
       ...route,
-      presentation: { label: "Not confirmed" },
+      presentation: { label: "Unpublished", actions: [], reason: null },
       binding: { ...route.binding, remedy: { id: remedyId, label: "Verify trial", instructions: libraryText, disclosure: { text: "" } } },
       verification: { ...route.verification, status: "unverified" },
     }],
@@ -1094,7 +1094,9 @@ test("a temporary address that stopped says so in our words, and the main button
     assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
     assert.ok(![...container.querySelectorAll("button")].some((node) => node.textContent === "Check again"), "a check of the same address cannot help");
-    assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Copy details for support"), "the library's text goes only to the support details");
+    const copies = [...container.querySelectorAll("button")].filter((node) => node.textContent === "Copy details for support");
+    assert.equal(copies.length, 1, "the library's text goes only to the card's one support copy");
+    assert.ok((await copySupport(container)).includes(libraryText));
   }, t);
 });
 
@@ -1110,12 +1112,13 @@ test("a cause we have no sentence for reads the plain sentence, never the librar
 test("while the first check after turning on runs, the card says Turning on and that it is checking", async (t) => {
   const route = routeAt();
   const checking = ok({
-    routes: [{ ...route, routeState: "checking", verification: { ...route.verification, status: "unverified", observedAt: null } }],
+    // The server's presentation calls a route that has not passed its check unpublished.
+    routes: [{ ...route, routeState: "detected", presentation: { label: "Unpublished", actions: [], reason: null }, verification: { ...route.verification, status: "unverified", observedAt: null } }],
     reasons: {}, starting: false, services: [], lifecycle: lifecycle("checking"), operations: [],
   });
   await withScreen(host({ "/state": () => checking }), async ({ text }) => {
     assert.match(text(), /Turning on/);
-    assert.match(text(), /Checking that the address works\.\.\./);
+    assert.match(text(), /Checking that the address works…/);
     assert.doesNotMatch(text(), /Not confirmed yet|Needs your action/);
   }, t);
 });

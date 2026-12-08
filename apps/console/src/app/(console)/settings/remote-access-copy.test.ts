@@ -271,6 +271,7 @@ test("what the relay library wrote about a cause never reaches the page, only th
     const copy = container.cloneNode(true) as Element;
     for (const node of copy.querySelectorAll("[data-diagnostics]")) node.remove();
     assert.ok(!(copy.textContent ?? "").includes(instructions), copy.textContent ?? "");
+    assert.ok((await copySupport(container)).includes(instructions), "the library's text is kept for support");
   });
   const html = renderToStaticMarkup(
     createElement(TurnOnCard, {

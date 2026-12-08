@@ -115,8 +115,25 @@ test("when nothing can be done the card does not say Needs your action", () => {
 test("the first check after turning on reads Turning on, with its own line", () => {
   const route: RouteDisplayInput = { state: "starting", routeState: "starting", cleanup: { state: "none" }, verification: { status: "unverified", vantage: "this-device", observedAt: null } };
   assert.equal(routeHeadline(route, "checking", false), "Turning on");
-  assert.equal(CHECKING_LINE, "Checking that the address works...");
+  assert.equal(CHECKING_LINE, "Checking that the address works…");
   assert.equal(routeCardProofLine(route, Date.now()), null);
+});
+
+test("the first check reads Turning on even though the server calls the route unpublished, and a finished check that failed does not", () => {
+  const unpublished = { label: "Unpublished", actions: [], reason: null } as RouteDisplayInput["presentation"];
+  const fresh: RouteDisplayInput = {
+    state: "usable", routeState: "detected", cleanup: { state: "none" }, presentation: unpublished,
+    verification: { status: "unverified", vantage: "public", observedAt: null },
+  };
+  for (const phase of ["applying", "detected", "checking"]) assert.equal(routeHeadline(fresh, phase, false), "Turning on", phase);
+  // A check that finished and failed is not a resting "Not confirmed yet": it needs the person, with its sentence.
+  const failed = { ...fresh, verification: { ...fresh.verification, observedAt: "2026-11-18T07:08:13.767Z" } };
+  assert.equal(routeHeadline(failed, "failed", false), "Needs your action");
+  assert.equal(routeHeadline(failed, "checking", false), "Needs your action", "a later re-check of a failed address does not flip back to Turning on");
+  assert.equal(needsActionSentence(failed, { headline: "Needs your action", attention: null, proofRefreshUnsupported: false }), STOPPED_SENTENCE);
+  // An attention or an unsupported re-check still outranks it.
+  assert.equal(routeHeadline(fresh, "checking", true), "Needs your action");
+  assert.equal(routeHeadline(fresh, "checking", false, "lost"), "Needs your action");
 });
 
 test("the one lifetime is the server's expiry, formatted local; nothing is computed from a label", () => {

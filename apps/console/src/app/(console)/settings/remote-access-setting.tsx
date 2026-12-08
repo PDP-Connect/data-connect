@@ -17,7 +17,7 @@ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } fr
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
-import { serviceName, wayTitle as ourWayTitle } from "./way-text.ts";
+import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way-text.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
@@ -164,6 +164,9 @@ function BlockedWay({ title, reason, link }: { title: string; reason?: string; l
     </div>
   );
 }
+
+/** How long the page waits before it runs an unfinished startup check again by itself, on an install that never had an address. */
+const AUTO_CHECK_RETRY_MS = 30_000;
 
 /** Getting a way ready touches the host and sometimes the service's own servers; past this the page stops waiting. */
 const PREPARE_DEADLINE_MS = 60_000;
@@ -1340,10 +1343,14 @@ export function RemoteAccessSetting({
     </>
   );
   const autoCheck = Boolean(inventory) && neverSetUp && recoveryBlocked && !permissionsBlocked && state.recovery?.actions.includes("check") === true && !checkingEarlier && !error;
-  const autoChecked = useRef(false);
+  // When the last automatic check ran. A check that leaves the startup check unfinished is run again on a
+  // later poll, at most every AUTO_CHECK_RETRY_MS, since the page offers no button for it on such an install.
+  const autoCheckedAt = useRef<number | null>(null);
   useEffect(() => {
-    if (!autoCheck || autoChecked.current) return;
-    autoChecked.current = true;
+    if (!autoCheck) return;
+    const now = Date.now();
+    if (autoCheckedAt.current !== null && now - autoCheckedAt.current < AUTO_CHECK_RETRY_MS) return;
+    autoCheckedAt.current = now;
     void checkEarlierAddresses();
   });
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
@@ -1475,7 +1482,7 @@ export function RemoteAccessSetting({
             {unsupportedPlatform !== null || platformUnknown ? <PlatformNotice platform={unsupportedPlatform} /> : <>
             <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
             {inventory && assistantReach === "internet" && !recommended && pinned === null ? (
-              <p className="rr-g-text-body" role="status">{assistantName ?? "Your assistant"} needs an address that stays the same. Tailscale gives you one with a free account.</p>
+              <p className="rr-g-text-body" role="status">{stableAddressNeeded(assistantName ?? "Your assistant")}</p>
             ) : null}
             {inventory ? <WaysList assistant={assistantName} assistantReach={assistantReach} home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
@@ -1589,8 +1596,8 @@ export function RemoteAccessSetting({
           </h3>
           <p className="rr-g-text-body" role="status">
             {cancel === "unconfirmed"
-              ? "Couldn't confirm remote access is off. This address may still work."
-              : "We lost track of the address. It may still be on."}
+              ? "Couldn't confirm remote access is off. This address may still work. Check and turn it off."
+              : "We lost track of the address. It may still be on. Turn it off to be sure."}
           </p>
           {cancel === null && operation.failureCode ? <p className="rr-g-text-body">{publicError(operation.failureCode).message}</p> : null}
           {cancel === null && operation.recovery ? <p className="rr-g-text-body">{publicError(operation.recovery.reason).message}</p> : null}
@@ -1668,20 +1675,20 @@ export function RemoteAccessSetting({
               </p>
               <ConsentFacts facts={knownFacts} providerId={route.providerId} />
               <UnknownFactsCount count={unknownFacts} service={serviceLabel} />
+              {/* What the relay library wrote about the cause is for support only: the card says its own sentence. */}
+              {route.binding.remedy ? (
+                <>
+                  <p>Service advice: {route.binding.remedy.label}</p>
+                  <p className="whitespace-pre-wrap break-words">
+                    {route.binding.remedy.instructions ?? route.binding.remedy.help ?? route.binding.remedy.disclosure.text}
+                  </p>
+                </>
+              ) : null}
             </>
           );
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           const extras = (
             <>
-              {/* What the relay library wrote about the cause is for support only: the card says its own sentence. */}
-              {route.binding.remedy ? (
-                <Diagnostics label="Details for support">
-                  <p>{route.binding.remedy.label}</p>
-                  <p className="whitespace-pre-wrap break-words">
-                    {route.binding.remedy.instructions ?? route.binding.remedy.help ?? route.binding.remedy.disclosure.text}
-                  </p>
-                </Diagnostics>
-              ) : null}
               {route.cleanup.nextAction ? (
                 <p className="pdpp-caption whitespace-pre-wrap break-words">
                   {plain(route.cleanup.nextAction.label)}

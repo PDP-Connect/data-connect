@@ -51,6 +51,19 @@ function endedWithUnconfirmedCleanup(route: RouteDisplayInput, phase?: string | 
     (route.state === "released" || phaseStatus[phase ?? route.routeState] === "Off");
 }
 
+// Lifecycle phases in which the host is still bringing a new address up or checking it.
+const comingUp: ReadonlySet<string> = new Set(["applying", "starting", "detected", "checking"]);
+
+/**
+ * True while the first check of a new address runs: the host is still bringing it up or checking it,
+ * and no check of it has finished yet. The server's presentation calls such a route unpublished, but
+ * there is nothing for the person to do until that check passes or fails.
+ */
+export function firstCheckRunning(route: Pick<RouteDisplayInput, "verification">, lifecyclePhase: string | null): boolean {
+  return lifecyclePhase !== null && comingUp.has(lifecyclePhase) &&
+    route.verification.status !== "verified" && route.verification.observedAt === null;
+}
+
 // A released route with confirmed cleanup is settled. The lifecycle phase can
 // still read "unknown" then, because it also waits for local confinement, which
 // Details → Diagnostics reports.
@@ -63,6 +76,7 @@ export function routeHeadline(
   if (proofRefreshUnsupported || attention) return "Needs your action";
   if (route.state === "released" && route.cleanup.state === "confirmed") return "Off";
   if (lifecyclePhase !== "stopping" && endedWithUnconfirmedCleanup(route, lifecyclePhase)) return "Needs your action";
+  if (firstCheckRunning(route, lifecyclePhase)) return "Turning on";
   const shown = route.presentation
     ? route.presentation.label === "Verified" ? "On" : "Needs your action"
     : phaseStatus[lifecyclePhase ?? route.routeState] ?? "Needs your action";
@@ -169,7 +183,7 @@ export function routeCardProofLine(
 }
 
 /** Under "Turning on" while the first check of a new address runs. */
-export const CHECKING_LINE = "Checking that the address works...";
+export const CHECKING_LINE = "Checking that the address works…";
 
 /** The only sentences a person reads when an address stopped, whatever the relay library said. */
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
