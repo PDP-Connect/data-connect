@@ -569,7 +569,10 @@ describe("release workflow", () => {
 
     // Intel macOS is skipped on pull requests only; every other event builds it.
     const intelLeg = workflow.match(
-      /^ {10}- \$\{\{ github\.event_name == 'pull_request' && fromJSON\('\{\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
+      /^ {10}- \$\{\{ github\.event_name == 'pull_request' && fromJSON\('\{"artifact_key":"macos-arm64"\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
+    )
+    expect(workflow).toContain(
+      `        artifact_key: \${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}\n`
     )
     expect(intelLeg).not.toBeNull()
     expect(JSON.parse(intelLeg?.[1] ?? "")).toMatchObject({
