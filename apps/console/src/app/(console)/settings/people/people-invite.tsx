@@ -262,7 +262,7 @@ function InvitePanel({
           {desktop ? <p>This DataConnect runs on this computer. Others can use it while this computer is on.</p> : null}
           {hasOutsideAddress ? null : (
             <IcDialogDescription>
-              Remote access is not turned on. Other people can only reach this DataConnect from the same network.{" "}
+              Other people can only reach this DataConnect from the same network.{" "}
               <Link href="/settings/remote-access">Remote access</Link>
             </IcDialogDescription>
           )}

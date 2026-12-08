@@ -31,7 +31,7 @@ mock.module(new URL("../owner-password-first-setup-actions.ts", import.meta.url)
 
 const doc = dom.window.document;
 const UNREACHABLE = "Other people cannot reach this DataConnect yet. Turn on remote access first.";
-const SAME_NETWORK = "Remote access is not turned on. Other people can only reach this DataConnect from the same network.";
+const SAME_NETWORK = "Other people can only reach this DataConnect from the same network.";
 
 async function openInvite(props: { canInvite: boolean; outside: boolean; desktop: boolean }) {
   const { PeopleInvite } = await import("./people-invite.tsx");
@@ -71,6 +71,7 @@ test("a private-network address makes a link with the same-network note; a publi
   assert.ok(lan.includes("Make invite link"));
   assert.ok(lan.includes(SAME_NETWORK), lan);
   assert.equal(lan.includes("home network"), false);
+  assert.equal(lan.includes("Remote access is not turned on."), false);
   const outside = await openInvite({ canInvite: true, outside: true, desktop: false });
   assert.ok(outside.includes("Make invite link"));
   assert.equal(outside.includes("from the same network"), false);
