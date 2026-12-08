@@ -498,7 +498,7 @@ test("the main state, with library and server values full of codes, shows none",
     assert.match(text, /Needs your action/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
     assert.match(text, /has a path that is too long/);
-    assert.match(text, /Works from the internet · checked (just now|\d+ (min|hr|days?) ago)/);
+    assert.match(text, /Works from the internet · checked (just now|\d+ (minutes?|hours?|days?) ago|yesterday|[A-Z][a-z]{2} \d+)/);
     assert.doesNotMatch(text, /Staged configuration|Reload draft|Commit and review route|Host settings/);
     // Host internals live under Details.
     const details = await copySupport(container);

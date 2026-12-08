@@ -1286,18 +1286,18 @@ test("every duration posts the displayed terms and custom dates enforce server b
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
   else if (expiry === "custom") {
    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-GB", {
+   const cutoff = new Intl.DateTimeFormat("en-US", {
     day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
    }).format(new Date(date + "T23:59:59.999Z"));
    assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
   }
-  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
  }
@@ -1489,7 +1489,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1615,7 +1615,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
         const sentence = durationMs
-          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
