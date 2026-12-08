@@ -19,6 +19,9 @@ head="${3:-}"
 # before main, because PRs into integration may run only affected files.
 if [[ "$event" != pull_request || "$base" == integration || "$base" == feat/people || "$base" == feat/people-* ||
   "$base" == people/* || "$base" == design/set1-on-integration-* || ("$base" == main && "$head" == integration) ]]; then
+  # Read any piped path list before exiting, so a caller still writing it
+  # never gets EPIPE.
+  [[ "${POSTGRES_LANE_GATE_PATHS:-}" == stdin ]] && cat >/dev/null
   echo run=true
   exit 0
 fi
