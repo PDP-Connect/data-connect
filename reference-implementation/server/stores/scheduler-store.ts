@@ -47,7 +47,7 @@ import {
   type PersonScope,
   postgresPersonConnectionFilter,
   requirePersonScope,
-  requireStorageScope,
+  requireSystemScope,
   type SystemScope,
   sqlitePersonConnectionFilter,
 } from "../person-scope.ts";
@@ -722,13 +722,6 @@ function activeRunInsertParameters(record: ActiveRunRecord): (string | number)[]
 /** A person entry's write that the person filter refused: the connection is another person's. */
 function refusedConnection(connectorInstanceId: string): Error {
   return new Error(`SchedulerStore: connection ${connectorInstanceId} belongs to another person`);
-}
-
-/** Refuses anything but a system scope made by server/person-scope.ts. */
-function requireSystemScope(system: SystemScope): void {
-  if (requireStorageScope(system).kind !== "system") {
-    throw new TypeError("an install-wide scope is required");
-  }
 }
 
 /** A source event admits a run for the person who owns the source, and for no one else. */
