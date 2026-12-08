@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_TEST_CONCURRENCY = 2;
+const MAX_TEST_CONCURRENCY = 64;
 
 /**
  * Bounds `node --test` to two files at a time, so a developer machine running
@@ -16,10 +17,13 @@ function testConcurrency(env) {
   if (configured === undefined || configured === "") {
     return DEFAULT_TEST_CONCURRENCY;
   }
-  if (!/^[1-9][0-9]*$/.test(configured)) {
-    throw new Error(`PDPP_NODE_TEST_CONCURRENCY must be a positive integer, got ${JSON.stringify(configured)}`);
+  const value = Number(configured);
+  if (!/^[1-9][0-9]*$/.test(configured) || value > MAX_TEST_CONCURRENCY) {
+    throw new Error(
+      `PDPP_NODE_TEST_CONCURRENCY must be a positive integer up to ${MAX_TEST_CONCURRENCY}, got ${JSON.stringify(configured)}`
+    );
   }
-  return Number(configured);
+  return value;
 }
 
 export function localNodeTestArgs(args, env = process.env) {

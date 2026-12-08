@@ -72,7 +72,7 @@ test("an explicit --test-concurrency still wins over PDPP_NODE_TEST_CONCURRENCY"
   assert.deepEqual(localNodeTestArgs(args, { PDPP_NODE_TEST_CONCURRENCY: "4" }), args);
 });
 
-for (const value of ["0", "-1", "two", "1.5"]) {
+for (const value of ["0", "-1", "two", "1.5", "65", "99999999999999999999"]) {
   test(`rejects PDPP_NODE_TEST_CONCURRENCY=${JSON.stringify(value)}`, () => {
     assert.throws(
       () => localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_CONCURRENCY: value }),
