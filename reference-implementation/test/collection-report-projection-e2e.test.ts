@@ -233,7 +233,7 @@ function indexEntries(report: CollectionReportEntry[] | undefined): Record<strin
 
 interface ConnectorDetailBody {
   collection_report?: CollectionReportEntry[];
-  rendered_verdict?: { detail?: unknown; trace?: unknown };
+  rendered_verdict?: { detail?: unknown; pill?: { code?: unknown }; trace?: unknown };
   [key: string]: unknown;
 }
 
@@ -500,6 +500,7 @@ test("2.5: collection_facts and collection_report are absent from grant-scoped /
     );
     assert.ok(Array.isArray(detail.collection_report) && detail.collection_report.length >= 1);
     assert.ok(detail.rendered_verdict?.detail, "owner surface carries rendered_verdict.detail");
+    assert.equal(typeof detail.rendered_verdict?.pill?.code, "string", "owner HTTP detail carries the stable pill code");
     assert.ok(detail.rendered_verdict?.trace, "owner surface carries rendered_verdict.trace");
 
     const auth = { headers: { Authorization: `Bearer ${ownerToken}` } };

@@ -534,34 +534,165 @@ describe("release workflow", () => {
     ).toBe(true)
   })
 
-  it("queues integration builds one at a time without cancelling a running one", () => {
-    const { concurrency } = load(readReleaseWorkflow()) as ReleaseWorkflow
-    const group = (eventName: string, runId: number) => {
-      const expression = concurrency.group
+  it("queues integration builds one at a time and cancels a pull request's superseded runs", () => {
+    const { concurrency } = load(readReleaseWorkflow()) as unknown as {
+      concurrency: { group: string; "cancel-in-progress": string }
+    }
+    // A direct run has no publish_tag input; GitHub compares that null as equal
+    // to '', so the stand-in for a direct run is ''.
+    const evaluate = (
+      template: string,
+      eventName: string,
+      runId: number,
+      pullRequest?: number,
+      publishTag = ""
+    ) => {
+      const expression = template
         .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+        .replaceAll("inputs.publish_tag", "publishTag")
+        .replaceAll("github.event.pull_request.number", "pullRequest")
         .replaceAll("github.event_name", "eventName")
         .replaceAll("github.run_id", "runId")
-        .replace(/format\('([^']*)', ([^)]*)\)/, "`$1`.replace('{0}', $2)")
-      return new Function("eventName", "runId", `return ${expression}`)(
-        eventName,
-        runId
-      ) as string
+        .replace(/format\('([^']*)', ([^)]*)\)/g, "`$1`.replace('{0}', $2)")
+      return new Function(
+        "eventName",
+        "runId",
+        "pullRequest",
+        "publishTag",
+        `return ${expression}`
+      )(eventName, runId, pullRequest, publishTag)
     }
+    const group = (
+      eventName: string,
+      runId: number,
+      pullRequest?: number,
+      publishTag?: string
+    ) => evaluate(concurrency.group, eventName, runId, pullRequest, publishTag) as string
+    const cancels = (eventName: string, publishTag?: string) =>
+      evaluate(concurrency["cancel-in-progress"], eventName, 1, 7, publishTag) as boolean
 
-    // GitHub keeps one pending run per group, so a running build is never
-    // cancelled and the newest head waits behind it.
-    expect(concurrency["cancel-in-progress"]).toBe(false)
+    // GitHub keeps one pending run per group, so a running integration build
+    // is never cancelled and the newest head waits behind it.
+    expect(cancels("push")).toBe(false)
     expect(group("push", 1)).toBe(group("push", 2))
-    // Any other run, including the release path's call, gets its own group.
-    for (const event of [
-      "pull_request",
-      "release",
-      "workflow_dispatch",
-      "workflow_run",
-    ]) {
+    // A pull request's runs share a group and a newer push cancels the older.
+    expect(cancels("pull_request")).toBe(true)
+    expect(group("pull_request", 1, 7)).toBe(group("pull_request", 2, 7))
+    expect(group("pull_request", 1, 7)).not.toBe(group("pull_request", 1, 8))
+    expect(group("pull_request", 1, 7)).not.toBe(group("push", 1))
+    // Any other run, including the release path's call, gets its own group
+    // and is never cancelled.
+    for (const event of ["release", "workflow_dispatch", "workflow_run"]) {
+      expect(cancels(event), event).toBe(false)
       expect(group(event, 1), event).not.toBe(group(event, 2))
       expect(group(event, 1), event).not.toBe(group("push", 1))
     }
+    // A publishing call inherits its caller's event. Whatever that event is,
+    // the call gets its own group and is never cancelled.
+    for (const event of ["push", "pull_request", "workflow_run", "release"]) {
+      expect(cancels(event, "v1.2.3"), event).toBe(false)
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group(event, 2, 7, "v1.2.3"))
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group("push", 1))
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group("pull_request", 1, 7))
+    }
+  })
+
+  it("keeps pull-request installer builds fast without changing release builds", () => {
+    const workflow = readReleaseWorkflow()
+
+    // Intel macOS is skipped on pull requests only; every other event builds it.
+    const intelLeg = workflow.match(
+      /^ {10}- \$\{\{ github\.event_name == 'pull_request' && fromJSON\('\{"artifact_key":"macos-arm64"\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
+    )
+    expect(workflow).toContain(
+      `        artifact_key: \${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}\n`
+    )
+    expect(intelLeg).not.toBeNull()
+    expect(JSON.parse(intelLeg?.[1] ?? "")).toMatchObject({
+      platform: "macos-15-intel",
+      target: "x86_64-apple-darwin",
+      artifact_key: "macos-x64",
+      pkg_target: "node22-macos-x64",
+    })
+    // The Windows installer is packed with zlib, and Linux bundles only the
+    // AppImage, on pull requests only.
+    const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
+    expect(build).toContain(
+      "${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}"
+    )
+    expect(build).toContain(
+      "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
+    )
+    expect(build).toContain(
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+    )
+    const prConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
+    )
+    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
+    const releaseConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
+    )
+    expect(releaseConfig.bundle.windows.nsis.compression).toBeUndefined()
+    expect(releaseConfig.bundle.targets).toEqual(
+      expect.arrayContaining(["dmg", "app", "nsis", "appimage", "deb"])
+    )
+
+    // Pull requests skip the DMG and the deb; the verifier is told so, and
+    // every other event keeps both and verifies them.
+    const finalize = readWorkflowStep(workflow, "Finalize platform bundles")
+    expect(finalize).toContain(
+      `PR_BUILD="\${{ github.event_name == 'pull_request' }}"`
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" != "true" \]; then\n\s+version=[\s\S]*?node scripts\/create-macos-dmg\.mjs[^\n]*\n\s+fi\n\s+done/
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-dmg\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    // Both verifier shortcuts run the verifier on the produced bundle.
+    expect(finalize).toContain(
+      'node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"'
+    )
+  })
+
+  it("stages and verifies the reference and Console roots once, then reuses them in the Tauri build", () => {
+    const workflow = readReleaseWorkflow()
+    const tauriConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
+    )
+    // The Tauri beforeBuildCommand still runs the ensure scripts, so a local
+    // `tauri build` stages without help. Only the workflow asks them to reuse.
+    expect(tauriConfig.build.beforeBuildCommand).toContain(
+      "node scripts/ensure-reference-stack.js --profile release"
+    )
+    expect(tauriConfig.build.beforeBuildCommand).toContain(
+      "node scripts/ensure-console-stack.js --profile release"
+    )
+    expect(tauriConfig.build.beforeBuildCommand).not.toContain("PDPP_REUSE_STAGED_STACKS")
+
+    const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
+    expect(build).toContain('PDPP_REUSE_STAGED_STACKS: "1"')
+    // Reuse is requested only after the staged roots are built, smoked and
+    // verified in this job, and no other step sets it.
+    expect(workflow.indexOf("Verify staged reference implementation")).toBeLessThan(
+      workflow.indexOf("Build unsigned Tauri app")
+    )
+    expect(workflow.match(/PDPP_REUSE_STAGED_STACKS/g)).toHaveLength(1)
+    for (const step of [
+      "Stage reference-stack roots",
+      "Smoke staged reference and Console stacks",
+      "Verify staged reference implementation",
+    ]) {
+      expect(readWorkflowStep(workflow, step)).not.toContain("PDPP_REUSE_STAGED_STACKS")
+    }
+    // Each verification keeps exactly one place in the job.
+    expect(workflow.match(/node scripts\/verify-reference-stack\.mjs/g)).toHaveLength(1)
+    expect(workflow.match(/node scripts\/ensure-console-stack\.js/g)).toHaveLength(1)
+    expect(workflow.match(/node scripts\/ensure-reference-stack\.js/g)).toHaveLength(1)
   })
 
   it("builds manual-install artifacts on demand without an updater", () => {
@@ -576,7 +707,7 @@ describe("release workflow", () => {
     expect(workflow).toContain("macos-15")
     expect(workflow).toContain("macos-15-intel")
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform linux"
+      "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
       "verify-bundled-personal-server.mjs --platform windows"
@@ -718,6 +849,177 @@ describe("release workflow", () => {
     )
     expect(coreImageBuild).toContain(
       "github.event_name == 'push' && format('type=gha,mode=max,scope={0}', 'core') || ''"
+    )
+  })
+
+  it("reuses installed dependency trees, saving them only on integration pushes", () => {
+    const workflow = readReleaseWorkflow()
+    const { on } = load(workflow) as ReleaseWorkflow
+    const stepNames = [
+      "Name the installed dependency cache",
+      "Restore installed dependencies",
+      "Verify restored dependencies",
+      "Restore dependency download caches",
+      "Install frontend dependencies",
+      "Finish restored frontend dependencies",
+      "Install playwright-runner dependencies",
+      "Install personal-server dependencies",
+      "Install PDPP runtime dependencies",
+      "Save installed dependencies",
+      "Build playwright-runner",
+      "Test and build personal-server",
+    ]
+    const steps = Object.fromEntries(
+      stepNames.map(name => [name, readWorkflowStep(workflow, name)])
+    )
+    const at = (name: string) => workflow.indexOf(`      - name: ${name}\n`)
+    const valid = "steps.installed-dependencies-verify.outputs.valid"
+
+    // Order: restore and verify before any install; every install before the
+    // save; the save before anything builds or tests in those trees.
+    const order = stepNames.map(at)
+    expect(order.every(index => index > -1)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(at("Setup Node.js")).toBeLessThan(order[0] ?? -1)
+
+    // The workflow runs the verify script; a change to it starts the build.
+    expect(on.pull_request.paths).toContain(
+      "scripts/verify-installed-dependencies.mjs"
+    )
+    expect(steps["Verify restored dependencies"]).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs"
+    )
+
+    // Restore on pull requests and integration pushes; a release or a manual
+    // run installs. The key is exact (no restore-keys) and names the platform,
+    // Node version, every lockfile an install reads, and the connector lock.
+    const restore = steps["Restore installed dependencies"]
+    expect(restore).toContain("uses: actions/cache/restore@")
+    expect(restore).toContain(
+      "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
+    )
+    expect(restore).not.toContain("restore-keys")
+    // A restore error falls back to a full install instead of failing the job.
+    expect(restore).toContain("continue-on-error: true")
+    // The onnxruntime install switch changes which binaries npm ci fetches.
+    expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
+    expect(restore).toContain(
+      "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+    )
+    for (const input of [
+      "package-lock.json",
+      "playwright-runner/package-lock.json",
+      "personal-server/package-lock.json",
+      "pdpp-runtime/package-lock.json",
+      "connectors/lock.json",
+    ]) {
+      expect(restore, input).toContain(`'${input}'`)
+    }
+    expect(steps["Name the installed dependency cache"]).toContain(
+      "process.versions.node"
+    )
+    expect(steps["Name the installed dependency cache"]).toContain(
+      "process.arch"
+    )
+
+    // Save: integration pushes only, on a miss, as installed.
+    const save = steps["Save installed dependencies"]
+    expect(save).toContain("uses: actions/cache/save@")
+    expect(save).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
+    expect(on.push.branches).toEqual(["integration"])
+    expect(workflow).not.toMatch(/uses: actions\/cache@/)
+
+    // The cached paths are the trees npm ci leaves, the stamp the PDPP runtime
+    // script reads, and every nested node_modules the root lockfile lists.
+    const printed = execFileSync(
+      process.execPath,
+      ["scripts/verify-installed-dependencies.mjs", "--print-cache-paths"],
+      { encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+    for (const path of [
+      "node_modules",
+      "playwright-runner/node_modules",
+      "personal-server/node_modules",
+      "pdpp-runtime/node_modules",
+      "pdpp-runtime/.install-stamp",
+    ]) {
+      expect(printed, path).toContain(path)
+    }
+    const lock = JSON.parse(
+      readFileSync(resolve(process.cwd(), "package-lock.json"), "utf8")
+    ) as { packages: Record<string, unknown> }
+    const nested = new Set(
+      Object.keys(lock.packages).flatMap(key => {
+        const match = /^(.+?)\/node_modules\//.exec(key)
+        return match && !key.startsWith("node_modules/")
+          ? [`${match[1]}/node_modules`]
+          : []
+      })
+    )
+    expect(nested.size).toBeGreaterThan(0)
+    for (const path of nested) expect(printed, path).toContain(path)
+    // Nothing tracked is cached: only node_modules, the stamp and connector
+    // directories that postinstall writes.
+    for (const path of printed) {
+      expect(path, path).toMatch(
+        /(^|\/)node_modules$|\.install-stamp$|^connectors\/[a-z0-9][a-z0-9/-]*$/
+      )
+    }
+
+    // A miss, or a restore the verifier rejects, runs the same commands.
+    for (const [name, command] of [
+      ["Install frontend dependencies", "run: npm ci"],
+      ["Install playwright-runner dependencies", "run: npm ci"],
+      ["Install personal-server dependencies", "run: npm ci"],
+    ] as const) {
+      expect(steps[name], name).toContain(`if: ${valid} != 'true'`)
+      expect(steps[name], name).toContain(command)
+    }
+    expect(steps["Install playwright-runner dependencies"]).toContain(
+      "working-directory: playwright-runner"
+    )
+    expect(steps["Install personal-server dependencies"]).toContain(
+      "working-directory: personal-server"
+    )
+    // A hit still does what npm ci does besides unpacking.
+    const finish = steps["Finish restored frontend dependencies"]
+    expect(finish).toContain(`if: ${valid} == 'true'`)
+    expect(finish).toContain("npm run prepare --workspaces --if-present")
+    expect(finish).toContain("npm run postinstall")
+    // The PDPP runtime script checks its own stamp, so it runs every time.
+    expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
+
+    // Tests and builds run on every path.
+    const testAndBuild = steps["Test and build personal-server"]
+    expect(testAndBuild).not.toContain("if:")
+    expect(testAndBuild).toContain("npm run test:security")
+    expect(testAndBuild).toContain("npm run build")
+    expect(steps["Build playwright-runner"]).not.toContain("if:")
+    expect(steps["Build playwright-runner"]).toContain("--require-browser")
+
+    // The download cache is skipped when a tree was restored, and replaced by
+    // the tree on macOS and Windows. Linux keeps saving it: the reference test
+    // lanes read the same key. A run that restored a tree never saves it.
+    expect(steps["Restore dependency download caches"]).toContain(
+      `npm-downloads: \${{ ${valid} != 'true' }}`
+    )
+    const saveDownloads = readWorkflowStep(
+      workflow,
+      "Save dependency download caches"
+    )
+    expect(saveDownloads).toContain(
+      `npm-downloads: \${{ matrix.os_family == 'linux' && ${valid} != 'true' }}`
+    )
+    const cacheAction = readFileSync(
+      resolve(process.cwd(), ".github/actions/dependency-download-cache/action.yml"),
+      "utf8"
+    )
+    expect(cacheAction).toContain("if: inputs.npm-downloads != 'false'")
+    expect(cacheAction).toContain(
+      "inputs.save == 'true' && inputs.npm-downloads != 'false' && steps.npm-cache.outputs.cache-hit != 'true'"
     )
   })
 
