@@ -11,13 +11,16 @@
 # from one save to the next:
 #   - Console build cache (next-build-cache-vN-...-LOCKHASH-SOURCEHASH): each integration merge
 #     saves a new source hash. Builds restore the exact key or the newest entry under the
-#     lockfile's prefix, and Next's compiler cache stays valid when it is older, so only the
-#     2 most recently used entries per lockfile are kept. Entries for other lockfiles are their own family,
-#     so a pull request based on an older lockfile keeps its cache.
+#     lockfile's prefix, and Next's compiler cache stays valid when it is older. The most
+#     recently used entry per lockfile is kept, and an older one is deleted once no build has
+#     used it for an hour, so a build that restored it moments before the list is not left
+#     without it. Entries for other lockfiles are their own family, so a pull request based on
+#     an older lockfile keeps its cache.
 #   - npm download and installed-package caches (node-cache-..., node-modules-vN-...,
 #     scene-node-modules-vN-...): the lockfile hash changes. The most recently used entry is
-#     kept, and no entry read or saved in the last 3 hours is deleted, so an older run that
-#     saves late, or a pull request still on the previous lockfile, keeps its cache.
+#     kept, and an older one is deleted only after 24 hours unused. Pull requests read the
+#     current lockfile's entries all day, so a late save of an older lockfile cannot outlast
+#     them, and a pull request still on the previous lockfile keeps its cache meanwhile.
 # "Used" is the later of the save and the last read. Ranking by save time alone would let an
 # older run that saves late outrank the entry current builds read.
 # Other caches (the Rust caches manage their own keys) and other refs are never printed.
@@ -46,8 +49,7 @@ jq -r --arg now "$now" '
              used: ([.created_at, (.last_accessed_at // .created_at)] | map(epoch) | max)})
   | group_by(.group)[]
   | sort_by(.used)
-  | if (.[0].key | startswith("next-build-cache-v")) then .[:-2][]
-    else .[:-1][] | select($now_s - .used > 3 * 3600)
-    end
+  | .[:-1][]
+  | select($now_s - .used > (if (.key | startswith("next-build-cache-v")) then 3600 else 24 * 3600 end))
   | "\(.id)\t\(.key)"
 ' "$caches_json"
