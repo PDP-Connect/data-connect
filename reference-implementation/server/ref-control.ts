@@ -16,14 +16,14 @@ import { labelsForConnectionBindings } from "./account-labels.ts";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
 import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
-import type { SpineSummary } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
 import type { RefApprovalDetail } from "../operations/ref-approval-detail/index.ts";
 import type { RefApprovalClient } from "../operations/ref-approvals-list/index.ts";
@@ -131,6 +131,9 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { getSavingStop, type NewestRunReader } from "./connector-run-evidence.ts";
+import { connectorInstanceWriteHoldLimitMs } from "./connector-instance-write-coordinator.ts";
+import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
@@ -655,6 +658,11 @@ export interface ConnectorRunSummary {
   readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
+   * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
+   * the wait began. Absent otherwise, and always for a run that has ended.
+   */
+  readonly waiting_for_save?: { readonly since: string };
+  /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
    * gaps only; performs no forward/list-pass inventory scan). Read directly
    * off the terminal event's `recovery_only` flag
@@ -1025,6 +1033,21 @@ export interface ConnectorSummary {
   readonly scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   readonly scheduled_failure_streak_since?: string | null;
+  /**
+   * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
+   * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
+   * automatic try is still coming or the last one has failed. `null`: the newest run did not stop that way.
+   */
+  readonly saving_resume_tries?: number | null;
+  /**
+   * The newest run ended a chain of saving stops: the last automatic try (the third) either stopped because DataConnect
+   * could not save or was cut short when DataConnect closed, and none comes after it. Said as its own fact so the words
+   * never infer it from how the run ended: a run cut short reads as an interruption, which hides that saving stopped.
+   * Only a person can start the next sync.
+   */
+  readonly saving_chain_spent?: boolean;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`, so the words name the real limit. */
+  readonly saving_stalled_after_ms?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1532,6 +1555,13 @@ function readLatestCollectionRateForRun(facts: Record<string, unknown> | null): 
   return parseCollectionRatePayload(facts.collection_rate);
 }
 
+/** When the run began waiting for DataConnect to finish saving, from the run's stored facts. */
+function readIngestWaitSince(facts: Record<string, unknown> | null): string | null {
+  const wait = facts?.ingest_wait;
+  const since = wait && typeof wait === "object" ? (wait as { since?: unknown }).since : null;
+  return typeof since === "string" && since.length > 0 ? since : null;
+}
+
 function isActiveRunSummaryStatus(status: string): boolean {
   return status === "pending" || status === "started" || status === "in_progress";
 }
@@ -1713,6 +1743,9 @@ export function productRunHistoryToConnectorRunSummary(
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
     ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
+    ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
+      ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
+      : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -6585,6 +6618,10 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
+  readonly savingResumeTries: ReadonlyMap<string, number>;
+  /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
+  readonly savingChainSpent: ReadonlySet<string>;
   readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
@@ -6934,7 +6971,14 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
   return { enabled: row.enabled };
 }
 
+/** How long a save may stall before a sync stops: the sooner of the storage hold limit and the saving wait's 20 minutes. */
+function savingStalledAfterMs(): number {
+  return Math.min(connectorInstanceWriteHoldLimitMs(), DEFAULT_INGEST_MAX_BUSY_WAIT_MS);
+}
+
 interface ConnectorSummarySynthesisInput {
+  readonly savingChainSpent: boolean;
+  readonly savingResumeTries: number | null;
   readonly liveCounts: readonly StreamLiveCount[] | null;
   readonly scheduledFailureStreak: number | null;
   /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
@@ -7552,6 +7596,9 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    saving_resume_tries: input.savingResumeTries,
+    saving_chain_spent: input.savingChainSpent,
+    saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
     // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
     // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
     scheduled_failure_streak_since:
@@ -8385,6 +8432,8 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
+    savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
     scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
     scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
@@ -8571,7 +8620,7 @@ function indexProductRunHistoryByInstanceId(
 }
 
 async function loadConnectorSummaryProjectionDeps(
-  controller?: ControllerLike | null,
+  controller: ControllerLike | null | undefined,
   options: {
     readonly includeRetainedSizeSnapshot?: boolean;
     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
@@ -8589,7 +8638,9 @@ async function loadConnectorSummaryProjectionDeps(
     /** Connector ids belonging to the exact identity page.  Run correlation
      * hydration is one bounded page-scoped map, never a per-row fallback. */
     readonly connectorIds?: readonly string[];
-  } = {}
+    /** Reads one connection's newest run inside the asking person's own runs (see `getSavingStop`). */
+    readonly readNewestRun: NewestRunReader;
+  }
 ): Promise<ConnectorSummaryProjectionDeps> {
   const schedulerStore = getDefaultSchedulerStore();
   // Terminal-gate revision (2026-07-29): this used to call
@@ -8723,8 +8774,41 @@ async function loadConnectorSummaryProjectionDeps(
     readBrowserSurfaceRuntimeInventory(controller),
     readConnectorImplementationStates(controller, connectorRows, manifestsByConnectorId),
   ]);
+  // A saving stop's automatic-try ordinal, read once per connection whose newest run may end a saving chain (rare): the
+  // same read the scheduler resumes from, so the page and the scheduler never count differently. Two kinds of run may:
+  // the newest settled run stopped for a saving reason, or the newest run was closed at boot (DataConnect closed under it),
+  // which `getSavingStop` reads as the end of the chain when it was an automatic try. The read stays inside the asking
+  // person's own runs (`options.readNewestRun`): which connections to ask about comes from rows, never who may be read.
+  const savingChainCandidates = new Map<string, string>();
+  for (const [instanceId, row] of latestSettledRunHistoryByInstanceId ?? []) {
+    if (SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
+  for (const [instanceId, row] of latestRunHistoryByInstanceId ?? []) {
+    // A run closed at boot is "abandoned". A running row with no live run is not asked about: a summary read stays free
+    // of spine reads while a run is going (active-run-summary-zero-spine.test.ts), and the boot sweep closes it next.
+    if (row.status === "abandoned") {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
+  const savingResumeTries = new Map<string, number>();
+  const savingChainSpent = new Set<string>();
+  await Promise.all(
+    [...savingChainCandidates].map(async ([instanceId, connectorId]) => {
+      const stop = await getSavingStop(connectorId, instanceId, options.readNewestRun).catch(() => null);
+      if (stop) {
+        savingResumeTries.set(instanceId, stop.tries);
+        if (savingStopStep(stop.tries)?.final === true) {
+          savingChainSpent.add(instanceId);
+        }
+      }
+    })
+  );
   return {
     activeRunsByInstanceId,
+    savingChainSpent,
+    savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,
@@ -9400,6 +9484,8 @@ async function projectConnectorSummaryIdentityPage(
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
       includeRunSummaries,
+      readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
     }),
     // The legacy connector-wide run fallback needs only active sibling
     // cardinality for connector ids represented on this page. Ask the store
@@ -9788,6 +9874,8 @@ export async function getConnectorSummaryForRoute(
   const deps = await loadConnectorSummaryProjectionDeps(controller, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
   });
   // Bounded aggregate, scoped to exactly this one connector_id — the SAME
   // store call `listConnectorSummaryPage` already uses for every connector_id
@@ -9898,6 +9986,8 @@ export async function getConnectorDetail(
   const deps = await loadConnectorSummaryProjectionDeps(controller, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
   });
   // Bounded aggregate scoped to exactly this one connector_id: plain
   // `status === "active"` sibling cardinality, which is exactly what this store
