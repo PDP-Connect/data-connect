@@ -1003,23 +1003,32 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (!bump) {
       return { invalidated: true };
     }
-    try {
-      // Each connection's generation is changed as its owner.
-      const idsByOwner = new Map<PersonScope, string[]>();
-      for (const schedule of connectors) {
-        const key = runtimeKey(schedule);
-        const scope = connectionScope(key);
-        idsByOwner.set(scope, [...(idsByOwner.get(scope) ?? []), key]);
-      }
-      for (const [scope, ids] of idsByOwner) {
-        await bump(scope, ids);
-      }
-      return { invalidated: true };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
-      return { error: message, invalidated: false };
+    // Each connection's generation is changed as its owner, one write per person.
+    const byPerson = new Map<string, { ids: string[]; scope: PersonScope }>();
+    for (const schedule of connectors) {
+      const key = runtimeKey(schedule);
+      const scope = connectionScope(key);
+      const group = byPerson.get(scope.personId) ?? { ids: [], scope };
+      group.ids.push(key);
+      byPerson.set(scope.personId, group);
     }
+    // Every person's write is tried even after one fails. A failed write leaves
+    // its schedules pending in the store, so no stopped work starts on them; a
+    // write never tried would leave their old generations admitting that work.
+    let firstError: string | null = null;
+    for (const { ids, scope } of byPerson.values()) {
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one write per person, in order, so each failure is its own.
+        await bump(scope, ids);
+      } catch (err) {
+        firstError ??= err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (firstError !== null) {
+      console.error(`[scheduler] failed to invalidate admitted work on stop: ${firstError}`);
+      return { error: firstError, invalidated: false };
+    }
+    return { invalidated: true };
   }
 
   function retire(): void {
