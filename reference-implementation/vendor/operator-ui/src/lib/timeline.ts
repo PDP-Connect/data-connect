@@ -23,6 +23,7 @@
  * non-server contexts (e.g. unit tests) without dragging in
  * `server-only` through the live binding.
  */
+import { type DeclaredFieldTypes, deriveDeclaredFieldTypes } from "@pdpp/display";
 import type { DashboardDataSource } from "./data-source.ts";
 import type { ConnectorManifest, StreamRecord } from "./rs-client.ts";
 import { summarize } from "./timeline-summaries.ts";
@@ -36,6 +37,7 @@ export interface TimelineEntry {
 }
 
 export interface TimelineOptions {
+  language?: string;
   perStreamLimit?: number; // fetch budget per stream
   since?: string; // ISO date or datetime
   totalLimit?: number; // final trim after merge
@@ -44,6 +46,7 @@ export interface TimelineOptions {
 
 interface TimeAnchoredStream {
   connectorId: string;
+  fieldTypes: DeclaredFieldTypes;
   consentTimeField: string;
   streamName: string;
 }
@@ -57,6 +60,29 @@ export async function findTimeAnchoredStreams(dataSource: DashboardDataSource): 
   return collectTimeAnchoredStreams(manifests);
 }
 
+function objectFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** The owner timeline receives raw connector manifests, not Explorer's normalized metadata. */
+function timelineFieldTypes(stream: Record<string, unknown>): DeclaredFieldTypes {
+  const properties = objectFields(objectFields(stream.schema).properties);
+  const capabilities = objectFields(stream.field_capabilities);
+  return deriveDeclaredFieldTypes({
+    field_capabilities: Object.fromEntries([...new Set([...Object.keys(properties), ...Object.keys(capabilities)])].map((key) => {
+      const schema = objectFields(properties[key]);
+      const capability = objectFields(capabilities[key]);
+      const currency = capability.currency ?? schema.x_pdpp_currency;
+      const currencyField = capability.currency_field ?? schema.x_pdpp_currency_field;
+      return [key, {
+        type: capability.type ?? schema.x_pdpp_type,
+        ...(typeof currency === "string" ? { currency } : {}),
+        ...(typeof currencyField === "string" ? { currency_field: currencyField } : {}),
+      }];
+    })),
+  });
+}
+
 function collectTimeAnchoredStreams(manifests: ConnectorManifest[]): TimeAnchoredStream[] {
   const anchored: TimeAnchoredStream[] = [];
   for (const m of manifests) {
@@ -66,6 +92,7 @@ function collectTimeAnchoredStreams(manifests: ConnectorManifest[]): TimeAnchore
         anchored.push({
           connectorId: m.connector_id,
           consentTimeField: ctf,
+          fieldTypes: timelineFieldTypes(s),
           streamName: s.name,
         });
       }
@@ -124,6 +151,7 @@ export async function loadTimeline(
   opts: TimelineOptions,
   dataSource: DashboardDataSource
 ): Promise<{ entries: TimelineEntry[]; scanned: number; sources: number }> {
+  const language = opts.language ?? "en-US";
   const perStreamLimit = opts.perStreamLimit ?? DEFAULT_PER_STREAM_LIMIT;
   const totalLimit = opts.totalLimit ?? DEFAULT_TOTAL_LIMIT;
   const sinceMs = opts.since ? Date.parse(opts.since) : null;
@@ -179,7 +207,7 @@ export async function loadTimeline(
         connectorId: t.connectorId,
         recordId: r.id,
         stream: t.streamName,
-        summary: summarize(t.connectorId, t.streamName, (r.data ?? {}) as Record<string, unknown>),
+        summary: summarize(t.connectorId, t.streamName, (r.data ?? {}) as Record<string, unknown>, t.fieldTypes, language),
         timestamp: isoFromMs(ms),
       });
     }

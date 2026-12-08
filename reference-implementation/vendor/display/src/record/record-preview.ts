@@ -131,13 +131,14 @@ const NUMBER_FMT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 function extractAmountForField(
   data: RecordData,
   field: string,
-  fieldTypes?: DeclaredFieldTypes | null
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  language: string
 ): { text: string; positive: boolean } | null {
   const v = data[field];
   if (typeof v !== "number" || !Number.isFinite(v)) {
     return null;
   }
-  const declared = formatDeclaredAmount(v, fieldTypes?.[field], data);
+  const declared = formatDeclaredAmount(v, fieldTypes?.[field], data, language);
   if (declared) {
     return declared;
   }
@@ -240,14 +241,15 @@ function extractEventTimeFromField(data: RecordData, field: string): string | un
 
 function buildMoneyPreview(
   data: RecordData,
-  fieldTypes?: DeclaredFieldTypes | null,
-  roles?: DeclaredFieldRoles
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  roles: DeclaredFieldRoles,
+  language: string
 ): RecordPreview | null {
   // The amount SLOT is filled by a declared `amount` ROLE — never because a field
   // is currency-TYPED (review constraint #3: a currency does not become the amount
   // because it is currency). TYPE then gates the FORMATTING of that declared field.
   const amountField = roles ? fieldForRole(roles, "amount") : undefined;
-  const amt = amountField ? extractAmountForField(data, amountField, fieldTypes) : undefined;
+  const amt = amountField ? extractAmountForField(data, amountField, fieldTypes, language) : undefined;
   // Title/body come from declared roles only (this builder runs only once a role is
   // declared; no field-name guess for the typed slots — the generic fallback handles
   // undeclared records).
@@ -259,7 +261,7 @@ function buildMoneyPreview(
   }
   return {
     amount: amt?.text,
-    amountHasCurrency: Boolean(amountField && formatDeclaredAmount(data[amountField], fieldTypes?.[amountField], data)),
+    amountHasCurrency: Boolean(amountField && formatDeclaredAmount(data[amountField], fieldTypes?.[amountField], data, language)),
     amountPositive: amt?.positive,
     ...(author ? { author } : {}),
     body: body && body !== title ? body : undefined,
@@ -366,13 +368,13 @@ function emptyDeclaredContentPreview(data: RecordData, roles: DeclaredFieldRoles
  * the role-promoted title/body (`promoted`) and pure identifier fields (id/*_id/
  * uuid — record keys, not human content). Capped at `GENERIC_CARD_FIELD_CAP`.
  */
-function humanizedGenericFields(data: RecordData, promoted: ReadonlySet<string>): GenericField[] {
+function humanizedGenericFields(data: RecordData, promoted: ReadonlySet<string>, fieldTypes: DeclaredFieldTypes | null | undefined, language: string): GenericField[] {
   const fields: GenericField[] = [];
   for (const [name, raw] of Object.entries(data)) {
     if (promoted.has(name) || fields.length >= GENERIC_CARD_FIELD_CAP || IDENTIFIER_FIELD_RE.test(name)) {
       continue;
     }
-    const value = genericValue(raw);
+    const value = formatDeclaredAmount(raw, fieldTypes?.[name], data, language)?.text ?? genericValue(raw);
     if (value === undefined) {
       continue;
     }
@@ -381,7 +383,7 @@ function humanizedGenericFields(data: RecordData, promoted: ReadonlySet<string>)
   return fields;
 }
 
-function buildGenericPreview(data: RecordData, roles?: DeclaredFieldRoles): RecordPreview | null {
+function buildGenericPreview(data: RecordData, roles: DeclaredFieldRoles, fieldTypes: DeclaredFieldTypes | null | undefined, language: string): RecordPreview | null {
   // Declared roles only — NEVER the field-name heuristic. An undeclared generic
   // record must not borrow the typed builders' name lists, or it would guess a
   // title the way the heuristic does. With no declaration, title/body stay absent.
@@ -404,7 +406,7 @@ function buildGenericPreview(data: RecordData, roles?: DeclaredFieldRoles): Reco
   if (roles !== undefined && hasDeclaredRoles(roles) && !(title || body)) {
     return emptyDeclaredContentPreview(data, roles);
   }
-  const fields = humanizedGenericFields(data, promoted);
+  const fields = humanizedGenericFields(data, promoted, fieldTypes, language);
   if (!(title || body || fields.length > 0)) {
     return null;
   }
@@ -423,11 +425,8 @@ function buildGenericPreview(data: RecordData, roles?: DeclaredFieldRoles): Reco
  * `null` for search hits, which carry only a snippet.
  *
  * `fieldTypes` is the optional declared presentation-type map for the stream
- * (`field_capabilities[].type`, sourced from the manifest). Only the money
- * builder consults it today — to resolve a bare `amount`'s unit from its
- * declared type (e.g. chase `amount: currency` → cents) instead of guessing
- * from magnitude. It is presentation metadata only; absent or unrecognized
- * types leave every builder on its existing heuristic.
+ * (`field_capabilities[].type`, sourced from the manifest). Typed and generic
+ * cards honor declared monetary units without inferring units from magnitude.
  *
  * `roles` is the optional declared presentation-ROLE map (`DeclaredFieldRoles`,
  * design.md §5.2). Every builder consults it BEFORE its last-resort field-name
@@ -445,7 +444,8 @@ export function buildRecordPreview(
   kind: PreviewKind,
   data: RecordData | null,
   fieldTypes?: DeclaredFieldTypes | null,
-  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES
+  roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
+  language = "en-US"
 ): RecordPreview | null {
   if (!data) {
     return null;
@@ -458,7 +458,7 @@ export function buildRecordPreview(
   // its field/stream names. The heuristic `kind` only chooses WHICH typed builder
   // dispatches AFTER a declaration exists; with no declaration there is no typed card.
   if (!hasDeclaredRoles(roles)) {
-    return buildGenericPreview(data, roles);
+    return buildGenericPreview(data, roles, fieldTypes, language);
   }
   // Roles are declared → a role-backed typed card. EVERY slot is filled from a
   // declared role only (the typed builders no longer guess undeclared slots from
@@ -467,7 +467,7 @@ export function buildRecordPreview(
   // render the honest generic card rather than guessing stats/coordinates/body. If a
   // role-backed builder can form no meaningful slot, fall to the generic card (never
   // drop the record).
-  const preview = buildRoleBackedPreview(kind, data, fieldTypes, roles) ?? buildGenericPreview(data, roles);
+  const preview = buildRoleBackedPreview(kind, data, fieldTypes, roles, language) ?? buildGenericPreview(data, roles, fieldTypes, language);
   // Leave the title decision to the display surface; preserve a safe fallback from declared roles.
   if (!preview) return preview;
 
@@ -521,11 +521,12 @@ function buildRoleBackedPreview(
   kind: PreviewKind,
   data: RecordData,
   fieldTypes: DeclaredFieldTypes | null | undefined,
-  roles: DeclaredFieldRoles
+  roles: DeclaredFieldRoles,
+  language: string
 ): RecordPreview | null {
   switch (kind) {
     case "money":
-      return buildMoneyPreview(data, fieldTypes, roles);
+      return buildMoneyPreview(data, fieldTypes, roles, language);
     case "message":
       return buildMessagePreview(data, roles);
     case "event":
