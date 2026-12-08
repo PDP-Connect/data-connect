@@ -229,6 +229,8 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
     await fixture.gate.reached
     assert.equal(await fixture.ask("anything.invalid"), 404)
     assert.equal(await fixture.ask("fixture.invalid"), 200)
+    // An origin still being proven is not one discovery may name.
+    assert.deepEqual(service.publishedOrigins(), [])
     const acknowledged = fixture.acknowledgment()
     assert.ok(acknowledged)
     for (const request of [
@@ -240,11 +242,13 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
     const started = await applying
     assert.equal(started.verification.status, "verified")
     assert.equal(started.published, ORIGIN)
+    assert.deepEqual(service.publishedOrigins(), [ORIGIN])
     assert.equal(await fixture.ask("other.invalid"), 404)
     assert.equal(await fixture.ask("fixture.invalid"), 404)
     await assert.rejects(service.acknowledgeOrigin(acknowledged), { code: "origin_acknowledgment_scope_mismatch" })
     await service.stop(started.handle.id, started.handle.generation, true)
     assert.equal(await fixture.ask("fixture.invalid"), 404)
+    assert.deepEqual(service.publishedOrigins(), [])
   })
 })
 
@@ -288,6 +292,91 @@ test("a recovered unverified view grants no challenge authority", async () => {
   })
   await service.reconcileKnownHandle(route.handle, false)
   assert.equal(service.approvesChallengeAuthority(new URL(route.origin!).host), false)
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+// Discovery names a held route's address only while the cached row still proves
+// it: usable, verified, its proof inside its validity, and no failed observation
+// or check since. These drive the service's own transitions through a library
+// stand-in whose status read and change watch the test can fail.
+type FakeRoute = ReturnType<typeof import("@tnunamak/gozar/testing").fakeRouteScenarios>[number]
+
+async function heldRouteService(t: import("node:test").TestContext, validForMs = 60 * 60_000) {
+  const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
+  const scenario = fakeRouteScenarios().find(route =>
+    route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
+  const validUntil = new Date(Date.now() + validForMs).toISOString()
+  const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
+  const library = { current: fresh, statusError: null as Error | null, failWatch: (() => {}) as (error: Error) => void }
+  const api = {
+    routeStatus: async () => {
+      if (library.statusError) throw library.statusError
+      return library.current
+    },
+    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
+      await new Promise<never>((_, reject) => {
+        library.failWatch = reject
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+      })
+      yield undefined as never
+    })(),
+  }
+  const service = new ReachabilityService(api as never, {
+    identity: { instanceId: "fixture-instance", bootId: "fixture-boot" },
+    hostCapabilities: {},
+    query: { home: "/fixture", owner: "fixture-owner", schemaVersion: 1, target: "127.0.0.1:18765", requirements: {
+      reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
+    } },
+    prepare: async () => {}, acknowledgeDisconnect: async () => {},
+  })
+  t.after(() => service.closeObservers())
+  await service.reconcileKnownHandle(fresh.handle, false)
+  return { fresh, library, origin: new URL(fresh.published!).origin, service, validUntil }
+}
+
+test("a held route's origin is published while its proof is current and withdrawn once it is lost", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.current = { ...fresh, state: "lost", published: null, verification: { ...fresh.verification, status: "unverified" } }
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+test("a cached verified row whose proof has passed its validity is not published", async (t) => {
+  const { origin, service, validUntil } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(Date.parse(validUntil) - 1), [origin])
+  assert.deepEqual(service.publishedOrigins(Date.parse(validUntil)), [])
+  const stale = await heldRouteService(t, -1)
+  assert.deepEqual(stale.service.publishedOrigins(), [])
+})
+
+test("when the change watch fails, the route's address is withdrawn until a fresh check proves it", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.failWatch(new Error("watch lost"))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [], "an unobservable route no longer vouches for its address")
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("a failed check withdraws the route's address", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+test("a background proof refresh that throws withdraws the route's address with no caller involved", { timeout: 20_000 }, async (t) => {
+  const { library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  const deadline = Date.now() + 15_000
+  while (service.publishedOrigins().length > 0 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.deepEqual(service.publishedOrigins(), [])
 })
 
 test("an own-address route: after a restart its origin is still approved and recovery leaves the route alone", realLibrary, async () => {
@@ -310,6 +399,7 @@ test("an own-address route: after a restart its origin is still approved and rec
     // The service approves the origin but does not own the route: it holds nothing
     // to list, stop or clean up, and shutting it down leaves the route published.
     assert.equal(after.state().routes.length, 0)
+    assert.deepEqual(after.publishedOrigins(), [], "a route this service does not hold is never published by it")
     await after.shutdown(100, { requestStop: async () => {}, recordRecovered: async () => {}, recordCleanupUnconfirmed: async () => {} } as never)
     assert.equal(await fixture.ask("fixture.invalid"), 200)
   })
