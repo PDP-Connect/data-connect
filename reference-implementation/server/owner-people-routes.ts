@@ -35,7 +35,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
-import { isFenceGaveUp, PeopleFenceBusyError } from "./people-fence-retry.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
@@ -143,10 +143,11 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
 	try {
 		return await action();
 	} catch (cause) {
-		if (!isFenceGaveUp(cause)) throw cause;
-		res.setHeader("Retry-After", "2");
-		// The words are the same when a COMMIT got no answer; the code tells a program that the outcome is unknown.
-		error(res, 503, cause instanceof PeopleFenceBusyError ? "people_busy" : "people_outcome_unknown", words);
+		const gaveUp = fenceGaveUp(cause);
+		if (!gaveUp) throw cause;
+		res.setHeader("Retry-After", gaveUp.retryAfter);
+		// The words are the same when the outcome is unknown; the code tells a program which it was.
+		error(res, 503, gaveUp.code, words);
 		return null;
 	}
 }

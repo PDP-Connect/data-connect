@@ -13,8 +13,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// biome-ignore lint/correctness/noUnresolvedImports: DatabaseError is a named export of the pg ESM entry.
+import { DatabaseError } from "pg";
+
 import {
 	FenceClientTimeout,
+	fenceGaveUp,
 	PeopleFenceBusyError,
 	PeopleFenceOutcomeUnknownError,
 	runFenceAttempts,
@@ -23,13 +27,18 @@ import { type FenceConnection, runFenceOnClient } from "../server/people-fence-t
 
 const GRACE_MS = 20;
 
-function fakeConnection(hangOn?: RegExp) {
+function fakeConnection(hangOn?: RegExp, rejectOn?: { pattern: RegExp; error: Error; times?: number }) {
 	const sent: string[] = [];
 	const released: (boolean | undefined)[] = [];
+	const rejected: string[] = [];
 	const connection: FenceConnection = {
 		query: (text) => {
 			sent.push(text);
 			if (hangOn?.test(text)) return new Promise(() => undefined);
+			if (rejectOn?.pattern.test(text) && (rejectOn.times ?? 1) > rejected.length) {
+				rejected.push(text);
+				return Promise.reject(rejectOn.error);
+			}
 			return Promise.resolve({ rows: [], rowCount: 0 });
 		},
 		release: (destroy) => {
@@ -160,4 +169,53 @@ test("a request that used its whole deadline still gets the grace to COMMIT", as
 	);
 	assert.equal(value, "done");
 	assert.equal(sent.at(-1), "COMMIT");
+});
+
+const serverError = (code: string) =>
+	Object.assign(new DatabaseError(`server ended the transaction (${code})`, 0, "error"), { code });
+
+test("a COMMIT whose connection closes or resets before it answers leaves the outcome unknown, not a generic failure", async () => {
+	for (const reason of ["read ECONNRESET", "Connection terminated unexpectedly", "write EPIPE"]) {
+		const { connection, sent, released } = fakeConnection(undefined, {
+			error: Object.assign(new Error(reason), { code: reason.split(" ").at(-1) }),
+			pattern: /^COMMIT$/u,
+		});
+		await assert.rejects(
+			runFenceAttempts((budget) => runFenceOnClient(connection, budget, ["people"], async () => "done", toPostgres, GRACE_MS)),
+			(error: unknown) =>
+				error instanceof PeopleFenceOutcomeUnknownError &&
+				!(error instanceof PeopleFenceBusyError) &&
+				fenceGaveUp(error)?.code === "people_outcome_unknown",
+			reason,
+		);
+		assert.deepEqual(released, [true], `${reason}: destroyed, never returned to the pool`);
+		assert.equal(sent.includes("ROLLBACK"), false, `${reason}: no ROLLBACK on a connection that is gone`);
+	}
+});
+
+test("a COMMIT the server itself ends with an error keeps that error: a deadlock still retries, anything else escapes as itself", async () => {
+	const deadlocked = fakeConnection(undefined, { error: serverError("40P01"), pattern: /^COMMIT$/u });
+	let attempts = 0;
+	const value = await runFenceAttempts((budget) => {
+		attempts += 1;
+		return runFenceOnClient(deadlocked.connection, budget, ["people"], async () => "done", toPostgres, GRACE_MS);
+	});
+	assert.equal(value, "done");
+	assert.equal(attempts, 2);
+	assert.deepEqual(deadlocked.released, [undefined, false], "the rolled-back attempt returned its connection; the second committed");
+
+	const refused = fakeConnection(undefined, { error: serverError("23505"), pattern: /^COMMIT$/u });
+	await assert.rejects(
+		runFenceAttempts((budget) =>
+			runFenceOnClient(refused.connection, budget, ["people"], async () => "done", toPostgres, GRACE_MS),
+		),
+		(error: unknown) => error instanceof DatabaseError && fenceGaveUp(error) === null,
+	);
+});
+
+test("one function maps the fence giving up to its code and Retry-After; other errors map to nothing", () => {
+	assert.deepEqual(fenceGaveUp(new PeopleFenceBusyError()), { code: "people_busy", retryAfter: "2" });
+	assert.deepEqual(fenceGaveUp(new PeopleFenceOutcomeUnknownError()), { code: "people_outcome_unknown", retryAfter: "2" });
+	assert.equal(fenceGaveUp(new Error("other")), null);
+	assert.equal(fenceGaveUp(serverError("40P01")), null);
 });

@@ -10,7 +10,8 @@
  * PostgreSQL ends one with a deadlock error (40P01). Without a bound, the fence
  * would sit behind a long holder.
  *
- * One monotonic deadline covers the whole request: getting a connection, every
+ * One monotonic deadline (15 s, plus a 2 s grace for the transaction to finish with COMMIT or
+ * ROLLBACK) covers the whole request: getting a connection, every
  * statement and every pause between attempts. Each attempt hands its remaining
  * time to the database (`lock_timeout`, and `statement_timeout` before every
  * statement), so the database cancels and rolls back by itself, and every
@@ -22,7 +23,8 @@
  *
  * Running out of the deadline before COMMIT starts throws `PeopleFenceBusyError`:
  * nothing was committed, and a route answers 503 with its "try again" words. If
- * the COMMIT itself gets no answer, the outcome is unknown and the fence throws
+ * the COMMIT is sent and gets no answer (no answer in time, or the connection closes
+ * or resets before it answers), the outcome is unknown and the fence throws
  * `PeopleFenceOutcomeUnknownError`: the route says the same words (a repeat
  * runs the check again, which is safe) but must not say that nothing was kept.
  * Any other error passes through at once. A fence body only reads and writes
@@ -63,9 +65,23 @@ export class PeopleFenceOutcomeUnknownError extends Error {
 	}
 }
 
-/** Whether `error` is the fence giving up: either way the person gets the action's "try again" words. */
-export function isFenceGaveUp(error: unknown): error is PeopleFenceBusyError | PeopleFenceOutcomeUnknownError {
-	return error instanceof PeopleFenceBusyError || error instanceof PeopleFenceOutcomeUnknownError;
+/** Seconds a program is told to wait before it repeats a request the fence gave up on. */
+export const FENCE_RETRY_AFTER_SECONDS = "2";
+
+/**
+ * The one place that maps the fence giving up to what a route answers. `null` means the error is not the fence
+ * giving up. `people_busy`: the fence never reached COMMIT, so nothing was kept. `people_outcome_unknown`: COMMIT
+ * was sent and not answered, so the change may have been saved. A route answers 503 with `Retry-After` and the
+ * same action words for both (repeating the action is safe); only the code differs.
+ */
+export function fenceGaveUp(
+	error: unknown,
+): { readonly code: "people_busy" | "people_outcome_unknown"; readonly retryAfter: string } | null {
+	if (error instanceof PeopleFenceBusyError) return { code: "people_busy", retryAfter: FENCE_RETRY_AFTER_SECONDS };
+	if (error instanceof PeopleFenceOutcomeUnknownError) {
+		return { code: "people_outcome_unknown", retryAfter: FENCE_RETRY_AFTER_SECONDS };
+	}
+	return null;
 }
 
 /** A statement got no answer from its connection before its client-side bound. The connection is not reused. */

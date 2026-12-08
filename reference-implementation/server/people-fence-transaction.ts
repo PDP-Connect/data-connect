@@ -15,11 +15,15 @@
  * cleanly.
  *
  * Before the COMMIT is sent, a missed bound means nothing was committed
- * (`FenceClientTimeout`, answered as busy). If the COMMIT itself gets no
- * answer the outcome is unknown (`PeopleFenceOutcomeUnknownError`).
+ * (`FenceClientTimeout`, answered as busy). Once the COMMIT is sent, anything
+ * but an answer from the server leaves the outcome unknown
+ * (`PeopleFenceOutcomeUnknownError`): no answer in time, or a connection that
+ * closes or resets before it answers. An error the server itself sends for the
+ * COMMIT (a `DatabaseError`, such as a deadlock) means the server ended the
+ * transaction, so it keeps its own error and a retry stays possible.
  */
 
-import type { QueryResultRow } from "pg";
+import { DatabaseError, type QueryResultRow } from "pg";
 
 import {
 	type FenceBudget,
@@ -92,8 +96,10 @@ export async function runFenceOnClient<T>(
 		try {
 			await send("COMMIT", "COMMIT", [], Math.max(left(), graceMs));
 		} catch (error) {
-			if (error instanceof FenceClientTimeout) throw new PeopleFenceOutcomeUnknownError({ cause: error });
-			throw error;
+			if (error instanceof DatabaseError) throw error;
+			// No answer from the server: the transaction may have committed. Never reuse this connection.
+			destroy = true;
+			throw new PeopleFenceOutcomeUnknownError({ cause: error });
 		}
 		client.release(destroy);
 		return value;

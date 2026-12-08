@@ -8,6 +8,10 @@
  * shortened for the test, and another session holds a lock the fence needs
  * (readers are not held up by it, so the request reaches the fence). Nothing
  * the request did is kept, and the same request works once the lock is gone.
+ * The unknown-outcome answer is reached through the same routes by a pooled
+ * connection that resets when COMMIT is sent: the first invite and the sign-in
+ * service enable answer 503 `people_outcome_unknown` with the same words, and
+ * every busy answer is `people_busy`.
  */
 
 import assert from "node:assert/strict";
@@ -17,6 +21,7 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 
 import { __setFenceDeadlineMsForTest } from "../server/people-fence-retry.ts";
+import { getPostgresPool } from "../server/postgres-storage.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -100,4 +105,58 @@ test("pausing a person answers 503 with its own words when the fence cannot fini
 
 	const retried = await post(path, A.sessionCookie, { action: "pause" });
 	assert.equal(retried.status, 204);
+});
+
+/** Runs `run` while every pooled connection resets as soon as COMMIT is sent, as a dropped network would. */
+async function whileCommitResets<T>(run: () => Promise<T>): Promise<T> {
+	const pool = getPostgresPool();
+	const connect = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
+	(pool as unknown as { connect: () => Promise<pg.PoolClient> }).connect = async () => {
+		const client = await connect();
+		const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+		(client as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) =>
+			args[0] === "COMMIT"
+				? Promise.reject(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))
+				: query(...args);
+		return client;
+	};
+	try {
+		return await run();
+	} finally {
+		(pool as unknown as { connect: () => Promise<pg.PoolClient> }).connect = connect;
+	}
+}
+
+async function errorCode(response: Response): Promise<string> {
+	return ((await response.json()) as { error: { code: string } }).error.code;
+}
+
+test("allowing invitations answers people_outcome_unknown, with the same words, when COMMIT never gets an answer", { skip }, async () => {
+	assert.ok(world);
+	const { A } = world.people;
+	const unknown = await whileCommitResets(() =>
+		post("/owner/people/first-invite", A.sessionCookie, { signInName: "ada" }),
+	);
+	const body = (await unknown.clone().json()) as { error: { code: string } };
+	assert.equal(body.error.code, "people_outcome_unknown");
+	await assertBusy(unknown, "Couldn't turn on invitations. Try again.");
+	const retried = await post("/owner/people/first-invite", A.sessionCookie, { signInName: "ada" });
+	assert.equal(retried.status, 200, "repeating it is safe");
+});
+
+test("turning on the sign-in service answers people_busy when the fence cannot finish and people_outcome_unknown when COMMIT gets no answer", { skip }, async () => {
+	assert.ok(world);
+	const { A } = world.people;
+	const busy = await whileFenceIsBlocked(() => post("/owner/provider/enable", A.sessionCookie, { revision: "r" }));
+	assert.equal(busy.status, 503);
+	assert.ok(Number(busy.headers.get("retry-after")) > 0);
+	assert.equal(await errorCode(busy), "people_busy");
+
+	const unknown = await whileCommitResets(() => post("/owner/provider/enable", A.sessionCookie, { revision: "r" }));
+	assert.equal(unknown.status, 503);
+	assert.ok(Number(unknown.headers.get("retry-after")) > 0);
+	assert.equal(await errorCode(unknown), "people_outcome_unknown");
+
+	const settled = await post("/owner/provider/enable", A.sessionCookie, { revision: "r" });
+	assert.equal(settled.status, 409, "with the fence free the request reaches its own answer");
 });
