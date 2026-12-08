@@ -580,6 +580,80 @@ test("a desktop's first Turn on is offered by discovery and shown Verified at on
   assert.equal(service.presentation(route).label, "Verified", "Settings agrees without waiting for a re-check")
 })
 
+// Saving a new port in one tab while Turn on waits on its provider in another: the provider then
+// answers with a passing proof of the old listener. Neither discovery nor Settings may count it.
+test("a port saved while a Turn on waits on its provider supersedes that start; its old-listener proof is never counted", async (t) => {
+  const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
+  const before = "127.0.0.1:18765"
+  const after = "127.0.0.1:18766"
+  let listener = before
+  const scenario = fakeRouteScenarios({ target: before }).find(route =>
+    route.handle.kind === "attached" && route.verification.status === "verified" && route.cleanup.state === "none")!
+  const until = new Date(Date.now() + 60 * 60_000).toISOString()
+  const started: FakeRoute = {
+    ...scenario,
+    expiresAt: { known: true, value: until },
+    verification: { ...scenario.verification, validUntil: { known: true, value: until } },
+  }
+  let answer: (route: FakeRoute) => void = () => {}
+  let exposed = () => {}
+  const exposeCalled = new Promise<void>(resolve => { exposed = resolve })
+  const closes: unknown[] = []
+  const service = new ReachabilityService({
+    expose: () => new Promise<FakeRoute>(resolve => { answer = resolve; exposed() }),
+    closeRoute: async (input: { handle: unknown }) => {
+      closes.push(input.handle)
+      return { ...started, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
+    },
+    listProviders: async () => ({ providers: [] }),
+    routeStatus: async () => started,
+    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
+      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
+      yield* []
+    })(),
+  } as never, {
+    acknowledgeDisconnect: async () => undefined,
+    currentTarget: async () => listener,
+    hostSettings: {
+      read: async () => ({ revision: "settings-1" }),
+      apply: async () => {
+        listener = after
+        return { confinement: { known: true, value: true }, target: { known: true, value: after } }
+      },
+    },
+    identity: { bootId: "fixture-boot", instanceId: "fixture-instance" },
+    query: { home: "/fixture", target: "" },
+  } as never)
+  t.after(() => service.closeObservers())
+  const inner = service as unknown as { reviews: Map<string, unknown>; lifecycle: unknown }
+  inner.reviews.set("rev-1", {
+    candidate: {
+      candidateToken: "tok",
+      configuration: { revision: "r1", values: {} },
+      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route" } },
+      consentFactsDigest: "consent-v1:abc",
+      disclosure: { revision: "1" },
+      expiresAt: "2999-01-01T00:00:00.000Z",
+      ownership: "gozar-owned",
+      providerId: "tailscale-funnel",
+    },
+    draftId: "d1",
+    id: "rev-1",
+    query: { target: before, usage: { kind: "attached" } },
+  })
+  inner.lifecycle = { ...initialLifecycle(), approvalIdentity: "rev-1", phase: "review" }
+  const turningOn = service.apply("op-1", "rev-1", { acknowledgeDisconnect: true, consentFactsDigest: "consent-v1:abc", kind: "route" })
+  const outcome = turningOn.then(() => null, (error: { code?: string }) => error)
+  await exposeCalled
+  await service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  answer(started)
+  const failure = await outcome
+  assert.equal(failure?.code, "operation_superseded", "the start that was waiting reports it did not turn on")
+  assert.equal(closes.length, 1, "its route is closed")
+  assert.deepEqual(service.publishedOrigins(), [], "discovery never names the old listener's address")
+  for (const route of service.state().routes) assert.notEqual(service.presentation(route).label, "Verified", "Settings never shows it working")
+})
+
 test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {
   const { fresh, library, ownerLabel, service } = await heldRouteService(t)
   library.endWatch()
