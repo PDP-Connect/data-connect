@@ -52,13 +52,11 @@ const DATE_FIELD: Record<string, string> = {
   "chase/transactions": "date",
   "chatgpt/conversations": "update_time",
   "chatgpt/messages": "create_time",
-  "spotify/playlist_items": "added_at",
-  "spotify/saved_tracks": "added_at",
   "uber/trips": "requested_at",
   "venmo/transactions": "date_created",
 }
 /** Streams whose records carry no date of their own (profiles, friend lists, playlists). */
-const UNDATED = new Set(["amazon/profile", "spotify/playlists", "spotify/profile", "venmo/friends", "venmo/profile"])
+const UNDATED = new Set(["amazon/profile", "venmo/friends", "venmo/profile"])
 
 const byId = new Map<string, Located>()
 for (const record of all) {
@@ -160,9 +158,9 @@ test("no chat message holds a dollar figure, so a quoted figure can only come fr
   for (const record of all.filter(r => r.connector === "chatgpt")) assert.doesNotMatch(JSON.stringify(record.data), /\$\s?\d/)
 })
 
-test("the scene seeds all six sources, with its clock on 2026-11-20", () => {
+test("the scene seeds all five sources, with its clock on 2026-11-20", () => {
   const steps = sitePerson.steps as readonly Record<string, unknown>[]
-  assert.deepEqual(steps.filter(step => "connect" in step).map(step => step.connect), ["chase", "amazon", "venmo", "uber", "spotify", "chatgpt"])
+  assert.deepEqual(steps.filter(step => "connect" in step).map(step => step.connect), ["chase", "amazon", "venmo", "uber", "chatgpt"])
   const clock = steps[0]?.clock as string
   assert.match(clock, /^[+-]\d+d$/)
   const days = Number(clock.slice(0, -1))

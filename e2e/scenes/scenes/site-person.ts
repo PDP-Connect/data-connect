@@ -3,8 +3,8 @@
 
 /**
  * Sam Reyes: the one fictional person the product site, share card and film show. Sam (they) moved
- * from Oakland to Portland between 2026-10-10 and 2026-11-08 and has six data sources: Chase,
- * Amazon, Venmo, Uber, Spotify and ChatGPT. Every name, number and place here is invented; account
+ * from Oakland to Portland between 2026-10-10 and 2026-11-08 and has five data sources: Chase,
+ * Amazon, Venmo, Uber and ChatGPT. Every name, number and place here is invented; account
  * numbers are obviously fake and places are city names only.
  *
  * Three things leave this file:
@@ -101,7 +101,6 @@ const CHASE_ROWS: readonly Row[] = [
   card("chevron-1", "2026-10-06", "CHEVRON 0091823", "OAKLAND CA", 4388),
   card("uber-oct6", "2026-10-07", UBER, HELP_UBER, 1940),
   card("pge", "2026-10-08", "PG&E WEB ONLINE", "800-743-5000 CA", 7126),
-  card("spotify", "2026-10-09", "SPOTIFY USA", "877-7781161 NY", 1199),
   card("safeway-1", "2026-10-09", "SAFEWAY #1712", "OAKLAND CA", 5391),
   card("chipotle-1", "2026-10-11", "CHIPOTLE 1458", "OAKLAND CA", 1342),
   card("movers", "2026-10-12", "BEARCAT MOVING & STORAGE", "OAKLAND CA", 47500),
@@ -404,56 +403,6 @@ const uberSource: SamSource = {
   ],
 }
 
-// ---------------------------------------------------------------- Spotify (texture)
-
-const track = (n: number, name: string, artists: string[], album: string, ms: number) => ({ album, artists, id: `4sam0track${String(n).padStart(11, "0")}`, ms, name })
-const MOVING_TRACKS = [
-  track(1, "Cardboard Heart", ["The Low Orchard"], "Boxes and Bubble Wrap", 214_000),
-  track(2, "Tape Gun", ["Marigold Static"], "Heavy Lifting", 187_000),
-  track(3, "Up Two Flights", ["June Parade"], "Up Two Flights", 203_000),
-  track(4, "Sofa Won't Turn", ["The Low Orchard"], "Boxes and Bubble Wrap", 231_000),
-  track(5, "I-5 North", ["Wren & the Weights"], "Long Haul", 248_000),
-  track(6, "Rain Check, Oakland", ["Marigold Static"], "Heavy Lifting", 196_000),
-  track(7, "New Keys", ["June Parade"], "Up Two Flights", 175_000),
-  track(8, "First Night, No Lamps", ["Wren & the Weights"], "Long Haul", 262_000),
-]
-const SAVED = [
-  track(11, "Slow Kettle", ["Juniper Letters"], "Low Clouds", 201_000),
-  track(12, "Garden Hours", ["The Low Orchard"], "Small Weather", 189_000),
-  track(13, "Blue Thursday", ["Marigold Static"], "Heavy Lifting", 223_000),
-  track(14, "Porch Light", ["June Parade"], "Up Two Flights", 207_000),
-]
-const PLAYLIST = (id: string, name: string, description: string | null, count: number) => rec(id, {
-  collaborative: false, description, followers: 0, id, images: [], name, owner_id: "spotify-user-sam", owner_name: "Sam Reyes", public: false,
-  snapshot_id: `snap-${id}`, track_count: count, uri: `spotify:playlist:${id}`,
-})
-const MOVING_ID = "3samMovingDayPlaylist01"
-const spotifySource: SamSource = {
-  as: "music",
-  connector: "spotify",
-  connectorId: `${REGISTRY}spotify`,
-  displayName: "Spotify",
-  streams: [
-    stream("profile", [rec("spotify-user-sam", { display_name: "Sam Reyes", followers: 3, following: 12, id: "spotify-user-sam", images: [], uri: "spotify:user:spotify-user-sam" })]),
-    stream("playlists", [
-      PLAYLIST(MOVING_ID, "Moving day", "Loud enough for the truck", MOVING_TRACKS.length),
-      PLAYLIST("3samWeekdayFocus000001", "Weekday focus", null, 0),
-      PLAYLIST("3samSundayCooking00001", "Sunday cooking", "Slow and warm", 0),
-    ]),
-    stream("playlist_items", MOVING_TRACKS.map((t, index) => {
-      const id = `${MOVING_ID}:${index}`
-      return rec(id, {
-        added_at: "2026-10-30T02:15:00Z", added_by: "spotify-user-sam", album_name: t.album, artist_names: t.artists, duration_ms: t.ms, id,
-        name: t.name, playlist_id: MOVING_ID, position: index, track_id: t.id, uri: `spotify:track:${t.id}`,
-      })
-    })),
-    stream("saved_tracks", SAVED.map((t, index) => rec(t.id, {
-      added_at: `2026-1${index < 2 ? 0 : 1}-${String(8 + index * 3).padStart(2, "0")}T21:30:00Z`, album_artist_names: t.artists, album_name: t.album, artist_names: t.artists, duration_ms: t.ms,
-      explicit: false, id: t.id, identity_unresolved: false, isrc: null, name: t.name, popularity: 31 + index, uri: `spotify:track:${t.id}`,
-    }))),
-  ],
-}
-
 // ---------------------------------------------------------------- ChatGPT
 
 interface Turn {
@@ -531,7 +480,7 @@ const chatgptSource: SamSource = {
 }
 
 /** Every source, in the order Sam added them. */
-export const SAM_SOURCES: readonly SamSource[] = [chaseSource, amazonSource, venmoSource, uberSource, spotifySource, chatgptSource]
+export const SAM_SOURCES: readonly SamSource[] = [chaseSource, amazonSource, venmoSource, uberSource, chatgptSource]
 
 // ---------------------------------------------------------------- The true answer
 
@@ -632,9 +581,9 @@ export const sitePerson = defineScene({
     {
       sql: ["UPDATE connector_instances SET status = 'active' WHERE status = 'draft'"],
       store: "previously connected accounts",
-      why: "Sam's six sources finished setup weeks ago; the scripted first run does not carry the coverage counts that would mark them active.",
+      why: "Sam's five sources finished setup weeks ago; the scripted first run does not carry the coverage counts that would mark them active.",
     },
   ],
   timezoneId: "America/Los_Angeles",
-  title: "Sam Reyes: six sources and the move from Oakland to Portland (site, share card, film)",
+  title: "Sam Reyes: five sources and the move from Oakland to Portland (site, share card, film)",
 })

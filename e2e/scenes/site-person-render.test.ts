@@ -30,7 +30,7 @@ const NOW = Date.UTC(2026, 10, 20, 12)
 /** Streams whose rows are about money, so each row must show an amount. */
 const MONEY = new Set(["amazon/orders", "chase/transactions", "uber/trips", "venmo/transactions"])
 /** Streams that carry no date of their own: profiles, friend lists, account lists, playlists. */
-const UNDATED = new Set(["amazon/profile", "chase/accounts", "spotify/playlists", "spotify/profile", "venmo/friends", "venmo/profile"])
+const UNDATED = new Set(["amazon/profile", "chase/accounts", "venmo/friends", "venmo/profile"])
 /** What the console falls back to when a record has no name: "<Kind> from <date>". */
 const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2} \d{1,2}|.+ago|Today|Yesterday))$/
 const CURRENCY_MARK = /^[-+]?[$€£]/
