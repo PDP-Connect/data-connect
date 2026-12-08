@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { getDb } from "../db.ts";
-import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   lockOwnerPasswordVerifierRevision,
