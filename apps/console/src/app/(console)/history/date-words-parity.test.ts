@@ -17,6 +17,10 @@ test("moving to shared date words preserves the accepted console output across l
   const now = Date.parse("2027-01-01T01:00:00Z");
   const samples = [
     "2026-12-01",
+    " 2026-12-01 ",
+    "2026-03-08T02:15:00",
+    "2026-02-30T12:20:00Z",
+    "2026-03-08T24:00:00-08:00",
     "2026-12-31T23:59:00Z",
     "2027-01-01T00:00:00Z",
     "2026-03-08T06:59:00Z",
@@ -33,6 +37,10 @@ test("moving to shared date words preserves the accepted console output across l
           JSON.stringify({ at, language, zone }),
         );
         const day = personDay(at, zone);
+        if (!day) {
+          assert.equal(personDate(at, zone, language, now), "Time not available");
+          continue;
+        }
         const currentYear = personDay(now, zone).slice(0, 4);
         const noon = Date.parse(day + "T12:00:00Z");
         const year = day.slice(0, 4) === currentYear ? undefined : "numeric";
