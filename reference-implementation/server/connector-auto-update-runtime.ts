@@ -59,7 +59,7 @@ export async function settledRunsOfConnector(
   // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.
   const input = pg ? "$1::text, $2::timestamptz, $3::timestamptz" : "?, julianday(?), julianday(?)";
   const sql = `WITH bounds(connector_id, from_time, before_time) AS (SELECT ${input}), ranked AS (
-    SELECT rh.connector_instance_id, rh.run_id, ${pg ? "rh.started_at::text" : "rh.started_at"} AS started_at, rh.status,
+    SELECT rh.connector_instance_id, ci.owner_subject_id, rh.run_id, ${pg ? "rh.started_at::text" : "rh.started_at"} AS started_at, rh.status,
            ${timestamp} AS sort_time, rh.id AS history_id,
            ROW_NUMBER() OVER (PARTITION BY rh.connector_instance_id ORDER BY ${timestamp} ${direction}, rh.id ${direction}) AS rank
     FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
@@ -69,7 +69,7 @@ export async function settledRunsOfConnector(
       AND (b.before_time IS NULL OR ${timestamp} < b.before_time)
       AND (rh.status = 'succeeded' ${selection?.latestSuccess ? "" : `OR (rh.status = 'failed' AND ${excluded})`})
   )
-  SELECT connector_instance_id, run_id, started_at, status FROM ranked WHERE rank = 1
+  SELECT connector_instance_id, owner_subject_id, run_id, started_at, status FROM ranked WHERE rank = 1
   ORDER BY sort_time ASC, history_id ASC`;
   const rows = pg
     ? (await postgresQuery<RunRow>(sql, [connectorId, sinceIso, before])).rows
