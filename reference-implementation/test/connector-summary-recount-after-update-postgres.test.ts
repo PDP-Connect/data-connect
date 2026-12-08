@@ -18,11 +18,8 @@ import {
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
-import {
-	getConnectorSummaryForRoute,
-	invalidateConnectorSummariesCache,
-	listConnectorSummaries,
-} from "../server/ref-control.ts";
+import { getConnectorSummaryForRoute, invalidateConnectorSummariesCache } from "../server/ref-control.ts";
+import { readRecountSummary, recountManifest, recordEmptyFullInventorySync } from "./helpers/recount-summary.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -30,35 +27,6 @@ const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const CONNECTOR_ID = "recount_after_update_pg";
 const INSTANCE_ID = "cin_recount_after_update_pg";
-
-function manifest(
-	version: string,
-	cursorField?: string,
-): Record<string, unknown> {
-	return {
-		capabilities: { public_listing: { tier: "supported" } },
-		connector_id: CONNECTOR_ID,
-		display_name: "Recount probe",
-		protocol_version: "0.1.0",
-		streams: [
-			{
-				coverage_strategy: "full_inventory",
-				name: "messages",
-				primary_key: ["id"],
-				...(cursorField ? { cursor_field: cursorField } : {}),
-				schema: {
-					properties: {
-						at: { format: "date-time", type: "string" },
-						id: { type: "string" },
-					},
-					required: ["id"],
-					type: "object",
-				},
-			},
-		],
-		version,
-	};
-}
 
 async function withPostgres(body: () => Promise<void>): Promise<void> {
 	assert.ok(POSTGRES_URL);
@@ -84,18 +52,16 @@ async function withPostgres(body: () => Promise<void>): Promise<void> {
 }
 
 async function summary() {
-	invalidateConnectorSummariesCache();
-	const found = (await listConnectorSummaries()).find(
-		(entry) => entry.connector_instance_id === INSTANCE_ID,
-	);
-	assert.ok(found, "the connection must be listed");
-	const retained = await getConnectorSummaryForRoute(INSTANCE_ID, null, {
-		profile: "retained_count_summary",
-	});
-	assert.ok(retained);
-	assert.equal(retained.total_records_state, found.total_records_state);
-	assert.equal(retained.total_records, found.total_records);
-	return found;
+	return readRecountSummary(INSTANCE_ID);
+}
+
+async function failRecount(): Promise<void> {
+	await postgresQuery("ALTER TABLE records RENAME TO records_unreadable");
+	try {
+		assert.equal((await reconcileConnectorSummaryEvidence(null)).failed, 1);
+	} finally {
+		await postgresQuery("ALTER TABLE records_unreadable RENAME TO records");
+	}
 }
 
 async function addRecords(from: number, count: number): Promise<void> {
@@ -111,7 +77,7 @@ async function addRecords(from: number, count: number): Promise<void> {
 }
 
 async function seedConnection(): Promise<void> {
-	await registerConnector(manifest("1.0.0"), {
+	await registerConnector(recountManifest(CONNECTOR_ID, "1.0.0"), {
 		backfillRetrievalIndexes: false,
 	});
 	const now = new Date().toISOString();
@@ -135,7 +101,7 @@ test("PostgreSQL: an update keeps the last count as stale, and the repair ends i
 		assert.equal(before.total_records, 3);
 		assert.equal(before.total_records_state, "known");
 
-		await registerConnector(manifest("2.0.0", "at"), {
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), {
 			backfillRetrievalIndexes: false,
 		});
 		const during = await summary();
@@ -159,12 +125,7 @@ test("PostgreSQL: a source whose first count failed is never counted", {
 }, () =>
 	withPostgres(async () => {
 		await seedConnection();
-		await postgresQuery("ALTER TABLE records RENAME TO records_unreadable");
-		try {
-			assert.equal((await reconcileConnectorSummaryEvidence(null)).failed, 1);
-		} finally {
-			await postgresQuery("ALTER TABLE records_unreadable RENAME TO records");
-		}
+		await failRecount();
 		const stored = await postgresQuery(
 			"SELECT record_snapshot_state FROM connector_summary_evidence WHERE connector_instance_id = $1",
 			[INSTANCE_ID],
@@ -181,7 +142,7 @@ test("PostgreSQL: an update keeps a successfully scanned but unobserved count un
 		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
 		assert.equal((await summary()).total_records_state, "unobserved");
 
-		await registerConnector(manifest("2.0.0", "at"), {
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), {
 			backfillRetrievalIndexes: false,
 		});
 		assert.equal((await summary()).total_records_state, "unobserved");
@@ -205,10 +166,50 @@ test("PostgreSQL: a measured zero that is then marked for a recount stays a stal
 		assert.equal(measured.total_records, 0);
 		assert.equal(measured.total_records_state, "known_zero");
 
-		await registerConnector(manifest("2.0.0", "at"), {
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), {
 			backfillRetrievalIndexes: false,
 		});
 		const pending = await summary();
 		assert.equal(pending.total_records, 0);
 		assert.equal(pending.total_records_state, "stale");
+	}));
+
+test("PostgreSQL: a manifest-proven zero stays visible on both profiles during a recount", { skip: POSTGRES_SKIP }, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
+		await recordEmptyFullInventorySync(INSTANCE_ID, CONNECTOR_ID);
+		const measured = await getConnectorSummaryForRoute(INSTANCE_ID);
+		assert.equal(measured?.total_records, 0);
+		assert.equal(measured?.total_records_state, "known_zero");
+
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
+		const pending = await summary();
+		assert.equal(pending.total_records, 0);
+		assert.equal(pending.total_records_state, "stale");
+	}));
+
+test("PostgreSQL: a failed recount keeps the last measured count on both profiles", { skip: POSTGRES_SKIP }, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		await addRecords(0, 3);
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
+
+		await failRecount();
+		const failed = await summary();
+		assert.equal(failed.total_records, 3);
+		assert.equal(failed.total_records_state, "stale");
+	}));
+
+test("PostgreSQL: a failed recount adds no count to a never-measured source on either profile", { skip: POSTGRES_SKIP }, () =>
+	withPostgres(async () => {
+		await seedConnection();
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
+
+		await failRecount();
+		const failed = await summary();
+		assert.equal(failed.total_records, 0);
+		assert.equal(failed.total_records_state, "unobserved");
 	}));

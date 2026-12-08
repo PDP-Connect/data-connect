@@ -1140,3 +1140,42 @@ test("a source's page keeps its last count and words it as being recounted while
   assert.equal(count(0, "stale"), "0 records (being recounted)", "a kept zero is still a kept number");
   assert.equal(count(0, "unobserved"), null, "a count never observed shows no count");
 });
+
+test("the source page uses the server's proof for a zero during recount", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const { closeDb, getDb, initDb } = await import("../../../../../../../reference-implementation/server/db.ts");
+  const { registerConnector } = await import("../../../../../../../reference-implementation/server/auth.ts");
+  const { reconcileConnectorSummaryEvidence } = await import("../../../../../../../reference-implementation/server/connector-summary-evidence-engine.ts");
+  const { readRecountSummary, recountManifest, recordEmptyFullInventorySync } = await import("../../../../../../../reference-implementation/test/helpers/recount-summary.ts");
+  const connectorId = "recount_render";
+  const measuredId = "cin_recount_render_measured";
+  const unobservedId = "cin_recount_render_unobserved";
+  initDb(":memory:");
+  try {
+    await registerConnector(recountManifest(connectorId, "1.0.0"), { backfillRetrievalIndexes: false });
+    const insert = getDb().prepare(
+      `INSERT INTO connector_instances(
+        connector_instance_id, owner_subject_id, connector_id, display_name, status,
+        source_kind, source_binding_key, source_binding_json, created_at, updated_at
+      ) VALUES (?, 'owner_local', ?, 'Recount probe', 'active', 'account', ?, '{}', ?, ?)`
+    );
+    for (const id of [measuredId, unobservedId]) {
+      insert.run(id, connectorId, id, NOW.toISOString(), NOW.toISOString());
+    }
+    await reconcileConnectorSummaryEvidence(null);
+    await recordEmptyFullInventorySync(measuredId, connectorId);
+    await registerConnector(recountManifest(connectorId, "2.0.0", "at"), { backfillRetrievalIndexes: false });
+
+    const base = buildRecoveryDemoModel(16, false);
+    const count = async (id: string) => {
+      const { stream_records, total_records, total_records_state } = await readRecountSummary(id);
+      const model = { ...base, source: { ...base.source, stream_records, total_records, total_records_state } };
+      const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+      return new JSDOM(html).window.document.querySelector(".rr-g-page__count")?.textContent ?? null;
+    };
+    assert.equal(await count(measuredId), "0 records (being recounted)");
+    assert.equal(await count(unobservedId), null);
+  } finally {
+    closeDb();
+  }
+});

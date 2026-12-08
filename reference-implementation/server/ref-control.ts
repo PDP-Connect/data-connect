@@ -7484,15 +7484,9 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // assertion depends on. Re-testing `known` here would downgrade real counts
   // for want of a denominator they never needed.
   const manifestStreamsByName = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
-  const observedCheckpointStreams = parseObservedCheckpointStreams(evidence?.record_checkpoint);
-  const retainsZeroProof = (stream: string): boolean =>
-    observedCheckpointStreams.has(stream) ||
-    persistedZeroRetainsCoverageProof(
-      authoritativeLatestStreamFacts?.get(stream)?.fact ?? null,
-      manifestStreamsByName.get(stream)
-    );
+  const { streams: storedStreamRecords, retainsZeroProof, totalState: storedTotalState } =
+    projectStoredRecordCounts(evidence, manifest, instance);
   const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
-  const storedStreamRecords = evidence && ownerStreamRecords(instance, manifest, evidence.stream_records);
   const previousStreamRecords: readonly StreamRecordSummary[] = storedStreamRecords
     ? storedStreamRecords.map((entry) => ({
         count_state: downgradePersistedCountState({
@@ -7534,7 +7528,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       ];
   const totalRecords = liveTotal ?? (evidence ? evidence.total_records : ownerLiveTotalRecords);
   const totalRecordsState = liveTotal === null
-    ? deriveStoredTotalCountState(evidence, storedStreamRecords, retainsZeroProof)
+    ? storedTotalState
     : aggregateCountState(streamRecords, totalRecords);
   const retainedBytes = evidence ? evidence.retained_bytes : live.retainedBytes;
   let totalRetainedBytes: number | null;
@@ -9175,50 +9169,39 @@ function recordCountsAreCurrent(evidence: ConnectorSummaryEvidenceRow): boolean 
   return evidence.record_snapshot.state === "current" && evidence.dirty !== true;
 }
 
-/**
- * Project an already-authorized identity page under the `retained_count_summary`
- * profile (design doc add-source-perf-design-agy-0730.md; Fable ruling
- * terminal-read-architecture-fable-0730.md R4/R5): identity + the exact three
- * fields Add Source's existing-sources card renders — `total_records`,
- * `total_records_state`, and `acquisition_coverage.latest_batch`. Dependency
- * matrix: the identity page (already read by the caller) + one evidence-row
- * batch (canonical `total_records`/`record_snapshot.state`) + one
- * acquisition-batch-store batch (latest batch per instance, `limit: 1`) — the
- * SAME two page-scoped batch reads `loadPageProductEvidence` already proves
- * flat per page, minus the other nine families the full profile also loads.
- * Zero spine/runtime/browser-surface/schedule/run-history, zero writes.
- *
- * The retained-count profile uses the stored stream facts to verify a zero,
- * while the full profile can supply its manifest-aware coverage proof.
- */
-function deriveStoredTotalCountState(
+function projectStoredRecordCounts(
   evidence: ConnectorSummaryEvidenceRow | null,
-  streamRecords: ConnectorSummaryEvidenceRow["stream_records"] | null = null,
-  retainsZeroProof?: (stream: string) => boolean
-): ConnectorRetainedCountSummary["total_records_state"] {
+  manifest: ConnectorManifest,
+  instance: ConnectorInstanceRow
+): {
+  readonly streams: ConnectorSummaryEvidenceRow["stream_records"] | null;
+  readonly retainsZeroProof: (stream: string) => boolean;
+  readonly totalState: CountStateValue;
+} {
   if (!evidence) {
-    return "unobserved";
+    return { streams: null, retainsZeroProof: () => false, totalState: "unobserved" };
   }
-  const zeroProof = retainsZeroProof ?? storedZeroProof(evidence);
+  const streams = ownerStreamRecords(instance, manifest, evidence.stream_records);
+  const declaredStreams = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
+  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
+  // Scheduler run facts cannot prove counts for a local-device connection.
+  const facts = isLocalDeviceConnection(instance) ? null : parseLatestStreamFactsMap(evidence.stream_latest_facts);
+  const retainsZeroProof = (stream: string) => observed.has(stream) ||
+    persistedZeroRetainsCoverageProof(facts?.get(stream)?.fact ?? null, declaredStreams.get(stream));
   // Judge the saved count before applying staleness. A pending recount can
   // qualify an earlier measurement, but cannot establish one.
-  const corrected = (streamRecords ?? evidence.stream_records).map((entry) => ({
+  const corrected = streams.map((entry) => ({
     count_state: downgradePersistedCountState({
       countState: entry.count_state,
       recordCount: entry.record_count,
       recordSnapshotCurrent: true,
-      retainsZeroProof: zeroProof,
+      retainsZeroProof,
       stream: entry.stream,
     }),
   }));
   const state = aggregateCountState(corrected, evidence.total_records);
-  return (state === "known" || state === "known_zero") && !recordCountsAreCurrent(evidence) ? "stale" : state;
-}
-
-function storedZeroProof(evidence: ConnectorSummaryEvidenceRow): (stream: string) => boolean {
-  const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
-  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
-  return (stream) => observed.has(stream) || persistedZeroRetainsCoverageProof(facts.get(stream)?.fact ?? null, undefined);
+  const totalState = (state === "known" || state === "known_zero") && !recordCountsAreCurrent(evidence) ? "stale" : state;
+  return { streams, retainsZeroProof, totalState };
 }
 
 /**
@@ -9348,17 +9331,20 @@ async function readSummaryPageLiveCounts(pageIds: readonly string[]) {
 }
 
 function seededRetainedCountState(
-  evidence: ConnectorSummaryEvidenceRow | null,
+  { streams, retainsZeroProof }: ReturnType<typeof projectStoredRecordCounts>,
   totalRecords: number
 ): ConnectorRetainedCountSummary["total_records_state"] {
   if (totalRecords > 0) return "known";
-  if (!evidence) return "unobserved";
-  const retainsZeroProof = storedZeroProof(evidence);
-  return aggregateCountState(evidence.stream_records.map(({ stream }) => ({
+  return aggregateCountState(streams?.map(({ stream }) => ({
     count_state: liveStreamCountState(0, stream, retainsZeroProof),
   })), totalRecords);
 }
 
+/**
+ * The retained-count profile reads the manifest, saved evidence, live-count
+ * override and latest acquisition batch in page-wide batches. It shares the
+ * stored-count projection with the full profile.
+ */
 async function projectConnectorRetainedCountSummaryPage(
   rows: readonly ConnectorInstanceRow[]
 ): Promise<readonly ConnectorRetainedCountSummary[]> {
@@ -9385,9 +9371,10 @@ async function projectConnectorRetainedCountSummaryPage(
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
     const measured = liveCounts.get(instance.connectorInstanceId) ?? null;
     const totalRecords = measured?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? evidence?.total_records ?? 0;
+    const storedCounts = projectStoredRecordCounts(evidence, manifest, instance);
     const totalRecordsState = measured === null
-      ? deriveStoredTotalCountState(evidence)
-      : seededRetainedCountState(evidence, totalRecords);
+      ? storedCounts.totalState
+      : seededRetainedCountState(storedCounts, totalRecords);
     const latestBatch = latestBatchByInstanceId.get(instance.connectorInstanceId)?.[0] ?? null;
     return [
       {
