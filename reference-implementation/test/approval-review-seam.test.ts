@@ -679,25 +679,16 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     const requestUri = await stageHttpBatch(asUrl, SOURCE_ID);
     const deviceCode = parsePendingConsentRequestUri(requestUri);
     assert.ok(deviceCode);
-    const approvalsResponse = await fetch(`${asUrl}/_ref/approvals`);
-    const approvalsResponseText = await approvalsResponse.text();
-    assert.equal(approvalsResponse.status, 200, approvalsResponseText);
-    const approvals = JSON.parse(approvalsResponseText) as {
-      data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
+    const listedBatches = async () => {
+      const response = await fetch(`${asUrl}/_ref/approvals`);
+      const body = await response.json() as {
+        data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
+      };
+      assert.equal(response.status, 200);
+      return (body.data ?? []).filter((entry) => entry.kind === "consent" && entry.batch === true);
     };
-    const approval = approvals.data?.find((entry) => entry.kind === "consent" && entry.batch === true);
-    assert.ok(approval?.approval_id, "batch must expose an opaque approval_id for hosted review");
-    assert.equal(approval?.request_uri, null, "queue projection must keep request_uri scrubbed");
-    const hostedByApprovalId = await fetch(
-      `${asUrl}/consent?approval_id=${encodeURIComponent(approval?.approval_id ?? "")}`
-    );
-    const hostedByApprovalIdHtml = await hostedByApprovalId.text();
-    assert.equal(hostedByApprovalId.status, 200, hostedByApprovalIdHtml);
-    assert.match(hostedByApprovalIdHtml, /Choose data sources/);
-    assert.ok(
-      !hostedByApprovalId.url.includes(deviceCode),
-      "hosted approval-id link must not put the device-code-equivalent request URI in the browser URL"
-    );
+    // Explicit account selections are link-only until the owner finalizes review.
+    assert.deepEqual(await listedBatches(), []);
     const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     assert.equal(initial.status, 200);
     const initialHtml = await initial.text();
@@ -717,6 +708,9 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     assert.deepEqual(firstJsonReviewBody.approval_review?.approved_source_indexes, [1]);
     assert.ok(firstJsonReviewBody.approval_review?.sources?.[0]?.resolved_streams);
     assert.equal(await countRows("grant_packages"), 0, "first JSON review POST must not issue");
+    const [claimed] = await listedBatches();
+    assert.ok(claimed?.approval_id, "the owner's finalized review claims the batch into the list");
+    assert.equal(claimed.request_uri, null, "the waiting projection never echoes the consent link");
 
     const finalReview = await fetch(`${asUrl}/consent/review`, {
       body: JSON.stringify({ approved_source_indexes: [1], request_uri: requestUri, subject_id: "owner_local" }),
