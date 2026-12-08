@@ -126,6 +126,9 @@ jobs:
           npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
       # Some suite tests serve the built standalone console.
       - name: Build console standalone server
         env:
@@ -188,6 +191,9 @@ jobs:
 
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
 
       - name: Build console standalone server
         env:
