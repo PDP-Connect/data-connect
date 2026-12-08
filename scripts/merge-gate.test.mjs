@@ -177,6 +177,18 @@ describe("sameEventRuns", () => {
     })
   })
 
+  it("ignores another pull request's runs for the same commit", () => {
+    const mine = { ...run(2, "client-tests", "completed", "success"), created_at: self.created_at, pull_requests: [{ number: 7 }] }
+    const theirs = { ...run(3, "lint", "completed", "failure"), created_at: self.created_at, pull_requests: [{ number: 8 }] }
+    const fork = { ...run(4, "scene", "completed", "success"), created_at: self.created_at, pull_requests: [] }
+    expect(sameEventRuns([self, mine, theirs, fork], self, "7")).toEqual([self, mine, fork])
+  })
+
+  it("ignores a run created more than a minute before the gate", () => {
+    const earlier = { ...run(2, "client-tests", "completed", "success"), created_at: "2026-12-08T11:58:59Z" }
+    expect(sameEventRuns([self, earlier], self)).toEqual([self])
+  })
+
   it("keeps runs this event created, including re-runs", () => {
     const sibling = { ...run(2, "client-tests", "completed", "failure", 1, 2), created_at: "2026-12-08T12:00:01Z" }
     expect(sameEventRuns([self, sibling], self)).toEqual([self, sibling])
