@@ -6,7 +6,6 @@ import "server-only";
 import { notFound } from "next/navigation";
 import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
-import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
@@ -33,7 +32,6 @@ export async function requestPeople(path: string, body?: object): Promise<Respon
 }
 
 export async function loadPeople() {
-  await requireDashboardAccess(PEOPLE_PATH);
   const [list, inviting] = await Promise.all([
     requestPeople("/owner/people?view=management"),
     requestPeople("/owner/people/first-invite"),

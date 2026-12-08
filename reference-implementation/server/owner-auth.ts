@@ -1991,7 +1991,7 @@ export function createOwnerAuthPlaceholder({
         res.status(200).json({
           object: "owner_account",
           // An admin who has not chosen a name yet has none to show.
-          name: personDisplayName(person.name),
+          name: personDisplayName(person),
           sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),

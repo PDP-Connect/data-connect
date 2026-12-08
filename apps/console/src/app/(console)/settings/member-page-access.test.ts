@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import * as React from "react";
+import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
 
@@ -22,12 +23,19 @@ mock.module("next/headers", {
 
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
+  ["/settings/data-source-updates", () => import("./data-source-updates/page.tsx")],
+  ["/settings/how-people-sign-in", () => import("./how-people-sign-in/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
   ["/server-checks", () => import("../server-checks/page.tsx")],
   ["/server-checks/technical", () => import("../server-checks/technical/page.tsx")],
   ["/server-checks/sign-in-apps-for-data-sources", () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx")],
   ["/server-checks/access-for-scripts-and-tools/technical", () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx")],
 ] as const;
+
+async function openPage(load: typeof pages[number][1]) {
+  const { default: Page } = await load();
+  return Page({ searchParams: Promise.resolve({}) });
+}
 
 test("each server management page opens for the admin and answers Page not found to the person they invited", async (t) => {
   // Keep the reference server outside the console's TypeScript program, as in
@@ -36,6 +44,7 @@ test("each server management page opens for the admin and answers Page not found
   const { startPeopleWorld } = await import(worldModule) as {
     startPeopleWorld(opts: { soloOwner: true }): Promise<{
       asUrl: string;
+      backend: "sqlite" | "postgres";
       rsUrl: string;
       close(): Promise<void>;
       people: { A: { sessionCookie: string } };
@@ -43,6 +52,8 @@ test("each server management page opens for the admin and answers Page not found
   };
   const world = await startPeopleWorld({ soloOwner: true });
   t.after(() => world.close());
+  assert.equal(world.backend, process.env.PDPP_TEST_POSTGRES_URL ? "postgres" : "sqlite");
+  t.diagnostic(`Page guards exercised on ${world.backend}`);
   process.env.PDPP_AS_URL = world.asUrl;
   process.env.PDPP_RS_URL = world.rsUrl;
 
@@ -61,6 +72,10 @@ test("each server management page opens for the admin and answers Page not found
   const first = await post("/owner/people/first-invite", { signInName: "ada" }, admin);
   assert.equal(first.status, 200);
   assert.equal((await first.json() as { invitingAllowed: boolean }).invitingAllowed, true);
+  cookie = admin;
+  for (const [, load] of pages.slice(0, 3)) {
+    assert.ok(React.isValidElement(await openPage(load)), "the sole signed-in admin can open this page");
+  }
   const invite = await post("/owner/people/invites", { name: "Bea" }, admin);
   assert.equal(invite.status, 201);
   const { link } = await invite.json() as { link: string };
@@ -74,12 +89,6 @@ test("each server management page opens for the admin and answers Page not found
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
 
-  const openPage = async (load: typeof pages[number][1]) => {
-    const { default: Page } = await load();
-    const props = { searchParams: Promise.resolve({}) };
-    // People has no search inputs and uses its own roster's not-found response.
-    return (Page as (input: typeof props) => Promise<React.JSX.Element>)(props);
-  };
   const signInRequired = (error: { digest?: string }) =>
     Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login"));
 
@@ -87,7 +96,15 @@ test("each server management page opens for the admin and answers Page not found
     await t.test(path, async () => {
       const open = () => openPage(load);
       cookie = member;
-      await assert.rejects(open, { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+      const fetches = recordFetches();
+      try {
+        await assert.rejects(open, { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+        const paths = fetches.calls.map((url) => new URL(url).pathname);
+        assert.ok(paths.includes("/owner/sessions"), "the console read the caller's role");
+        assert.deepEqual(paths.filter((path) => path !== "/owner/session" && path !== "/owner/sessions"), []);
+      } finally {
+        fetches.restore();
+      }
       cookie = "";
       await assert.rejects(open, signInRequired);
       cookie = admin;

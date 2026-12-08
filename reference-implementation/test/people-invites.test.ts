@@ -43,9 +43,9 @@ function accept(token: string, signInName: string, cookie?: string) {
   return request(acceptPath, { token, signInName, password }, cookie);
 }
 
-async function issue(name: string) {
+async function issue(name: string, inviter = admin) {
   const before = Math.floor(Date.now() / 1000);
-  const response = await request(invitePath, { name }, admin);
+  const response = await request(invitePath, { name }, inviter);
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   const body = await response.json() as { id: string; link: string; expiresAt: number; hasOutsideAddress: boolean };
@@ -188,27 +188,33 @@ test("a name left as the invitation made it stays the admin's; an edited name is
   ]);
 });
 
-test("the invite names the admin who made it, and no one while the admin still has the placeholder name", async () => {
-  const rename = (name: string) =>
-    sqlAll("UPDATE people SET name = ? WHERE is_admin = 1 RETURNING person_id", [name]);
-  assert.equal((await rename("Admin")).length, 1);
-  const { token } = await issue("Robin");
-  async function verifyName(expected: string | null) {
+test("a seeded Admin is unnamed and someone who typed Admin keeps it on all three surfaces", async () => {
+  async function verifyName(cookie: string, token: string, expected: string | null) {
     const preview = await request(previewPath, { token });
     assert.equal(preview.status, 200);
     assert.equal((await preview.json() as { invitedBy: unknown }).invitedBy, expected);
 
-    const account = await request("/owner/sessions?view=account", undefined, admin);
+    const account = await request("/owner/sessions?view=account", undefined, cookie);
     assert.equal(account.status, 200);
     assert.equal((await account.json() as { name: unknown }).name, expected);
 
-    const roster = await request("/owner/people?view=management", undefined, admin);
+    const roster = await request("/owner/people?view=management", undefined, cookie);
     assert.equal(roster.status, 200);
     const { people } = await roster.json() as { people: { current: boolean; name: string }[] };
     assert.equal(people.find((person) => person.current)?.name, expected ?? "Account");
   }
 
-  await verifyName(null);
-  await rename("Sam Rivera");
-  await verifyName("Sam Rivera");
+  const { token } = await issue("Robin");
+  await verifyName(admin, token, null);
+
+  const signInName = "chosen-admin";
+  const accepted = await request(acceptPath, { token, name: "Admin", signInName, password });
+  assert.equal(accepted.status, 201);
+  const chosen = await createPeopleStore().findBySignInName(signInName);
+  assert.ok(chosen);
+  const promoted = await request(`/owner/people/${chosen.personId}/role`, { role: "admin" }, admin);
+  assert.equal(promoted.status, 204);
+  const chosenAdmin = await signInAs(world.asUrl, signInName, password);
+  const invited = await issue("Another person", chosenAdmin);
+  await verifyName(chosenAdmin, invited.token, "Admin");
 });

@@ -45,6 +45,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       loadOwnerPasswordState(),
       loadOwnerPasswordSet(),
     ])
+  const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState.source
 
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
@@ -57,27 +58,27 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <LegacyDeveloperModeLink />
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
-          {ownerSessions.isAdmin ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
+          {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
           <Row href="/settings/password-and-sign-in" name="Password and sign-in" second={signInWords} />
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
-        {isInvitedPerson(ownerSessions) ? null : (
+        {canManageServer ? (
           <RowGroup label="Updates">
             <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-            {ownerSessions.isAdmin ? <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
+            <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
           </RowGroup>
-        )}
-        {ownerSessions.isAdmin ? (
+        ) : null}
+        {canManageServer ? (
           <RowGroup label="Server">
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
           </RowGroup>
         ) : null}
         <RowGroup label="More">
-          <Row href="/settings/for-developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
-          {ownerSessions.isAdmin ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
+          <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
+          {canManageServer ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
-        {managedDesktopHost && hasLocalRevealProof && ownerSessions.isAdmin ? (
+        {managedDesktopHost && hasLocalRevealProof && canManageServer ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}

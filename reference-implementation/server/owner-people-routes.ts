@@ -373,7 +373,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: personDisplayName(person.name) ?? "Account",
+			name: personDisplayName(person) ?? "Account",
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			signInContact: providerContacts.get(person.subjectId) ?? null,

@@ -5,11 +5,13 @@ import "server-only";
 
 import { notFound } from "next/navigation";
 import { isInvitedPerson } from "./invited-person.ts";
-import { loadOwnerSessionInventory } from "./owner-sessions-data.ts";
+import { loadOwnerSessionInventory, type OwnerSessionInventory } from "./owner-sessions-data.ts";
 
-/** Pages about running this server answer "Page not found" to an invited person, as People does. */
-export async function requireAdminConsolePage(returnTo: string): Promise<void> {
-  if (await readIsInvitedPerson(returnTo)) notFound();
+/** Admission rejects expired, paused, removed and signed-out sessions. A signed-in member gets a 404. */
+export async function requireAdminConsolePage(returnTo: string): Promise<OwnerSessionInventory> {
+  const inventory = await loadOwnerSessionInventory(returnTo);
+  if (isInvitedPerson(inventory)) notFound();
+  return inventory;
 }
 
 /** Whether the signed-in person was invited to this server, for pages that word things for them. */

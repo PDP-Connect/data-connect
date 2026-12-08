@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { loadOwnerPasswordSet } from "../owner-password-data.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { cancelInvite, changePerson } from "./people-actions.ts";
@@ -16,6 +17,7 @@ import { PeopleRoster } from "./people-roster.tsx";
 export const metadata: Metadata = { title: "People" };
 
 export default async function PeoplePage() {
+  await requireAdminConsolePage(PEOPLE_PATH);
   const data = await loadPeople();
   if (!data) {
     return (
