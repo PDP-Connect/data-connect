@@ -1070,8 +1070,8 @@ test("an expired proof is not On while an unrelated stop prevents its recheck", 
 
 // What the relay library wrote for a temporary address it still holds but cannot prove (rehearsal picture 50).
 const libraryText = "Verify the public HTTPS trial. Gozar requires an independent challenge over TLS; the SSH process and known-hosts are fine.";
-const stuckState = (remedyId: string) => {
-  const route = routeAt();
+const stuckState = (remedyId: string, providerId: string | null = null) => {
+  const route = routeAt({ providerId });
   return ok({
     routes: [{
       ...route,
@@ -1088,7 +1088,8 @@ const stuckState = (remedyId: string) => {
 };
 
 test("a temporary address that stopped says so in our words, and the main button turns it on again", async (t) => {
-  await withScreen(host({ "/state": () => stuckState("verify-trial") }), async ({ text, container }) => {
+  // The way decides, not the library's remedy id: this one is an id the console has never heard of.
+  await withScreen(host({ "/state": () => stuckState("some-future-remedy", "localhost-run") }), async ({ text, container }) => {
     assert.match(text(), /Needs your action/);
     assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./);
     assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
@@ -1101,11 +1102,28 @@ test("a temporary address that stopped says so in our words, and the main button
 });
 
 test("a cause we have no sentence for reads the plain sentence, never the library's text", async (t) => {
-  await withScreen(host({ "/state": () => stuckState("some-future-remedy") }), async ({ text, container }) => {
+  await withScreen(host({ "/state": () => stuckState("verify-trial", "made-up-lasting-way") }), async ({ text, container }) => {
     assert.match(text(), /Needs your action/);
     assert.match(text(), /This address stopped working\. Turn it on again\./);
     assert.doesNotMatch(text(), /temporary address stopped|Not confirmed yet|Gozar|TLS|known-hosts/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+  }, t);
+});
+
+test("the cleanup advice is in the support details, not on the card", async (t) => {
+  const route = {
+    ...routeAt({ state: "released", expiresAt: null }),
+    routeState: "inactive",
+    cleanup: { state: "unconfirmed", nextAction: { id: "retry-route-cleanup", label: "Made-up cleanup advice", supportCode: "made-up-close" } },
+    verification: { ...routeAt().verification, status: "unverified" },
+  };
+  const state = ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle("unknown"), operations: [] });
+  await withScreen(host({ "/state": () => state }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    const card = container.cloneNode(true) as Element;
+    for (const node of card.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.doesNotMatch(card.textContent ?? "", /Made-up cleanup advice|made-up-close/);
+    assert.ok((await copySupport(container)).includes("Cleanup advice: Made-up cleanup advice (support code: made-up-close)"));
   }, t);
 });
 
