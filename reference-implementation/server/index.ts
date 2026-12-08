@@ -10426,7 +10426,7 @@ async function startServerOwned(
   const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion({
+      void runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
         batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
         maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
       })
