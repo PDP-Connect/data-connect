@@ -26,7 +26,7 @@ export function syncCause(cause: string | null, name: string): string | null {
 export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
-  const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
+  const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} not copied` : "";
   if (!row.ran) { return `Not checked · could not start ${row.could_not_start.toLocaleString("en-US")} time${row.could_not_start===1?"":"s"}${currentPart}`; }
   const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner}) : null;
   if (resolved?.stop) {

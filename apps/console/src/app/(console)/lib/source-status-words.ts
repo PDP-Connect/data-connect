@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type KnownGap } from "./run-gaps.ts";
 import { recordCountLabel } from "./record-count-label.ts";
 import { joinHuman } from "./join-human.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
@@ -551,6 +552,45 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
+export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
+type SourceGapReport = NonNullable<RefConnectorSummary["collection_report"]>[number];
+
+/** One classification for finished-run rows, sync lists, and the current source line.
+ * Classification says what can retry; only a separately confirmed, armed schedule promises that it will.
+ */
+export function classifySourceGap({ gap, report, name, viewerIsRunOwner = false }: {
+  gap?: KnownGap;
+  report?: SourceGapReport;
+  name: string;
+  viewerIsRunOwner?: boolean;
+}): { kind: SourceGapClass; cause: SyncCause | null } {
+  if (gap && classifyKnownGaps([gap]).coverageGaps.length === 0) return { kind: "informational", cause: null };
+  const cause = gap ? resolveSyncCause({ connector_error: [gap] }, name, { viewerIsRunOwner }) : null;
+  if (cause?.needsPerson) return { kind: "needs_person", cause };
+  if (gap?.reason === SET_ASIDE_GAP_REASON || gap?.recovery_hint?.action === "not_retriable" ||
+      report?.detail_gap_retry === "exhausted" || report?.coverage_condition === "terminal_gap" ||
+      report?.forward_disposition === "terminal") return { kind: "not_retried", cause };
+  if ((report?.coverage_condition === "retryable_gap" && report.detail_gap_retry === "pending") ||
+      (gap?.kind === "detail_gap" && gap.recovery_hint?.retryable === true)) return { kind: "automatic_retry", cause };
+  if (!gap && report && !GAP_CONDITIONS.includes(report.coverage_condition) && report.coverage_condition !== "unavailable" &&
+      !(report.coverage_condition === "unknown" && !report.coverage_reported_collected) &&
+      !(report.pending_detail_gaps > 0) && !(report.set_aside_items && report.set_aside_items > 0)) {
+    return { kind: "informational", cause: null };
+  }
+  return { kind: "not_retried", cause };
+}
+
+export function sourceGapClasses(knownGaps: unknown, name: string) {
+  return normalizeKnownGaps(knownGaps).map(gap => ({ stream: gap.stream ?? null, kind: classifySourceGap({ gap, name }).kind }));
+}
+
+export function nonRetriedHistoryGap(missing: readonly { stream: string | null }[] | undefined, latest: ReturnType<typeof sourceGapClasses> = []): boolean {
+  if (latest.some(gap => gap.kind === "not_retried" && !latest.some(other => other.stream === gap.stream && other.kind === "needs_person"))) return true;
+  return missing?.some(gap => !latest.some(other => other.stream === gap.stream)) ?? false;
+}
+
+export const FINISHED_PARTIAL_SYNC = "Finished · some records not copied";
+
 function serviceNameOf(source: RefConnectorSummary): string {
   return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
 }
@@ -613,8 +653,8 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
   if (!canStartSync(source) || source.last_run?.status === "failed") {
     return null;
   }
-  const gaps = (source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition));
-  const exhausted = gaps.filter(entry => entry.detail_gap_retry === "exhausted");
+  const gaps = (source.collection_report ?? []).filter(report => GAP_CONDITIONS.includes(report.coverage_condition)).map(report => ({ report, kind: classifySourceGap({ report, name }).kind }));
+  const exhausted = gaps.filter(item => item.kind === "not_retried" && item.report.detail_gap_retry === "exhausted").map(item => item.report);
   if (exhausted.length > 0) {
     const maintainerAction = source.rendered_verdict?.required_actions.find(item => item.kind === "code_fix");
     if (maintainerAction && (
@@ -637,7 +677,7 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
       sentence: { text: words, slot: null },
     };
   }
-  if (gaps.length > 0 && gaps.every(entry => entry.coverage_condition === "retryable_gap" && entry.detail_gap_retry === "pending")) {
+  if (gaps.length > 0 && gaps.every(entry => entry.kind === "automatic_retry")) {
     const lateness = source.connection_health.lateness?.state;
     if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
       return retryingStatus(source, options, name, true);

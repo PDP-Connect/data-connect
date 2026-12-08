@@ -28,7 +28,9 @@
 
 import { formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
-import { indexCollectionReportByStream, runStatusWithCollectionReportGaps } from "../lib/collection-report.ts";
+import { indexCollectionReportByStream } from "../lib/collection-report.ts";
+import { runStatusWithGaps } from "../lib/run-gaps.ts";
+import { classifySourceGap, FINISHED_PARTIAL_SYNC, sourceGapClasses } from "../lib/source-status-words.ts";
 import type { FailureSummary } from "../lib/connection-evidence.ts";
 import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { RefCollectionReportEntry, RefConnectorSummary, RefSchedule, RunSummary } from "../lib/ref-client.ts";
@@ -416,9 +418,9 @@ export function recentSyncOutcome(status: string): RecentSyncOutcome {
 export function describeRecentSyncOutcome(outcome: RecentSyncOutcome): string {
   switch (outcome) {
     case "ok":
-      return "Collected";
+      return "Finished";
     case "partial":
-      return "Collected with gaps";
+      return FINISHED_PARTIAL_SYNC;
     case "failed":
       return "Stopped";
     case "running":
@@ -448,6 +450,15 @@ export function describeRecentSyncOutcome(outcome: RecentSyncOutcome): string {
  * than the page they pass in — it must never be used to imply a deeper history
  * was fetched than actually was.
  */
+function finishedStatusFromSource(status: string, source: RefConnectorSummary): string {
+  const name = source.connector_display_name ?? source.connector_id;
+  const evidence = sourceGapClasses(source.last_run?.known_gaps, name);
+  const terminal = evidence.some(gap => gap.kind === "not_retried" && !evidence.some(other => other.stream === gap.stream && other.kind === "needs_person")) ||
+    (source.collection_report ?? []).some(report => !evidence.some(gap => gap.stream === report.stream) && classifySourceGap({ report, name }).kind === "not_retried");
+  const known = evidence.length > 0 || (source.collection_report?.length ?? 0) > 0;
+  return runStatusWithGaps(status === "succeeded_with_gaps" && known ? "succeeded" : status, terminal);
+}
+
 export function buildRecentSyncs(input: {
   connectors: readonly RefConnectorSummary[];
   connectorDisplayNames?: ReadonlyMap<string, string>;
@@ -479,7 +490,7 @@ export function buildRecentSyncs(input: {
     // read gaps for that run the same way the source page does.
     const status =
       matched && connectorRunSummaryId(matched.last_run?.run_id) === run.run_id
-        ? runStatusWithCollectionReportGaps(run.status, matched.collection_report, matched.last_run?.known_gaps)
+        ? finishedStatusFromSource(run.status, matched)
         : run.status;
     const outcome = recentSyncOutcome(status);
     entries.push({
@@ -578,11 +589,11 @@ export function describeLastRunOutcome(input: { failed: boolean; status: string 
     case "failed":
       return "Sync failed";
     case "partial":
-      return "Sync finished with gaps";
+      return FINISHED_PARTIAL_SYNC;
     case "running":
       return "Syncing now";
     case "ok":
-      return "Sync finished";
+      return "Finished";
     case "unknown":
       return "Status not available";
   }
@@ -892,7 +903,7 @@ function projectSyncProjection(input: {
   const lastAtMs = lastAt ? Date.parse(lastAt) : 0;
   const lastRunOutcome = lastRun === null
     ? null
-    : describeLastRunOutcome({ failed: lastFailed, status: lastRun.status });
+    : describeLastRunOutcome({ failed: lastFailed, status: finishedStatusFromSource(lastRun.status, connector) });
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const lastRunDuration = describeDuration(lastRun?.first_at ?? null, lastRun?.last_at ?? null);
   const lastRunRhythm = deriveConnectionRhythm(connectionRuns);
