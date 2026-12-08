@@ -1286,3 +1286,19 @@ test("a finished sync keeps a real sign-in action and a local-device control", (
   assert.equal(device.needsYou, true);
   assert.doesNotMatch(device.sentence.text, STOP_WORDS);
 });
+
+test("an early sign-in page failure sends USAA to Needs you without prompting to replace credentials", () => {
+  const usaa = source({
+    connector_id: "https://registry.pdpp.dev/connectors/usaa",
+    connector_display_name: "USAA",
+    last_run: {
+      event_count: 1, failure_reason: "sign_in_page_unexpected",
+      finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS,
+      run_id: "run-fixture-usaa", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed",
+    },
+  });
+  const answer = sourceAnswer(usaa, { now: new Date(SUCCESS) });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.words, "USAA needs you to get past a page.");
+  assert.equal(answer.action, null);
+});
