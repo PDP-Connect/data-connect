@@ -12,7 +12,7 @@ Object.assign(globalThis, { React });
 
 test("a long record title and a wide money trail stay readable and tappable at 390px", async () => {
   const html = renderToStaticMarkup(
-    React.createElement(StreamRecordRow, {
+    React.createElement(StreamRecordRow, { language: "en-US",
       connectionDisplayName: "Fixture source",
       displayAt: "2026-11-29T12:00:00Z",
       href: "/data-sources/fixture-account/fixture-stream/fixture-record",

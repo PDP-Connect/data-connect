@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { readFileSync } from "node:fs";
 import { countNoun, gapDetailSentences } from "./not-copied-words.ts";
 import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
@@ -1035,7 +1035,7 @@ test("third consecutive scheduled failure says when the source last synced and w
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: SUCCESS };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.equal(answer.words, answer.sentence.text);
   assert.equal(answer.needsYou, true);
 });
@@ -1057,7 +1057,7 @@ test("third scheduled failure after a sync yesterday names the day as well as th
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: yesterday };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
   assert.equal(answer.action?.filled, true);
 });
@@ -1067,7 +1067,7 @@ test("third scheduled failure after a sync earlier today shows the time only", (
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: earlier };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.doesNotMatch(answer.sentence.text, /[A-Z][a-z]{2} \d{1,2}, /);
 });
 
@@ -1334,7 +1334,7 @@ function gmailCase(tried: boolean, bodiesSince = "2026-09-05T08:00:00.000Z"): Re
     gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(bodiesSince, tried)] }),
   ], GMAIL_COUNTS);
 }
-const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW, said?: ReadonlySet<string>) => gapDetailSentences(value, { now, serviceName: name, streams: shippedStreams(manifest), zone, ...(said ? { said } : {}) });
+const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW, said?: ReadonlySet<string>) => gapDetailSentences(value, { now, language: "en-GB", serviceName: name, streams: shippedStreams(manifest), zone, ...(said ? { said } : {}) });
 const detailWords = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail") => detailAt(value, name, manifest);
 
 test("Gmail with 3 attachments lost and 2 items waiting says only when it last synced, and the rest sits in Details", () => {
@@ -1394,6 +1394,7 @@ test("never-tried items are one sentence per kind: one day, several days, or no 
 test("waiting days are the owner's days, not UTC days", () => {
   const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
+  assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct 31."]);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
   assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30 Oct and 31 Oct."], "a named zone cuts the same days");
 });
@@ -1481,7 +1482,7 @@ test("Details dates use the source page's date helper, with the year only when i
   assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
 });
 
-test("a count noun is the declared singular label, else the display helper's singular, without Your and lower-cased", () => {
+test("a count noun is the display helper's singular, without Your and lower-cased", () => {
   const noun = (connector: string, name: string, count: number, service: string) => countNoun(name, count, { serviceName: service, streams: shippedStreams(connector) });
   assert.equal(noun("gmail", "messages", 1, "Gmail"), "message");
   assert.equal(noun("gmail", "attachments", 1, "Gmail"), "attachment");
@@ -1490,10 +1491,6 @@ test("a count noun is the declared singular label, else the display helper's sin
   assert.equal(noun("usaa", "transactions", 1, "USAA"), "USAA transaction");
   assert.equal(noun("usaa", "transactions", 2, "USAA"), "USAA transactions");
   assert.equal(noun("chase", "transactions", 1, "Chase"), "Chase transaction");
-  // The stream exactly as the connectors declare it: singular_label beside display (data-connectors fix/stream-singular-label-1207).
-  const { stream } = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8"));
-  assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo or video");
-  assert.equal(countNoun("photos", 2, { serviceName: "Apple Photos", streams: [stream] }), "exported photos and videos");
 });
 
 test("waiting items are grouped by what is known of each before any word is chosen", () => {
@@ -1550,7 +1547,3 @@ test("a receipt's tally of one attempt is never a share's denominator", () => {
   assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.startsWith("Not copied"), false);
 });
 
-test("an authored singular label is used even when the stream declares no display label", () => {
-  const stream = { name: "photos", singular_label: "exported photo" } as unknown as Parameters<typeof countNoun>[2]["streams"] extends readonly (infer T)[] | undefined ? T : never;
-  assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo");
-});

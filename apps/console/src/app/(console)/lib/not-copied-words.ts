@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
-import { streamSingularLabel, type StreamManifestEntry } from "@pdpp/display";
+import { DEFAULT_LANGUAGE, personDate, personDay, type PersonZone } from "../history/day-cut.ts";
+import type { StreamManifestEntry } from "@pdpp/display";
 import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client.ts";
 import { joinHuman } from "./join-human.ts";
 import { sourceKindLine } from "./source-kind-line.ts";
@@ -38,17 +38,12 @@ function roughly(count: number): string {
 }
 
 /**
- * The kind as a noun after a number. One item: the stream's declared singular label, else the display helper's
+ * The kind as a noun after a number. One item: the display helper's
  * singular of its label, with "Your" dropped and the first word lowered (the service's own name keeps its case).
  * Several: the plural label the same way.
  */
 export function countNoun(name: string, count: number, words: Words): string {
   const service = words.serviceName ? { displayName: words.serviceName } : undefined;
-  const entry = words.streams?.find(stream => stream.name === name);
-  if (count === 1 && entry) {
-    const singular = midSentenceKind(streamSingularLabel(entry) ?? null, service)?.replace(/^the\s+/i, "");
-    if (singular) return singular;
-  }
   const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service) ?? name).replace(/^the\s+/i, "");
   return count === 1 ? singularNoun(plural) ?? "item" : plural;
 }
@@ -130,7 +125,7 @@ const isTime = (at: string | null | undefined): at is string => typeof at === "s
  */
 export function gapDetailSentences(
   source: RefConnectorSummary,
-  words: Words & { readonly now: Date; readonly zone: PersonZone; readonly said?: ReadonlySet<string> }
+  words: Words & { readonly now: Date; readonly language?: string; readonly zone: PersonZone; readonly said?: ReadonlySet<string> }
 ): string[] {
   const service = words.serviceName ?? "The service";
   const said = words.said ?? new Set(mainLineKinds(source).share.map(item => item.stream));
@@ -139,8 +134,7 @@ export function gapDetailSentences(
   const neutral: { at: string; text: string }[] = [];
   const tried: { count: number; noun: (count: number) => string }[] = [];
   const stale: string[] = [];
-  const thisYear = personDay(words.now.getTime(), words.zone).slice(0, 4);
-  const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== thisYear);
+  const date = (at: string) => personDate(at, words.zone, words.language ?? DEFAULT_LANGUAGE, words.now.getTime());
   const now = words.now.getTime();
   const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
   for (const entry of entries) {

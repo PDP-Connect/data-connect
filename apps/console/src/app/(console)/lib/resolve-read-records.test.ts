@@ -43,7 +43,7 @@ test("resolves an exact record reference with the same declared title as Home", 
   assert.ok(entry);
   assert.equal(entry.connectionId, reference.connection_id);
   assert.equal(entry.recordId, reference.record_id);
-  assert.equal(exploreRecordTitle(entry), "A walk by the river");
+  assert.equal(exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) }), "A walk by the river");
 });
 
 test("record lookup keeps available rows and distinguishes missing records from failures", async () => {

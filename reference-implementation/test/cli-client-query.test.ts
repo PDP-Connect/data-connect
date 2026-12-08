@@ -643,6 +643,7 @@ describe("PDPP CLI smoke", () => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startServer({
+        ownerAuthSubjectId: "cli_owner",
         asPort: 0,
         dbPath,
         nativeManifest,
@@ -676,6 +677,7 @@ describe("PDPP CLI smoke", () => {
 
         await closeServer(server);
         server = await startServer({
+          ownerAuthSubjectId: "cli_owner",
           asPort: server.asPort,
           dbPath,
           nativeManifest,

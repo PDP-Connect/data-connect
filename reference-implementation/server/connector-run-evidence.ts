@@ -23,6 +23,7 @@ export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): str
 
 async function latestRunSummary(filters: {
   readonly connectorId: string;
+  readonly subjectId: string;
   readonly status: string | null;
   readonly connectorInstanceId?: string;
 }): Promise<{ last_at: string; status: string } | null> {
@@ -30,6 +31,7 @@ async function latestRunSummary(filters: {
     limit: 1,
     sourceId: filters.connectorId,
     sourceKind: "connector",
+    subjectId: filters.subjectId,
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.connectorInstanceId ? { connectorInstanceId: filters.connectorInstanceId } : {}),
   });
@@ -40,25 +42,27 @@ async function latestRunSummary(filters: {
 /** Latest run of one connection. A missing id means no evidence, never another connection's run. */
 export async function getLatestConnectorRunSummary(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null,
   connectorInstanceId: string | null | undefined
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  return latestRunSummary({ connectorId, connectorInstanceId, status });
+  return latestRunSummary({ connectorId, connectorInstanceId, status, subjectId });
 }
 
 /** Latest run among the given connections only; none when the list is empty. */
 export async function getLatestRunSummaryAmongConnections(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null,
   connectorInstanceIds: readonly string[]
 ): Promise<{ last_at: string; status: string } | null> {
   // One query per connection: the spine filter takes a single instance id, and a
   // grant names few connections, so a multi-id filter is not worth a new code path.
   const summaries = await Promise.all(
-    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, status, id))
+    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, subjectId, status, id))
   );
   let latest: { last_at: string; status: string } | null = null;
   for (const summary of summaries) {
@@ -69,15 +73,16 @@ export async function getLatestRunSummaryAmongConnections(
   return latest;
 }
 
-/** Latest run of any connection of a connector, for callers that have no connection in scope. */
+/** Latest run of any of the person's connections of a connector, for callers that have no connection in scope. */
 export async function getLatestRunSummaryAcrossConnections(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null = null
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId) {
     return null;
   }
-  return latestRunSummary({ connectorId, status });
+  return latestRunSummary({ connectorId, status, subjectId });
 }
 
 export function getManifestRefreshPolicy(manifest: Record<string, unknown> | null | undefined) {

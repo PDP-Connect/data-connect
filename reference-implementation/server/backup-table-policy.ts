@@ -335,6 +335,26 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
   },
+  people: {
+    classification: "backup_required",
+    reason: "People hold each person's sign-in name, password verifier and recovery code hash; losing them locks everyone out.",
+  },
+  people_install_state: {
+    classification: "backup_required",
+    reason: "Records that the ownership check passed before inviting was allowed.",
+  },
+  people_invites: {
+    classification: "backup_required",
+    reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
+  },
+  people_oidc_config: {
+    classification: "backup_required",
+    reason: "The household sign-in provider configuration must survive restores for people who rely on it.",
+  },
+  people_oidc_identities: {
+    classification: "backup_required",
+    reason: "Provider identities must stay attached to their original people across restores.",
+  },
   owner_show_on_today_preferences: {
     classification: "backup_required",
     reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",
@@ -373,6 +393,21 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason:
       "Queued re-derivation of manifest-derived record columns after a manifest publication. Loss leaves those columns derived from the previous manifest until the connector is installed again.",
+  },
+  record_live_count_offsets: {
+    classification: "backup_required",
+    reason:
+      "Per-stream corrections a PostgreSQL seed adds to the trigger-kept counts (server/record-live-counts.ts). A consistent snapshot restores them exact with the counts and records; a restore without the records triggers drops every seed and offset at boot.",
+  },
+  record_live_count_seeds: {
+    classification: "backup_required",
+    reason:
+      "Marks which connections' live counts were seeded from a grouped count (server/record-live-counts.ts). A restore of a consistent snapshot keeps it valid; a restore without the records triggers drops every seed at boot.",
+  },
+  record_live_counts: {
+    classification: "backup_required",
+    reason:
+      "Per-connection, per-stream live record counts kept by triggers on records (server/record-live-counts.ts). A consistent snapshot restores them exact with the records they count.",
   },
   record_rejection_quota: {
     classification: "backup_required",
@@ -499,8 +534,11 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // SQLite-only exception above rather than part of the shared storage seam.
 // The derived-index maintenance receipt is Postgres-only for the same reason:
 // it records VACUUM/REINDEX windows, which SQLite's backend never runs.
+// Live-count seed offsets exist only on Postgres: SQLite seeds rewrite the
+// counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;
 
