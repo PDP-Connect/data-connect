@@ -1538,7 +1538,8 @@
 		],
 		"console page /chat": [
 			"a call through a computed property (lib/ask/harness/agent-loop.ts#abortable)",
-			"a dynamic import() the walk does not follow (lib/ask/engine/engine-host.ts#createWebgllmHost)"
+			"a dynamic import() the walk does not follow (lib/ask/engine/engine-host.ts#createWebgllmHost)",
+			"a fetch to an address the walk cannot read (lib/ask/harness/mcp-client.ts#createMcpClient)"
 		],
 		"console page /connect-an-app": [
 			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
@@ -1579,6 +1580,7 @@
 		],
 		"console page /data-sources/:connector": [
 			"a dynamic import() the walk does not follow (app/(console)/sources/[connector]/source-page.tsx#ConnectorPage)",
+			"a path handed to configFetch that the walk cannot read (app/(console)/lib/connection-config-client.ts#getConnectionConfig)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#acknowledgeConnectionLoss)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#confirmCoverageHorizon)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnection)",
@@ -1594,6 +1596,7 @@
 			"/acknowledge-loss",
 			"/coverage-horizon",
 			"/run",
+			"a path handed to configFetch that the walk cannot read (app/(console)/lib/connection-config-client.ts#getConnectionConfig)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#acknowledgeConnectionLoss)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#confirmCoverageHorizon)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)"

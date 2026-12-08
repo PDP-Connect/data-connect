@@ -40,6 +40,8 @@ import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
 import {
 	DRIVEN_FORWARD_PATHS,
+	CONSOLE_ALIAS_ROOT,
+	consoleSiteOf,
 	drivenSites,
 	consoleReach,
 	driveConsoleSeam,
@@ -378,6 +380,49 @@ test("an entry with one destination the walk cannot resolve next to a settled on
 	);
 });
 
+test("a site counts when a matching request at the fetch boundary names it for both people, not when a call is labelled with it", () => {
+	const request = (origin: "AS" | "RS", path: string, sites: string[]) => ({
+		authorization: null,
+		cookie: "pdpp_owner_session=x",
+		csrfHeader: null,
+		method: "POST",
+		origin,
+		path,
+		sites,
+	});
+	const expect = { method: "POST", origin: "RS" as const, path: "/v1/owner/app-config" };
+	const observed = (a: string[], b: string[]) => ({
+		issuedCsrf: { A: [], B: [] },
+		operations: [{ expect, matched: { A: [request("RS", expect.path, a)], B: [request("RS", expect.path, b)] } }],
+		sent: { A: [], B: [] },
+		sessions: { A: "", B: "" },
+	});
+	// The builder moved to another function: the old name is not credited, the function that ran is.
+	assert.deepEqual([...drivenSites(observed(["lib/new.ts#newBuilder"], ["lib/new.ts#newBuilder"]))], ["lib/new.ts#newBuilder"]);
+	// Seen for A only, or never matched to a request: not credited.
+	assert.deepEqual([...drivenSites(observed(["lib/x.ts#x", "lib/y.ts#y"], ["lib/y.ts#y"]))], ["lib/y.ts#y"]);
+	assert.deepEqual([...drivenSites({ ...observed([], []), operations: [{ expect, matched: { A: [], B: [] } }] })], []);
+	// The site comes from the innermost frame in the console's own source, mapped to its function; test and harness frames do not count.
+	const root = CONSOLE_ALIAS_ROOT;
+	const stack = [
+		"Error",
+		`    at wrapper (${root}/../../../reference-implementation/test/helpers/people/console-reach.ts:10:3)`,
+		`    at sample (${root}/app/(console)/lib/x.harness.ts:5:1)`,
+		`    at build (file://${root}/app/(console)/lib/builder.ts:42:7)`,
+		`    at async outer (${root}/app/(console)/lib/outer.ts:9:1)`,
+	].join("\n");
+	const lines: string[] = [];
+	assert.equal(
+		consoleSiteOf(stack, (file, line) => {
+			lines.push(`${file}:${line}`);
+			return "lib/builder.ts#build";
+		}),
+		"lib/builder.ts#build",
+	);
+	assert.deepEqual(lines, [`${root}/app/(console)/lib/builder.ts:42`]);
+	assert.equal(consoleSiteOf("Error\n    at x (/elsewhere/file.ts:1:1)", () => "never"), null);
+});
+
 test("the console forwards only the caller's own session cookie, whichever way it builds the forward", () => {
 	assert.deepEqual(foreignForwards(forwarded), []);
 	// Every way the console builds a forward ran for both people, more than once, and reached the server.
@@ -396,16 +441,34 @@ test("the console forwards only the caller's own session cookie, whichever way i
 
 test("the forward check names a request that carries the wrong cookie, no cookie, or another cookie", () => {
 	const sessions = { A: "pdpp_owner_session=aaa", B: "pdpp_owner_session=bbb" };
-	const sent = (cookie: string | null, authorization: string | null = null) => ({ authorization, cookie, method: "GET", path: "/owner/session" });
-	const own = { A: [sent("pdpp_owner_session=aaa; pdpp_owner_csrf=cc")], B: [sent("pdpp_owner_session=bbb")] };
-	assert.deepEqual(foreignForwards({ sent: own, sessions, sites: [] }), []);
-	assert.equal(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=aaa")] }, sessions, sites: [] }).length >= 1, true, "B sent A's session");
-	assert.equal(foreignForwards({ sent: { ...own, B: [sent(null)] }, sessions, sites: [] }).length, 1, "no cookie");
-	assert.equal(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb; other=1")] }, sessions, sites: [] }).length, 1, "another cookie");
-	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb", "Bearer aaa")] }, sessions, sites: [] }).length >= 1, "A's value in a bearer");
-	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb", "Bearer anything")] }, sessions, sites: [] }).length >= 1, "any bearer on a session forward");
-	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_csrf=cc")] }, sessions, sites: [] }).length >= 1, "a CSRF pair alone names no person");
-	assert.ok(foreignForwards({ sent: { ...own, B: [sent("pdpp_owner_session=bbb; pdpp_owner_session=aaa")] }, sessions, sites: [] }).length >= 1, "a second session pair");
+	const issuedCsrf = { A: ["cc"], B: ["dd"] };
+	const sent = (cookie: string | null, authorization: string | null = null, csrfHeader: string | null = null) => ({
+		authorization,
+		cookie,
+		csrfHeader,
+		method: "GET",
+		origin: "AS" as const,
+		path: "/owner/session",
+		sites: [],
+	});
+	const observed = (over: Partial<Record<"A" | "B", ReturnType<typeof sent>[]>>) => ({ issuedCsrf, operations: [], sent: { ...own, ...over }, sessions });
+	const own = { A: [sent("pdpp_owner_session=aaa; pdpp_owner_csrf=cc", null, "cc")], B: [sent("pdpp_owner_session=bbb")] };
+	assert.deepEqual(foreignForwards(observed({})), []);
+	const problems = (over: Partial<Record<"A" | "B", ReturnType<typeof sent>[]>>) => foreignForwards(observed(over)).length;
+	assert.ok(problems({ B: [sent("pdpp_owner_session=aaa")] }) >= 1, "B sent A's session");
+	assert.equal(problems({ B: [sent(null)] }), 1, "no cookie");
+	assert.equal(problems({ B: [sent("pdpp_owner_session=bbb; other=1")] }), 1, "another cookie");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb", "Bearer aaa")] }) >= 1, "A's value in a bearer");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb", "Bearer anything")] }) >= 1, "any bearer on a session forward");
+	assert.ok(problems({ B: [sent("pdpp_owner_csrf=dd")] }) >= 1, "a CSRF pair alone names no person");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_session=aaa")] }) >= 1, "a second session pair");
+	// The CSRF twin: at most one pair, one the server issued to this person's own session, repeated by its header.
+	assert.equal(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_csrf=dd", null, "dd")] }), 0, "B's own CSRF twin");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_csrf=dd; pdpp_owner_csrf=dd")] }) >= 1, "two CSRF pairs");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_csrf=cc")] }) >= 1, "A's CSRF value on B's request");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_csrf=zz")] }) >= 1, "a CSRF value the server never issued to B");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb; pdpp_owner_csrf=dd", null, "cc")] }) >= 1, "a CSRF header that is not its cookie");
+	assert.ok(problems({ B: [sent("pdpp_owner_session=bbb", null, "dd")] }) >= 1, "a CSRF header with no CSRF cookie");
 	// What the forwards reach decides the entry: an unreplayed route, a leaking bearer, a foreign cookie and no route each keep it unproven.
 	const settled = [{ key: "AS GET /x", result: "refused", evidence: "replayed" }, { key: "AS GET /y", result: "green_guard", evidence: "isolation" }];
 	assert.deepEqual(sessionForwardOutcome({ bearerLeaks: false, cookieIsOwn: true, unread: [], sites: [], driven: new Set<string>(), targets: settled }), { result: "green_guard" });

@@ -222,6 +222,45 @@ export async function other() { return import(somewhere); }`,
 	assert.match(text, /a call through a computed property/);
 });
 
+test("a transport helper with an unknown destination is open when another function builds the session header it sends", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/src/a.ts": `import { transport, bearerOnly } from "./transport.ts";
+import { headersFor } from "./headers.ts";
+export async function act() { return transport(unknownUrl(), await headersFor()); }
+export async function reads() { return bearerOnly(unknownUrl()); }`,
+			"/app/src/headers.ts": `export async function headersFor() { return withOwnerSessionCookie({}); }`,
+			"/app/src/transport.ts": `export async function transport(url: string, init: RequestInit) { return fetch(url, init); }
+export async function bearerOnly(url: string) { return fetch(url, { headers: { Authorization: "Bearer x" } }); }`,
+		},
+		ROUTES,
+	);
+	// The builder and the transport are different functions: the unknown destination still rides a session.
+	assert.match(analyzer.targetsFrom("/app/src/a.ts", ["act"]).other.join("\n"), /a fetch to an address the walk cannot read \(transport\.ts#transport\)/);
+	// A transport whose headers are literal and carry no session is not on a session edge.
+	assert.deepEqual(analyzer.targetsFrom("/app/src/a.ts", ["reads"]).other.filter((found) => found.includes("bearerOnly")), []);
+	// Headers spread from a parameter, a spread of anything unknown, a computed key and a headers value held in a variable can carry one.
+	const carries = (call: string) =>
+		analyzerOver({ "/app/src/t.ts": `export async function t(url: string, init: RequestInit, extra: HeadersInit) { return ${call}; }` }, ROUTES)
+			.targetsFrom("/app/src/t.ts", ["t"]).other.length > 0;
+	assert.equal(carries("fetch(url, { ...init })"), true);
+	assert.equal(carries("fetch(url, { headers: extra })"), true);
+	assert.equal(carries("fetch(url, { headers: { [url]: 'x' } })"), true);
+	assert.equal(carries("fetch(url, { method: 'GET', headers: { Accept: 'application/json' } })"), false);
+	assert.equal(carries("fetch(url)"), false);
+});
+
+test("a source line maps to the function that holds it, so a builder that moves is a different site", () => {
+	const analyzer = analyzerOver(
+		{ "/app/src/c.ts": ["export async function first() {", "  return 1;", "}", "export async function second() {", "  return headers.set(\"cookie\", x);", "}"].join("\n") },
+		ROUTES,
+	);
+	assert.equal(analyzer.unitAt("/app/src/c.ts", 2), "c.ts#first");
+	assert.equal(analyzer.unitAt("/app/src/c.ts", 5), "c.ts#second");
+	assert.equal(analyzer.unitAt("/app/src/c.ts", 99), null);
+	assert.deepEqual(analyzer.targetsFrom("/app/src/c.ts", ["second"]).sites, ["c.ts#second"]);
+});
+
 test("a function that builds a Cookie header is a session-attaching site, and an entry that reaches it names it", () => {
 	const analyzer = analyzerOver(
 		{

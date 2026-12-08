@@ -51,12 +51,16 @@ interface FunctionInfo {
 	readonly calls: { callee: string; arg: string | null; args: CallArg[] }[];
 	/** The function's own parameter names, in order. */
 	readonly params: string[];
+	/** The source lines (1-based, inclusive) this top-level function covers. */
+	range: { start: number; end: number } | null;
 	/** Parameters that appear in the address a `fetch` in this function sends to: the caller chooses the path. */
 	readonly fetchParams: Set<string>;
 	/** The function builds a `Cookie` header: a place a person's session is attached to a request. */
 	cookieSite: boolean;
-	/** `fetch` calls in this function whose address the walk cannot read. */
-	readonly fetchHoles: string[];
+	/** `fetch` calls in this function whose address the walk cannot read; `carries` when what they send may hold a session. */
+	readonly fetchHoles: { text: string; carries: boolean }[];
+	/** Some `fetch` in this function sends headers that may hold a session (see `initCarriesSession`). */
+	fetchCarries: boolean;
 	/** Other things in this function the walk cannot follow (a dynamic import, a computed call). */
 	readonly holes: string[];
 	/** The function can attach the caller's session to a request: it names a session helper or builds a Cookie header. */
@@ -112,6 +116,41 @@ function isComparedNotSent(node: ts.Node): boolean {
 		ts.isPropertyAccessExpression(parent.expression) &&
 		["startsWith", "endsWith", "includes", "indexOf"].includes(parent.expression.name.text)
 	);
+}
+
+/**
+ * Whether what a `fetch` sends may hold the caller's session: the options are not a literal the walk can read in full.
+ * A literal with no spread of an unknown value, no computed key, no `Cookie` key and `headers` that is itself a
+ * literal of the same kind sends none. Anything else (a variable, a call, `...init`, `headers: extra`) may.
+ */
+function initCarriesSession(init: ts.Expression | undefined): boolean {
+	if (!init) return false;
+	const spreadCarries = (expression: ts.Expression): boolean => {
+		if (ts.isParenthesizedExpression(expression)) return spreadCarries(expression.expression);
+		if (ts.isObjectLiteralExpression(expression)) return objectCarries(expression, false);
+		if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+			return spreadCarries(expression.right);
+		if (ts.isConditionalExpression(expression)) return spreadCarries(expression.whenTrue) || spreadCarries(expression.whenFalse);
+		return true;
+	};
+	const objectCarries = (literal: ts.ObjectLiteralExpression, isHeaders: boolean): boolean => {
+		for (const property of literal.properties) {
+			if (ts.isSpreadAssignment(property)) {
+				if (spreadCarries(property.expression)) return true;
+				continue;
+			}
+			if (!(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) continue;
+			if (ts.isComputedPropertyName(property.name)) return true;
+			const name = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text.toLowerCase() : "";
+			if (name === "cookie") return true;
+			if (!isHeaders && name === "headers") {
+				if (!ts.isPropertyAssignment(property) || !ts.isObjectLiteralExpression(property.initializer)) return true;
+				if (objectCarries(property.initializer, true)) return true;
+			}
+		}
+		return false;
+	};
+	return ts.isObjectLiteralExpression(init) ? objectCarries(init, false) : true;
 }
 
 function isFunctionLike(node: ts.Node | undefined): node is ts.FunctionLikeDeclaration {
@@ -234,7 +273,7 @@ export class ForwardAnalyzer {
 		const unit = (name: string): FunctionInfo => {
 			let found = info.functions.get(name);
 			if (!found) {
-				found = { calls: [], cookieSite: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchHoles: [], holes: [], sessionCapable: false };
+				found = { calls: [], cookieSite: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchCarries: false, fetchHoles: [], holes: [], range: null, sessionCapable: false };
 				info.functions.set(name, found);
 			}
 			return found;
@@ -357,7 +396,9 @@ export class ForwardAnalyzer {
 				const isFetch = (ts.isIdentifier(callee) && callee.text === "fetch") || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
 				if (isFetch) {
 					const address = node.arguments[0] ? addressOf(node.arguments[0], owner) : { readable: false };
-					if (!address.readable) into.fetchHoles.push("a fetch to an address the walk cannot read");
+					const carries = initCarriesSession(node.arguments[1]);
+					if (carries) into.fetchCarries = true;
+					if (!address.readable) into.fetchHoles.push({ carries, text: "a fetch to an address the walk cannot read" });
 					else if (address.pathParam && into.params.includes(address.pathParam)) into.fetchParams.add(address.pathParam);
 				}
 			}
@@ -391,6 +432,9 @@ export class ForwardAnalyzer {
 			ts.forEachChild(node, (child) => collect(child, into, owner));
 		};
 		const collectFunction = (node: ts.FunctionLikeDeclaration, into: FunctionInfo): void => {
+			const start = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+			const end = source.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+			into.range = into.range ? { end: Math.max(into.range.end, end), start: Math.min(into.range.start, start) } : { end, start };
 			for (const parameter of node.parameters) if (ts.isIdentifier(parameter.name)) into.params.push(parameter.name.text);
 			collect(node, into, node);
 		};
@@ -699,7 +743,8 @@ export class ForwardAnalyzer {
 			const fn = module.functions.get(node.name);
 			// A client component runs in the person's own browser: its calls carry the browser's own cookies.
 			if (!fn || module.client) continue;
-			if (fn.sessionCapable) for (const found of fn.fetchHoles) other.add(`${found} (${where(node)})`);
+			// An unknown destination counts where the function that sends it may carry a session, wherever that session was built.
+			for (const found of fn.fetchHoles) if (found.carries || fn.sessionCapable) other.add(`${found.text} (${where(node)})`);
 			for (const found of fn.holes) other.add(`${found} (${where(node)})`);
 			for (const call of fn.calls) {
 				if (module.unresolvedImports.has(call.callee))
@@ -708,7 +753,8 @@ export class ForwardAnalyzer {
 				if (!target && module.imports.has(call.callee) && !isExternal(node.file, call.callee))
 					other.add(`a call to ${call.callee}, imported by a name the walk cannot resolve to a function (${where(node)})`);
 				for (const index of target ? (pathParams.get(idOf(target)) ?? []) : []) {
-					const supplies = fn.sessionCapable || (target ? (this.load(target.file).functions.get(target.name)?.sessionCapable ?? false) : false);
+					const targetFn = target ? this.load(target.file).functions.get(target.name) : undefined;
+					const supplies = fn.sessionCapable || (targetFn?.sessionCapable ?? false) || (targetFn?.fetchCarries ?? false);
 					const argument = call.args[index];
 					if (supplies && (!argument || (argument.text === null && argument.param === null)))
 						other.add(`a path handed to ${call.callee} that the walk cannot read (${where(node)})`);
@@ -723,6 +769,20 @@ export class ForwardAnalyzer {
 			.map(where)
 			.sort();
 		return { other: [...other].sort(), routes: [...routes].sort(), sites };
+	}
+
+	/**
+	 * The function, named as the reports name it (`relative/file.ts#name`), that holds this line of this file: the
+	 * smallest top-level function whose lines cover it. Null when the line is in module-level code or nowhere.
+	 */
+	unitAt(file: string, line: number): string | null {
+		let found: { name: string; size: number } | null = null;
+		for (const [name, fn] of this.load(file).functions) {
+			if (!fn.range || line < fn.range.start || line > fn.range.end) continue;
+			const size = fn.range.end - fn.range.start;
+			if (!found || size < found.size) found = { name, size };
+		}
+		return found ? `${this.relative(file)}#${found.name}` : null;
 	}
 
 	/** A file as the reports name it: relative to the console source when it is inside it. */
