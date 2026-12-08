@@ -35,7 +35,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
-import { PEOPLE_FENCE_BUSY_MESSAGE, PeopleFenceBusyError } from "./people-fence-retry.ts";
+import { PeopleFenceBusyError } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
@@ -127,6 +127,26 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.status(status)
 		.setHeader("Content-Type", "application/json")
 		.json({ error: { code, message } });
+}
+
+/** What each action that waits on the people fence tells the person when the fence could not finish in time. */
+const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+
+/**
+ * Run `action`; if the people fence could not finish before its deadline, answer 503 with
+ * `Retry-After` and the action's own "try again" words, and return null. Nothing the action
+ * did was kept.
+ */
+async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Promise<T | null> {
+	try {
+		return await action();
+	} catch (cause) {
+		if (!(cause instanceof PeopleFenceBusyError)) throw cause;
+		res.setHeader("Retry-After", "2");
+		error(res, 503, "people_busy", words);
+		return null;
+	}
 }
 
 /**
@@ -465,7 +485,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin"),
+		);
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
@@ -488,7 +511,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		res: S,
 		input: Parameters<typeof changePersonAccess>[0],
 	): Promise<void> {
-		const result = await changePersonAccess(input);
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () => changePersonAccess(input));
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -559,15 +583,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		let outcome: Awaited<ReturnType<typeof runFirstInviteCheck>>;
-		try {
-			outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
-		} catch (cause) {
-			if (!(cause instanceof PeopleFenceBusyError)) throw cause;
-			res.setHeader("Retry-After", "5");
-			error(res, 503, "starting_up", PEOPLE_FENCE_BUSY_MESSAGE);
-			return;
-		}
+		const outcome = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () =>
+			runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName),
+		);
+		if (!outcome) return;
 		if (outcome.kind === "name_taken") {
 			error(
 				res,

@@ -13,12 +13,13 @@
 
 import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
-import type { QueryResultRow } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
-import { runFenceAttempts } from "../people-fence-retry.ts";
+import { FenceDeadlineReached, type FenceBudget, runFenceAttempts } from "../people-fence-retry.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
+	getPostgresPool,
 	isPostgresStorageBackend,
 	postgresQuery,
 	withPostgresTransaction,
@@ -683,6 +684,80 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 /** Fences on SQLite run one at a time in this process. */
 let sqliteFenceQueue: Promise<void> = Promise.resolve();
 
+/**
+ * One fence attempt on PostgreSQL, inside the budget it is given.
+ *
+ * The connection comes from the pool within the time left (nothing has been
+ * written yet, and a connection that arrives late goes straight back). Then
+ * `lock_timeout` bounds each lock wait, and before every statement
+ * `statement_timeout` is set to what is left of the deadline, so the database
+ * itself cancels a statement that runs past it and the attempt rolls back.
+ * The COMMIT is not raced against any timer.
+ */
+async function runFenceTransaction<T>(
+	budget: FenceBudget,
+	lockTables: readonly string[],
+	body: (tx: FenceTransaction) => Promise<T>,
+): Promise<T> {
+	const client = await connectWithin(getPostgresPool(), budget.remainingMs());
+	try {
+		const bounded = async <R>(run: () => Promise<R>): Promise<R> => {
+			const left = Math.floor(budget.remainingMs());
+			if (left <= 0) throw new FenceDeadlineReached();
+			await client.query(`SET LOCAL statement_timeout = ${left}`);
+			return await run();
+		};
+		await client.query("BEGIN");
+		await client.query(`SET LOCAL lock_timeout = ${Math.floor(budget.lockTimeoutMs)}`);
+		await bounded(() =>
+			client.query(`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`),
+		);
+		const value = await body({
+			exec: async (sql, params = []) =>
+				bounded(async () => (await client.query(forPostgres(sql), [...params])).rowCount ?? 0),
+			query: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = []) =>
+				bounded(async () => (await client.query<T>(forPostgres(sql), [...params])).rows),
+		});
+		await client.query("COMMIT");
+		client.release();
+		return value;
+	} catch (error) {
+		try {
+			await client.query("ROLLBACK");
+			client.release();
+		} catch {
+			// A connection that cannot roll back is in an unknown state: drop it rather than reuse it.
+			client.release(true);
+		}
+		throw error;
+	}
+}
+
+/** A pooled connection, or `PeopleFenceBusyError`'s cause when none arrives in time. A late connection goes back unused. */
+async function connectWithin(
+	pool: ReturnType<typeof getPostgresPool>,
+	ms: number,
+): Promise<PoolClient> {
+	const connecting = pool.connect();
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			connecting,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new FenceDeadlineReached()), Math.max(1, ms));
+			}),
+		]);
+	} catch (error) {
+		connecting.then(
+			(late) => late.release(),
+			() => undefined,
+		);
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export function createPeopleStore(): PeopleStore {
 	async function findOne(
 		where: string,
@@ -929,21 +1004,8 @@ export function createPeopleStore(): PeopleStore {
 		},
 		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {
-				return await runFenceAttempts((lockTimeoutMs) =>
-					withPostgresTransaction(async (client) => {
-						await client.query(`SET LOCAL lock_timeout = ${Math.floor(lockTimeoutMs)}`);
-						await client.query(
-							`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
-						);
-						return await body({
-							exec: async (sql, params = []) =>
-								(await client.query(forPostgres(sql), [...params])).rowCount ?? 0,
-							query: async <T extends QueryResultRow>(
-								sql: string,
-								params: readonly unknown[] = [],
-							) => (await client.query<T>(forPostgres(sql), [...params])).rows,
-						});
-					}),
+				return await runFenceAttempts((budget) =>
+					runFenceTransaction(budget, lockTables, body),
 				);
 			}
 			// SQLite: one connection, so BEGIN IMMEDIATE holds the write lock and

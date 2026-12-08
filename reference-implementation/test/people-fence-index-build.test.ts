@@ -2,20 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The first-invite check on PostgreSQL while the server is building a records
- * index. Right after a start the server builds its records indexes in the
- * background with `CREATE INDEX CONCURRENTLY`. That build holds a lock on
- * `records` and then waits for every transaction that began earlier. The
- * check's fence is one of those and also needs the `records` lock, so the two
- * wait for each other and PostgreSQL ends one of them. It can end the fence,
- * and the person's request then failed with a server error. The fence runs
- * again when that happens, so the check completes. A lock that stays out of
- * reach past the deadline is the fence's busy answer (people-fence-retry.test.ts).
+ * The first-invite check on PostgreSQL while the server builds a records index.
  *
- * The order below makes the fence the one PostgreSQL ends, without a delay:
- *   1. a writer holds `records`, so the build waits for it while holding its lock;
- *   2. the check starts and waits for the build's lock on `records`;
- *   3. the writer ends, so the build moves on and waits for the check's fence.
+ * After an update the server builds records indexes in the background with
+ * `CREATE INDEX CONCURRENTLY`, which can run for minutes. Any lock that stops
+ * record writers also conflicts with that build, so the check's fence does not
+ * lock `records`. It locks `connector_instances` instead: every write to
+ * `records` fires the source-revision trigger, which updates that source's
+ * `connector_instances` row, so a record write waits for the fence and cannot
+ * interleave with the check. These tests keep both halves true.
  */
 
 import assert from "node:assert/strict";
@@ -26,11 +21,8 @@ import { test } from "node:test";
 import pg from "pg";
 
 import { closeDb, initDb } from "../server/db.ts";
-import { runFirstInviteCheck } from "../server/people-upgrade.ts";
-import {
-	closePostgresStorage,
-	initPostgresStorage,
-} from "../server/postgres-storage.ts";
+import { OWNERSHIP_TABLES, runFirstInviteCheck } from "../server/people-upgrade.ts";
+import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import {
 	createPeopleStore,
 	type FenceTransaction,
@@ -39,12 +31,10 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Client } = pg;
+type PgClient = InstanceType<typeof Client>;
 
 /** Poll PostgreSQL's own view of who is waiting; the wait is outside this process, so there is no event to hold. */
-async function until(
-	check: () => Promise<boolean>,
-	what: string,
-): Promise<void> {
+async function until(check: () => Promise<boolean>, what: string): Promise<void> {
 	const deadline = Date.now() + 20_000;
 	while (!(await check())) {
 		assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
@@ -53,132 +43,182 @@ async function until(
 	}
 }
 
+const INSERT_RECORD = `INSERT INTO records
+	(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+	VALUES ('c', $1, 's', $2, '{}'::jsonb, 't', $2)`;
+
+async function withPeopleDatabase(
+	suffix: string,
+	run: (databaseUrl: string) => Promise<void>,
+): Promise<void> {
+	assert.ok(configuredPostgresTestUrl);
+	await withTemporaryPostgresDatabase(
+		{
+			connectionString: configuredPostgresTestUrl,
+			databaseName: `pdpp_test_people_fence_${crypto.randomBytes(4).toString("hex")}_${suffix}`,
+		},
+		async (databaseUrl) => {
+			await initDb(":memory:");
+			await initPostgresStorage({ backend: "postgres", databaseUrl });
+			try {
+				await run(databaseUrl);
+			} finally {
+				await closePostgresStorage();
+				closeDb();
+			}
+		},
+	);
+}
+
+const skip = configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset";
+
+async function connected(databaseUrl: string, count: number): Promise<PgClient[]> {
+	const clients = Array.from({ length: count }, () => new Client({ connectionString: databaseUrl }));
+	await Promise.all(clients.map((client) => client.connect()));
+	return clients;
+}
+
+/** Whether a session whose statement starts with `statement` is waiting on a lock. */
+async function lockWaiting(watch: PgClient, statement: string): Promise<boolean> {
+	const found = await watch.query(
+		`SELECT 1 FROM pg_stat_activity
+		  WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`,
+		[`${statement}%`],
+	);
+	return (found.rowCount ?? 0) > 0;
+}
+
 test(
-	"the first-invite check completes when a records index build deadlocks with it",
-	{ skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" },
-	async () => {
-		assert.ok(configuredPostgresTestUrl);
-		await withTemporaryPostgresDatabase(
-			{
-				connectionString: configuredPostgresTestUrl,
-				databaseName: `pdpp_test_people_fence_${crypto.randomBytes(4).toString("hex")}_1`,
-			},
-			async (databaseUrl) => {
-				await initDb(":memory:");
-				await initPostgresStorage({ backend: "postgres", databaseUrl });
-				const clients = ["writer", "build", "watch"].map(
-					() => new Client({ connectionString: databaseUrl }),
+	"allowing invitations succeeds while an index build on records is in progress, and sync writes and the build finish too",
+	{ skip },
+	() =>
+		withPeopleDatabase("1", async (databaseUrl) => {
+			const [holder, build, sync, watch] = (await connected(databaseUrl, 4)) as [
+				PgClient,
+				PgClient,
+				PgClient,
+				PgClient,
+			];
+			try {
+				const people = createPeopleStore();
+				const admin = await people.adoptInstallOwner("owner_local");
+
+				// An open write on records keeps the build waiting while it holds its lock on records.
+				await holder.query("BEGIN");
+				await holder.query("LOCK TABLE records IN ROW EXCLUSIVE MODE");
+				const built = build
+					.query("CREATE INDEX CONCURRENTLY pdpp_test_fence_records_index ON records (stream)")
+					.then(
+						() => "built",
+						(error: unknown) => (error as { code?: string }).code ?? "failed",
+					);
+				await until(
+					() => lockWaiting(watch, "CREATE INDEX CONCURRENTLY"),
+					"the build to wait for the open write",
 				);
-				const [writer, build, watch] = clients as [
-					InstanceType<typeof Client>,
-					InstanceType<typeof Client>,
-					InstanceType<typeof Client>,
-				];
-				try {
-					await Promise.all(clients.map((client) => client.connect()));
-					const waiting = async (statement: string): Promise<boolean> =>
-						((
-							await watch.query(
-								`SELECT 1 FROM pg_stat_activity
-								  WHERE datname = current_database() AND wait_event_type = 'Lock'
-								    AND query LIKE $1`,
-								[`${statement}%`],
-							)
-						).rowCount ?? 0) > 0;
 
-					const people = createPeopleStore();
-					const admin = await people.adoptInstallOwner("owner_local");
+				const outcome = await runFirstInviteCheck(people, admin, "ada");
+				assert.equal(outcome.kind, "ok");
+				assert.equal(outcome.kind === "ok" && outcome.invitingAllowed, true);
+				assert.notEqual(await people.readInvitingAllowedAt(), null);
 
-					await writer.query("BEGIN");
-					await writer.query("LOCK TABLE records IN ROW EXCLUSIVE MODE");
-					const built = build
-						.query(
-							"CREATE INDEX CONCURRENTLY pdpp_test_fence_records_index ON records (stream)",
-						)
-						.then(
-							() => "built",
-							(error: unknown) => (error as { code?: string }).code ?? "failed",
-						);
-					await until(() => waiting("CREATE INDEX CONCURRENTLY"), "the build to wait for the writer");
+				// A sync write goes through while the build is still going.
+				await sync.query(INSERT_RECORD, ["a_source", "during-build"]);
 
-					const check = runFirstInviteCheck(people, admin, "ada");
-					await until(() => waiting("LOCK TABLE"), "the check to wait for the build's lock");
+				await holder.query("COMMIT");
+				assert.equal(await built, "built");
+				const inserted = await watch.query("SELECT count(*)::int AS n FROM records");
+				assert.equal(inserted.rows[0]?.n, 1);
+			} finally {
+				await Promise.allSettled([holder, build, sync, watch].map((client) => client.end()));
+			}
+		}),
+);
 
-					await writer.query("COMMIT");
-					const outcome = await check;
-					assert.equal(outcome.kind, "ok");
-					assert.equal(outcome.kind === "ok" && outcome.invitingAllowed, true);
-					assert.notEqual(await people.readInvitingAllowedAt(), null);
-					// The build finished, so PostgreSQL ended the check and not the build: the check ran again.
-					assert.equal(await built, "built");
-				} finally {
-					await Promise.allSettled(clients.map((client) => client.end()));
-					await closePostgresStorage();
-					closeDb();
-				}
-			},
-		);
-	},
+test(
+	"a record write waits for the fence, for a source that exists or not, and commits after it",
+	{ skip },
+	() =>
+		withPeopleDatabase("2", async (databaseUrl) => {
+			const [writer, watch] = (await connected(databaseUrl, 2)) as [PgClient, PgClient];
+			try {
+				const people = createPeopleStore();
+				await people.adoptInstallOwner("owner_local");
+				const order: string[] = [];
+				let release: () => void = () => undefined;
+				const gate = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				let insideFence: () => void = () => undefined;
+				const inside = new Promise<void>((resolve) => {
+					insideFence = resolve;
+				});
+
+				const fence = people.withPeopleWriteFence(OWNERSHIP_TABLES, async () => {
+					insideFence();
+					await gate;
+					order.push("fence ends");
+				});
+				await inside;
+				// No source row exists for this id; the write must wait all the same.
+				const write = writer
+					.query(INSERT_RECORD, ["a_source_that_does_not_exist", "waits-for-the-fence"])
+					.then(() => order.push("write commits"));
+				await until(
+					async () => (await lockWaiting(watch, "INSERT INTO records")) || order.includes("write commits"),
+					"the record write to wait or finish",
+				);
+				assert.equal(
+					order.includes("write commits"),
+					false,
+					"a record write must wait for the fence (source-revision trigger on records)",
+				);
+				release();
+				await Promise.all([fence, write]);
+				assert.deepEqual(order, ["fence ends", "write commits"]);
+			} finally {
+				await Promise.allSettled([writer, watch].map((client) => client.end()));
+			}
+		}),
 );
 
 test(
 	"a fence that PostgreSQL ends for a deadlock runs again with its first attempt rolled back; other errors escape",
-	{ skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" },
-	async () => {
-		assert.ok(configuredPostgresTestUrl);
-		await withTemporaryPostgresDatabase(
-			{
-				connectionString: configuredPostgresTestUrl,
-				databaseName: `pdpp_test_people_fence_${crypto.randomBytes(4).toString("hex")}_2`,
-			},
-			async (databaseUrl) => {
-				await initDb(":memory:");
-				await initPostgresStorage({ backend: "postgres", databaseUrl });
-				try {
-					const people = createPeopleStore();
-					const admin = await people.adoptInstallOwner("owner_local");
-					const nameNow = async () =>
-						(await people.findBySubject(admin.subjectId))?.signInName ?? null;
-					const write = (tx: FenceTransaction, name: string) =>
-						tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [
-							name,
-							admin.subjectId,
-						]);
+	{ skip },
+	() =>
+		withPeopleDatabase("3", async () => {
+			const people = createPeopleStore();
+			const admin = await people.adoptInstallOwner("owner_local");
+			const nameNow = async () => (await people.findBySubject(admin.subjectId))?.signInName ?? null;
+			const write = (tx: FenceTransaction, name: string) =>
+				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [name, admin.subjectId]);
 
-					// The deadlock ends attempt one after it wrote; the write must not survive.
-					const seen: (string | null)[] = [];
-					let attempts = 0;
-					const result = await people.withPeopleWriteFence(["people"], async (tx) => {
-						attempts += 1;
-						seen.push(await nameNow());
-						await write(tx, `attempt-${attempts}`);
-						if (attempts === 1) {
-							throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
-						}
-						return "committed";
-					});
-					assert.equal(result, "committed");
-					assert.equal(attempts, 2);
-					assert.equal(seen[1], seen[0], "attempt two starts from the state before attempt one");
-					assert.equal(await nameNow(), "attempt-2");
+			// The deadlock ends attempt one after it wrote; the write must not survive.
+			const seen: (string | null)[] = [];
+			let attempts = 0;
+			const result = await people.withPeopleWriteFence(["people"], async (tx) => {
+				attempts += 1;
+				seen.push(await nameNow());
+				await write(tx, `attempt-${attempts}`);
+				if (attempts === 1) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+				return "committed";
+			});
+			assert.equal(result, "committed");
+			assert.equal(attempts, 2);
+			assert.equal(seen[1], seen[0], "attempt two starts from the state before attempt one");
+			assert.equal(await nameNow(), "attempt-2");
 
-					// Any other error runs once and rolls back.
-					let once = 0;
-					await assert.rejects(
-						people.withPeopleWriteFence(["people"], async (tx) => {
-							once += 1;
-							await write(tx, "never-kept");
-							throw new Error("not a lock problem");
-						}),
-						/not a lock problem/u,
-					);
-					assert.equal(once, 1);
-					assert.equal(await nameNow(), "attempt-2");
-				} finally {
-					await closePostgresStorage();
-					closeDb();
-				}
-			},
-		);
-	},
+			// Any other error runs once and rolls back.
+			let once = 0;
+			await assert.rejects(
+				people.withPeopleWriteFence(["people"], async (tx) => {
+					once += 1;
+					await write(tx, "never-kept");
+					throw new Error("not a lock problem");
+				}),
+				/not a lock problem/u,
+			);
+			assert.equal(once, 1);
+			assert.equal(await nameNow(), "attempt-2");
+		}),
 );
