@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordCountLabel } from "./record-count-label.ts";
+
 import type { RefConnectorStreamRecord, RefConnectorSummary } from "./ref-client.ts";
 import { knownStreamRecordCount } from "./stream-evidence-state.ts";
 import { isTotalRecordsAuthoritative } from "./total-records-label.ts";
@@ -26,5 +28,5 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
 /** A row's count always carries its unit; absent evidence leaves the figure empty. */
 export function sourceRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
   const { count } = sourceRecordCount(source);
-  return count === null ? undefined : `${count.toLocaleString("en-US")} ${count === 1 ? "record" : "records"}`;
+  return count === null ? undefined : recordCountLabel(count);
 }

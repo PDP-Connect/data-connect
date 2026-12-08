@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Server-only helper for the reference-designated `_ref` read surfaces on
  * the PDPP authorization server. These are inspection endpoints, not part
@@ -3738,11 +3741,11 @@ function parseGrantPackageRevokeResult(bodyText: string): GrantPackageRevokeResu
 }
 
 function formatGrantPackageRevokePartialFailure(result: GrantPackageRevokeResult): string {
-  const failed = result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`).join(", ");
+  const failed = joinList(result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`), DEFAULT_LANGUAGE);
   const failedSummary = failed || "unknown source authorization";
-  return `Partial revoke: ${result.revoked_child_count} source authorization${
-    result.revoked_child_count === 1 ? "" : "s"
-  } revoked; ${result.not_revoked_child_count} not revoked: ${failedSummary}. Access remains active.`;
+  const revoked = countWords(result.revoked_child_count, { one: "source authorization", other: "source authorizations" }, DEFAULT_LANGUAGE);
+  const remaining = formatCount(result.not_revoked_child_count, DEFAULT_LANGUAGE);
+  return `Partial revoke: ${revoked} revoked; ${remaining} not revoked: ${failedSummary}. Access remains active.`;
 }
 
 export async function listGrantPackages(): Promise<ListResponse<GrantPackageSummary>> {
