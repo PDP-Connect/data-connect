@@ -10,6 +10,7 @@ import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./peo
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import {
+	applyServiceProfile,
 	beginOidcTest,
 	enableOidc,
 	findOidcPersonSubject,
@@ -478,6 +479,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				return error(res, 403, "provider_person_unavailable");
 			}
+			// A name from the service follows it on every sign-in. A failure here never blocks the sign-in.
+			await applyServiceProfile(identity).catch(() => console.warn("[people] could not update a person from their sign-in service"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;

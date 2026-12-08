@@ -1007,6 +1007,30 @@ function parseArgs() {
   return out
 }
 
+/**
+ * On Windows the first `tar` on PATH can be GNU tar (Git for Windows puts it ahead of the system tar). That tar breaks on
+ * the installer's absolute `C:\\...` archive paths: it reads `C:` as a remote host (`tar -tzf`), and with
+ * `--force-local` it still cannot open a `-C C:\\...` directory. Windows 10 and later ship their own tar
+ * (`System32\\tar.exe`, bsdtar), which handles those paths, so this puts its directory first on PATH for this process
+ * and the installer's child processes. Nothing changes when that file is absent, or off Windows.
+ */
+export function preferWindowsSystemTar({
+  platform = process.platform,
+  env = process.env,
+  exists = existsSync,
+} = {}) {
+  if (platform !== "win32") return false
+  const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? env.windir ?? env.WINDIR
+  if (!systemRoot) return false
+  const directory = `${systemRoot}\\System32`
+  if (!exists(`${directory}\\tar.exe`)) return false
+  const key = Object.keys(env).find(name => name.toLowerCase() === "path") ?? "Path"
+  const entries = (env[key] ?? "").split(";").filter(Boolean)
+  if (entries[0]?.toLowerCase() === directory.toLowerCase()) return false
+  env[key] = [directory, ...entries.filter(entry => entry.toLowerCase() !== directory.toLowerCase())].join(";")
+  return true
+}
+
 async function main() {
   const { checkMode, checkForInstall, fromLocal, indexUrl, installLocked } =
     parseArgs()
@@ -1014,6 +1038,7 @@ async function main() {
     console.log("[resolve-connectors] SKIP_CONNECTOR_FETCH set — skipping")
     return
   }
+  preferWindowsSystemTar()
 
   recoverInterruptedInstall(CONNECTORS_DIR)
   const dependencies = readJson(DEPENDENCIES_PATH)
