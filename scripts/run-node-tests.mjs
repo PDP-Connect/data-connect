@@ -4,7 +4,25 @@
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export function localNodeTestArgs(args) {
+const DEFAULT_TEST_CONCURRENCY = 2;
+
+/**
+ * Bounds `node --test` to two files at a time, so a developer machine running
+ * several suites stays responsive. PDPP_NODE_TEST_CONCURRENCY raises the bound
+ * where the machine is dedicated to one suite, such as a CI job.
+ */
+function testConcurrency(env) {
+  const configured = env.PDPP_NODE_TEST_CONCURRENCY;
+  if (configured === undefined || configured === "") {
+    return DEFAULT_TEST_CONCURRENCY;
+  }
+  if (!/^[1-9][0-9]*$/.test(configured)) {
+    throw new Error(`PDPP_NODE_TEST_CONCURRENCY must be a positive integer, got ${JSON.stringify(configured)}`);
+  }
+  return Number(configured);
+}
+
+export function localNodeTestArgs(args, env = process.env) {
   if (
     !args.includes("--test") ||
     args.some((argument) => argument === "--test-concurrency" || argument.startsWith("--test-concurrency="))
@@ -12,7 +30,7 @@ export function localNodeTestArgs(args) {
     return [...args];
   }
   const bounded = [...args];
-  bounded.splice(bounded.indexOf("--test") + 1, 0, "--test-concurrency=2");
+  bounded.splice(bounded.indexOf("--test") + 1, 0, `--test-concurrency=${testConcurrency(env)}`);
   return bounded;
 }
 

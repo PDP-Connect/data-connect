@@ -53,3 +53,30 @@ test("leaves invocations without --test untouched, even under CI", () => {
     assert.deepEqual(localNodeTestArgs(args), args);
   });
 });
+
+test("PDPP_NODE_TEST_CONCURRENCY raises the default bound", () => {
+  assert.deepEqual(localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_CONCURRENCY: "4" }), [
+    "--test",
+    "--test-concurrency=4",
+    "a.test.ts",
+  ]);
+  assert.deepEqual(localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_CONCURRENCY: "" }), [
+    "--test",
+    "--test-concurrency=2",
+    "a.test.ts",
+  ]);
+});
+
+test("an explicit --test-concurrency still wins over PDPP_NODE_TEST_CONCURRENCY", () => {
+  const args = ["--test", "--test-concurrency=8", "a.test.ts"];
+  assert.deepEqual(localNodeTestArgs(args, { PDPP_NODE_TEST_CONCURRENCY: "4" }), args);
+});
+
+for (const value of ["0", "-1", "two", "1.5"]) {
+  test(`rejects PDPP_NODE_TEST_CONCURRENCY=${JSON.stringify(value)}`, () => {
+    assert.throws(
+      () => localNodeTestArgs(["--test", "a.test.ts"], { PDPP_NODE_TEST_CONCURRENCY: value }),
+      /must be a positive integer/
+    );
+  });
+}
