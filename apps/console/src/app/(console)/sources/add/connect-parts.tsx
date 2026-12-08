@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
@@ -83,9 +84,11 @@ export function StartFailed({
   sentence,
 }: { sentence: string } & ({ detail: string; message?: never } | { detail?: never; message: string })) {
   return (
-    <div className="grid gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-destructive" id={CONNECT_ERROR_ID} role="alert">
-      <p className="pdpp-caption">{sentence}</p>
-      <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
+    <div id={CONNECT_ERROR_ID}>
+      <Callout className="grid gap-2 text-destructive" live="assertive" tone="danger">
+        <p className="pdpp-caption">{sentence}</p>
+        <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
+      </Callout>
     </div>
   );
 }

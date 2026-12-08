@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation"
 import { useCallback, useState, useSyncExternalStore, useTransition } from "react"
@@ -214,7 +215,7 @@ export function LocalConnectorSourcesPanel({
           <span className="pdpp-caption font-medium text-foreground">
             Absolute source directory
           </span>
-          <input
+          <Input
             className="min-h-9 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none"
             id="developer-connector-source-path"
             onChange={event => setSourcePath(event.target.value)}

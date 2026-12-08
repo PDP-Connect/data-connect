@@ -1,12 +1,4 @@
 # Files in sources that still break "counts". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/sources/[connector]/[stream]/stream-page-count.ts
-apps/console/src/app/(console)/sources/[connector]/actions.ts
-apps/console/src/app/(console)/sources/[connector]/connection-config-view-model.ts
-apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx
 apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx
-apps/console/src/app/(console)/sources/[connector]/setting-value-summary.ts
-apps/console/src/app/(console)/sources/[connector]/source-apps.tsx
 apps/console/src/app/(console)/sources/[connector]/source-page.tsx
-apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx
 apps/console/src/app/(console)/sources/sources-view-model.ts
-apps/console/src/app/(console)/sources/sources-view.tsx

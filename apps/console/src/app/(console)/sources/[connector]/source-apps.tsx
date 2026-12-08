@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { historyRange, personDate } from "../../history/day-cut.ts";
@@ -89,7 +90,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
           {allowed.length >= SOURCE_APPS_PREVIEW ? (
-            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${allowed.length.toLocaleString("en-US")} apps`} />
+            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
       ) : (

@@ -1,3 +1,6 @@
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { NEEDS_YOU, recordsKept } from "@pdpp/display/standing-words";
+import { isActiveOrRawRunStatus, isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus, isWaitingForPersonRunStatus } from "@pdpp/display/run-status";
 import { selectNewestRecords } from "./newest-records.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
@@ -628,7 +631,7 @@ export async function loadConnectorPageModel(
   const overview = toConnectorOverview(summary, streams);
   const recentRuns = connectionRecentRuns(summary);
   const latestKnownGaps = summary.last_run?.known_gaps;
-  const totalRecords = summary.total_records;
+  const { total_records: totalRecords, total_records_state: totalRecordsState } = summary;
   // Per-stream collection facts from the reference's derived `collection_report`
   // (absent on references predating the field → empty map → Streams section
   // renders unchanged). Indexed by stream name to join with the resource-server
@@ -656,7 +659,7 @@ export async function loadConnectorPageModel(
   // type can be active on multiple devices; without these labels, two
   // claude-code instances are visually indistinguishable.
   const { accountDeviceLabels, deviceLabels } = summarizeSourceInstancesForHeader(diagnostics.sourceInstances);
-  const headerCount = formatTotalRecordsLabel(totalRecords, summary.total_records_state, "records");
+  const headerCount = formatTotalRecordsLabel(totalRecords, totalRecordsState, "records");
   // The retained payload for this connection was already projected onto the
   // overview and then discarded by every renderer. Surface it in the header.
   // `total_retained_bytes` is `null` whenever the retained-bytes evidence is
@@ -846,7 +849,9 @@ export function ConnectorPageView({
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
   const archived = source.source_visibility === "archived";
-  const oneTime = source.source_kind === "manual" || source.rendered_verdict?.pill.label === "Import complete";
+  const pill = source.rendered_verdict?.pill;
+  const oneTime = source.source_kind === "manual" ||
+    (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
   const pausable = !(revoked || paused || archived || oneTime || connectorNotInstalled) && Boolean(model.schedule) && model.schedule?.effective_mode !== "manual" && overview.connectionStatus === "active";
   // Stable rename selector: prefer the explicit instance id, fall back to the
   // connection id. Both address the same connection on the backend route.
@@ -917,7 +922,7 @@ export function ConnectorPageView({
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
-  const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
+  const visibleTotal = recordTotal.count === null ? undefined : countWords(recordTotal.count, { one: "record", other: "records" }, language);
 
   const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
@@ -925,7 +930,7 @@ export function ConnectorPageView({
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
-            <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
+            <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
             browserSessionRepairHref={browserSessionRepairHref}
             canStartSync={!archived && canStartSyncFromSummary(source) && !(sourceStatus.row === 16 && sourceStatus.action === null)}
@@ -1000,7 +1005,7 @@ export function ConnectorPageView({
             /> : null}
             {revoked && !neverConnected ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
             {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
-            {pausable ? <PauseConnectionSection connectionId={renameSelector} /> : null}
+            {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
             <CredentialRepairLinks
               revoked={revoked}
               setupFailed={setupFailed || archived}
@@ -1100,16 +1105,17 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   </span>)}</p>;
 }
 
-function OlderSourceRecords({ kinds = [] }: { kinds?: RefConnectorSummary["older_record_kinds"] }) {
+function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSummary["older_record_kinds"]; language: string }) {
   const count = kinds.reduce((total, kind) => total + kind.record_count, 0);
   if (count === 0) {
     return null;
   }
   return (
     <RowGroup label="Older records">
-      <p>{count === 1
-        ? "1 older record of a kind this source no longer provides is kept and is not shown."
-        : `${count.toLocaleString()} older records of kinds this source no longer provides are kept and are not shown.`}</p>
+      <p>{countWords(count, {
+        one: "older record of a kind this source no longer provides is kept and is not shown.",
+        other: "older records of kinds this source no longer provides are kept and are not shown.",
+      }, language)}</p>
       {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
     </RowGroup>
   );
@@ -1142,7 +1148,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
   const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
   const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
   return <>
-    <OlderSourceRecords kinds={model.source.older_record_kinds} />
+    <OlderSourceRecords language={language} kinds={model.source.older_record_kinds} />
     {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
       {otherKnownGaps.length ? <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
         {otherKnownGaps.map((gap, index) => {
@@ -1163,13 +1169,14 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
         <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(rawKnownGaps, null, 2)}</pre>
       </details>
     </div> : null}
-    {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
+    {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow language={language} banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
             <div className="pt-4">
               <RowGroup label="Ids and versions">
                 <ConnectionIdentityLine
                   connectionId={connectionId}
                   connectorId={connectorId}
                   deviceLabels={deviceLabels}
+                  language={language}
                   providerId={manifest.provider_id ?? null}
                 />
                 {retainedStorage ? <p className="mt-2 text-sm text-muted-foreground">{retainedStorage.total} retained</p> : null}
@@ -1184,7 +1191,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
-                        {typeof sync.event_count === "number" ? <span>{sync.event_count.toLocaleString()} events. </span> : null}
+                        {typeof sync.event_count === "number" ? <span>{formatCount(sync.event_count, language)} events. </span> : null}
                         {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
@@ -1199,6 +1206,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 </p>
               ) : null}
               <ConnectionRecoverySummary
+                language={language}
                 connectionHealth={connectionHealth}
                 localDeviceProgress={overview.localDeviceProgress ?? null}
                 now={now}
@@ -1248,6 +1256,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 ) : null;
               })}
               <ConnectionDiagnostics
+                language={language}
                 connectionHealth={connectionHealth}
                 connectionId={connectorInstanceId ?? connectionId}
                 connectorId={connectorId}
@@ -1466,13 +1475,13 @@ function reauthActionPresentation({
       return {
         href: storedCredentialUpdateHref ?? fallbackHref,
         label: "Update credential",
-        title: "Replace this data source's sign-in details. Records, sync history, and schedule are kept.",
+        title: `Replace this data source's sign-in details. ${recordsKept("en-US")} Your sync history and schedule are kept.`,
       };
     case "browser_session":
       return {
         href: browserSessionRepairHref ?? fallbackHref,
         label: action.cta,
-        title: "Open the secure sign-in session for this data source. Records, sync history, and schedule are kept.",
+        title: `Open the secure sign-in session for this data source. ${recordsKept("en-US")} Your sync history and schedule are kept.`,
       };
     case "provider_interaction":
       // The interaction dock lives on the RUN, not the connection: a provider
@@ -1687,7 +1696,7 @@ function AcquisitionBatchRow({
   zone: PersonZone;
 }) {
   const lane = acquisitionMethodLabel(batch.acquisition_method);
-  const countLabel = acquisitionBatchCountLabel(batch);
+  const countLabel = acquisitionBatchCountLabel(batch, language);
   const rangeLabel = acquisitionBatchRangeLabel(batch, zone, language);
   const mediaLabel = acquisitionMediaCoverageLabel(batch.media_coverage);
   return (
@@ -1740,24 +1749,24 @@ function acquisitionMethodLabel(method: string | null): string {
   }
 }
 
-function acquisitionBatchCountLabel(batch: RefAcquisitionBatchSummary): string | null {
+function acquisitionBatchCountLabel(batch: RefAcquisitionBatchSummary, language: string): string | null {
   const parts = [
-    countPart(batch.accepted_count, "accepted"),
-    countPart(batch.duplicate_count, "duplicate"),
-    countPart(batch.skipped_count, "skipped"),
-    countPart(batch.failed_count, "failed"),
+    countPart(batch.accepted_count, "accepted", language),
+    countPart(batch.duplicate_count, "duplicate", language),
+    countPart(batch.skipped_count, "skipped", language),
+    countPart(batch.failed_count, "failed", language),
   ].filter((part): part is string => part !== null);
   if (parts.length > 0) {
     return parts.join(" · ");
   }
-  return countPart(batch.parsed_count, "parsed");
+  return countPart(batch.parsed_count, "parsed", language);
 }
 
-function countPart(count: number | null, label: string): string | null {
+function countPart(count: number | null, label: string, language: string): string | null {
   if (typeof count !== "number" || count <= 0) {
     return null;
   }
-  return `${count.toLocaleString()} ${label}`;
+  return `${formatCount(count, language)} ${label}`;
 }
 
 function sourceTimeLabel(value: string | null | undefined): string | null {
@@ -1804,15 +1813,15 @@ function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
 }
 
 function isRunningSync(sync: RunSummary): boolean {
-  return ["pending", "started", "in_progress", "running"].includes(sync.status);
+  return isActiveOrRawRunStatus(sync.status);
 }
 
 function syncOutcome(sync: RunSummary): string {
-  if (["succeeded", "completed", "success", "succeeded_with_gaps"].includes(sync.status)) return "Finished";
-  if (["cancelled", "canceled", "rejected"].includes(sync.status)) return "Stopped";
-  if (["failed", "error"].includes(sync.status)) return "Failed";
+  if (isFinishedRunStatus(sync.status)) return "Finished";
+  if (isDetailStoppedRunStatus(sync.status)) return "Stopped";
+  if (isFailedRunStatus(sync.status)) return "Failed";
   if (isRunningSync(sync)) return "In progress";
-  if (["waiting_for_input", "needs_input", "waiting_for_owner"].includes(sync.status)) return "Needs you";
+  if (isWaitingForPersonRunStatus(sync.status)) return NEEDS_YOU;
   return "Stopped";
 }
 
@@ -1877,11 +1886,13 @@ function ConnectionIdentityLine({
   connectionId,
   connectorId,
   deviceLabels,
+  language,
   providerId,
 }: {
   connectionId: string;
   connectorId: string;
   deviceLabels: readonly string[];
+  language: string;
   providerId: string | null;
 }) {
   return (
@@ -1906,7 +1917,7 @@ function ConnectionIdentityLine({
         <>
           {" · "}
           <span data-testid="records-device-labels">
-            Device{deviceLabels.length === 1 ? "" : "s"}: {deviceLabels.join(", ")}
+            {deviceLabels.length > 1 ? "Devices" : "Device"}: {joinList(deviceLabels, language)}
           </span>
         </>
       ) : null}
@@ -1922,12 +1933,12 @@ function ConnectionIdentityLine({
  * with nothing to protect. The copy names the reversibility and contrasts
  * pause with revoke, so the owner can tell the two apart before acting.
  */
-function PauseConnectionSection({ connectionId }: { connectionId: string | null }) {
+function PauseConnectionSection({ connectionId, language }: { connectionId: string | null; language: string }) {
   // GRAMMAR.md 4: an action on a Thing is a row; this one submits its form.
   return (
     <form action={pauseConnectionAction}>
       {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-      <Row label="pause" name="Pause syncing" second="Stops checking for now. Your records are kept." submit testId="detail-action-pause-connection" />
+      <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
     </form>
   );
 }
@@ -1982,9 +1993,9 @@ function errorMessage(reason: unknown): string {
  * list), converting a wall of red rows into a legible "the system noticed;
  * here's what it did" moment. The terminal (`blocked`) variant is red-tinted.
  */
-function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner; connectorId: string }) {
+function AutoPausedBannerRow({ banner, connectorId, language }: { banner: AutoPausedBanner; connectorId: string; language: string }) {
   const failures = banner.consecutiveFailures;
-  const failureNoun = `${failures} failed sync${failures === 1 ? "" : "s"}`;
+  const failureNoun = countWords(failures, { one: "failed sync", other: "failed syncs" }, language);
 
   return (
     <p className="px-3 py-3 text-sm text-muted-foreground" data-testid="auto-paused-banner-row">
@@ -2060,6 +2071,6 @@ function CredentialRepairLinks({
 }) {
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
-    <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. Your records are kept.`} />
+    <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. ${recordsKept("en-US")}`} />
   ) : null;
 }
