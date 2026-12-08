@@ -1,0 +1,579 @@
+diff --git a/reference-implementation/server/auth.ts b/reference-implementation/server/auth.ts
+index 3103d248f..f88ae1199 100644
+--- a/reference-implementation/server/auth.ts
++++ b/reference-implementation/server/auth.ts
+@@ -4268,15 +4268,23 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
+   return await getPendingConsentStore().getByApprovalId(approvalId);
+ }
+ 
++export interface PendingConsentAccessOptions {
++  readonly allowUnbound: boolean | "single-person";
++  readonly surface?: "link" | "waiting";
++}
++
+ /**
+- * Pending consent can already name a person through a saved review or an
+- * explicit connection. A subjectless request is redeemable by its request
+- * URI, but it must stay out of a shared install's approval list.
++ * An unclaimed request with a named connection or parent package is
++ * link-only, regardless of how it was staged. Owner review claims it into
++ * the waiting surfaces. The link admits only a person who currently owns
++ * every named connection and package; unbound links keep their existing
++ * behavior. Any activity view that joins pending consents must use the
++ * waiting predicate, not link admission.
+  */
+ export async function getPersonalPendingConsent(
+   selector: { deviceCode: string } | { approvalId: string },
+   scope: PersonScope,
+-  { allowUnbound }: { allowUnbound: boolean | "single-person" }
++  { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
+ ): Promise<PendingConsentRow | null> {
+   const subjectId = requirePersonScope(scope).personId;
+   const postgres = isPostgresStorageBackend();
+@@ -4286,52 +4294,69 @@ export async function getPersonalPendingConsent(
+   const owner = postgres ? "$2" : ":owner";
+   const configured = postgres ? "$3" : ":configured";
+   const unbound = postgres ? "$4" : ":unbound";
++  const link = postgres ? "$5" : ":link";
+   const reviewOwner = postgres
+     ? "pending.approval_review_json #>> '{subject,id}'"
+     : "json_extract(pending.approval_review_json, '$.subject.id')";
+-  const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
++  const sqliteReadableParams =
++    "(CASE WHEN json_valid(pending.params_json) THEN CASE WHEN json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END ELSE '{}' END)";
++  const parentPackageId = postgres
++    ? "NULLIF(pending.params_json->>'parent_package_id', '')"
++    : `NULLIF(json_extract(${sqliteReadableParams}, '$.parent_package_id'), '')`;
++  // A damaged request can hold a scalar where a list belongs. Only expand
++  // arrays, and never pass an unreadable SQLite request into a JSON reader.
+   const explicitConnections = postgres
+-    // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
+     ? `SELECT connection_id
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) entry
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
+          CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
+-    // A damaged request keeps unreadable JSON in params_json; json_valid keeps it from failing the whole read.
+     : `SELECT instance.value AS connection_id
+-         FROM json_each(COALESCE(json_extract(${sqliteReadableParams}, '$.entries'), json_array(json(${sqliteReadableParams})))) entry
+-         JOIN json_each(CASE WHEN entry.type = 'object' THEN entry.value ELSE '{}' END, '$.selection.streams') stream
+-         JOIN json_each(CASE WHEN stream.type = 'object' THEN stream.value ELSE '{}' END, '$.instance_ids') instance`;
++         FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
++         JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
++         JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
+   const sql = `SELECT pending.* FROM pending_consents pending
+-    WHERE pending.${column} = ${key} AND (
+-      COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}
+-      OR (pending.subject_id IS NULL AND pending.approval_review_json IS NULL AND EXISTS (
+-        WITH explicit_connections AS (${explicitConnections})
+-        SELECT 1
+-        WHERE (
+-          ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
+-          OR EXISTS (SELECT 1 FROM explicit_connections)
+-        )
++    WHERE pending.${column} = ${key} AND EXISTS (
++      WITH explicit_connections AS (${explicitConnections}),
++           requested_parent AS (SELECT ${parentPackageId} AS package_id)
++      SELECT 1 FROM requested_parent
++      WHERE (
++        COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}
++        OR (pending.subject_id IS NULL AND pending.approval_review_json IS NULL AND (
++          (${link} = 1 AND (requested_parent.package_id IS NOT NULL OR EXISTS (SELECT 1 FROM explicit_connections)))
++          OR ((
++            ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
++          ) AND requested_parent.package_id IS NULL AND NOT EXISTS (SELECT 1 FROM explicit_connections))
++        ))
++      )
++        AND (${link} = 0 OR (
++          (requested_parent.package_id IS NULL OR EXISTS (
++            SELECT 1 FROM grant_packages parent
++             WHERE parent.package_id = requested_parent.package_id AND parent.subject_id = ${owner}
++          ))
+           AND NOT EXISTS (
+             SELECT 1 FROM explicit_connections requested
+-             WHERE requested.connection_id <> COALESCE(${configured}, '')
++             WHERE requested.connection_id IS NULL OR (
++               requested.connection_id IS DISTINCT FROM ${configured}
+                AND NOT EXISTS (
+                  SELECT 1 FROM connector_instances connection
+                   WHERE connection.connector_instance_id = requested.connection_id
+                     AND connection.owner_subject_id = ${owner}
+                )
++             )
+           )
+-      ))
++        ))
+     )`;
+   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
+   const native = resolveConfiguredNativeStorageBinding();
+   const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
+   if (postgres) {
+     return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
+-      [value, subjectId, nativeConnectionId, unboundMode]
++      [value, subjectId, nativeConnectionId, unboundMode, Number(surface === "link")]
+     );
+   }
+   return getDb().prepare(sql).get<PendingConsentRow>({
+     configured: nativeConnectionId,
++    link: Number(surface === "link"),
+     owner: subjectId,
+     selector: value,
+     unbound: unboundMode,
+@@ -4402,7 +4427,7 @@ export async function readPendingConsentForRegistration(deviceCode: string): Pro
+ export async function canReadPendingConsent(
+   deviceCode: string,
+   scope: PersonScope,
+-  options: { allowUnbound: boolean | "single-person" }
++  options: PendingConsentAccessOptions
+ ): Promise<boolean> {
+   return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
+ }
+@@ -7881,7 +7906,7 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
+   confirmedApproveAll?: boolean;
+   finalizeReview?: boolean;
+   nativeManifest?: DbRow | null;
+-  personalScope?: { scope: PersonScope; allowUnbound: boolean | "single-person" };
++  personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
+   sourceNarrowing?: Record<string, unknown>;
+   subjectId?: string | null;
+ }
+@@ -12943,7 +12968,7 @@ export async function denyGrant(
+   }
+ ): Promise<boolean> {
+   const subjectId = requirePersonScope(opts.scope).personId;
+-  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true });
++  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true, surface: "link" });
+   if (pending?.status !== "pending") {
+     return false;
+   }
+diff --git a/reference-implementation/server/ref-control.ts b/reference-implementation/server/ref-control.ts
+index 668cb42e0..05ddcbd0e 100644
+--- a/reference-implementation/server/ref-control.ts
++++ b/reference-implementation/server/ref-control.ts
+@@ -10012,7 +10012,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
+   if (!row.approval_id) {
+     return null;
+   }
+-  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
++  // A damaged request admitted to the waiting surface is listed without a client or a preview.
+   // Fixed text: nothing from the row is logged.
+   const stored = readPendingConsentRequest(row.params_json);
+   if (!stored) {
+@@ -10139,7 +10139,7 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
+   async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+     const [consentRows, deviceRows] = await Promise.all([
+       Promise.all(consents.map(async (row) =>
+-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
++        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
+       )),
+       Promise.all(devices.map(async (row) => {
+         if (!row.approval_id) {
+@@ -10197,10 +10197,9 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
+  * the device-flow credentials it contains.
+  */
+ export async function getPendingApprovalDetail(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
+-  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
++  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
+   if (consent) {
+-    const personalScope = { allowUnbound, scope };
+-    const pending = await getPendingConsent(consent.device_code, { personalScope });
++    const pending = await getPendingConsent(consent.device_code, { personalScope: { allowUnbound, scope, surface: "link" } });
+     return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
+   }
+   return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, scope));
+@@ -10213,7 +10212,7 @@ export async function getConsentRequestOutcome(approvalId: string, scope: Person
+   clientId: string | null;
+   refusedByOwner?: true;
+ } | null> {
+-  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
++  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
+   if (!row) return null;
+   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
+   const clientId = request?.client?.client_id;
+diff --git a/reference-implementation/server/routes/as-consent.ts b/reference-implementation/server/routes/as-consent.ts
+index 0e08e83f0..805c838c2 100644
+--- a/reference-implementation/server/routes/as-consent.ts
++++ b/reference-implementation/server/routes/as-consent.ts
+@@ -31,7 +31,7 @@ import type {
+ import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
+ import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
+ import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
+-import { isDamagedPendingRequestError } from "../auth.ts";
++import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
+ import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
+ import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
+ import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+@@ -104,7 +104,7 @@ interface ConsentStore {
+       baseUrl?: string | null;
+       confirmedApproveAll?: boolean;
+       finalizeReview?: boolean;
+-      personalScope?: { scope: PersonScope; allowUnbound: boolean };
++      personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
+       sourceNarrowing?: Record<number, SourceNarrowing>;
+       subjectId?: string | null;
+     }
+@@ -124,8 +124,8 @@ interface AgentConnectAttemptStore {
+ export interface MountAsConsentContext {
+   agentConnectAttemptStore: AgentConnectAttemptStore;
+   buildPendingConsentRequestUri: (deviceCode: string) => string;
+-  canReadPendingConsent: (deviceCode: string, scope: PersonScope, opts: { allowUnbound: boolean }) => Promise<boolean>;
+-  getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, scope: PersonScope, opts: { allowUnbound: "single-person" | true }) => Promise<AsConsentDecisionPendingRow | null>;
++  canReadPendingConsent: (deviceCode: string, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<boolean>;
++  getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<AsConsentDecisionPendingRow | null>;
+   consentStore: ConsentStore;
+   requireReadAuthority: MiddlewareFn;
+   consentUi: ConsentUiRenderer;
+@@ -592,7 +592,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+   }
+ 
+   function pendingApprovalForPerson(id: string, scope: PersonScope): Promise<AsConsentDecisionPendingRow | null> {
+-    return ctx.getPersonalPendingConsent({ approvalId: id }, scope, { allowUnbound: "single-person" });
++    return ctx.getPersonalPendingConsent({ approvalId: id }, scope, { allowUnbound: "single-person", surface: "waiting" });
+   }
+ 
+   async function getPendingGrantFromRequestUri(
+@@ -606,12 +606,12 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+     if (!deviceCode) {
+       return { deviceCode: null, pending: null };
+     }
+-    if (!(await ctx.canReadPendingConsent(deviceCode, opts.scope, { allowUnbound: true }))) {
++    if (!(await ctx.canReadPendingConsent(deviceCode, opts.scope, { allowUnbound: true, surface: "link" }))) {
+       return { deviceCode, pending: null };
+     }
+     const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
+       baseUrl: opts.baseUrl,
+-      personalScope: { allowUnbound: true, scope: opts.scope },
++      personalScope: { allowUnbound: true, scope: opts.scope, surface: "link" },
+       subjectId: opts.scope.personId,
+     });
+     return { deviceCode, pending };
+@@ -639,7 +639,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+     const scope = ownPersonScope(req);
+     return {
+       approveGrant: async (deviceCode, _subjectId, opts2) => {
+-        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true }))) {
++        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true, surface: "link" }))) {
+           throw Object.assign(new Error("Pending consent request not found"), { code: "not_found" });
+         }
+         return ctx.consentStore.approveGrant(deviceCode, owner, { ...(opts2 || {}), baseUrl, expectedSubjectId: owner });
+@@ -653,7 +653,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+           return { deviceCode: null, pending: null };
+         }
+         try {
+-          const row = await ctx.getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true });
++          const row = await ctx.getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+           const pending = row?.status === "pending" && typeof row.request_id === "string" && typeof row.trace_id === "string"
+             ? { request: { trace_context: { request_id: row.request_id, trace_id: row.trace_id } } }
+             : null;
+@@ -801,7 +801,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+           ctx.pdppError(res, 400, "invalid_request", "request_uri is invalid");
+           return;
+         }
+-        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true }))) {
++        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true, surface: "link" }))) {
+           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+           return;
+         }
+@@ -809,7 +809,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
+           ai_training_consented: req.body?.ai_training_consented,
+           baseUrl: resolveBaseUrlForRequest(req),
+           finalizeReview: true,
+-          personalScope: { allowUnbound: true, scope },
++          personalScope: { allowUnbound: true, scope, surface: "link" },
+           subjectId,
+           ...batchSelection,
+         });
+diff --git a/reference-implementation/test/approval-review-seam.test.ts b/reference-implementation/test/approval-review-seam.test.ts
+index d92e9e18f..4287f7d2c 100644
+--- a/reference-implementation/test/approval-review-seam.test.ts
++++ b/reference-implementation/test/approval-review-seam.test.ts
+@@ -679,25 +679,16 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
+     const requestUri = await stageHttpBatch(asUrl, SOURCE_ID);
+     const deviceCode = parsePendingConsentRequestUri(requestUri);
+     assert.ok(deviceCode);
+-    const approvalsResponse = await fetch(`${asUrl}/_ref/approvals`);
+-    const approvalsResponseText = await approvalsResponse.text();
+-    assert.equal(approvalsResponse.status, 200, approvalsResponseText);
+-    const approvals = JSON.parse(approvalsResponseText) as {
+-      data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
++    const listedBatches = async () => {
++      const response = await fetch(`${asUrl}/_ref/approvals`);
++      const body = await response.json() as {
++        data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
++      };
++      assert.equal(response.status, 200);
++      return (body.data ?? []).filter((entry) => entry.kind === "consent" && entry.batch === true);
+     };
+-    const approval = approvals.data?.find((entry) => entry.kind === "consent" && entry.batch === true);
+-    assert.ok(approval?.approval_id, "batch must expose an opaque approval_id for hosted review");
+-    assert.equal(approval?.request_uri, null, "queue projection must keep request_uri scrubbed");
+-    const hostedByApprovalId = await fetch(
+-      `${asUrl}/consent?approval_id=${encodeURIComponent(approval?.approval_id ?? "")}`
+-    );
+-    const hostedByApprovalIdHtml = await hostedByApprovalId.text();
+-    assert.equal(hostedByApprovalId.status, 200, hostedByApprovalIdHtml);
+-    assert.match(hostedByApprovalIdHtml, /Choose data sources/);
+-    assert.ok(
+-      !hostedByApprovalId.url.includes(deviceCode),
+-      "hosted approval-id link must not put the device-code-equivalent request URI in the browser URL"
+-    );
++    // Explicit account selections are link-only until the owner finalizes review.
++    assert.deepEqual(await listedBatches(), []);
+     const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+     assert.equal(initial.status, 200);
+     const initialHtml = await initial.text();
+@@ -717,6 +708,9 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
+     assert.deepEqual(firstJsonReviewBody.approval_review?.approved_source_indexes, [1]);
+     assert.ok(firstJsonReviewBody.approval_review?.sources?.[0]?.resolved_streams);
+     assert.equal(await countRows("grant_packages"), 0, "first JSON review POST must not issue");
++    const [claimed] = await listedBatches();
++    assert.ok(claimed?.approval_id, "the owner's finalized review claims the batch into the list");
++    assert.equal(claimed.request_uri, null, "the waiting projection never echoes the consent link");
+ 
+     const finalReview = await fetch(`${asUrl}/consent/review`, {
+       body: JSON.stringify({ approved_source_indexes: [1], request_uri: requestUri, subject_id: "owner_local" }),
+diff --git a/reference-implementation/test/batch-consent-parent-package-linkage.test.ts b/reference-implementation/test/batch-consent-parent-package-linkage.test.ts
+index f3e5101ea..e95b6e8ce 100644
+--- a/reference-implementation/test/batch-consent-parent-package-linkage.test.ts
++++ b/reference-implementation/test/batch-consent-parent-package-linkage.test.ts
+@@ -325,7 +325,13 @@ test("parent linkage: a later same-client ceremony links a new package and issue
+       { parent_package_id: rootPackageId }
+     );
+     assert.equal(second.status, 201);
+-    const added = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
++    const addSourceLink = unwrapBody(second).request_uri;
++    assert.ok(addSourceLink);
++    // The rightful owner's add-source request stays available through its app link.
++    const ownerPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(addSourceLink)}`);
++    assert.equal(ownerPage.status, 200);
++    await ownerPage.text();
++    const added = await approveBatch(asUrl, addSourceLink, [0]);
+     assert.equal(added.status, 200);
+     const addedPackageId = unwrapBody(added).package_id;
+     assert.ok(addedPackageId?.startsWith("gpkg_"));
+@@ -555,7 +561,7 @@ test("parent linkage: a single-entry request without parent_package_id stays on
+   });
+ });
+ 
+-test("parent linkage: another person's package answers exactly as an id that names nothing", async () => {
++test("parent linkage: an ownership change stops an already staged add-source review", async () => {
+   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
+     const first = await par(asUrl, [
+       detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
+@@ -575,18 +581,10 @@ test("parent linkage: another person's package answers exactly as an id that nam
+     getDb().prepare("UPDATE grant_packages SET subject_id = 'another_person' WHERE package_id = ?").run(rootPackageId);
+     const foreign = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
+ 
+-    const unknown = await par(
+-      asUrl,
+-      [detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }])],
+-      { parent_package_id: "gpkg_names_nothing" }
+-    );
+-    assert.equal(foreign.status, 400);
+-    assert.equal(unknown.status, 400);
+-    assert.deepEqual(
+-      { code: unwrapBody(foreign).error?.code, message: unwrapBody(foreign).error?.message },
+-      { code: unwrapBody(unknown).error?.code, message: unwrapBody(unknown).error?.message },
+-      "a foreign package is not told apart from a missing one"
+-    );
+-    assert.match(unwrapBody(foreign).error?.message ?? "", NOT_A_PARENT);
++    // Staging still validates the package shape; link review now stops before showing or issuing it.
++    assert.equal(foreign.status, 404);
++    assert.equal(foreign.body, null, "the generic not-found page has no JSON grant or package payload");
++    const count = getDb().prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number };
++    assert.equal(count.n, 1, "the stopped review did not issue another package");
+   });
+ });
+diff --git a/reference-implementation/test/helpers/consent-device-auth-conformance.ts b/reference-implementation/test/helpers/consent-device-auth-conformance.ts
+index 6c4723025..4fadb3870 100644
+--- a/reference-implementation/test/helpers/consent-device-auth-conformance.ts
++++ b/reference-implementation/test/helpers/consent-device-auth-conformance.ts
+@@ -278,10 +278,9 @@ export function runConsentDeviceAuthConformance({
+   //    plane handle and is NOT the request_uri or the device_code. The
+   //    harness pins: (a) approval_id resolves to the same logical row as
+   //    the request_uri, (b) once approved, the approval-id projection
+-  //    reflects the approved state and the issued grant. Whether the
+-  //    public _ref/approvals projection scrubs device_code/user_code is
+-  //    a route-level concern and stays in
+-  //    `security-device-code-exposure.test.js`; see harness docstring.
++  //    reflects the approved state and the issued grant. This driver reads
++  //    private persisted rows; link-only waiting visibility and identifier
++  //    scrubbing belong to route/projection tests, not this storage check.
+   t("pending consent: approval_id resolves to the same record and reflects approval", async () => {
+     const driver = await makeDriver();
+     await driver.setup();
+diff --git a/reference-implementation/test/helpers/people/generic-replay.ts b/reference-implementation/test/helpers/people/generic-replay.ts
+index e935712f6..b69294587 100644
+--- a/reference-implementation/test/helpers/people/generic-replay.ts
++++ b/reference-implementation/test/helpers/people/generic-replay.ts
+@@ -1053,6 +1053,7 @@ async function seedPerson(
+ 	const approvals = (await asCaller("/_ref/approvals")).body as {
+ 		data?: { approval_id?: string }[];
+ 	};
++	// The named seeded consent is link-only until owner review; replay must also tolerate an empty list.
+ 	ids.approvalId = approvals.data?.[0]?.approval_id ?? "no-approval";
+ 	const traces = (await asCaller("/_ref/traces")).body as {
+ 		data?: { id?: string; trace_id?: string }[];
+diff --git a/reference-implementation/test/people-consent-outcome.test.ts b/reference-implementation/test/people-consent-outcome.test.ts
+index c9d68a685..445bab3ec 100644
+--- a/reference-implementation/test/people-consent-outcome.test.ts
++++ b/reference-implementation/test/people-consent-outcome.test.ts
+@@ -10,7 +10,9 @@
+ import assert from "node:assert/strict";
+ import { after, before, test } from "node:test";
+ 
++import { approveGrant, getPendingConsent } from "../server/auth.ts";
+ import { actAs, personActor } from "./helpers/people/actors.ts";
++import { scopeFor } from "./helpers/scope-for.ts";
+ import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+ 
+ let world: PeopleWorld;
+@@ -26,6 +28,16 @@ after(async () => {
+ test("a request's outcome is readable by its own person and by nobody else", async () => {
+ 	const a = actAs(world, personActor(world, "A"));
+ 	const b = actAs(world, personActor(world, "B"));
++	// Finalize A's own app link before looking up its waiting-list outcome.
++	const { deviceCode } = world.people.A.pendingConsent;
++	const subjectId = world.people.A.subject;
++	const scope = scopeFor(subjectId);
++	const review = await getPendingConsent(deviceCode, {
++		finalizeReview: true,
++		personalScope: { allowUnbound: true, scope },
++		subjectId,
++	});
++	assert.ok(review?.reviewRevision);
+ 	const listing = await a.as("/_ref/approvals");
+ 	assert.equal(listing.status, 200);
+ 	const { data } = listing.body as { data: { approval_id: string }[] };
+@@ -34,6 +46,10 @@ test("a request's outcome is readable by its own person and by nobody else", asy
+ 	const own = await a.as(`/_ref/approvals/${encodeURIComponent(row.approval_id)}/outcome`);
+ 	assert.equal(own.status, 200);
+ 	assert.equal((own.body as { state?: string }).state, "waiting");
++	await approveGrant(deviceCode, subjectId, { approval_review_revision: review.reviewRevision });
++	const terminal = await a.as(`/_ref/approvals/${encodeURIComponent(row.approval_id)}/outcome`);
++	assert.equal(terminal.status, 200);
++	assert.equal((terminal.body as { state?: string }).state, "approved");
+ 	const foreign = await b.as(`/_ref/approvals/${encodeURIComponent(row.approval_id)}/outcome`);
+ 	const unknown = await b.as("/_ref/approvals/no_such_request/outcome");
+ 	assert.equal(foreign.status, 404, "B cannot read A's outcome");
+diff --git a/reference-implementation/test/people-device-consent-scope.test.ts b/reference-implementation/test/people-device-consent-scope.test.ts
+index c10d2ff7c..a596ab3f0 100644
+--- a/reference-implementation/test/people-device-consent-scope.test.ts
++++ b/reference-implementation/test/people-device-consent-scope.test.ts
+@@ -53,8 +53,10 @@ test("a device authorization or consent request for one person is invisible and
+     assert.equal(await getConsentRequestOutcome(approvalId, B, both.allowUnbound), null);
+     const listedForB = await listPendingApprovals(B, both.allowUnbound);
+     assert.equal(listedForB.some((approval) => approval.approval_id === approvalId), false, "B's list shows A's request");
++    // A can open their own link, but an unreviewed named request is not a waiting item.
+     const listedForA = await listPendingApprovals(A, both.allowUnbound);
+-    assert.equal(listedForA.some((approval) => approval.approval_id === approvalId), true, "A's list shows A's request");
++    assert.equal(listedForA.some((approval) => approval.approval_id === approvalId), false);
++    assert.equal(await getPendingApprovalDetail(approvalId, A, both.allowUnbound), null);
+   } finally {
+     await world.close();
+   }
+diff --git a/reference-implementation/test/people-risks.test.ts b/reference-implementation/test/people-risks.test.ts
+index f2d5719af..217021481 100644
+--- a/reference-implementation/test/people-risks.test.ts
++++ b/reference-implementation/test/people-risks.test.ts
+@@ -566,7 +566,7 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
+ 	);
+ });
+ 
+-test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
++test("a pushed authorization request that names a person's connection is link-only until review", async () => {
+ 	const parBody = (instanceId: string, purpose: string) => ({
+ 		authorization_details: [{
+ 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
+@@ -590,10 +590,11 @@ test("a pushed authorization request names a person's connection: only that pers
+ 	});
+ 	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
+ 	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
+-	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
++	// Naming a connection never puts an unreviewed request on anyone's list.
++	assert.equal(await seen(a, "par-marker-for-a"), false, "A's own named request is link-only");
+ 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
+ 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
+-	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
++	assert.equal(await seen(b, "par-marker-for-b"), false, "B's own named request is link-only");
+ });
+ 
+ test("rebuilding the search index covers each person's own connection and invents no other", async () => {
+diff --git a/reference-implementation/test/people-consent-option-c.test.ts b/reference-implementation/test/people-consent-option-c.test.ts
+new file mode 100644
+index 000000000..b43de439b
+--- /dev/null
++++ b/reference-implementation/test/people-consent-option-c.test.ts
+@@ -0,0 +1,73 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { canReadPendingConsent, getPendingConsent, getPersonalPendingConsent, initiateGrant,
++  parsePendingConsentRequestUri } from "../server/auth.ts";
++import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
++import { actAs, personActor } from "./helpers/people/actors.ts";
++import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
++import { scopeFor } from "./helpers/scope-for.ts";
++
++test("the owner's link opens their named request and only finalized review adds it to waiting", async () => {
++  const world = await startPeopleWorld();
++  try {
++    const owner = world.people.A;
++    const scope = scopeFor(owner.subject);
++    const opts = { allowUnbound: true } as const;
++    const { deviceCode, requestUri } = owner.pendingConsent;
++    const link = await getPersonalPendingConsent({ deviceCode }, scope, { ...opts, surface: "link" });
++    const id = link?.approval_id;
++    assert.ok(id, "the owner's app link resolves a real request");
++    assert.equal(await getPendingApprovalDetail(id, scope, true), null);
++    assert.equal(await getConsentRequestOutcome(id, scope, true), null);
++    const actor = actAs(world, personActor(world, "A"));
++    const page = await actor.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
++    assert.equal(page.status, 200);
++    assert.equal(await getPendingApprovalDetail(id, scope, true), null, "looking does not claim the request");
++
++    const finalized = await getPendingConsent(deviceCode, {
++      finalizeReview: true, subjectId: owner.subject, personalScope: { ...opts, scope },
++    });
++    assert.ok(finalized?.reviewRevision);
++    const waiting = (await listPendingApprovals(scope, true)).find((item) => item.approval_id === id);
++    assert.ok(waiting, "the owner who finalized the review can resume it from waiting");
++    assert.equal(waiting.request_uri, null, "waiting contains no app link");
++    assert.equal((await getConsentRequestOutcome(id, scope, true))?.state, "waiting");
++  } finally {
++    await world.close();
++  }
++});
++
++test("the waiting policy preserves unnamed requests when the caller mode allows them", async () => {
++  const world = await startPeopleWorld();
++  try {
++    const owner = world.people.A;
++    const scope = scopeFor(owner.subject);
++    const source = gmailManifest().source;
++    const staged = await initiateGrant({
++      authorization_details: [{
++        access_mode: "continuous",
++        purpose_code: "https://pdpp.dev/purpose/personalization",
++        purpose_description: "A consent fixture without an explicit connection",
++        source: { id: source.id, kind: "connector" },
++        streams: [{ fields: ["id"], name: "messages" }],
++        type: "https://pdpp.dev/data-access",
++      }],
++      client_id: owner.app.clientId,
++    });
++    const unnamed = parsePendingConsentRequestUri(staged.request_uri);
++    assert.ok(unnamed);
++    const named = owner.pendingConsent.deviceCode;
++    for (const code of [named, unnamed]) {
++      assert.equal(await canReadPendingConsent(code, scope, { allowUnbound: true, surface: "link" }), true);
++      assert.equal(await canReadPendingConsent(code, scope, { allowUnbound: "single-person", surface: "waiting" }), false);
++    }
++    assert.equal(await canReadPendingConsent(named, scope, { allowUnbound: true, surface: "waiting" }), false);
++    assert.equal(await canReadPendingConsent(unnamed, scope, { allowUnbound: true, surface: "waiting" }), true);
++  } finally {
++    await world.close();
++  }
++});

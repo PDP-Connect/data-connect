@@ -1,0 +1,410 @@
+diff --git a/apps/console/src/app/(console)/settings/packages/package-rows-model.ts b/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+index b5976938f..d4d56fd81 100644
+--- a/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
++++ b/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+@@ -22,6 +22,8 @@ export interface PackageRow {
+   readonly canUninstall: boolean;
+   readonly uninstallBlock: string | null;
+   readonly canUpdate: boolean;
++  /** Bulk updates require a successful automatic-update status read. */
++  readonly autoUpdateKnown?: boolean;
+   readonly targetDigest?: string;
+   readonly blocked?: boolean;
+   /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
+@@ -93,11 +95,13 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
+       canUninstall: uninstallBlock === null,
+       uninstallBlock,
+       canUpdate: offered,
++      autoUpdateKnown: input.autoUpdate != null,
+       ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
+       ...(auto?.blocked ? { blocked: true } : {}),
+       needsYou: Boolean(auto?.blocked) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
+       held,
+-      failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
++      failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest && date
++        ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
+       skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
+       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
+       updateBlock: auto?.blocked ? UPDATE_NEEDS_REVIEW : updateBlock,
+@@ -113,8 +117,8 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
+   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+ }
+ 
+-export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked">): boolean {
+-  return row.canUpdate && !row.held && !row.blocked;
++export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked" | "autoUpdateKnown">): boolean {
++  return row.autoUpdateKnown === true && row.canUpdate && !row.held && !row.blocked;
+ }
+ 
+ export function countPackageUpdates(input: PackageRowsInput): number {
+diff --git a/apps/console/src/app/(console)/settings/packages/package-table.test.ts b/apps/console/src/app/(console)/settings/packages/package-table.test.ts
+index 4b7af10ec..8925cdb48 100644
+--- a/apps/console/src/app/(console)/settings/packages/package-table.test.ts
++++ b/apps/console/src/app/(console)/settings/packages/package-table.test.ts
+@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
+ import { ALL_ENTRIES, installed, notInstalled } from "../../sources/add/add-flow-fixtures.ts";
+ import { bannedCopyProblems } from "../../sources/add/banned-copy.ts";
+ import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+-import { buildPackageRows } from "./package-rows-model.ts";
++import { buildPackageRows, canUpdateInBulk } from "./package-rows-model.ts";
+ 
+ Object.assign(globalThis, { React });
+ mock.module("server-only", { namedExports: {} });
+@@ -63,7 +63,8 @@ test("closed package rows show update and version while uninstall stays in the d
+ // Design "Data source packages": the same server actions as today move here.
+ test("Update all excludes held and blocked rows without removing their individual Update buttons", async () => {
+   const { PackageTable } = await tableModule;
+-  const base = rows.find((row) => row.connectorKey === "chase");
++  const base = buildPackageRows({ ...packageInput, autoUpdate: { enabled: true, connectors: new Map() } })
++    .find((row) => row.connectorKey === "chase");
+   assert.ok(base);
+   const held = { ...base, connectorKey: "held", displayName: "Held", held: {
+     at: "2026-12-08T00:00:00Z", digest: "sha256:held", version: "1.3.0", kinds: [], reason: "sign_in" as const,
+@@ -75,6 +76,36 @@ test("Update all excludes held and blocked rows without removing their individua
+   assert.match(html, /aria-label="Update Blocked"/);
+ });
+ 
++test("an unreadable automatic update status excludes rows from Update all without hiding individual updates", async () => {
++  const { PackageTable } = await tableModule;
++  const chase = (autoUpdate: Parameters<typeof buildPackageRows>[0]["autoUpdate"]) => {
++    const row = buildPackageRows({ ...packageInput, autoUpdate }).find((item) => item.connectorKey === "chase");
++    assert.ok(row);
++    return row;
++  };
++  const unknown = chase(null);
++  const known = chase({ enabled: false, connectors: new Map() });
++  assert.equal(unknown.canUpdate, true);
++  assert.equal(canUpdateInBulk(unknown), false);
++  assert.equal(canUpdateInBulk(known), true, "known-off is not an unreadable status");
++  const rowsFor = (row: typeof known) => [row, { ...row, connectorKey: "another", displayName: "Another" }];
++  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(unknown) })), />Update all</);
++  assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(known) })), />Update all</);
++});
++
++test("the automatic install failure line belongs only to the currently offered digest", () => {
++  const failed = (digest: string) => buildPackageRows({
++    ...packageInput,
++    formatDate: () => "8 Dec",
++    autoUpdate: { enabled: true, connectors: new Map([["chase", {
++      held: null, installFailed: { at: "2026-12-08T00:00:00Z", digest, version: "1.3.0" },
++      mayBeCause: null, skipped: null, skippedDigests: [], updatedAt: null, updatedVersion: null,
++    }]]) },
++  }).find((row) => row.connectorKey === "chase");
++  assert.equal(failed("sha256:older")?.failedLine, null);
++  assert.match(failed("sha256:bbbb")?.failedLine ?? "", /8 Dec/);
++});
++
+ test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {
+   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
+   assert.match(table, /updateConnectorAction/);
+diff --git a/reference-implementation/server/connector-install/auto-updater.ts b/reference-implementation/server/connector-install/auto-updater.ts
+index 714d17b19..7307be938 100644
+--- a/reference-implementation/server/connector-install/auto-updater.ts
++++ b/reference-implementation/server/connector-install/auto-updater.ts
+@@ -8,13 +8,13 @@
+  *
+  *   idle --check--> held                       (the classifier would not install it unattended)
+  *   idle --check--> [intent] --> verifying-first-sync
+- *   verifying-first-sync --a source's first run ok--> idle
++ *   verifying-first-sync --no blamable failure after previously working sources settle (or deadline)--> idle
+  *   verifying-first-sync --a source's first run failed, that source synced before--> rollback
+  *        rollback ok  --> verifying-rollback-sync
+- *             a source's first run ok --> idle, the update's digest is skipped for good
+- *             every source settled, none ok --> idle, not blamed; a retry waits for the old version to sync ok again
++ *             prior working sources settled (or deadline), success and no blamable failure --> idle, digest skipped
++ *             prior working sources settled (or deadline), blamable failure --> idle, not blamed
++ *             every source settled, none ok --> idle, not blamed; either no-blame result gates retry on later old success
+  *        rollback failed --> idle, "maybe the cause" is recorded
+- *   verifying-first-sync --every source settled, no blamable failure--> idle
+  *
+  * What counts as a first run (the evidence): per source, the first settled run that started at or after the swap
+  * began, kept in the phase once seen. The swap runs under the connector's lifecycle lock with no sync in flight and
+@@ -119,20 +119,24 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+     const deadline = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS;
+     const windowEnded = Date.parse(now()) >= deadline;
+     const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since, { before: new Date(deadline).toISOString() }));
+-    const evidence: Record<string, FirstRunEvidence> = { ...phase.evidence };
++    const evidence = new Map(Object.entries(phase.evidence));
+     let learned = false;
+     for (const [sourceId, run] of seen) {
+       // Evidence is written once per source and never replaced.
+-      if (!evidence[sourceId]) {
+-        evidence[sourceId] = run;
++      if (!evidence.has(sourceId)) {
++        evidence.set(sourceId, run);
+         learned = true;
+       }
+     }
+-    const sources = new Set([...Object.keys(phase.previousSucceeded), ...Object.keys(evidence)]);
+-    const succeeded = Object.values(evidence).some((run) => run.status === "succeeded");
+-    const blamable = Object.entries(evidence).some(([sourceId, run]) => run.status === "failed" && phase.previousSucceeded[sourceId] === true);
+-    const hasEvidence = Object.keys(evidence).length > 0;
+-    const allSettled = hasEvidence && (windowEnded || [...sources].every((sourceId) => evidence[sourceId]));
++    const previous = Object.entries(phase.previousSucceeded);
++    const succeeded = [...evidence.values()].some((run) => run.status === "succeeded");
++    const blamable = previous.some(([sourceId, wasWorking]) => wasWorking && evidence.get(sourceId)?.status === "failed");
++    const hasEvidence = evidence.size > 0;
++    // Only previously working sources can blame the update. A sibling success
++    // cannot decide the phase before every such source has evidence (or the
++    // bounded window ends). A new or previously failing source adds no veto.
++    const allPotentialBlameSettled = windowEnded || previous.every(([sourceId, wasWorking]) => !wasWorking || evidence.has(sourceId));
++    const allSettled = hasEvidence && (windowEnded || previous.every(([sourceId]) => evidence.has(sourceId)));
+     const settleWith = async (next: (fresh: ConnectorAutoUpdateState) => ConnectorAutoUpdateState) => {
+       await deps.state.mutate(connectorId, (fresh) =>
+         fresh.phase?.digest === phase.digest && fresh.phase.name === phase.name && fresh.phase.since === phase.since && !fresh.intent
+@@ -142,7 +146,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       changed(connectorId);
+     };
+     const keepEvidence = (fresh: ConnectorAutoUpdateState): ConnectorAutoUpdateState =>
+-      fresh.phase ? { ...fresh, phase: { ...fresh.phase, evidence } } : fresh;
++      fresh.phase ? { ...fresh, phase: { ...fresh.phase, evidence: Object.fromEntries(evidence) } } : fresh;
+ 
+     if (windowEnded && !hasEvidence) {
+       // No sync supplies no blame, and does not prove the rollback version also fails.
+@@ -150,7 +154,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       return { connectorId, outcome: "skipped", why: "first sync window expired" };
+     }
+     if (phase.name === "verifying-rollback-sync") {
+-      if (succeeded) {
++      if (succeeded && allPotentialBlameSettled && !blamable) {
+         await settleWith((fresh) => ({
+           ...fresh,
+           phase: undefined,
+@@ -160,8 +164,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+         }));
+         return { connectorId, outcome: "skipped", why: "rollback settled" };
+       }
+-      if (allSettled) {
+-        // The older version fails too, so the update is not the cause: no blame. A retry waits for the old version to sync again.
++      if ((blamable && allPotentialBlameSettled) || (!succeeded && allSettled)) {
++        // A source that used to work failed on the older version too; a different
++        // source's success does not establish blame. A retry needs fresh old-version
++        // success after this whole verdict, not success already in its evidence.
+         await settleWith((fresh) => ({
+           ...fresh,
+           attempts: {
+@@ -173,10 +179,6 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+         return { connectorId, outcome: "skipped", why: "rollback settled" };
+       }
+     } else {
+-      if (succeeded) {
+-        await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+-        return { connectorId, outcome: "skipped", why: "first sync settled" };
+-      }
+       if (blamable) {
+         if (!state.previous) {
+           await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+@@ -194,7 +196,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+           return { connectorId, outcome: "rollback-failed" };
+         }
+       }
+-      if (allSettled) {
++      if ((succeeded && allPotentialBlameSettled) || allSettled) {
+         await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+         return { connectorId, outcome: "skipped", why: "first sync settled" };
+       }
+@@ -217,7 +219,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       for (const [digest, attempt] of Object.entries(attempts)) {
+         if (!attempt.awaitingOldSuccess || !attempt.since) continue;
+         const since = Date.parse(attempt.since);
+-        if (runs.some((run) => run.status === "succeeded" && Date.parse(run.startedAt) >= since)) {
++        if (runs.some((run) => run.status === "succeeded" && Date.parse(run.startedAt) > since)) {
+           attempts[digest] = { ...attempt, awaitingOldSuccess: false };
+           touched = true;
+         }
+@@ -270,11 +272,23 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       changed(connectorId);
+       if (installed.digest !== candidate.digest || !isDeepStrictEqual(installed.manifest, manifest)) {
+         // What installed is not what was classified. Go back at once; the release is not tried again.
+-        await deps.state.mutate(connectorId, (fresh) => ({
++        const failedInstall = await deps.state.mutate(connectorId, (fresh) => ({
+           ...fresh,
+           failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+         }));
+-        await deps.rollback(connectorId, installed.digest).catch(() => undefined);
++        try {
++          await deps.rollback(connectorId, installed.digest);
++        } catch {
++          const failedPhase = failedInstall.phase;
++          await deps.state.mutate(connectorId, (fresh) =>
++            failedPhase?.digest === installed.digest && fresh.phase?.name === "verifying-first-sync" &&
++              fresh.phase.digest === failedPhase.digest && fresh.phase.since === failedPhase.since && !fresh.intent
++              ? { ...fresh, maybeCause: { at: fresh.phase.updatedAt, digest: installed.digest }, phase: undefined }
++              : fresh
++          );
++          changed(connectorId);
++          return { connectorId, outcome: "rollback-failed" };
++        }
+         changed(connectorId);
+         return { connectorId, outcome: "skipped", why: "installed bytes differ from the classified manifest" };
+       }
+@@ -311,12 +325,15 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       try {
+         return await work();
+       } catch (error) {
++        // A failed verification or retry-gate read also disqualifies this
++        // connector from the offer pass, not just the current operation.
++        verified.add(record.connectorId);
+         // State that cannot be read or written: nothing is changed for this connector (fail closed).
+         if (error instanceof AutoUpdateStateUnreadableError) {
+           console.warn(`[connector-auto-update] Skipping ${record.connectorId}: update state unreadable.`);
+           return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
+         }
+-        throw error;
++        return { connectorId: record.connectorId, outcome: "skipped", why: "connector evidence unavailable" } as const;
+       }
+     };
+     for (const record of records) {
+diff --git a/reference-implementation/test/connector-auto-updater.test.ts b/reference-implementation/test/connector-auto-updater.test.ts
+index efe58ec36..bb5862afa 100644
+--- a/reference-implementation/test/connector-auto-updater.test.ts
++++ b/reference-implementation/test/connector-auto-updater.test.ts
+@@ -166,7 +166,7 @@ function build(w: World, failRollback = false, allowUninstall = false) {
+       return service.update(connectorId, { expectDigest, unattended });
+     },
+   };
+-  return { service, state: service.autoUpdateState!, updater: createAutoUpdater(deps) };
++  return { deps, service, state: service.autoUpdateState!, updater: createAutoUpdater(deps) };
+ }
+ 
+ /** v1 installed (manually), a succeeded sync before it, and v2 published with `v2Edit` relative to v1. */
+@@ -763,7 +763,7 @@ test("first runs: per source, the first settled run after the swap decides; a fa
+     assert.equal((await service.status())[0]?.digest, digestOf(1));
+   }));
+ 
+-test("first runs: one source succeeding keeps the update; a run before the swap is not evidence", () =>
++test("first runs: a sibling success does not stand in for a previously working source; pre-swap runs are not evidence", () =>
+   withWorld(async (w) => {
+     const { state, updater } = await installedV1ThenPublish(w);
+     await updater.runOnce();
+@@ -771,7 +771,10 @@ test("first runs: one source succeeding keeps the update; a run before the swap
+     w.syncs.push(run(w, Date.parse((await state.connector(ID)).phase!.since) - 1000, "failed", "main"));
+     assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
+     sync(w, "succeeded", "other");
+-    await updater.runOnce();
++    assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
++    assert.equal((await state.connector(ID)).phase?.evidence.other?.status, "succeeded");
++    sync(w, "succeeded", "main");
++    assert.deepEqual(whys(await updater.runOnce()), ["first sync settled"]);
+     assert.equal((await state.connector(ID)).phase, undefined);
+     assert.equal(w.calls.rollback, 0);
+   }));
+@@ -788,6 +791,118 @@ test("exact bytes: the manifest classified is the one of the digest installed, f
+     assert.equal((await state.connector(ID)).failedAttempt?.digest, digestOf(2));
+   }));
+ 
++test("a first-sync failure wins against sibling success in each delivery order", async (t) => {
++  for (const delivery of ["A first", "B first", "together"] as const) {
++    // biome-ignore lint/performance/noAwaitInLoops: Each case uses an independent install fixture.
++    await t.test(delivery, () => withWorld(async (w) => {
++      const { service, state, updater } = await installedV1ThenPublish(w);
++      w.syncs.push(run(w, w.clock - 1000, "succeeded", "sibling"));
++      assert.deepEqual(whys(await updater.runOnce()), ["installed"]);
++      const phase = (await state.connector(ID)).phase;
++      assert.ok(phase);
++      const firstAt = Date.parse(phase.since) + 1;
++      if (delivery === "A first") {
++        w.syncs.push(run(w, firstAt, "failed", "main"));
++        assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
++        // A confirmed failure need not wait for independently arriving data.
++        // This sibling success was already started on the update, not on the restored version.
++        w.syncs.push(run(w, firstAt, "succeeded", "sibling"));
++      } else {
++        w.syncs.push(run(w, firstAt, "succeeded", "sibling"));
++        if (delivery === "B first") {
++          assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
++          const stillVerifying = (await state.connector(ID)).phase;
++          assert.equal(stillVerifying?.name, "verifying-first-sync");
++          assert.equal(stillVerifying?.evidence.sibling?.status, "succeeded");
++        }
++        w.syncs.push(run(w, firstAt + 1, "failed", "main"));
++        assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
++      }
++      assert.equal(w.calls.rollback, 1);
++      assert.equal((await service.status())[0]?.digest, digestOf(1));
++      assert.equal((await state.connector(ID)).phase?.name, "verifying-rollback-sync");
++    }));
++  }
++});
++
++test("mixed older-version evidence is not blamed and cannot itself release the retry gate", async (t) => {
++  for (const delivery of ["A first", "B first", "together"] as const) {
++    // biome-ignore lint/performance/noAwaitInLoops: Each case uses an independent install fixture.
++    await t.test(delivery, () => withWorld(async (w) => {
++      const { service, state, updater } = await installedV1ThenPublish(w);
++      w.syncs.push(run(w, w.clock - 1000, "succeeded", "sibling"));
++      assert.deepEqual(whys(await updater.runOnce()), ["installed"]);
++      sync(w, "failed", "main");
++      assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
++      const phase = (await state.connector(ID)).phase;
++      assert.equal(phase?.name, "verifying-rollback-sync");
++      assert.ok(phase);
++      const first = delivery === "A first" ? ["main", "failed"] as const : ["sibling", "succeeded"] as const;
++      const last = delivery === "A first" ? ["sibling", "succeeded"] as const : ["main", "failed"] as const;
++      w.clock = Date.parse(phase.since) + 1;
++      w.syncs.push(run(w, w.clock, first[1], first[0]));
++      if (delivery !== "together") {
++        assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
++        assert.equal((await state.connector(ID)).phase?.evidence[first[0]]?.status, first[1]);
++      }
++      w.clock++;
++      w.syncs.push(run(w, w.clock, last[1], last[0]));
++      assert.deepEqual(whys(await updater.runOnce()), ["rollback settled"]);
++      const settled = await state.connector(ID);
++      assert.equal(settled.phase, undefined);
++      assert.equal(settled.skipped, undefined);
++      assert.equal(settled.attempts?.[digestOf(2)]?.awaitingOldSuccess, true);
++      assert.equal(settled.attempts?.[digestOf(2)]?.olderFailed, true);
++      assert.deepEqual(whys(await updater.runOnce()), ["attempt limit"]);
++      assert.equal((await service.status())[0]?.digest, digestOf(1));
++      w.clock++;
++      w.syncs.push(run(w, w.clock, "succeeded", "main"));
++      assert.deepEqual(whys(await updater.runOnce()), ["installed"]);
++    }));
++  }
++});
++
++test("an evidence read failure for one connector does not stop another connector's rollback", () =>
++  withWorld(async (w) => {
++    const { deps, service, state, updater } = await installedV1ThenPublish(w);
++    await updater.runOnce();
++    const working = (await service.status())[0];
++    const phase = (await state.connector(ID)).phase;
++    assert.ok(working && phase);
++    const broken = "broken-sibling";
++    await state.mutate(broken, (fresh) => ({ ...fresh, phase }));
++    const isolated = createAutoUpdater({
++      ...deps,
++      installed: async () => [{ ...working, connectorId: broken }, ...(await deps.installed())],
++      settledRuns: (connectorId, since, options) => connectorId === broken
++        ? Promise.reject(new Error("synthetic private diagnostic: not for the result"))
++        : deps.settledRuns(connectorId, since, options),
++    });
++    sync(w, "failed");
++    assert.deepEqual(await isolated.runOnce(), [
++      { connectorId: broken, outcome: "skipped", why: "connector evidence unavailable" },
++      { connectorId: ID, outcome: "rolled-back" },
++    ]);
++    assert.deepEqual((await state.connector(broken)).phase, phase, "don't discard unavailable evidence");
++    assert.equal((await service.status())[0]?.digest, digestOf(1));
++  }));
++
++test("installed bytes mismatch reports rollback failure and retains the active digest in maybeCause", () =>
++  withWorld(async (w) => {
++    const { service, state, updater } = await installedV1ThenPublish(w, undefined, true);
++    w.installBytes.set(digestOf(2), manifestV("2.0.0", (m) => { m.streams = []; }));
++    assert.deepEqual(whys(await updater.runOnce()), ["rollback-failed"]);
++    const result = await state.connector(ID);
++    assert.equal(result.failedAttempt?.digest, digestOf(2));
++    assert.equal(result.maybeCause?.digest, digestOf(2));
++    assert.ok(result.maybeCause?.at);
++    assert.equal(result.phase, undefined);
++    assert.equal((await service.status())[0]?.digest, digestOf(2));
++    assert.equal(w.calls.rollback, 1);
++    await updater.runOnce();
++    assert.equal(w.calls.rollback, 1);
++  }));
++
+ test("dormant sources stop holding first-sync settlement open at the durable deadline", () =>
+   withWorld(async (w) => {
+     const { state, updater } = await installedV1ThenPublish(w);
