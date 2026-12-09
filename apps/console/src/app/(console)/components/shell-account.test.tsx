@@ -522,7 +522,7 @@ for (const [name, firstOnly] of [
     assert.ok(summary, "the account control is drawn");
     // The whole name stays in the page for a screen reader either way.
     assert.equal(summary.textContent, name);
-    assert.equal(summary.querySelector("span span")?.hasAttribute("class") ?? false, firstOnly, firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight");
+    assert.equal(summary.querySelector("span span")?.hasAttribute("class") ?? false, firstOnly, `${firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight"}: ${summary.innerHTML}`);
     assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
   });
 }

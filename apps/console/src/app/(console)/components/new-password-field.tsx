@@ -10,6 +10,7 @@
  * `hosted-ui.ts`, which says the same words.
  */
 
+import { IcInput } from "@pdpp/brand-react";
 import { NEW_PASSWORD_HINT } from "@pdpp/display/new-password";
 import { type InputHTMLAttributes, useState } from "react";
 import { Button } from "./button.tsx";
@@ -39,7 +40,7 @@ export function NewPasswordField({ id, label, hint = true, ...input }: Props) {
       id={id}
       label={label}
     >
-      <input {...input} aria-describedby={hint ? hintId : undefined} autoComplete="new-password" className="pdpp-input" id={id} type={shown ? "text" : "password"} />
+      <IcInput {...input} aria-describedby={hint ? hintId : undefined} autoComplete="new-password" id={id} type={shown ? "text" : "password"} />
     </Field>
   );
 }

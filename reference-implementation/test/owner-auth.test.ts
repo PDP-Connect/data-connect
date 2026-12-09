@@ -30,7 +30,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 const SERVER_PAGES_RE_1 = /Choose a less common password\./u;
 const SERVER_PAGES_RE_2 = /Set up DataConnect/;
 const SERVER_PAGES_RE_3 = /name="token" value="" required autocomplete="off"/;
-const SERVER_PAGES_RE_4 = /type="password" name="password" required minlength="15"\s+autocomplete="new-password"/;
+const SERVER_PAGES_RE_4 = /type="password" name="password" minlength="15" autocomplete="new-password"[^>]* required/;
 const SERVER_PAGES_RE_5 = /<form class="hosted-ui-surface" method="post"/;
 const SERVER_PAGES_RE_6 = /<form[^>]+action=/;
 const SERVER_PAGES_RE_7 = /Your password is set\. You can sign in now\./;

@@ -8,7 +8,7 @@ import * as React from "react";
 
 const calls: string[] = [];
 mock.module("next/navigation", {
-  exports: { useRouter: () => ({ refresh: () => calls.push("refresh") }) },
+  exports: { usePathname: () => "/settings", useRouter: () => ({ refresh: () => calls.push("refresh") }) },
 });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   exports: { requestOwnerPasswordWindowAction: async () => { calls.push("set"); return { ok: true }; } },
