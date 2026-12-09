@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useCallback, useEffect, useState } from "react";
 import { requestReachability } from "./reachability-client.ts";
 type OpenPasswordWindow = () => Promise<{ ok: true } | { ok: false; message: string }>;
@@ -42,7 +43,7 @@ export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
       const result = await openWindow();
       if (!result.ok) setError(result.message);
     } catch {
-      setError("Could not open the password window. Try again.");
+      setError(PASSWORD_WINDOW_FAILED);
     }
   };
   return { status, returned, setPassword, checkAgain, error };

@@ -38,12 +38,10 @@ test("compiled CSS contains utilities used only by the vendored operator-ui and 
 		from: cssPath,
 	});
 	const css = result.css;
-	// Command palette position and backdrop utilities (operator-ui command-palette.tsx, ui/dialog.tsx).
+	// The command palette takes its position from the shared dialog's palette class; the backdrop utilities stay.
 	for (const selector of [
 		".z-50",
-		".top-24",
-		".left-1\\/2",
-		".-translate-x-1\\/2",
+		".pdpp-dialog--palette",
 		".backdrop-blur-sm",
 	]) {
 		assert.ok(css.includes(selector), `compiled CSS is missing ${selector}`);
@@ -52,7 +50,6 @@ test("compiled CSS contains utilities used only by the vendored operator-ui and 
 	for (const selector of [
 		".-ml-px",
 		".-mx-6",
-		".-translate-y-1\\/2",
 		".\\@container\\/card-header",
 	]) {
 		assert.ok(css.includes(selector), `compiled CSS is missing ${selector}`);
@@ -60,10 +57,6 @@ test("compiled CSS contains utilities used only by the vendored operator-ui and 
 	assert.ok(
 		css.includes("bg-black\\/40"),
 		"compiled CSS is missing bg-black/40",
-	);
-	assert.ok(
-		css.includes("w-\\[calc\\(100\\%-2rem\\)\\]"),
-		"compiled CSS is missing w-[calc(100%-2rem)]",
 	);
 });
 

@@ -3,6 +3,7 @@ import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 
 import { buttonClass } from "../../../components/button.tsx";
@@ -68,6 +69,8 @@ import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
+
+const RECORDS = { one: "record", other: "records" };
 
 export const dynamic = "force-dynamic";
 
@@ -337,6 +340,7 @@ export default async function StreamPage({
         filtered={filtered}
         filters={exactFilters}
         hasMore={page.has_more}
+        language={language}
         latestSourceRun={latestSourceRun}
         pageNumber={trail.length + 1}
         healthHref={`${streamPath}/health`}
@@ -356,7 +360,7 @@ export default async function StreamPage({
             <span>
               {streamRecordTotal === null
                 ? "Record count unavailable"
-                : `${streamRecordTotal.toLocaleString()} record${streamRecordTotal === 1 ? "" : "s"}`}{" "}
+                : countWords(streamRecordTotal, RECORDS, language)}{" "}
               · <span className="text-foreground">{sourceLabel}</span>
             </span>
           </span>
@@ -505,6 +509,7 @@ function StreamEvidenceSection({
   filters,
   hasMore,
   healthHref,
+  language,
   latestSourceRun,
   pageNumber,
   shown,
@@ -516,6 +521,7 @@ function StreamEvidenceSection({
   filters: Record<string, string>;
   hasMore: boolean;
   healthHref: string;
+  language: string;
   latestSourceRun: RefConnectorRunSummary | null;
   pageNumber: number;
   shown: number;
@@ -533,12 +539,12 @@ function StreamEvidenceSection({
         <StreamEvidenceRow
           detail={streamTotalEvidenceLabel(totalHeld)}
           label="Record total"
-          value={totalHeld === null ? "not counted yet" : `${totalHeld.toLocaleString()} saved`}
+          value={totalHeld === null ? "not counted yet" : `${formatCount(totalHeld, language)} saved`}
         />
         <StreamEvidenceRow
-          detail={`${shown.toLocaleString()} record${shown === 1 ? "" : "s"} shown on page ${pageNumber}${hasMore ? " · more pages available" : ""}`}
+          detail={`${countWords(shown, RECORDS, language)} shown on page ${formatCount(pageNumber, language)}${hasMore ? " · more pages available" : ""}`}
           label="Current page"
-          value={`page ${pageNumber}`}
+          value={`page ${formatCount(pageNumber, language)}`}
         />
         <StreamEvidenceRow
           detail={latestStreamRun.detail}
@@ -549,7 +555,7 @@ function StreamEvidenceSection({
         <StreamEvidenceRow
           detail={filtered ? exactFilterEvidenceLabel(filters) : "Showing every record in this stream."}
           label="Filters"
-          value={filtered ? `${Object.keys(filters).length.toLocaleString()} exact` : "none"}
+          value={filtered ? `${formatCount(Object.keys(filters).length, language)} exact` : "none"}
         />
         <StreamEvidenceRow
           detail="A technical check of which details each record carried and which were missing."

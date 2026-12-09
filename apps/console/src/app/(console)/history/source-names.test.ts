@@ -33,11 +33,11 @@ test("a read recorded under a source address names the service the registry decl
 test("an address that only ends the same way is not the same source", () => {
   const sources = [
     { id: "c1", connector: "whatsapp", name: "WhatsApp (chat export)", serviceName: "WhatsApp (chat export)", declaredSourceId: "https://registry.pdpp.dev/sources/whatsapp" },
-    { id: "c2", connector: "slack", name: "Slack", serviceName: "Slack" },
+    { id: "c2", connector: "slack", name: "Team chat", serviceName: "Team chat" },
   ];
   for (const id of ["https://other.example/sources/whatsapp", "https://registry.pdpp.dev/sources/slack", "https://registry.pdpp.dev/sources/whatsapp/extra"]) {
     assert.notEqual(sourceName(sources, id, id), "WhatsApp (chat export)", id);
-    assert.notEqual(sourceName(sources, id, id), "Slack", id);
+    assert.notEqual(sourceName(sources, id, id), "Team chat", id);
     assert.equal(serviceKey(id), id, "an address that is not a connector address keeps its whole value");
   }
   // Without the declared alias, the source address does not resolve by its ending either.

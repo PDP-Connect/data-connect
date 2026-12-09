@@ -20,9 +20,9 @@ test("the link names the kind", () => {
 });
 
 test("a field without a manifest label reads as words, not run-together ids", () => {
-  const html = renderToStaticMarkup(createElement(RecordBody, { data: { appid: 401, steamid: "7656" }, stream: "owned_games" }));
+  const html = renderToStaticMarkup(createElement(RecordBody, { data: { appid: 401, userid: "7656" }, stream: "owned_games" }));
   assert.match(html, />App id</);
-  assert.match(html, />Steam id</);
+  assert.match(html, />User id</);
 });
 
 test("fieldLabels from the manifest win over the fallback", () => {

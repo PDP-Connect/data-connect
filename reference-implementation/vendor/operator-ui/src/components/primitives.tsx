@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { StatusBadge as BrandStatusBadge, type StatusBadgeTone } from "@pdpp/brand-react/status-badge";
+import { isActiveRunStatus } from "@pdpp/display/run-status";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { RUN_LIFECYCLE_VOCABULARY, type StatusTone, type StatusVocabulary } from "./status-vocabularies.ts";
-import "./status-badge.css";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -250,21 +251,11 @@ export function MetaPill({ label, value, tone = "neutral" }: { label: string; va
 // `status-vocabularies.ts` module so this component file stays Fast-Refresh
 // clean (component-only exports).
 
-// The badge owns fill + label color + inset ring via unlayered tone classes in
-// status-badge.css (`pdpp-status-badge` + `pdpp-status-*`). Not @utility /
-// `dark:` / `text-*` here:
-//   1. Console Tailwind content scan only covers apps/console/src, so a
-//      `dark:` token that appears only in operator-ui never gets generated.
-//   2. `.pdpp-eyebrow { color: var(--muted-foreground) }` is unlayered and
-//      beats @layer utilities; tone presentation must stay unlayered too.
-// Rings live as --status-*-ring (transparent light, same-hue / border-strong
-// dark) so charcoal badges stay scannable.
-// Later home: @pdpp/brand-react (see status-badge.css).
-const STATUS_BADGE_TONE_CLASSES: Record<StatusTone, string> = {
-  danger: "pdpp-status-danger",
-  neutral: "pdpp-status-neutral",
-  success: "pdpp-status-success",
-  warning: "pdpp-status-warning",
+const BADGE_TONES: Record<StatusTone, StatusBadgeTone> = {
+  danger: "danger",
+  neutral: "none",
+  success: "none",
+  warning: "attention",
 };
 
 export function StatusBadge({
@@ -277,13 +268,13 @@ export function StatusBadge({
   inline?: boolean;
 }) {
   const entry = vocabulary[status] ?? { label: status.replace(/_/g, " "), tone: "neutral" as const };
-  const toneClass = STATUS_BADGE_TONE_CLASSES[entry.tone];
+  const tone = vocabulary === RUN_LIFECYCLE_VOCABULARY && isActiveRunStatus(status) && entry.tone === "warning"
+    ? "accent"
+    : BADGE_TONES[entry.tone];
   return (
-    <span
-      className={`pdpp-status-badge pdpp-eyebrow ${toneClass} ${inline ? "" : "inline-flex"} rounded-[3px] px-1.5 py-0.5 font-medium tabular-nums`}
-    >
+    <BrandStatusBadge className={inline ? "pdpp-eyebrow rr-g-state--inline" : "pdpp-eyebrow"} tone={tone}>
       {entry.label}
-    </span>
+    </BrandStatusBadge>
   );
 }
 
@@ -291,14 +282,13 @@ export function StatusBadge({
 // Use sparingly. Reserved for genuinely bounded context:
 //   - `info`     — informational / advisory note (cool-blue tint; token-backed)
 //   - `warning`  — owner-action required or non-blocking risk (amber tint; token-backed)
+//   - `danger`   — a failure that needs attention (destructive tint)
 //   - `human`    — inline workspace step with human-temperature left-border
 //   - `protocol` — protocol-data emphasis with protocol-temperature left-border
 //   - `neutral`  — plain bordered box (last resort; no temperature signal)
 //
-// `tone` (new) takes `info` | `warning`; `surface` (legacy) takes
-// `neutral` | `human` | `protocol`. Passing `tone` wins over `surface`
-// for the styling — callers migrating from faked inline warm callouts should
-// switch to `tone="info"` or `tone="warning"`.
+// A semantic `tone` wins over the legacy `surface`. Keep outer spacing in
+// the caller. Static text is quiet; opt in to `live` only for updates.
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The branch structure directly represents the supported data variants; extraction would split one decision table.
 export function Callout({
@@ -309,6 +299,7 @@ export function Callout({
   tone,
   action,
   className = "",
+  live,
 }: {
   title?: ReactNode;
   description?: ReactNode;
@@ -316,10 +307,13 @@ export function Callout({
   /** Legacy temperature surface. Prefer `tone` for informational/warning callouts. */
   surface?: "neutral" | "human" | "protocol";
   /** Semantic callout tone. When set, overrides `surface` styling. */
-  tone?: "info" | "warning";
+  tone?: "info" | "warning" | "danger" | "neutral";
   action?: ReactNode;
   className?: string;
+  /** Announce dynamic updates only; static callouts have no live role. */
+  live?: "polite" | "assertive";
 }) {
+  const role = live === "assertive" ? "alert" : live === "polite" ? "status" : undefined;
   let containerClass: string;
   let titleColorClass: string;
   let descColorClass: string;
@@ -332,14 +326,18 @@ export function Callout({
     containerClass = "rounded-md border px-4 py-3 bg-callout-warning-bg border-callout-warning-border";
     titleColorClass = "text-callout-warning-fg";
     descColorClass = "text-callout-warning-fg/80";
+  } else if (tone === "danger") {
+    containerClass = "rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--destructive)_60%,transparent)]";
+    titleColorClass = "text-foreground";
+    descColorClass = "text-muted-foreground";
   } else {
-    const surfaceAttr = surface === "neutral" ? undefined : surface;
-    const neutralClass = surface === "neutral" ? "border-border/80 bg-muted/30 border rounded-md" : "rounded-md";
+    const surfaceAttr = tone === "neutral" || surface === "neutral" ? undefined : surface;
+    const neutralClass = surfaceAttr === undefined ? "border-border/80 bg-muted/30 border rounded-md" : "rounded-md";
     containerClass = neutralClass;
     titleColorClass = "text-foreground";
     descColorClass = "text-muted-foreground";
     return (
-      <div className={`${containerClass} px-4 py-3 ${className}`.trim()} data-surface={surfaceAttr}>
+      <div className={`${containerClass} px-4 py-3 ${className}`.trim()} data-surface={surfaceAttr} role={role}>
         {title || action ? (
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
             {title ? <h3 className={`pdpp-title ${titleColorClass}`}>{title}</h3> : <span />}
@@ -353,7 +351,7 @@ export function Callout({
   }
 
   return (
-    <div className={`${containerClass} ${className}`.trim()}>
+    <div className={`${containerClass} ${className}`.trim()} role={role}>
       {title || action ? (
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           {title ? <h3 className={`pdpp-title ${titleColorClass}`}>{title}</h3> : <span />}

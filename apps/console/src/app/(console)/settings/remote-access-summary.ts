@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The one line Settings shows for Remote access. It uses the card's own words
 // (routeHeadline, proofLine) on the routes the card would list; it adds none.
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { listedRoutes, proofLine, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
@@ -57,8 +58,8 @@ export function remoteAccessRowWords(result: { ok: true; data: unknown } | { ok:
 export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown } | { ok: false; code: string; message: string }): boolean {
   if (result.ok) {
     const stayed = stayOnWords((result.data as RemoteAccessSummaryState).stayOn, UTC_ENGLISH)?.headline;
-    if (stayed === "Off" || stayed === "Needs your action") return true;
-    return remoteAccessWords(result.data as RemoteAccessSummaryState) === "Needs your action";
+    if (stayed === "Off" || stayed === NEEDS_YOU) return true;
+    return remoteAccessWords(result.data as RemoteAccessSummaryState) === NEEDS_YOU;
   }
   return Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;
 }
