@@ -423,6 +423,20 @@ test("capture rejects a loading-only screen but allows explicit loading shots an
   }
 })
 
+test("capture rejects a route still showing Reload after the loading deadline", async () => {
+  const page = await browser.newPage()
+  try {
+    const recovery = '<div data-loading-expired><div class="rr-g-bounded-loading__expired"><p>This page didn’t finish loading.</p><a href="">Reload</a></div></div>'
+    await page.setContent(`<nav>Apps</nav><main>${recovery}</main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Apps</h1>${recovery}</main>`)
+    assert.equal(await capturePageFailure(page, false), null)
+  } finally {
+    await page.close()
+  }
+})
+
 test("history scenes use the viewer's date when UTC is already tomorrow", () => {
   const tz = process.env.TZ
   process.env.TZ = "America/Chicago"

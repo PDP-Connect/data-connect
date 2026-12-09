@@ -110,6 +110,7 @@ export interface ShotRecord {
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
+const LOADING_RECOVERY = "[data-loading-expired] > .rr-g-bounded-loading__expired:visible"
 const LOADING_REGION = '[role="status"]:has-text("Loading") + [aria-busy="true"]:visible'
 const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="true"] *):visible'
 
@@ -129,7 +130,8 @@ export async function capturePageFailure(page: Page, loading: boolean): Promise<
   if (await errorHeading.locator("visible=true").count()) return "error_page"
   if (loading) return null
 
-  return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+  const loadingRegion = page.locator(`${LOADING_REGION}, ${LOADING_RECOVERY}`)
+  return (await loadingRegion.count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
 }
 
 /** What a capture shows against the scene's declared words. */
@@ -463,10 +465,21 @@ async function capture(
               proxy.delayRead = delayedRead
             }
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
-            await delay(prolongedLoading ? 8_000 : 1500)
-            if (prolongedLoading) {
-              // The deadline starts on first paint, which can follow the navigation commit.
-              await page.getByText(scenePage.expect, { exact: true }).first().waitFor({ timeout: 1_500 }).catch(() => null)
+            if (prolongedLoading && scenePage.beforeRecovery) {
+              try {
+                const pending = page.getByText(scenePage.beforeRecovery, { exact: true }).first()
+                await pending.waitFor({ timeout: 4_000 })
+                // Observe both phases in the same region so another pending read can't satisfy this scene.
+                const region = pending.locator("xpath=ancestor::*[@data-loading-deadline][1]")
+                await region.getByRole("link", { name: "Reload", exact: true }).waitFor({ timeout: 9_500 })
+                await pending.waitFor({ state: "hidden", timeout: 1_000 })
+              } catch (error) {
+                failures.push({ code: "expectation", hint: "Check the pending line and its Reload action", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+                await page.close().catch(() => null)
+                continue
+              }
+            } else {
+              await delay(prolongedLoading ? 8_000 : 1500)
             }
           } else {
             if (scenePage.holdFirstAction) {
