@@ -525,7 +525,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   /** The owner's invite through the real route; a joined person accepts it from a browser of their own. */
   async function invite(entry: Extract<SceneStep, { invite: unknown }>["invite"]) {
     if (!firstInvitePassed) {
-      must(await call(request, "POST", `${stack.baseUrl}/owner/people/first-invite`, { signInName: "admin" }), "The first-invite check", "Seed a source only through the owner's own routes so the owner holds everything")
+      must(await call(request, "POST", `${stack.baseUrl}/owner/people/first-invite`, { name: "Ada", signInName: "admin" }), "The first-invite check", "Seed a source only through the owner's own routes so the owner holds everything")
       firstInvitePassed = true
     }
     const created = must(await call(request, "POST", `${stack.baseUrl}/owner/people/invites`, { name: entry.name }), "Inviting", "The first-invite check must have passed")

@@ -112,7 +112,8 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
     const displayName = String(form.get("display-name") ?? "");
     setMessage("");
     startTransition(async () => {
-      const outcome = await checkFirstInvite(name, displayName).catch(() => ({
+      // With no saved name, a name chosen in another tab since stays; the answer carries it and the fields show it.
+      const outcome = await checkFirstInvite(name, displayName, saved.displayName === "").catch(() => ({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));

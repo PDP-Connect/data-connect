@@ -12,7 +12,7 @@
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
  *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id
  *   GET  /owner/people/first-invite        has the first-invite check passed?
- *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
+ *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result; with onlyIfUnnamed, the name is saved only while they have none
  *
  * Admin help getting back in (people-sign-in-help.ts), only for a person who turned it on:
  *   GET  /owner/sign-in-help                    the signed-in person's own choice and notice
@@ -242,6 +242,9 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  * invitation learns only that the name is unavailable (DESIGN §4.4).
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
+
+/** An admin with no name of their own cannot invite: the invitation names who sent it. */
+const YOUR_NAME_REQUIRED_MESSAGE = "Add your name in Settings, then My sign-in, before inviting someone. The invitation shows it.";
 
 /** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
 const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
@@ -852,6 +855,8 @@ ${elsewhere}
 		const outcome = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () =>
 			runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName, {
 				...(displayName ? { displayName } : {}),
+				// The page showed no name: a name chosen since, in another tab, stays (people-upgrade.ts).
+				onlyIfUnnamed: req.body?.onlyIfUnnamed === true,
 			}),
 		);
 		if (!outcome) return;
@@ -1168,6 +1173,13 @@ ${elsewhere}
 		const name = personNameFromInput(field(req, "name"));
 		if (name === null) {
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
+			return;
+		}
+		// An invitation shows who sent it, so it waits for the admin's own name (personDisplayName: not the placeholder).
+		// A chosen name cannot go back to none, so nothing can change between this read and the insert.
+		const inviter = await deps.people.findBySubject(adminSubject(req));
+		if (inviter && personDisplayName(inviter) === null) {
+			error(res, 409, "your_name_required", YOUR_NAME_REQUIRED_MESSAGE);
 			return;
 		}
 		const idempotencyKey = field(req, "idempotencyKey");

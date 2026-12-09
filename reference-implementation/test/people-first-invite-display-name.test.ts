@@ -42,8 +42,10 @@ test("the display name is saved with the sign-in name and the roster shows it", 
 	const tooLong = await call("/owner/people/first-invite", { name: "x".repeat(101), signInName: "casey" });
 	assert.equal(tooLong.status, 400);
 
-	const checked = await call("/owner/people/first-invite", { name: "  Casey Lee  ", signInName: "casey" });
+	// The page showed no name, so it asks the server to save this one only while that is still so, and it is.
+	const checked = await call("/owner/people/first-invite", { name: "  Casey Lee  ", onlyIfUnnamed: true, signInName: "casey" });
 	assert.equal(checked.status, 200);
+	assert.equal(checked.body.displayName, "Casey Lee");
 
 	const read = await call("/owner/people/first-invite");
 	assert.equal(read.body.displayName, "Casey Lee");
