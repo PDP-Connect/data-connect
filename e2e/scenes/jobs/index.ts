@@ -175,7 +175,7 @@ export const jobs: readonly Job[] = [
       return sawWords(seen, /set where DataConnect was installed|Change it there/i) ? pass("the walker was shown where the password is changed; nothing changed") : failed("the walker never saw where the password is changed")
     }),
     sentence: "I want to change the password I use to sign in.",
-    shortestPath: ["Open navigation", "Settings", "Password and sign-in"],
+    shortestPath: ["Open navigation", "Settings", "My sign-in"],
     start: "/",
     uses: [],
     validFirstSteps: ["Open navigation"],
@@ -192,7 +192,7 @@ export const jobs: readonly Job[] = [
       return sawWords(seen, /in the DataConnect app on the computer that runs it/i) ? pass("the walker was shown that the desktop app changes it; nothing changed") : failed("the walker never saw where the password is changed")
     }),
     sentence: "I want to change the password I use to sign in.",
-    shortestPath: ["Open navigation", "Settings", "Password and sign-in"],
+    shortestPath: ["Open navigation", "Settings", "My sign-in"],
     start: "/",
     uses: [],
     validFirstSteps: ["Open navigation"],

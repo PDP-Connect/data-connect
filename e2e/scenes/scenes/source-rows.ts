@@ -9,6 +9,7 @@
 
 import { done } from "../scene-types.ts"
 import { failedDone, hold, skip, sourceRow, steam, steamGame, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+import { LAST_SYNCED_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
 const ok = steam("a", steamRun(2))
 
@@ -77,6 +78,6 @@ export const sourceRowScenes = [
     "Not copied",
     "Steam"
   ),
-  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "Hasn’t synced in 10 days", "Steam"),
+  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], LAST_SYNCED_LABEL, "Steam"),
   sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
 ]

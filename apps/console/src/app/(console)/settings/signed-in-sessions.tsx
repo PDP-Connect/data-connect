@@ -1,8 +1,8 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { NO_DEVICES_SIGNED_IN, SIGN_OUT_ALL_DEVICES_CONFIRM, SIGN_OUT_OTHER_DEVICES_CONFIRM, SIGN_OUT_THIS_DEVICE_CONFIRM } from "./sign-out-words.ts";
+import { formatCount } from "@pdpp/display/plain-words";
+import { SIGN_OUT_ALL_DEVICES_CONFIRM, SIGN_OUT_OTHER_DEVICES_CONFIRM, SIGN_OUT_THIS_DEVICE_CONFIRM } from "./sign-out-words.ts";
 import { personDate } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "../explore/use-viewer-time-zone.ts";
@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { revokeAllOwnerSessionsAction, revokeOtherOwnerSessionsAction, revokeOwnerSessionAction } from "./owner-sessions-actions.ts";
 import type { OwnerSessionView } from "./owner-sessions-data.ts";
-import { buildSignedInModel } from "./signed-in-model.ts";
+import { buildSignedInModel, signedInDevices } from "./signed-in-model.ts";
 import { Button } from "../components/button.tsx";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 export function SignedInSessions({ sessions, practice = false }: { sessions: OwnerSessionView[]; practice?: boolean }) {
@@ -37,7 +37,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     finally { setBusy(false); }
   }
   return <div className="grid gap-3">
-    <Text as="p" color="muted">{model.total ? `Signed in on ${countWords(model.total, { one: "device", other: "devices" }, language)}` : NO_DEVICES_SIGNED_IN}</Text>
+    <Text as="p" color="muted">{signedInDevices(model.total, language)}</Text>
     <div className="flex flex-wrap gap-2">
       {model.otherCount ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("others")} type="button">Sign out everywhere else</Button> : null}
       {model.total ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("all")} type="button">Sign out all devices</Button> : null}
@@ -48,10 +48,10 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     </div> : null}
     {error ? <div role="alert"><Text as="p">Could not sign out. Try again.</Text><Button tone="outlined" onClick={() => void navigator.clipboard?.writeText(error)} type="button">Copy details for support</Button></div> : null}
     {model.rows.map(row => <div className="flex items-start justify-between gap-3 border-b border-border/70 py-3" key={row.id}>
-      <div className="grid gap-1"><Text as="p">{row.label}{row.current ? <span className="ml-2 text-sm text-muted-foreground">{desktop ? "This app" : "This browser"}</span> : null}</Text>
-      <Text as="p" color="muted" size="small">Last seen {formatRelative(new Date(row.lastSeenAt * 1000), now)} · signed in {personDate(row.createdAt * 1000, zone, language, now)}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
+      <div className="grid gap-1"><Text as="p">{row.label}{row.current ? <span className="text-sm text-muted-foreground">{` · ${desktop ? "This app" : "This browser"}`}</span> : null}</Text>
+      <Text as="p" color="muted" size="small">Last seen {formatRelative(row.lastSeenAt * 1000, now, { language, zone })} · signed in {personDate(row.createdAt * 1000, zone, language, now)}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
       {!row.current ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm(row.id)} type="button">Sign out</Button> : null}
     </div>)}
-    {!showAll && model.total > 5 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {formatCount(model.total, language)}</Button> : null}
+    {model.hidden > 0 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {formatCount(model.total, language)}</Button> : null}
   </div>;
 }

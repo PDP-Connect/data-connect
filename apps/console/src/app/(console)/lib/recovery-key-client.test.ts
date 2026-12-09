@@ -31,6 +31,7 @@ function loadClient(): Promise<RecoveryKeyClient> {
     })
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       namedExports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://127.0.0.1:1",
         getOwnerSessionCookieHeader: async () => sessionCookie,
         getRsInternalUrl: () => "http://127.0.0.1:2",

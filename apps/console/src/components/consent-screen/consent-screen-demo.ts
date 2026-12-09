@@ -124,7 +124,7 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
 export function buildConsentDemoReviewFacts(model: ConsentScreenModel): ConsentReviewFacts {
   const limits: Record<string, string> = {};
   for (const stream of model.sources.flatMap((source) => source.streams)) {
-    if (stream.timePhrase) limits[stream.id] = "Name, Last updated · from 1 Jan 2025";
+    if (stream.timePhrase) limits[stream.id] = "Name, Last updated · from Jan 1, 2025";
   }
   return {
     accessMode: "continuous",

@@ -26,14 +26,14 @@
   ],
   "scripts": {
     "build": "rm -rf dist && node --import tsx scripts/generate-list-envelope.ts && tsc -p tsconfig.build.json && node --import tsx scripts/postbuild.ts",
-    "prepare": "npm run build",
-    "prepack": "npm run build",
-    "test": "npm run build && node --import tsx ../../../scripts/test-scratch/run-command.ts -- node --import tsx scripts/run-tests.ts",
-    "validate:package": "npm run build && node --import tsx scripts/validate-package.ts",
-    "pack-install-run": "npm run build && node --import tsx scripts/pack-install-run.ts",
+    "prepare": "pnpm run build",
+    "prepack": "pnpm run build",
+    "test": "pnpm run build && node --import tsx ../../../scripts/test-scratch/run-command.ts -- node --import tsx scripts/run-tests.ts",
+    "validate:package": "pnpm run build && node --import tsx scripts/validate-package.ts",
+    "pack-install-run": "pnpm run build && node --import tsx scripts/pack-install-run.ts",
     "pack-install-run:node-22.14": "node --import tsx scripts/verify-node-22-14-artifact.ts",
-    "verify": "npm test && npm run validate:package && npm run pack-install-run",
-    "pack:dry-run": "npm run build && npm pack --dry-run --ignore-scripts"
+    "verify": "pnpm test && pnpm run validate:package && pnpm run pack-install-run",
+    "pack:dry-run": "pnpm run build && npm pack --dry-run --ignore-scripts"
   },
   "keywords": [
     "pdpp",
@@ -42,6 +42,7 @@
     "cli"
   ],
   "devDependencies": {
+    "@pdpp/local-collector": "*",
     "@types/node": "^26.6.11"
   },
   "license": "Apache-2.0",

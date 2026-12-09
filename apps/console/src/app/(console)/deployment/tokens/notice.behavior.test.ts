@@ -20,15 +20,13 @@ mock.module(new URL("../../settings/admin-page-guard.ts", import.meta.url).href,
     return false;
   } },
 });
-test("the token page still opens when it cannot decide whether to show the technical link", async () => {
+test("when the role read fails, the token page gives the error page rather than guessing whether to show the technical link", async () => {
   const { default: Page } = await import("../../server-checks/access-for-scripts-and-tools/page.tsx");
   const renderPage = async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
   assert.match(await renderPage(), /\/server-checks\/access-for-scripts-and-tools\/technical/);
   roleReadFailed = true;
   try {
-    const html = await renderPage();
-    assert.match(html, /A token lets a script or tool of yours/);
-    assert.doesNotMatch(html, /\/server-checks\/access-for-scripts-and-tools\/technical/);
+    await assert.rejects(renderPage(), /role unavailable/);
   } finally {
     roleReadFailed = false;
   }

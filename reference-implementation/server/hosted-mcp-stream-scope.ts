@@ -360,7 +360,7 @@ export function describeStreamScope(
   formatDate: (iso: string) => string
 ): string {
   const totalFields = capability.requiredFields.length + capability.optionalFields.length;
-  const fieldPart = selection.fields ? `${selection.fields.length} of ${totalFields} fields` : "All fields";
+  const fieldPart = selection.fields ? `${selection.fields.length} of ${totalFields} fields` : "Everything";
   const range = selection.timeRange;
   if (!range) {
     return `${fieldPart} · all dates`;

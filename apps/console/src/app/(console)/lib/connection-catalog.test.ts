@@ -13,6 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
 import {
@@ -585,8 +587,12 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
   // deliberately curated subset (see its own package.json) vendored for
   // @pdpp/local-collector's build only, not a general-purpose mirror of the
   // full @pdpp/polyfill-connectors package, and does not carry this file.
-  const staticSecretInjectionModule = "@pdpp/polyfill-connectors/static-secret-injection";
-  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(staticSecretInjectionModule);
+  // The reference implementation declares the package, so pnpm links it only
+  // into that package: resolve from there, as way-selection.test.ts does for gozar.
+  const staticSecretInjectionPath = createRequire(
+    new URL("../../../../../../reference-implementation/package.json", import.meta.url)
+  ).resolve("@pdpp/polyfill-connectors/static-secret-injection");
+  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(pathToFileURL(staticSecretInjectionPath).href);
   for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);

@@ -12,36 +12,58 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 
 const root = new URL("../", import.meta.url)
 
-test("npm ci serializes vendored prepares that build the same CLI directory", () => {
+// The workspace settings that decide how install-time scripts run. The fixture
+// takes them from the real pnpm-workspace.yaml so the test follows the repository
+// policy instead of a copy of it.
+const POLICY_KEYS = [
+  "childConcurrency",
+  "linkWorkspacePackages",
+  "preferWorkspacePackages",
+  "verifyDepsBeforeRun",
+]
+
+export function fixtureWorkspaceYaml(policyText, { without = [] } = {}) {
+  // This test runs before any install, so it reads the policy lines directly
+  // instead of through a YAML library. Each policy key is a one-line scalar.
+  const lines = ["packages:", '  - "vendor/*"']
+  for (const key of POLICY_KEYS) {
+    if (without.includes(key)) continue
+    const setting = new RegExp(`^${key}:[ \t]*(.+?)[ \t]*$`, "m").exec(policyText)
+    if (setting) lines.push(`${key}: ${setting[1]}`)
+  }
+  return `${lines.join("\n")}\n`
+}
+
+function installFixture({ without = [] } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "vendor-build-race-"))
-  const npm = args =>
-    execFileSync("npm", args, {
-      cwd: scratch,
+  const pnpm = args =>
+    // Run from the repository root so Corepack picks the pinned pnpm, and point
+    // pnpm at the fixture with `--dir`. A `packageManager` pin inside the
+    // fixture would make pnpm fetch its own metadata, which `--offline` forbids.
+    execFileSync("pnpm", ["--dir", scratch, ...args], {
+      cwd: fileURLToPath(root),
       encoding: "utf8",
-      // An inherited CLI override must not stand in for the repository policy.
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([key]) => key.toLowerCase() !== "npm_config_foreground_scripts"
-        )
-      ),
-      timeout: 30_000,
+      timeout: 60_000,
       shell: process.platform === "win32",
     })
   try {
     writeFileSync(
-      join(scratch, ".npmrc"),
-      readFileSync(new URL(".npmrc", root))
+      join(scratch, "pnpm-workspace.yaml"),
+      fixtureWorkspaceYaml(
+        readFileSync(new URL("pnpm-workspace.yaml", root), "utf8"),
+        { without }
+      )
     )
     writeFileSync(
       join(scratch, "package.json"),
       JSON.stringify({
         name: "vendor-build-race-fixture",
         private: true,
-        workspaces: ["vendor/*"],
       })
     )
     // Keep the real prepare commands and MCP -> CLI invocation. Replace only
@@ -90,30 +112,25 @@ setTimeout(() => {
 }, 1000);
 `
     )
-    npm([
-      "install",
-      "--package-lock-only",
-      "--ignore-scripts",
-      "--offline",
-      "--no-audit",
-      "--no-fund",
-    ])
-    // Deliberately omit --foreground-scripts: the repository must supply it.
-    npm(["ci", "--offline", "--no-audit", "--no-fund"])
+    pnpm(["install", "--offline", "--no-frozen-lockfile"])
     for (const name of ["cli", "mcp-server"]) {
       assert.equal(
         readFileSync(join(scratch, "vendor", name, "dist/complete"), "utf8"),
         name
       )
     }
-    assert.deepEqual(
-      readFileSync(join(scratch, "builds.log"), "utf8")
-        .trim()
-        .split("\n")
-        .sort(),
-      ["cli", "cli", "mcp-server"]
-    )
+    return readFileSync(join(scratch, "builds.log"), "utf8")
+      .trim()
+      .split("\n")
+      .sort()
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+test("pnpm install serializes vendored prepares that build the same CLI directory", () => {
+  // mcp-server depends on cli, so pnpm runs cli's prepare first, then
+  // mcp-server's prepare (which builds cli again). The fixture lets the build
+  // script fail if two builds ever overlap in the cli directory.
+  assert.deepEqual(installFixture(), ["cli", "cli", "mcp-server"])
 })

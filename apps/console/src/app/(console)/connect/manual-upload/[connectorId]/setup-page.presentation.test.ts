@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { acceptedFilesLine } from "../../../sources/add/connect-copy.ts";
 
 const COPY_FILE = fileURLToPath(new URL("../../../sources/add/connect-copy.ts", import.meta.url));
 const BODIES_FILE = fileURLToPath(new URL("../../../sources/add/connect-bodies.tsx", import.meta.url));
@@ -27,7 +28,7 @@ test("manual upload has two plain steps and no dead error query", async () => {
   assert.match(copy, /DataConnect does not sign in to \$\{name\}\. You download an export from \$\{name\} and give the file to DataConnect\./);
   assert.match(copy, /exportStep: "Export your data"/);
   assert.match(copy, /chooseStep: "Choose the file"/);
-  assert.match(copy, /return `Accepted: \$\{accepted \|\| "the file the service exports"\}\$\{size\}\.`/);
+  assert.equal(acceptedFilesLine([], [], null), "Accepted: the file the data source exports.");
   assert.doesNotMatch(page, /resolvedSearchParams\.error|firstValue\(resolvedSearchParams\.error\)/);
   assert.match(form, /state\.ok === false && state\.message/);
   assert.match(page, /rel="noopener noreferrer"[\s\S]{0,40}target="_blank"/);

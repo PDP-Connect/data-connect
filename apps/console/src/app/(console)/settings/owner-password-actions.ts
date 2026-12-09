@@ -14,7 +14,7 @@ import {
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
 export interface ChangeOwnerPasswordResult {
   ok: boolean
@@ -152,7 +152,7 @@ export async function changeOwnerPasswordAction(
   newPassword: string
 ): Promise<ChangeOwnerPasswordResult> {
   await requireDashboardAccess("/settings")
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/owner/password/change`,
     await withOwnerSessionCookie({
       cache: "no-store",

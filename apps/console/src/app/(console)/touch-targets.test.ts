@@ -59,3 +59,13 @@ test("every button draws one of the two sizes whatever size it asks for", () => 
   for (const size of ["default", "sm", "xs"]) assert.match(sizes, new RegExp(`\\n\\s+${size}: "h-9 `), size);
   assert.match(sizes, /\n\s+lg: "h-11 /);
 });
+
+// On a touch screen the base layer gives every summary an invisible, absolutely placed ::after hit area.
+// The account menu's chevron is its own ::after and an in-flow flex item: it must put the position back,
+// or it is drawn over the middle of the name (a long name at 360 px showed "Maxi⌄mili…").
+// A static box ignores the hit area's top and left, so the position is the whole fix.
+test("the account menu's chevron stays in flow beside the name on a touch screen", () => {
+  const css = readFileSync(join(here, "components", "shell-account.module.css"), "utf8");
+  const chevron = css.match(/\.summary::after \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(chevron, /position:\s*static/);
+});

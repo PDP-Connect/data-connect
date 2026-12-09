@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 import {
   currentPin,
@@ -8,6 +9,7 @@ import {
   diffFileDigests,
   evaluate,
   LAST_ACCEPTED_PIN,
+  lockedTarballIntegrity,
   normalizeVendoredPackageJson,
   sumsEntry,
 } from "./check-polyfill-connectors-tarball-freshness.mjs"
@@ -108,7 +110,7 @@ describe("check-polyfill-connectors-tarball-freshness decision", () => {
     const { errors } = evaluate({
       ...clean,
       pinWithinAcceptedRange: false,
-      rebuildError: "npm run generate:connector-index exited 1: Missing script",
+      rebuildError: "pnpm run generate:connector-index exited 1: Missing script",
     })
     expect(errors).toHaveLength(2)
     expect(errors[0]).toMatch(/newer than LAST_ACCEPTED_PIN/)
@@ -170,5 +172,18 @@ describe("check-polyfill-connectors-tarball-freshness decision", () => {
   it("finds the tarball's entry in SHA256SUMS", () => {
     expect(sumsEntry("11  other.tgz\n22  pkg.tgz\n", "pkg.tgz")).toBe("22")
     expect(sumsEntry("11  other.tgz\n", "pkg.tgz")).toBeUndefined()
+  })
+
+  it("reads the vendored tarball's integrity from the last YAML document of pnpm-lock.yaml", () => {
+    const key =
+      "'@pdpp/polyfill-connectors@file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz'"
+    const lock = `---\nconfigDependencies: {}\n---\nlockfileVersion: '9.0'\npackages:\n  ${key}:\n    resolution: {integrity: sha512-abc, tarball: file:x.tgz}\n`
+    expect(lockedTarballIntegrity(lock)).toBe("sha512-abc")
+    expect(lockedTarballIntegrity("lockfileVersion: '9.0'\npackages: {}\n")).toBeUndefined()
+  })
+
+  it("finds the integrity in the committed pnpm-lock.yaml", () => {
+    const lock = readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8")
+    expect(lockedTarballIntegrity(lock)).toMatch(/^sha512-/)
   })
 })

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
@@ -142,7 +143,9 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
 export function appFilterOptions(apps: AppAccess[]) {
   return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
-export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore, signInHelp }: {
+  /** Admin help links the reader made or that were for them (settings/sign-in-help). */
+  signInHelp?: ReactNode;
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
   rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
@@ -152,6 +155,7 @@ export function ActivityView({ rows, changes, apps, sources, offset, zone=offset
   const hasConnectedApp = apps.some((app) =>
     app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
+    {signInHelp}
     {hasHistory ? <HistoryFilters path="/activity">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/activity" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/activity" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/activity", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
     {hasItems || params.app || params.connection_id || params.only_access ? null : hasHistory ? (

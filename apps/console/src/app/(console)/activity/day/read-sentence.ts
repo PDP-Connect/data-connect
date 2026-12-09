@@ -13,7 +13,7 @@ export function readSentence(read: AppReadEntry, source: string | null, kindLabe
   const results = read.records === null ? "" : ` · ${formatCount(read.records, language)} results`;
   switch (read.shape) {
     case "schema": return "Asked what it may read";
-    case "stream_list": return "Listed the kinds of records it may read";
+    case "stream_list": return "Listed the types of data it may read";
     case "connector_list": return "Listed the data sources it may read";
     case "stream_metadata": return `Asked about ${kind}${from}`;
     case "record_list": return `Listed ${read.records === null ? "" : `${formatCount(read.records, language)} `}${kind}${from}`;

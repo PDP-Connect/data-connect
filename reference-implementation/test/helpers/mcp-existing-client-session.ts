@@ -217,7 +217,7 @@ async function createTokens(
         reviewResponse.body,
         "approval_review_revision"
       ),
-      request_uri: requestUri,
+      confirm_reviewed_decision: "1", request_uri: requestUri,
     }).toString(),
     headers: {
       Accept: "text/html",
@@ -310,7 +310,7 @@ async function createTokens(
   const accepted = await json(
     `${asUrl}/oauth/authorize/consent-challenges/${challengeId}/accept`,
     {
-      body: JSON.stringify(acceptBody),
+      body: JSON.stringify({ ...acceptBody, confirm_reviewed_decision: true }),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -415,7 +415,7 @@ async function createUnscopedCodeToken(
         review.body,
         "approval_review_revision"
       ),
-      request_uri: requestUri,
+      confirm_reviewed_decision: "1", request_uri: requestUri,
     }).toString(),
     headers: {
       Accept: "text/html",

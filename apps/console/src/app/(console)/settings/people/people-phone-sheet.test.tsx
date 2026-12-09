@@ -3,7 +3,8 @@
 
 /**
  * On a phone, every People confirmation and invite step is one bottom sheet over one dimmed page:
- * the invite steps (including "Before you invite someone") and the Pause and Remove confirmations.
+ * the invite steps, the Pause and Remove confirmations, and the sign-in help link. "Before you invite
+ * someone" is its own page in the People stream, not a dialog.
  * jsdom applies no CSS, so these tests pin the declared mode and the shared backdrop; the narrow-screen
  * rule itself is pinned in the brand-react dialog test, and the picture is judged in the phone scenes.
  */
@@ -59,20 +60,12 @@ function assertSharedPhoneSheet(label: string) {
   assert.ok(popup.classList.contains("pdpp-dialog--sheet"), `${label}: it takes the shared phone sheet mode`);
 }
 
-async function mountInvite(props: { passwordSet: boolean; invitingAllowed: boolean }) {
+async function mountInvite() {
   const { PeopleInvite } = await import("./people-invite.tsx");
   doc.body.innerHTML = '<div id="root"></div>';
   const root = createRoot(doc.getElementById("root") as HTMLElement);
   await act(async () =>
-    root.render(
-      <PeopleInvite
-        canInvite
-        desktop={false}
-        outside
-        passwordSet={props.passwordSet}
-        state={{ invitingAllowed: props.invitingAllowed, hasOutsideAddress: true, signInName: "sam" }}
-      />
-    )
+    root.render(<PeopleInvite canInvite desktop={false} invitingAllowed inviterId="per_admin" outside startOpen={false} />)
   );
   const trigger = [...doc.querySelectorAll("button")].find((button) => button.textContent === "Invite someone");
   assert.ok(trigger);
@@ -81,21 +74,8 @@ async function mountInvite(props: { passwordSet: boolean; invitingAllowed: boole
   return { root, trigger };
 }
 
-test("before you invite someone (set a password, then the ownership check) is the shared phone sheet", async () => {
-  for (const props of [
-    { passwordSet: false, invitingAllowed: false, says: "Choose your own password" },
-    { passwordSet: true, invitingAllowed: false, says: "Check what is already here" },
-  ]) {
-    const { root } = await mountInvite(props);
-    assert.ok(doc.body.textContent?.includes("Before you invite someone"));
-    assert.ok(doc.body.textContent?.includes(props.says), props.says);
-    assertSharedPhoneSheet(`before-invite (${props.says})`);
-    await act(async () => root.unmount());
-  }
-});
-
 test("the invite name step and the made link are the same phone sheet, and Done closes it returning focus to the trigger", async () => {
-  const { root, trigger } = await mountInvite({ passwordSet: true, invitingAllowed: true });
+  const { root, trigger } = await mountInvite();
   assertSharedPhoneSheet("invite name step");
   const input = doc.querySelector<HTMLInputElement>("#invite-person-name");
   assert.ok(input, "the name step is open");
@@ -109,7 +89,8 @@ test("the invite name step and the made link are the same phone sheet, and Done 
   assert.ok(form);
   await act(async () => form.requestSubmit());
   await settle();
-  assert.ok(doc.body.textContent?.includes("Invite Maya Rivera"), doc.body.textContent ?? "");
+  // The link step names the person by first name ("Invite Maya").
+  assert.ok(doc.body.textContent?.includes("Invite MayaSend it only to Maya."), doc.body.textContent ?? "");
   assertSharedPhoneSheet("invite-link");
   const done = [...doc.querySelectorAll("button")].find((b) => b.textContent === "Done");
   assert.ok(done);
@@ -123,42 +104,78 @@ test("the invite name step and the made link are the same phone sheet, and Done 
 const roster: PeopleRosterModel = {
   now: 1_000_000,
   people: [
-    { id: "owner", current: true, canRestore: false, name: "Sam Rivera", signInName: "sam", signInContact: null, signInMethod: "Password", role: "admin", state: "active", storageBytes: 1 },
-    { id: "maya", current: false, canRestore: false, name: "Maya Rivera", signInName: "maya", signInContact: null, signInMethod: "Password", role: "person", state: "active", storageBytes: 1 },
+    { id: "owner", current: true, canHelpSignIn: false, canRestore: false, name: "Sam Rivera", signInName: "sam", signInContact: null, signInMethod: "Password", role: "admin", state: "active", storageBytes: 1 },
+    { id: "maya", current: false, canHelpSignIn: true, canRestore: false, name: "Maya Rivera", signInName: "maya", signInContact: null, signInMethod: "Password", role: "person", state: "active", storageBytes: 1 },
   ],
   invites: [],
 };
 
+async function mountRoster(changes: string[]) {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  doc.body.innerHTML = '<div id="root"></div>';
+  const root = createRoot(doc.getElementById("root") as HTMLElement);
+  await act(async () =>
+    root.render(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async (id, change) => {
+          changes.push(`${id}:${change}`);
+          return { ok: true };
+        }}
+        helpSignIn={async () => ({ ok: true as const, expiresAt: 2_000_000, link: "https://home.example.net/owner/sign-in-help#token=abc", onPersonsAddress: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        inviteOffered
+        roster={roster}
+      />
+    )
+  );
+  return root;
+}
+
+async function chooseFromMenu(choice: string) {
+  const menu = doc.querySelector('button[aria-label="More actions for Maya Rivera"]') as HTMLElement | null;
+  assert.ok(menu);
+  await act(async () => {
+    menu.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true }));
+    menu.click();
+  });
+  await settle();
+  const item = [...doc.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === choice) as HTMLElement | undefined;
+  assert.ok(item, `the ${choice} menu item is there`);
+  await act(async () => item.click());
+  await settle();
+}
+
+test("Invite someone leads to the before-invite page until the check has passed, with no sheet", async () => {
+  const { PeopleInvite } = await import("./people-invite.tsx");
+  doc.body.innerHTML = '<div id="root"></div>';
+  const root = createRoot(doc.getElementById("root") as HTMLElement);
+  await act(async () =>
+    root.render(<PeopleInvite canInvite desktop={false} invitingAllowed={false} inviterId="per_admin" outside startOpen={false} />)
+  );
+  const link = [...doc.querySelectorAll("a")].find((a) => a.textContent === "Invite someone");
+  assert.ok(link, "Invite someone is a link");
+  assert.equal(doc.querySelectorAll('[data-slot="dialog-popup"]').length, 0);
+  await act(async () => root.unmount());
+});
+
+test("the sign-in help link is the shared phone sheet; Done closes it", async () => {
+  const root = await mountRoster([]);
+  await chooseFromMenu("Help Maya Rivera sign in again");
+  assertSharedPhoneSheet("sign-in help link");
+  const done = [...doc.querySelectorAll("button")].find((b) => b.textContent === "Done");
+  assert.ok(done);
+  await act(async () => done.click());
+  await settle();
+  assert.equal(doc.querySelectorAll('[data-slot="dialog-popup"]').length, 0, "Done closes the sheet");
+  await act(async () => root.unmount());
+});
+
 for (const choice of ["Pause", "Remove"] as const) {
   test(`${choice} confirmation is the shared phone sheet; Cancel closes it and nothing was changed`, async () => {
-    const { PeopleRoster } = await import("./people-roster.tsx");
     const changes: string[] = [];
-    doc.body.innerHTML = '<div id="root"></div>';
-    const root = createRoot(doc.getElementById("root") as HTMLElement);
-    await act(async () =>
-      root.render(
-          <PeopleRoster
-          cancelInvite={async () => ({ ok: true })}
-          changePerson={async (id, change) => {
-            changes.push(`${id}:${change}`);
-            return { ok: true };
-          }}
-          inviteAction={<button type="button">Invite someone</button>}
-          roster={roster}
-        />
-        )
-    );
-    const menu = doc.querySelector('button[aria-label="More actions for Maya Rivera"]') as HTMLElement | null;
-    assert.ok(menu);
-    await act(async () => {
-      menu.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true }));
-      menu.click();
-    });
-    await settle();
-    const item = [...doc.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === choice) as HTMLElement | undefined;
-    assert.ok(item, `the ${choice} menu item is there`);
-    await act(async () => item.click());
-    await settle();
+    const root = await mountRoster(changes);
+    await chooseFromMenu(choice);
     assert.ok(doc.body.textContent?.includes(`${choice} Maya Rivera?`));
     assertSharedPhoneSheet(choice);
     const cancel = [...doc.querySelectorAll("button")].find((b) => b.textContent === "Cancel");

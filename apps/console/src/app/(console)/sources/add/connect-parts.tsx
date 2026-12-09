@@ -5,6 +5,7 @@ import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
@@ -97,7 +98,7 @@ export function StartFailed({
 export function NewServiceNote({ name, tier }: { name: string; tier: string | null | undefined }) {
   if (!isNewService(tier)) return null;
   return (
-    <p className="pdpp-caption text-muted-foreground" data-testid="new-service-note">
+    <p className="rr-g-second" data-testid="new-service-note">
       {newServiceNote(name)}
     </p>
   );
@@ -160,6 +161,8 @@ export function CannotBeAddedHere({
   name: string;
 }) {
   const why = block ?? addSourceBlockCopy(name, "unchecked");
+  const message = <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>;
+  const retry = why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null;
   return (
     <ConnectTask
       connectorKey={connectorKey ?? name}
@@ -169,10 +172,10 @@ export function CannotBeAddedHere({
       title={name}
     >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
-        <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>
+        {why.autoCheck ? <BoundedLoading><div className="rr-g-stack">{message}{retry}</div></BoundedLoading> : message}
         <div className="rr-g-buttons">
           {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
-          {why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null}
+          {why.autoCheck ? null : retry}
         </div>
       </div>
     </ConnectTask>

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Decides whether the installer build may reuse a restored set of installed
-// dependency trees instead of running `npm ci`. The cache key already names
+// dependency trees instead of running `pnpm install`. The cache key already names
 // the lockfiles, the Node version and the platform; this check covers what the
-// key cannot see: a tree that restored incompletely, workspace links that came
-// back as copies, a stale tree whose installed versions differ from the
-// lockfile, and a native addon that does not load.
+// key cannot see: a tree that restored incompletely, links that came back as
+// copies, a file lost since the tree was saved (such as a native binary an
+// install step fetched or compiled), and a SQLite addon that does not load.
 //
 // Fail open: any doubt prints `valid=false`, deletes the restored trees, and
 // the workflow runs the full install. The script exits 0 either way.
@@ -14,15 +14,17 @@ import { spawnSync } from "node:child_process"
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
+  readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
 
-// Directories whose `npm ci` the installer build skips on a cache hit.
+// Directories whose `pnpm install` the installer build skips on a cache hit.
 export const INSTALLED_TREES = [
   ".",
   "playwright-runner",
@@ -30,18 +32,31 @@ export const INSTALLED_TREES = [
   "pdpp-runtime",
 ]
 // Everything those installs leave outside the workspace's build outputs, and so
-// everything the workflow caches and this script deletes on a bad restore. The
-// workspace packages that npm cannot hoist keep their own node_modules; a tree
-// restored without them is incomplete, which the check below reports.
+// everything the workflow caches and this script deletes on a bad restore. Each
+// workspace project keeps its own node_modules of links into the root's
+// node_modules/.pnpm store; a tree restored without them is incomplete, which
+// the saved file list reports. The release workflow test checks this list
+// against the projects pnpm-lock.yaml names.
 export const CACHED_PATHS = [
   "node_modules",
   "playwright-runner/node_modules",
   "personal-server/node_modules",
   "pdpp-runtime/node_modules",
   "pdpp-runtime/.install-stamp",
-  "packages/local-collector/node_modules",
-  "reference-implementation/node_modules",
   "apps/console/node_modules",
+  "packages/collector-runtime/node_modules",
+  "packages/connector-protocol/node_modules",
+  "packages/local-collector/node_modules",
+  "packages/polyfill-connectors/node_modules",
+  "reference-implementation/node_modules",
+  "reference-implementation/vendor/brand/node_modules",
+  "reference-implementation/vendor/brand-react/node_modules",
+  "reference-implementation/vendor/cli/node_modules",
+  "reference-implementation/vendor/display/node_modules",
+  "reference-implementation/vendor/list-envelope/node_modules",
+  "reference-implementation/vendor/mcp-server/node_modules",
+  "reference-implementation/vendor/operator-ui/node_modules",
+  "reference-implementation/vendor/read-core/node_modules",
 ]
 
 const SMOKE_SOURCE = `
@@ -72,62 +87,79 @@ function smokeNativeAddon(dir) {
 }
 
 // Returns why one restored tree cannot be reused, or null when it can.
+//
+// pnpm keeps every package once, in node_modules/.pnpm/<name>@<version>/
+// node_modules/<name>, and links it from each project that uses it, so a lost or
+// copied link or a missing package file changes the saved file list (checked
+// apart, below). What this check adds is the two lockfiles pnpm leaves, which
+// say the install finished, and the native addons loading.
 export function treeProblem(root, tree, { smoke = smokeNativeAddon } = {}) {
   const treeRoot = join(root, tree)
   const label = tree === "." ? "root" : tree
-  const lockPath = join(treeRoot, "package-lock.json")
-  const hiddenPath = join(treeRoot, "node_modules", ".package-lock.json")
-  if (!existsSync(lockPath)) return `${label}: package-lock.json is missing`
-  if (!existsSync(hiddenPath)) {
-    return `${label}: node_modules/.package-lock.json is missing`
+  const storeRoot = join(treeRoot, "node_modules", ".pnpm")
+  if (!existsSync(join(treeRoot, "pnpm-lock.yaml"))) {
+    return `${label}: pnpm-lock.yaml is missing`
   }
-  let lock
-  let hidden
-  try {
-    lock = readJson(lockPath).packages ?? {}
-    hidden = readJson(hiddenPath).packages ?? {}
-  } catch (error) {
-    return `${label}: cannot read lockfile: ${error.message}`
+  if (!existsSync(join(storeRoot, "lock.yaml"))) {
+    return `${label}: node_modules/.pnpm/lock.yaml is missing`
   }
-
-  // A workspace package must be a link to its directory, not a copy of it.
-  for (const [path, entry] of Object.entries(lock)) {
-    if (!entry.link) continue
-    const link = join(treeRoot, path)
-    const target = join(treeRoot, entry.resolved)
-    try {
-      if (realpathSync(link) !== realpathSync(target)) {
-        return `${label}: ${path} does not resolve to ${entry.resolved}`
-      }
-    } catch {
-      return `${label}: ${path} is missing or does not resolve to ${entry.resolved}`
-    }
-  }
-
-  // Every package npm recorded as installed must be on disk at the version the
-  // lockfile asks for.
   const addons = []
-  for (const [path, entry] of Object.entries(hidden)) {
-    if (entry.link || !path.includes("node_modules/")) continue
-    const manifest = join(treeRoot, path, "package.json")
-    if (!existsSync(manifest)) return `${label}: ${path} is missing`
-    let installed
-    try {
-      installed = readJson(manifest)
-    } catch (error) {
-      return `${label}: ${path}/package.json is unreadable: ${error.message}`
+  for (const id of readdirSync(storeRoot)) {
+    const name = /^(better-sqlite3(?:-multiple-ciphers)?)@/.exec(id)?.[1]
+    if (!name) continue
+    const dir = join(storeRoot, id, "node_modules", name)
+    if (!existsSync(join(dir, "package.json"))) {
+      return `${label}: node_modules/.pnpm/${id}/node_modules/${name} is missing`
     }
-    const expected = lock[path]?.version ?? entry.version
-    if (expected !== undefined && installed.version !== expected) {
-      return `${label}: ${path} is ${installed.version}, the lockfile has ${expected}`
-    }
-    if (/^better-sqlite3(-multiple-ciphers)?$/.test(installed.name ?? "")) {
-      addons.push(join(treeRoot, path))
-    }
+    addons.push(dir)
   }
   for (const dir of addons) {
     const problem = smoke(dir)
     if (problem) return `${label}: ${problem}`
+  }
+  return null
+}
+
+// The save step writes this list of every cached file and its size, so a
+// restore can show it lost nothing: install steps fetch or compile files (native
+// binaries, for example) that no lockfile or manifest names.
+export const INSTALLED_FILES = "node_modules/.installed-files.json"
+
+// Every file under the cached paths, with its size; links are not followed.
+export function listInstalledFiles(root, paths = cachePaths(root)) {
+  const files = {}
+  const visit = path => {
+    let stat
+    try {
+      stat = lstatSync(join(root, path))
+    } catch {
+      return
+    }
+    if (stat.isSymbolicLink()) files[path] = "link"
+    else if (stat.isDirectory()) {
+      for (const name of readdirSync(join(root, path))) visit(`${path}/${name}`)
+    } else files[path] = stat.size
+  }
+  for (const path of paths) visit(path)
+  delete files[INSTALLED_FILES]
+  return files
+}
+
+export function writeInstalledFiles(root, paths = cachePaths(root)) {
+  const files = listInstalledFiles(root, paths)
+  writeFileSync(join(root, INSTALLED_FILES), JSON.stringify(files))
+  return files
+}
+
+// Returns the first file the save listed that is gone or changed, or null.
+export function installedFilesProblem(root, paths = cachePaths(root)) {
+  const listPath = join(root, INSTALLED_FILES)
+  if (!existsSync(listPath)) return `${INSTALLED_FILES} is missing`
+  const saved = readJson(listPath)
+  const current = listInstalledFiles(root, paths)
+  for (const [path, entry] of Object.entries(saved)) {
+    if (!(path in current)) return `${path} is missing`
+    if (current[path] !== entry) return `${path} changed since it was saved`
   }
   return null
 }
@@ -142,6 +174,8 @@ export function verifyInstalledTrees(root, options = {}) {
       return { valid: false, reason: `${tree}: ${error.message}` }
     }
   }
+  const problem = installedFilesProblem(root, options.paths)
+  if (problem) return { valid: false, reason: problem }
   return { valid: true, reason: "" }
 }
 
@@ -201,7 +235,7 @@ export function runVerifyInstalledDependencies({
     result = { valid: false, reason: error.message }
   }
   if (result.valid) {
-    log("Restored dependency trees match their lockfiles; skipping npm ci.")
+    log("Restored dependency trees match their lockfiles; skipping pnpm install.")
   } else {
     log(
       `::warning::Restored dependency trees are not reusable (${result.reason}); running the full install.`
@@ -239,6 +273,16 @@ export function printCachePaths({
 if (isMainModule(import.meta.url, process.argv[1])) {
   if (process.argv.includes("--print-cache-paths")) {
     printCachePaths()
+  } else if (process.argv.includes("--discard")) {
+    discardInstalledTrees(dirname(dirname(fileURLToPath(import.meta.url))))
+    console.log("Removed anything a failed restore left in the cached paths.")
+  } else if (process.argv.includes("--write-installed-files")) {
+    const root = dirname(dirname(fileURLToPath(import.meta.url)))
+    const files = writeInstalledFiles(root)
+    console.log(`Listed ${Object.keys(files).length} installed files.`)
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, "written=true\n")
+    }
   } else {
     runVerifyInstalledDependencies()
   }

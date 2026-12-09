@@ -589,6 +589,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",
+			// Each person's own sign-in name: the answer carries it so a person with no password can be asked to choose one.
+			sign_in_name: SIGN_IN_NAMES[person.id],
 			source: world.credentialSource[person.id],
 		}),
 		seen: (body) => body,
@@ -1316,6 +1318,8 @@ function build(
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
+	if (template === "/_ref/app-access/connect-questions")
+		query = new URLSearchParams({ client_id: A.app.clientId }).toString();
 	if (/\/runs\/:runId\/observations/.test(template))
 		query = `connector_id=gmail&connector_instance_id=${A.connectionId}`;
 	if (template === "/_ref/dataset/size") query = "grain=connection";
@@ -1404,7 +1408,9 @@ function build(
 	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
 		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
-		body = { request_uri: A.pendingConsent.requestUri };
+		body = template === "/consent/approve"
+			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
+			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
@@ -1419,6 +1425,8 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// B names themself with the name B already has, while the body also names A: only B's own row may change.
+	if (template === "/owner/me/name") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")
 		body = { current_password: B_PASSWORD, new_password: NEW_B_PASSWORD };
 	if (template === "/mcp") headers.Accept = "application/json, text/event-stream";
