@@ -1344,7 +1344,7 @@ peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 	const approve = await asB().as("/consent/approve", {
 		body: {
 			approval_review_revision: revision,
-			request_uri: pending.requestUri,
+			confirm_reviewed_decision: "1", request_uri: pending.requestUri,
 		},
 		method: "POST",
 	});
@@ -1440,7 +1440,7 @@ peopleTest(
 		assert.ok(csrfCookie, "control: sign-in page issues CSRF cookie");
 		const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
 		const legacyForm = new URLSearchParams({
-			_csrf: csrf, consent_challenge: legacyChallenge, access_mode: "continuous",
+			_csrf: csrf, confirm_reviewed_decision: "1", consent_challenge: legacyChallenge, access_mode: "continuous",
 			grant_expiry: legacyPicker.grantExpiry.defaultId, review_digest: legacyPicker.reviewDigest,
 			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId,
 				grantExpiry: legacyPicker.grantExpiry.defaultId,
@@ -1519,7 +1519,7 @@ peopleTest(
 		const selected = picker.sources;
 		const approval = await asB().as(`/oauth/authorize/consent-challenges/${challengeId}/accept`, {
 			method: "POST",
-			body: {
+			body: { confirm_reviewed_decision: true,
 				access_mode: "continuous",
 				decision_digest: computeHostedMcpDecisionDigest({
 					accessMode: "continuous", clientId, grantExpiry: picker.grantExpiry.defaultId,

@@ -40,6 +40,8 @@ export const approvalReviewNote = "This request cannot be changed here. Allow it
 export const approvalConfirmation = "This is what I want to share.";
 /** Beside a greyed Allow while the confirmation above it is not ticked. */
 export const approvalConfirmFirst = "Tick the box above first.";
+/** The server's answer to an approval sent without the person's confirmation: nothing was approved. */
+export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
 
 export interface ConnectionAccount {
   id: string;

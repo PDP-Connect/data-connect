@@ -262,7 +262,7 @@ test("before review, the owner cannot open, approve or deny a named request by i
       const reply = await actor.as(path, {
         method: "POST",
         headers: { Accept: "text/html", Cookie: cookie },
-        body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, approval_id: id }),
+        body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, confirm_reviewed_decision: "1", approval_id: id }),
       });
       assert.notEqual(reply.status, 200, `${path} by approval id is refused`);
       assert.equal((await readOwnerRequest())?.status, "pending", `${path} by approval id changes nothing`);
