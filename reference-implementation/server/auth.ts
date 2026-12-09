@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
@@ -1547,10 +1548,7 @@ function normalizeUriArray(value: unknown, fieldName: string): string[] | undefi
 function isLoopbackRedirectHost(hostname: unknown): boolean {
   // URL.hostname keeps IPv6 literals bracketed (e.g. "[::1]"); strip the
   // brackets before comparing so IPv6 loopback is recognized (RFC 8252).
-  const normalized = String(hostname || "")
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+  return isThisDeviceHost(String(hostname || ""));
 }
 
 function isLoopbackHttpRedirectUri(redirectUri: string): boolean {

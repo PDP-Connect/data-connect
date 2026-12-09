@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { HostCapabilities, Usage } from "@tnunamak/gozar";
 import { isLoopbackBindHost } from "../reachability-contract.ts";
@@ -10,15 +10,23 @@ import { ReachabilityError } from "./approvals.ts";
 import { startDesktopReachability, requireUsableSocketHome } from "./desktop-host.ts";
 import { createReachabilityService } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
+import { OPERATIONS_FOLDER } from "./operations.ts";
+import { HOME_RECORD, REACHABILITY_HOME_ENV } from "./socket-home.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
-/** What the process that hosts remote access injects into the server. */
-export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> & {
+/**
+ * What the process that hosts remote access injects into the server. It has a service, or says why it has none:
+ * a context with neither would leave the server unable to tell whether an earlier route is still live.
+ */
+export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "statePaths" | "usage"> & {
   /** Answers the service challenge on the resource-server listener. Absent where another process answers it. */
   serviceVerifier?: (req: unknown, res: unknown) => boolean;
-};
+} & (
+    | { service: NonNullable<OwnerReachabilityContext["service"]>; unavailable?: undefined }
+    | { service: null; unavailable: NonNullable<OwnerReachabilityContext["unavailable"]> }
+  );
 
 type Row = {
   capabilities: Record<
@@ -64,6 +72,12 @@ export type ReachabilityHostInput = {
   rsPort: number;
   owner: string;
   passwordConfigured: boolean;
+  /**
+   * Whether the server asks for the owner's sign-in right now. The server row opens a route only while it
+   * does: with no sign-in, a request a route relays from outside can look like one from this device.
+   * Defaults to `passwordConfigured`.
+   */
+  ownerSignInOn?: () => boolean;
   /** Test seam; when omitted the service keeps its production recovery policy. */
   recoveryRetry?: Partial<RecoveryRetry>;
   /** "server" asks for the headless row where no desktop supervisor is present. */
@@ -88,6 +102,32 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
   return input.profile === "server" ? startServerReachability(input) : undefined;
 }
 
+/**
+ * With no host selected for this process, whether a route an earlier run opened may still deliver requests
+ * here. No host can list or close such a route, so it is ruled out only when the data shows that remote access
+ * was never set up for it: no chosen home, no host folder or home record, and an empty operation journal. Every
+ * route start is journaled in this folder before it reaches the library, whichever row started it, so a desktop
+ * launch whose supervisor evidence did not select the desktop row is judged by the same data. Anything else,
+ * including a folder that cannot be read, keeps the route possible. Synchronous: start-up reads it in one step.
+ */
+export function unhostedRouteMayRemain(input: { dataDir: string; env: NodeJS.ProcessEnv }): boolean {
+  if (input.env[REACHABILITY_HOME_ENV]?.trim()) return true;
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+  for (const name of ["reachability", "reachability-home", HOME_RECORD]) {
+    try {
+      lstatSync(join(input.dataDir, name));
+      return true;
+    } catch (error) {
+      if (!missing(error)) return true;
+    }
+  }
+  try {
+    return readdirSync(join(input.dataDir, OPERATIONS_FOLDER)).length > 0;
+  } catch (error) {
+    return !missing(error);
+  }
+}
+
 // Resolves the key on every call so a mount that returns unlocks the backend.
 // The same key value gives the same cipher object: the backend caches what it
 // learns per cipher, so a poll does not pay the key derivation again.
@@ -109,6 +149,31 @@ function cipherSource(env: NodeJS.ProcessEnv): () => CredentialCipher | null {
   };
 }
 
+/**
+ * The server row's gates, in one place so they can be tested: a route opens, and is applied, only while the
+ * server asks for the owner's sign-in. `prepare` runs when a route is reviewed and `currentTarget` when it is
+ * reviewed and again when it is applied. The target is always the resource server's loopback port.
+ */
+export function serverRoutePolicy(input: {
+  ownerSignInOn: () => boolean;
+  rsPort: number;
+  socketHomeUsable: () => void;
+}): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
+  const requireSignIn = () => {
+    if (!input.ownerSignInOn()) throw new ReachabilityError("owner_password_required");
+  };
+  return {
+    prepare: async () => {
+      input.socketHomeUsable();
+      requireSignIn();
+    },
+    currentTarget: async () => {
+      requireSignIn();
+      return `127.0.0.1:${input.rsPort}`;
+    },
+  };
+}
+
 export async function startServerReachability(input: ReachabilityHostInput): Promise<StartedReachability | undefined> {
   if (!(Number.isInteger(input.rsPort) && input.rsPort > 0)) {
     // A route needs a fixed target. An ephemeral port is not one.
@@ -123,6 +188,12 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
     Object.entries(SERVER_ROW.capabilities).map(([id, value]) => [id, { known: true, value }] as const)
   );
   hostCapabilities["runtime.session"] = { known: true, value: SERVER_ROW.usage.has("session") };
+  const ownerSignInOn = input.ownerSignInOn ?? (() => input.passwordConfigured);
+  const policy = serverRoutePolicy({
+    ownerSignInOn,
+    rsPort: input.rsPort,
+    socketHomeUsable: () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
+  });
   const service = await createReachabilityService(
     {
       hostCapabilities,
@@ -137,7 +208,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       recoverAtBoot: true,
       ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
       acknowledgeDisconnect: async () => undefined,
-      prepare: async () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
+      ...policy,
       query: {
         home,
         owner: SERVER_STORAGE_OWNER,
@@ -157,6 +228,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
   // Where the listener binds is the one fact the lifecycle needs about confinement.
   service.observeHostConfinement({ known: true, value: isLoopbackBindHost(input.bindHost) });
   return {
+    passwordSet: async () => ownerSignInOn(),
     service,
     serviceVerifier: createServiceVerifier(),
     usage: (kind) => {

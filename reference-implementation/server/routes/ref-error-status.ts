@@ -198,6 +198,14 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   not_found: 404,
   owner_subject_required: 400,
   person_cannot_approve: 403,
+  // A provider sign-in connected some of its accounts and could not save the others (ref-provider-auth.ts).
+  provider_auth_accounts_incomplete: 500,
+  // A provider sign-in whose release or app settings changed before the provider returned (ref-provider-auth.ts).
+  provider_auth_release_changed: 409,
+  // A provider sign-in needs the connector's release (index.ts `resolveProviderSignInRelease`).
+  provider_auth_release_required: 409,
+  // A provider sign-in could not read its release or app settings when the provider returned (ref-provider-auth.ts).
+  provider_auth_release_unreadable: 503,
   // Provider-pressure cooldown is active; the run was not started. The client
   // may retry after `next_eligible_at`. 425 Too Early is the closest standard
   // status for "this request is valid but the server is not ready to act yet."
