@@ -88,8 +88,8 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   });
   assert.equal(bearer.status, 401);
   // A person with no full measurement has no size to show (null), never a made-up 0; a recount supplies it.
-  const unmeasured = (await (await request(path, A.sessionCookie)).json()) as { people: { storageBytes: number | null }[] };
-  assert.ok(unmeasured.people.every((entry) => entry.storageBytes === null), "no size before a full measurement");
+  const unmeasured = (await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] };
+  assert.ok(unmeasured.people.every((entry) => entry.storageBytes === (entry.name === "Provider guest" ? 0 : null)), "no size before a full measurement; nothing connected is 0");
   await rebuildRetainedSize();
   const response = await request(path, A.sessionCookie);
   assert.equal(response.status, 200);
@@ -114,19 +114,18 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   }
   const providerPerson = await people.findBySubject(joined.person.subjectId);
   assert.ok(providerPerson);
-  // A person with no connection has no size to report: unknown, not zero. A person whose only connection holds
-  // nothing was measured at zero. The roster tells the two apart.
-  const unknownEntry = (await (await request(path, A.sessionCookie)).json() as { people: { name: string; storageBytes: number | null }[] }).people
+  // A person with no connection stores nothing: 0. A connection not yet measured makes the size unknown (null),
+  // never a made-up 0, until a measurement finds it empty: 0 again. The roster tells unknown from measured zero.
+  const rosterEntry = async () => ((await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] }).people
     .find((candidate) => candidate.name === providerPerson.name);
-  assert.equal(unknownEntry?.storageBytes, null, "no connection: unknown");
+  assert.equal((await rosterEntry())?.storageBytes, 0, "no connection: nothing stored");
   await exec(
     "INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at) VALUES(?, ?, ?, 'Empty', 'account', 'binding-empty', '2026-01-01', '2026-01-01')",
     ["cin_people_admin_empty", joined.person.subjectId, A.connectorId]
   );
+  assert.equal((await rosterEntry())?.storageBytes, null, "an empty connection, not yet measured: unknown");
   await rebuildRetainedSize();
-  const zeroEntry = (await (await request(path, A.sessionCookie)).json() as { people: { name: string; storageBytes: number | null }[] }).people
-    .find((candidate) => candidate.name === providerPerson.name);
-  assert.equal(zeroEntry?.storageBytes, 0, "an empty connection, measured: zero");
+  assert.equal((await rosterEntry())?.storageBytes, 0, "an empty connection, measured: zero");
   const providerEntry = entries.find((candidate: { name: string }) => candidate.name === providerPerson.name);
   assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
   assert.equal(providerEntry?.signInContact, "guest@provider.example.test");
