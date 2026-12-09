@@ -6,6 +6,7 @@ import { historyKindName, type HistorySource } from "../../history/source-names.
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { copiedRecords } from "../../lib/sync-cause.ts";
+import { recordCountLabel } from "../../lib/record-count-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -40,6 +41,12 @@ export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
 /** One name per kind of record, the same one the data source's own page uses. */
 export function oneSyncKindNames(sources: HistorySource[], connection: string | null, kinds: string[]): Record<string,string> {
   return Object.fromEntries(kinds.map(kind=>[kind,historyKindName(sources,connection,kind)]));
+}
+
+/** The whole source's stored total while syncing, not progress in this run. */
+export function storedSourceCountSentence(model: OneSyncModel): string | null {
+  const total = model.currentSource?.storedTotal;
+  return model.outcome === "syncing" && total != null ? `${recordCountLabel(total)} in ${model.name}.` : null;
 }
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
