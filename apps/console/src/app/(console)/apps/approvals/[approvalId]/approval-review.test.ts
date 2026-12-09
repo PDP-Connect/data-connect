@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
@@ -467,7 +468,17 @@ test("a request for one named account shows that account under the source name",
     consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
   });
   const html = visibleMarkup(render(detail));
-  assert.match(html, /work@example\.com/);
+  const dom = new JSDOM(html);
+  try {
+    const doc = dom.window.document;
+    const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
+    assert.ok(label, "the visible account name remains intact with word-break hints");
+    assert.equal(label.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
+    assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
+  } finally {
+    dom.window.close();
+  }
 });
 
 // Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.

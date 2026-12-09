@@ -395,6 +395,7 @@ export interface CliOptions {
   limit?: number;
   localOnly?: boolean;
   maxDrainPasses?: number;
+  maxEnqueuedBatchesPerRun?: number;
   olderThanDays?: number;
   profile?: string;
   queuePath: string;
@@ -475,6 +476,9 @@ Everyday commands:
           [--streams a,b,c]
           [--backfill-streams attachments]
           [--run-id <id>]
+          [--max-enqueued-batches-per-run <n>]  For a full run (not --sample).
+                                     Overrides PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN
+                                     (default: 10000). A capped import requires a larger limit.
   status                          Print local durable outbox health as JSON.
           [--queue <path>]
           [--connection-id <id>]
@@ -840,6 +844,9 @@ export async function runCollectorOnce(options: CliOptions): Promise<CollectorRu
       deviceToken: options.deviceToken,
       executionRoot: resolveExecutionRoot(spec),
       ...(reporter ? { onMessage: reporter.onMessage } : {}),
+      ...(options.maxEnqueuedBatchesPerRun === undefined
+        ? {}
+        : { outboxPolicy: { maxEnqueuedBatchesPerRun: options.maxEnqueuedBatchesPerRun } }),
       queuePath: resolveOutboxPath(options),
       ...(options.runId ? { runId: options.runId } : {}),
       sourceInstanceId: options.sourceInstanceId,
@@ -3986,6 +3993,9 @@ export function parseArgs(args: string[]): CliOptions {
     index += 1;
   }
 
+  if (options.maxEnqueuedBatchesPerRun !== undefined && (command !== "run" || options.sample !== undefined)) {
+    throw new CollectorUsageError("--max-enqueued-batches-per-run requires a full run (without --sample)");
+  }
   return options;
 }
 
@@ -4086,6 +4096,9 @@ function applyOption(options: CliOptions, arg: string, value: string | undefined
     },
     "--max-drain-passes": (next) => {
       options.maxDrainPasses = parsePositiveInteger("--max-drain-passes", next);
+    },
+    "--max-enqueued-batches-per-run": (next) => {
+      options.maxEnqueuedBatchesPerRun = parsePositiveInteger("--max-enqueued-batches-per-run", next);
     },
     "--sample": (next) => {
       options.sample = parsePositiveInteger("--sample", next);

@@ -42,6 +42,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
@@ -170,6 +171,7 @@ import { useOwnerPreferencesScope } from "../components/owner-account-context.ts
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
   exploreAccountLabel,
+  exploreSourceName,
   exploreCountLine,
   exploreDataSourceRows,
   exploreKindFacetCount,
@@ -1864,7 +1866,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -1898,11 +1900,11 @@ function BurstRow({
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
   const { kindOf, language } = useContext(ExploreRowContext);
-  const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
-  const sourceName = rep?.connectionDisplayName ?? "Data source";
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
+  const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
+  const sourceName = rep ? exploreSourceName(rep) : "Data source";
   const visibleEntries = expanded ? burst.entries : burst.preview;
   const hiddenCount = entryCount - burst.preview.length;
   const hasMore = hiddenCount > 0;
@@ -1924,7 +1926,7 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
+      <ExploreBurstHeading entry={rep} kindOf={kindOf} />
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
