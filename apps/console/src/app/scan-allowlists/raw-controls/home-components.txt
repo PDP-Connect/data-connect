@@ -6,7 +6,6 @@ apps/console/src/app/(console)/components/filter-box.tsx
 apps/console/src/app/(console)/components/filter-line.tsx
 apps/console/src/app/(console)/components/row.tsx
 apps/console/src/app/(console)/components/segment-error.tsx
-apps/console/src/app/(console)/components/server-starting.tsx
 apps/console/src/app/(console)/components/shell-account.tsx
 apps/console/src/app/(console)/components/switch.tsx
 apps/console/src/app/(console)/components/web-push-settings.tsx

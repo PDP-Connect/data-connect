@@ -1226,7 +1226,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           </>
         )}
         {technical.length ? (
-          <TechnicalDisclosure label={technicalListLabel(technical.length)} open={Boolean(query)}>
+          <TechnicalDisclosure label={technicalListLabel(technical.length, language)} open={Boolean(query)}>
             {technical.map(({ source, stream }) => (
               <div key={stream.id} className={styles.streamList}>
                 <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>

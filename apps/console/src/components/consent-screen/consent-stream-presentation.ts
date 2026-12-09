@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import { isInventoryOnlyStream, type OwnerStreamDeclaration } from "@/app/(console)/lib/source-record-label.ts";
 import type { ConsentScreenModel, ConsentSourceModel } from "./consent-screen-model.ts";
 
@@ -39,6 +40,6 @@ export function technicalLists(sources: readonly ConsentSourceModel[]) {
   return sources.flatMap(source => source.streams.filter(stream => stream.inventoryOnly).map(stream => ({ source, stream })));
 }
 
-export function technicalListLabel(count: number): string {
-  return `${count} technical list${count === 1 ? "" : "s"}`;
+export function technicalListLabel(count: number, language = "en-US"): string {
+  return countWords(count, { one: "technical list", other: "technical lists" }, language);
 }
