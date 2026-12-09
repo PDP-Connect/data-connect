@@ -279,6 +279,8 @@ export function acceptedFilesLine(extensions: readonly string[], names: readonly
   return `Accepted: ${accepted || "the file the data source exports"}${size}.`;
 }
 
+// Upload limits match the file manager's binary count (1,024 per unit). Saying "up to 8 GB" instead of
+// "8.6 GB" never promises a file the server refuses, such as one Windows shows as 8.3 GB.
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB"];
   let value = bytes;
