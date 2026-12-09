@@ -1,3 +1,4 @@
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
 // Copyright The PDP-Connect Contributors
@@ -335,6 +336,7 @@ import {
   type ReachabilityContract,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
   parseReachabilityContract,
@@ -4767,6 +4769,14 @@ export async function evaluateOwnerStreamCoverageAuthority({
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+/**
+ * The one question every owner gate asks with no password set: did this request come from the device the
+ * server runs on. Both apps attach the answer (`isProvenLocalRequest`) before any route runs.
+ */
+function requestIsFromThisDevice(req: unknown): boolean {
+  return getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
+}
+
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -4845,6 +4855,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    // With owner auth off the machine itself is the owner: only a request proven to come from it is admitted.
+    isFromThisDevice: requestIsFromThisDevice,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
@@ -4859,7 +4871,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         configuredAsUrl
       ),
     ...(outsideAddress && (outsideAddress.protocol === "https:" ||
-      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      (outsideAddress.protocol === "http:" && isThisDeviceHost(outsideAddress.hostname)))
       ? { householdProviderOrigin: {
           configured: outsideAddress.origin,
           request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
@@ -4929,10 +4941,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // allowed) has no sign-in, so the person is the install's only active one.
     // With two or more people nobody can be chosen: the read is refused. With
     // owner auth on there is no such path: no session means no read.
+    // A request that does not come from this device is nobody when there is no sign-in.
     readSession: async (req) =>
       ownerAuth.enabled
         ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
-        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+        : !requestIsFromThisDevice(req)
+          ? null
+          : openInstanceSession(readAuthorityPeople, (activePeople) => {
             if (openInstanceAmbiguityLogged) {
               return;
             }
@@ -4946,7 +4961,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Legacy owner resolvers are synchronous. Resolve the same open-instance
   // session before those routes run, without treating it as a signed-in session.
   app.use((async (req: ReqLike, _res: ResLike, next: () => void) => {
-    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/")) {
+    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/") && requestIsFromThisDevice(req)) {
       try {
         req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, () => {});
       } catch (error) {
@@ -7221,12 +7236,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // manifest, and a bumped `version` invalidates every existing grant — a
     // one-request grant-wipe DoS. On any internet-facing posture (or when the
     // operator sets PDPP_LOCK_CONNECTOR_REGISTRY=1) we require an owner session
-    // for the register route. In local-dev the route stays open so the
-    // `pnpm dev` / test harness can self-register manifests frictionlessly.
+    // for the register route. A one-person install keeps the route open to
+    // requests from this device, so `pnpm dev` and the test harness can
+    // register manifests.
     // GET /connectors/:id (manifest read) is unchanged — it exposes no user
     // data and is needed by the unauthenticated client-side connect flow.
-    // Registering a connector is an install-wide change. A one-person install on the open posture keeps its
-    // open registry (`whenShared`); once a second person exists, only an admin's session may register.
+    // Registering a connector is an install-wide change. A one-person install on the open posture keeps an
+    // open registry (`whenShared`) for this device only; otherwise an admin's session must register.
     const requireRegisterAdmin = (whenShared: boolean) => (req: ReqLike, res: ResLike, next: () => void) => {
       const adminOnly = () =>
         ownerAuth.requireOwnerSession(req as never, res as never, () => {
@@ -7237,7 +7253,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         return;
       }
       void readAuthorityPeople.count().then(
-        (people) => (people > 1 ? adminOnly() : next()),
+        // Registering is an owner act: a request that did not come from this device needs the owner's session
+        // (with no password set, that session is the device itself, so it is refused). A one-person install
+        // still takes a request from this device without a session, password or not.
+        (people) => (people > 1 || !requestIsFromThisDevice(req) ? adminOnly() : next()),
         (err: unknown) => handleError(res, err as ApiError),
       );
     };
@@ -8637,6 +8656,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     ownerAuth: () => opts.recoveryOwnerAuth,
     refuse: (res, status, code, message) => pdppError(res, status, code, message),
     fail: (res, error) => handleError(res, error),
+    isFromThisDevice: requestIsFromThisDevice,
   });
   const requireInstallAdmin = requireSignedInSession("server_page");
   // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
@@ -9414,9 +9434,7 @@ async function startServerOwned(
     } catch {
       return;
     }
-    const normalizedHost = parsed.hostname.toLowerCase();
-    const isLoopback = normalizedHost === "localhost" || normalizedHost === "127.0.0.1" || normalizedHost === "::1";
-    if (!isLoopback) {
+    if (!isThisDeviceHost(parsed.hostname)) {
       return;
     }
     const defaultPortForScheme = parsed.protocol === "https:" ? 443 : 80;
@@ -10082,6 +10100,8 @@ async function startServerOwned(
   reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
+    // The owner gate the routes would expose: open (no sign-in) means a route stays refused.
+    ownerSignInOn: () => recoveryAuthBridge.current?.enabled === true,
     profile: opts.reachabilityProfile,
     ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
     rsPort: requestedRsPort,

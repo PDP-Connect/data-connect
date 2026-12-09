@@ -5,7 +5,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getAsInternalUrl, getOwnerToken } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getOwnerToken, referenceFetch } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { getGrantPackage, getGrantTimeline, listAppAccess, revokeGrantPackage } from "../../lib/ref-client.ts";
 
@@ -64,7 +64,7 @@ export async function revokeGrantAccessAction(formData: FormData) {
     }
     const token = grantIds.length ? await getOwnerToken() : "";
     for (const grantId of grantIds) {
-      const response = await fetch(
+      const response = await referenceFetch(
         `${getAsInternalUrl()}/grants/${encodeURIComponent(grantId)}/revoke`,
         {
           body: "{}",
