@@ -189,3 +189,28 @@ test("the subtitle's count of today's records is exact only when the read return
   // The person's own day decides: 23:00 on the 29th is the 30th for a person ahead of UTC.
   assert.equal(count([named("late", "23:00", "Library", "2026-11-29")], { offset: 120 })?.records, 1);
 });
+
+const unnamed = (id: string, hour: string): ExplorerFeedEntry => {
+  const { sourceName: _name, ...rest } = named(id, hour, "x");
+  return { ...rest, connectionId: "gone", connectionDisplayName: "this data source" };
+};
+
+test("when the data source list cannot be read a row shows its kind alone and never a stand-in name", () => {
+  const html = show([unnamed("Portal 2", "12:00"), unnamed("Portal 1", "11:00"), unnamed("Portal 0", "10:00")]);
+  assert.ok(!html.includes("this data source"), html);
+  assert.ok(html.includes("Owned games<"), html);
+  assert.ok(html.includes(">and 1 more<"), html);
+});
+
+test("the subtitle count is the number of today's records the rows account for; a hidden remainder makes it a floor", () => {
+  const todays = (count: number, source: string) => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
+  const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>
+    homeTodayRecords(entries, { hasMore: false, now: NOW, offset: 0, ...extra });
+  // Seven sources with a record each: Home lists six rows, so the seventh record is on no row.
+  const seven = ["a", "b", "c", "d", "e", "f", "g"].flatMap((source) => todays(1, source));
+  assert.deepEqual(count(seven), { partial: true, records: 6, sources: 6 });
+  // Everything on the rows, nothing behind the page: exact.
+  assert.deepEqual(count(seven.slice(0, 6)), { partial: false, records: 6, sources: 6 });
+  // Records past a row's own "and N more" still count: the person can count them on the page.
+  assert.deepEqual(count(todays(5, "a")), { partial: false, records: 5, sources: 1 });
+});
