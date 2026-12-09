@@ -11,6 +11,8 @@ import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } fro
 import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
 import styles from "./shell-account.module.css";
 import { BoundedLoading } from "./bounded-loading.tsx";
+import { Button, buttonClass } from "./button.tsx";
+import { FailureNotice } from "./failure-notice.tsx";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -49,10 +51,10 @@ export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; o
   const expectedScope = useContext(OwnerAccountScopeContext);
   const kind = account?.csrfToken === null ? "open" : account ? "signed" : null;
   const scopeConfirmed = Boolean(account && expectedScope && account.preferencesScope === expectedScope.preferencesScope && kind === expectedScope.kind);
-  if (status.signedOut) return <section><a href="/owner/login">Sign in</a></section>;
+  if (status.signedOut) return <section><a className={buttonClass({ tone: "filled" })} href="/owner/login">Sign in</a></section>;
   if (status.rememberedView) return <section><a href="/explore">Explore</a></section>;
   if (status.unavailable) {
-    return <section aria-live="polite" role="status"><p>Your session could not be verified.</p><button onClick={onRetry} type="button">Try again</button></section>;
+    return <section aria-live="polite" role="status"><FailureNotice retry={<Button onClick={onRetry} tone="outlined">Try again</Button>}>Your session could not be verified.</FailureNotice></section>;
   }
   if (status.checking || !scopeConfirmed) {
     return <BoundedLoading><p role="status">Checking your session…</p></BoundedLoading>;

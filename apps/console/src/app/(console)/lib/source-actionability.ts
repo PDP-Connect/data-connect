@@ -25,7 +25,7 @@ import {
   TERMINAL_SETUP_DISPOSITION_COPY,
 } from "@pdpp/display";
 import { resolveSyncCause, RETRY_AFTER_FAILURE_LABEL } from "./sync-cause.ts";
-import { connectionDisplayName } from "./connection-display-name.ts";
+import { connectionDisplayName, type SourceInventoryLiveness } from "./connection-display-name.ts";
 import { deriveFailureSummary, type FailureSummary } from "./connection-evidence.ts";
 import type { FormattedNextAction } from "./next-action.ts";
 import type {
@@ -217,6 +217,15 @@ function connectorLabel(connector: RefConnectorSummary): string {
  */
 export function isRevokedConnector(connector: RefConnectorSummary): boolean {
   return isRevokedSource(connector);
+}
+
+/** Missing lifecycle evidence cannot establish a singleton or exclude another account. */
+export function sourceInventoryLiveness(connector: RefConnectorSummary): SourceInventoryLiveness {
+  if (isArchivedSource(connector) || isRevokedSource(connector) || isSetupFailedSource(connector)
+    || connector.status === "draft") {
+    return "not_live";
+  }
+  return connector.status === "active" || connector.status === "paused" ? "live" : "unknown";
 }
 
 export function isPausedConnector(connector: RefConnectorSummary): boolean {

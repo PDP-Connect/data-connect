@@ -446,6 +446,7 @@ import {
 import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
+  listKnownEmptyStreams,
   listRetainedSizeStreams,
   readArchivedEntryFacts,
 } from "./retained-size-read-model.ts";
@@ -5491,6 +5492,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
+    listKnownEmptyStreams,
     listStreamsWithRecords: async ({
       connectorId,
       connectorInstanceId,

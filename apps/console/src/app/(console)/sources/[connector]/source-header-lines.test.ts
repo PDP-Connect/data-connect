@@ -34,3 +34,14 @@ test("the service's name is dropped only after an explicit separator, never from
   assert.equal(accountPartOfName("Slack – Work", "Slack"), "Work");
   assert.deepEqual(sourceHeaderLines({ displayName: "Slackware", serviceName: "Slack", sameSourceConnections: 2 }), { account: "Slackware", title: "Slack" });
 });
+
+test("a detail read keeps a saved account under the service title when it cannot prove a singleton", () => {
+  assert.deepEqual(
+    sourceHeaderLines({ displayName: "Parcel service · Office", serviceName: "Parcel service" }),
+    { account: "Office", title: "Parcel service" },
+  );
+  assert.deepEqual(
+    sourceHeaderLines({ displayName: "Parcel service", serviceName: "Parcel service" }),
+    { account: null, title: "Parcel service" },
+  );
+});

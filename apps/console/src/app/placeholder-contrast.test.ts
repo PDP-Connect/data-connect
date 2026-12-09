@@ -26,7 +26,11 @@ function contrast(a: [number, number, number], b: [number, number, number]): num
   return (hi + 0.05) / (lo + 0.05);
 }
 function token(scope: string, name: string): [number, number, number] {
-  const block = tokens.slice(tokens.indexOf(scope));
+  const start = tokens.indexOf(`\n${scope} {`);
+  assert.ok(start >= 0, `theme block for ${scope}`);
+  const end = tokens.indexOf("\n}", start);
+  assert.ok(end > start, `theme block closes for ${scope}`);
+  const block = tokens.slice(start, end);
   const alias = new RegExp(`--${name}:\\s*var\\(--([a-z-]+)\\)`).exec(block);
   if (alias) return token(scope, alias[1] as string);
   const match = new RegExp(`--${name}:\\s*oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`).exec(block);
@@ -103,4 +107,20 @@ test("the People row '…' button's edge and focus ring reach 3:1 on the page, c
       }
     }
   }
+});
+
+// The row popup is page-local; the shared menu styles are unchanged.
+test("the People row menu popup edge separates it from the page in both themes", () => {
+  const css = readFileSync(resolve(here, "(console)/settings/people/people-roster.module.css"), "utf8");
+  const popup = /\.menuPopup \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const match = /border:\s*[^;]*var\(--([a-z-]+)\)/.exec(popup);
+  assert.ok(match, "the People row menu popup has a visible border token");
+  const edge = match[1] as string;
+  for (const scope of [":root", '[data-theme="dark"]']) {
+    for (const surface of ["background", "card", "popover"]) {
+      const ratio = contrast(oklchToLinear(token(scope, edge)), oklchToLinear(token(scope, surface)));
+      assert.ok(ratio >= 3, `${scope} popup edge on ${surface}: ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.equal(edge, "control-border");
 });
