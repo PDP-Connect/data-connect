@@ -328,11 +328,6 @@
 			"AS GET /owner/session",
 			"AS POST /owner/sign-in-help/notice/dismiss"
 		],
-		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#setSignInHelpAction": [
-			"AS GET /owner/session",
-			"AS GET /owner/sign-in-help",
-			"AS POST /owner/sign-in-help"
-		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer",
@@ -2398,10 +2393,6 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
 		],
-		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#setSignInHelpAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
-		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
@@ -2919,7 +2910,6 @@
 			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
-			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1",
 			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1"
 		],
 		"console page /settings/people": [

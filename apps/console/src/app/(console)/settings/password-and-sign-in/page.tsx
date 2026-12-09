@@ -11,7 +11,6 @@ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
-import { setSignInHelpAction } from "../sign-in-help/sign-in-help-actions.ts"
 import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
@@ -44,7 +43,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         ) : null}
         {signInHelp?.available ? (
           <RowGroup id="sign-in-help" label="Recovery">
-            <SignInHelpSetting on={signInHelp.on} setHelp={setSignInHelpAction} />
+            <SignInHelpSetting on={signInHelp.on} />
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (

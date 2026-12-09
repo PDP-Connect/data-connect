@@ -74,6 +74,7 @@ import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstancePerson, openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -2093,6 +2094,8 @@ export function createOwnerAuthPlaceholder({
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
+      setSignInHelpDevice: (req, res, secret) =>
+        appendSetCookie(res, signInHelpDeviceCookie(secret, { secure: forceSecureCookies || isSecureRequest(req) })),
       signInNameRequired,
     });
 

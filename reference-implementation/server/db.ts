@@ -1225,10 +1225,12 @@ CREATE TABLE IF NOT EXISTS people (
   purged_at          INTEGER,
   -- Admin help (people-sign-in-help.ts): off unless the person turns it on. The revision goes up on every
   -- change, and a help link is bound to the revision it was made under. The notice names the used link whose
-  -- "Sam reset your sign-in" notice the person has not dismissed yet.
+  -- "Sam reset your sign-in" notice the person has not dismissed yet. The device hash is the SHA-256 of a
+  -- secret kept in the browser where the person turned help on: a link works only there.
   sign_in_help_on            INTEGER NOT NULL DEFAULT 0,
   sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
-  sign_in_help_notice_link_id TEXT
+  sign_in_help_notice_link_id TEXT,
+  sign_in_help_device_hash   TEXT
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -7111,6 +7113,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "people", "sign_in_help_on", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "people", "sign_in_help_revision", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
+  addColumnIfMissing(raw, "people", "sign_in_help_device_hash", "TEXT");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

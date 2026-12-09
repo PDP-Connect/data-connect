@@ -3199,13 +3199,6 @@
 			"result": "green_guard",
 			"reason": "Forwards only the caller's own session cookie: its own driven call saw every send it reaches that may carry a session, for A and for B, send exactly that person's own session value, to 2 server routes that each have a replayed or test-proved answer in their own entry (console-session-forward-map.json); B reaches only what those entries allow."
 		},
-		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#setSignInHelpAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow."
-		},
 		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#dismissSignInHelpNoticeAction": {
 			"class": "person",
 			"evidence": "graph",

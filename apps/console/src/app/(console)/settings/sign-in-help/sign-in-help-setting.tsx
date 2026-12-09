@@ -8,17 +8,11 @@ import type { FormEvent, } from "react";
 import { useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
-import type { SignInHelpActionResult } from "./sign-in-help-actions.ts";
 import { CHANGE_NOT_SAVED, SETTING_LABEL, SETTING_OFF, SETTING_ON, SETTING_PASSWORD_PROMPT } from "./sign-in-help-words.ts";
+import { turnSignInHelp } from "./turn-sign-in-help.ts";
 
 /** Settings › Password and sign-in › "Let an admin help me get back in". Only shown to a person with their own password. */
-export function SignInHelpSetting({
-  on,
-  setHelp,
-}: {
-  on: boolean;
-  setHelp: (on: boolean, currentPassword?: string) => Promise<SignInHelpActionResult>;
-}) {
+export function SignInHelpSetting({ on }: { on: boolean }) {
   const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -28,7 +22,7 @@ export function SignInHelpSetting({
     setBusy(true);
     setProblem("");
     try {
-      const result = await setHelp(next, currentPassword);
+      const result = await turnSignInHelp(next, currentPassword);
       if (result.ok) {
         setAsking(false);
         router.refresh();

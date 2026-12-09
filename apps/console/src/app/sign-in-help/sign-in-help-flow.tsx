@@ -11,12 +11,14 @@ import { Field } from "../(console)/components/field.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import {
   LINK_ENDS_SESSIONS,
+  LINK_OTHER_BROWSER,
+  LINK_OTHER_BROWSER_DETAIL,
   LINK_SIGNED_IN,
   LINK_UNAVAILABLE,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
 
 type Screen =
-  | { kind: "loading" | "unavailable" | "signed-in" | "failed" }
+  | { kind: "loading" | "unavailable" | "signed-in" | "other-browser" | "failed" }
   | { kind: "form"; signInName: string | null }
   | { kind: "done"; signInName: string | null };
 
@@ -37,6 +39,8 @@ async function refusal(response: Response): Promise<Screen | null> {
   switch (body?.error?.code) {
     case "already_signed_in":
       return { kind: "signed-in" };
+    case "sign_in_help_other_browser":
+      return { kind: "other-browser" };
     case "sign_in_help_link_unavailable":
     case "owner_auth_disabled":
       return { kind: "unavailable" };
@@ -130,6 +134,12 @@ export function SignInHelpFlow() {
           <Link href="/owner/login" prefetch={false}>
             Sign in
           </Link>
+        </TaskPage>
+      );
+    case "other-browser":
+      return (
+        <TaskPage title={LINK_OTHER_BROWSER}>
+          <p>{LINK_OTHER_BROWSER_DETAIL}</p>
         </TaskPage>
       );
     case "signed-in":

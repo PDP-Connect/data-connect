@@ -44,11 +44,14 @@ import {
 	generateRecoveryCode,
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
-import type { OwnerSessionPayload } from "./owner-session.ts";
+import { type OwnerSessionPayload, parseCookieHeader } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import {
 	dismissSignInHelpNotice,
 	issueSignInHelpLink,
+	newSignInHelpDeviceSecret,
+	OTHER_BROWSER,
+	SIGN_IN_HELP_DEVICE_COOKIE,
 	listPeopleWhoCanBeHelped,
 	listSignInHelpActivity,
 	previewSignInHelpLink,
@@ -130,6 +133,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 		res: S,
 	) => Promise<OwnerSessionPayload | null>;
 	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
+	/** Leave (a secret) or clear (null) the admin-help device cookie in this browser, Secure when the request is. */
+	readonly setSignInHelpDevice: (req: R, res: S, secret: string | null) => void;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
@@ -742,12 +747,16 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			}
 			deps.loginRateLimiter.recordSuccess(req as never);
 		}
-		const changed = await orBusy(res, SIGN_IN_HELP_BUSY_MESSAGE, () => setSignInHelp(person, on));
+		// A link will work only in this browser: it keeps the secret, the server keeps its hash.
+		const deviceSecret = on ? newSignInHelpDeviceSecret() : null;
+		const changed = await orBusy(res, SIGN_IN_HELP_BUSY_MESSAGE, () =>
+			setSignInHelp(person, deviceSecret ? { on: true, deviceSecret } : { on: false }));
 		if (changed === null) return;
 		if (changed === "unavailable") {
 			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
 			return;
 		}
+		deps.setSignInHelpDevice(req, res, deviceSecret);
 		res.status(204).end();
 	});
 
@@ -783,23 +792,32 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return false;
 	}
 
-	function unavailableHelpLink(res: S): void {
+	function unavailableHelpLink(res: S, link: typeof OTHER_BROWSER | null): void {
+		if (link === OTHER_BROWSER) {
+			// The admin holds the link too: only the browser where the person turned help on can use it.
+			error(res, 403, "sign_in_help_other_browser", "Open this link in the browser where you turned on admin help.");
+			return;
+		}
 		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
 	}
 
-	/** The link's person, only while the link can be used and their password is the app's own. */
-	async function usableHelpLink(token: string) {
-		const link = await previewSignInHelpLink(token);
-		if (!link) return null;
+	function helpDevice(req: R): string | undefined {
+		return parseCookieHeader(req.headers.cookie)[SIGN_IN_HELP_DEVICE_COOKIE];
+	}
+
+	/** The link's person, only while the link can be used in this browser and their password is the app's own. */
+	async function usableHelpLink(req: R, token: string) {
+		const link = await previewSignInHelpLink(token, helpDevice(req));
+		if (link === null || link === OTHER_BROWSER) return link;
 		const person = await deps.people.findBySubject(link.subjectId);
 		return person && deps.credentialSourceFor(person) === "app" ? link : null;
 	}
 
 	post("/owner/sign-in-help/preview", async (req, res) => {
 		if (!(await mayUseHelpLink(req, res))) return;
-		const link = await usableHelpLink(field(req, "token"));
-		if (!link) {
-			unavailableHelpLink(res);
+		const link = await usableHelpLink(req, field(req, "token"));
+		if (link === null || link === OTHER_BROWSER) {
+			unavailableHelpLink(res, link);
 			return;
 		}
 		res.status(200).json({ object: "sign_in_help_link", helperName: link.helperName, signInName: link.signInName });
@@ -808,8 +826,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	post("/owner/sign-in-help/use", async (req, res) => {
 		if (!(await mayUseHelpLink(req, res))) return;
 		const token = field(req, "token");
-		if (!(await usableHelpLink(token))) {
-			unavailableHelpLink(res);
+		const link = await usableHelpLink(req, token);
+		if (link === null || link === OTHER_BROWSER) {
+			unavailableHelpLink(res, link);
 			return;
 		}
 		const newPassword = field(req, "newPassword");
@@ -823,11 +842,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		// The fenced write checks the link again: it may have been used, cancelled or taken away meanwhile.
 		const newVerifier = await createOwnerPasswordVerifier(newPassword);
-		const outcome = await orBusy(res, HELP_LINK_USE_BUSY_MESSAGE, async () => ({ used: await useSignInHelpLink({ token, newVerifier }) }));
+		const outcome = await orBusy(res, HELP_LINK_USE_BUSY_MESSAGE, async () => ({
+			used: await useSignInHelpLink({ token, device: helpDevice(req), newVerifier }),
+		}));
 		if (outcome === null) return;
 		const { used } = outcome;
-		if (!used) {
-			unavailableHelpLink(res);
+		if (used === null || used === OTHER_BROWSER) {
+			unavailableHelpLink(res, used);
 			return;
 		}
 		// No session is made here, for anyone: the person signs in with the password they just chose.

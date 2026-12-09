@@ -15,6 +15,7 @@ import {
   joinHelpDetail,
   joinHelpLabel,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
+import { turnSignInHelp } from "../(console)/settings/sign-in-help/turn-sign-in-help.ts";
 
 interface Invite {
   expiresAt: number | null;
@@ -40,7 +41,7 @@ type ProviderChoice =
   | { kind: "available"; label: string; csrfToken: string };
 
 function postOwner(
-  path: "/owner/invite/preview" | "/owner/invite/accept" | "/owner/logout" | "/owner/sign-in-help",
+  path: "/owner/invite/preview" | "/owner/invite/accept" | "/owner/logout",
   body: object,
   signal?: AbortSignal
 ) {
@@ -414,8 +415,8 @@ function SaveRecoveryCode({
     setBusy(true);
     setProblem("");
     try {
-      const response = await postOwner("/owner/sign-in-help", { on: true, currentPassword: passwordRef.current });
-      if (response.status !== 204) {
+      const turned = await turnSignInHelp(true, passwordRef.current);
+      if (!turned.ok) {
         throw new Error("Admin help was not turned on");
       }
       passwordRef.current = "";
