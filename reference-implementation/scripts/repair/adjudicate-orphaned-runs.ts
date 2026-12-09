@@ -324,6 +324,14 @@ export async function planOrphans(
          SELECT 1 FROM spine_events t
           WHERE t.run_id = s.run_id
             AND t.event_type = ANY($1::text[])
+            -- A run id can repeat across connections: another connection's
+            -- terminal event does not end this one. Events with no connection
+            -- (older rows) still count, as in the boot reconciler.
+            AND (
+              t.connector_instance_id = s.connector_instance_id
+              OR t.connector_instance_id IS NULL
+              OR s.connector_instance_id IS NULL
+            )
        )
        AND NOT EXISTS (
          SELECT 1 FROM spine_events r

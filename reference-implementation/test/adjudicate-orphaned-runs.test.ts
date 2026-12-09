@@ -275,6 +275,29 @@ dbTest("a run belonging to the newest epoch is live work, not an orphan", async 
   });
 });
 
+dbTest("another connection's finished run with the same id does not hide an orphan", async () => {
+  await withSchema(async (pool, schema) => {
+    await pool.query(`SET search_path TO "${schema}"`);
+    await seedStarted(pool, schema, { cin: "cin_a", eventId: "evt_a", runId: "run_shared" });
+    await seedStarted(pool, schema, { cin: "cin_b", eventId: "evt_b", runId: "run_shared" });
+    await pool.query(
+      `INSERT INTO "${schema}".spine_events
+         (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id,
+          actor_type, actor_id, object_type, object_id, status, run_id,
+          connector_instance_id, data_json, version)
+       VALUES ('evt_b_done','run.completed','2026-06-04T00:01:00.000Z','2026-06-04T00:01:00.000Z','default','trc_1',
+               'runtime','ynab','run','run_shared','completed','run_shared','cin_b','{}'::jsonb,'v1')`
+    );
+
+    const rows = await planOrphans(pool, { connectors: [], limit: null });
+    assert.deepEqual(
+      rows.map((r) => r.connector_instance_id).sort(),
+      ["cin_a"],
+      "only the connection with no terminal event is an orphan"
+    );
+  });
+});
+
 dbTest("dry-run reports the scope and writes nothing", async () => {
   await withSchema(async (pool, schema) => {
     await pool.query(`SET search_path TO "${schema}"`);
@@ -311,7 +334,7 @@ dbTest("apply writes run.abandoned, never run.failed, and re-projects run_histor
     );
     assert.equal(events.length, 1);
     assert.equal(events[0].event_type, "run.abandoned");
-    assert.ok(events[0].connector_instance_id, "the abandoned event names the connection the run belonged to");
+    assert.equal(events[0].connector_instance_id, "cin_1", "the abandoned event names the connection the run belonged to");
     assert.equal(events[0].status, "abandoned");
     assert.equal(events[0].data_json.reason, ABANDONED_AT_BOOT_REASON);
     assert.equal(events[0].data_json.caused_by_event_id, "evt_1");
