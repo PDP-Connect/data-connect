@@ -217,7 +217,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/how-people-sign-in",
       heading: "How people sign in",
-      expect: "Use a sign-in service your home already uses.",
+      expect: "Use a sign-in service your people already use.",
     }],
   }),
   defineScene({

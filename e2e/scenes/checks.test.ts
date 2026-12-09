@@ -29,14 +29,18 @@ const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><sv
 <nav aria-label="Breadcrumb"><ol><li><a href="/data-sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
 <main class="rr-content" style="padding:0 16px"><div class="rr-g-page" data-page-kind="thing"><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></div></main>`
 
-async function rules(body: string, phone = true, width = 390, path = "/") {
+async function findingsOf(body: string, phone = true, width = 390, path = "/") {
   const page = await browser.newPage({ viewport: { height: 844, width } })
   await page.route("https://scene.example/**", route => route.fulfill({ contentType: "text/html", body: `<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>` }))
   await page.goto(`https://scene.example${path}`)
   await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
   const facts = await page.evaluate(pageChecks, phone)
   await page.close()
-  return new Set(facts.findings.map(f => f.rule))
+  return facts.findings
+}
+
+async function rules(body: string, phone = true, width = 390, path = "/") {
+  return new Set((await findingsOf(body, phone, width, path)).map(f => f.rule))
 }
 
 test("a clean page has no findings", async () => {
@@ -56,7 +60,7 @@ async function accountMenuBoxes(name: string, width: number) {
     <div style="display:flex;justify-content:space-between;align-items:center;height:56px;padding:0 16px"><span>DataConnect</span>
     <div style="display:flex;flex-shrink:0;gap:8px;align-items:center;margin-left:auto"><div style="min-width:0;flex:0 1 auto">
     <details class="account headerAccount"><summary class="summary headerSummary"><span class="name">${name}</span></summary></details></div></div></div></body></html>` }))
-  await page.goto("https://scene.example/")
+  await page.goto(`https://scene.example${path}`)
   await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
   try {
     const facts = await page.evaluate(pageChecks, true)
@@ -593,18 +597,19 @@ test("only a desktop disclosure with its summary hidden and content visible is e
   assert.equal((await rules(rail(true, true), true)).has("fold-outside-technical"), true)
 })
 
-test("the product mark need not be a link to Home on an invitation page, and must be on any other", async () => {
-  const markWithoutLink = `<header><svg width="20" height="20"></svg>DataConnect</header>`
-  assert.equal((await rules(markWithoutLink, true, 390, "/invite")).has("logo-link"), false)
-  assert.equal((await rules(markWithoutLink, true, 390, "/invite/")).has("logo-link"), false)
-  assert.equal((await rules(markWithoutLink, true, 390, "/settings")).has("logo-link"), true)
-  assert.equal((await rules(markWithoutLink, true, 390, "/invited-apps")).has("logo-link"), true)
-})
-
 test("the account menu is not a fold outside Technical details, and any other fold still is", async () => {
   const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><form><button>Sign out</button></form></details>`
   assert.equal((await rules(menu)).has("fold-outside-technical"), false)
   assert.equal((await rules(`<details><summary>Maya Rivera</summary><form><button>Sign out</button></form></details>`)).has("fold-outside-technical"), true)
+})
+
+test("only the marked account menu is exempt: a fold around it, or an unmarked fold with a logout form, is still a finding", async () => {
+  const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
+  const wrapped = `<details><summary>More</summary><details data-account-menu=""><summary>Maya Rivera</summary>${signOut}</details></details>`
+  const folds = (await findingsOf(wrapped)).filter(finding => finding.rule === "fold-outside-technical")
+  assert.equal(folds.length, 1, "the fold around the menu is reported; the menu inside it is not")
+  assert.match(folds[0]?.detail ?? "", /More/)
+  assert.equal((await rules(`<details><summary>Maya Rivera</summary>${signOut}</details>`)).has("fold-outside-technical"), true)
 })
 
 test("a clipped record preview needs a record link or a visible same-page full body", async () => {
@@ -654,6 +659,15 @@ test("the account menu's fold is not a finding; any other fold outside Technical
   const account = `<details><summary>Maya Rivera</summary><form action="/owner/logout" method="post"><button>Sign out</button></form></details>`
   assert.equal((await rules(account)).has("fold-outside-technical"), false)
   assert.equal((await rules(`<details><summary>Maya Rivera</summary><p>Signed in</p></details>`)).has("fold-outside-technical"), true)
+})
+
+test("only the marked account menu is exempt: a fold around it, or an unmarked fold with a logout form, is still a finding", async () => {
+  const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
+  const wrapped = `<details><summary>More</summary><details data-account-menu=""><summary>Maya Rivera</summary>${signOut}</details></details>`
+  const wrappedFindings = (await findingsOf(wrapped)).filter(finding => finding.rule === "fold-outside-technical")
+  assert.equal(wrappedFindings.length, 1, "the outer fold is reported once; the menu inside it is not")
+  assert.match(wrappedFindings[0]?.detail ?? "", /More/)
+  assert.equal((await rules(`<details><summary>Maya Rivera</summary>${signOut}</details>`)).has("fold-outside-technical"), true)
 })
 
 test("an invitation's unlinked product mark is not a finding; the same mark elsewhere still is", async () => {

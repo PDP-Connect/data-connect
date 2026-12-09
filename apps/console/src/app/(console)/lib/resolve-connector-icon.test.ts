@@ -175,14 +175,37 @@ test("withDistinctMarks keeps one connector for each mark and still fills the ro
     .slice(0, 3)
     .map(([svg, keys]) => ({ connector_key: keys[0] ?? "", svg }));
   const [firstShared = "", secondShared = ""] = shared;
-  const rows = [firstShared, secondShared, ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey }));
+  const rows = [firstShared, secondShared, ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey, displayName: "" }));
   const kept = withDistinctMarks(rows, 3);
   assert.deepEqual(kept.map((row) => row.connectorKey), [firstShared, ...others.slice(0, 2).map((entry) => entry.connector_key)]);
   const marks = kept.map((row) => resolveConnectorIcon(row.connectorKey)?.svg);
   assert.equal(new Set(marks).size, marks.length, "no mark twice");
 });
 
-test("withDistinctMarks treats a connector with no bundled mark as its own", () => {
-  const rows = [{ connectorKey: "unknown-a" }, { connectorKey: "unknown-b" }];
-  assert.equal(withDistinctMarks(rows, 5).length, 2);
+test("withDistinctMarks judges a connector with no bundled mark by the letter drawn for it, not by its key", () => {
+  // Neither connector has a bundled mark, so each is drawn as the first letter of its name: "Gamma" and "Garden" draw one mark.
+  const rows = [
+    { connectorKey: "unknown-a", displayName: "Gamma" },
+    { connectorKey: "unknown-b", displayName: "Garden" },
+    { connectorKey: "unknown-c", displayName: "Delta" },
+  ];
+  const kept = withDistinctMarks(rows, 5);
+  assert.deepEqual(kept.map((row) => row.displayName), ["Gamma", "Delta"]);
+  const drawn = kept.map((row) => renderToStaticMarkup(createElement(ConnectorMark, { connectorId: row.connectorKey, name: row.displayName })));
+  assert.equal(new Set(drawn).size, drawn.length, "no mark drawn twice");
+});
+
+test("withDistinctMarks does not count the same letter in a different case as another mark", () => {
+  const rows = [
+    { connectorKey: "unknown-a", displayName: "alpha" },
+    { connectorKey: "unknown-b", displayName: "Alpine" },
+  ];
+  assert.equal(withDistinctMarks(rows, 5).length, 1);
+  const drawn = rows.map((row) => renderToStaticMarkup(createElement(ConnectorMark, { connectorId: row.connectorKey, name: row.displayName })));
+  assert.equal(drawn[0], drawn[1], "the two really are drawn alike, which is why only one is kept");
+});
+
+test("withDistinctMarks keeps connectors with different drawn marks and fills the row up to its limit", () => {
+  const rows = ["Alpha", "Beta", "Gamma", "Delta"].map((displayName, index) => ({ connectorKey: `unknown-${index}`, displayName }));
+  assert.deepEqual(withDistinctMarks(rows, 3).map((row) => row.displayName), ["Alpha", "Beta", "Gamma"]);
 });

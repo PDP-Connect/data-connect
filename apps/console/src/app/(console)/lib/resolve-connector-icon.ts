@@ -51,17 +51,30 @@ for (const entry of iconCorpus.entries) {
   }
 }
 
+/** The letter drawn for a connector that has no bundled mark: the first character of its name. */
+export function connectorMarkLetter(name: string): string {
+  return Array.from(name.trim())[0] ?? "?";
+}
+
 /**
- * The first `limit` connectors whose marks differ, in the order given, so a row of marks never shows one
- * mark twice (two connectors can share a brand's mark). A connector with no bundled mark counts as
- * its own: it is drawn from its name, which differs.
+ * What a connector's mark looks like once drawn, as text: its bundled mark, or the letter drawn from its
+ * name (the letter's case does not change the drawing). `ConnectorMark` draws exactly these two things.
  */
-export function withDistinctMarks<T extends { connectorKey: string }>(connectors: readonly T[], limit: number): T[] {
+function drawnMark(connectorKey: string, displayName: string): string {
+  const mark = resolveConnectorIcon(connectorKey);
+  return mark ? `mark:${mark.svg}|${mark.color ?? ""}|${mark.backgroundColor ?? ""}` : `letter:${connectorMarkLetter(displayName).toLowerCase()}`;
+}
+
+/**
+ * The first `limit` connectors whose drawn marks differ, in the order given, so a row of marks never shows
+ * one mark twice: two connectors can share a brand's mark, and two with no mark both draw the first
+ * letter of their names.
+ */
+export function withDistinctMarks<T extends { connectorKey: string; displayName: string }>(connectors: readonly T[], limit: number): T[] {
   const seen = new Set<string>();
   const kept: T[] = [];
   for (const connector of connectors) {
-    const mark = resolveConnectorIcon(connector.connectorKey);
-    const identity = mark ? `${mark.svg}|${mark.color ?? ""}|${mark.backgroundColor ?? ""}` : `connector:${connector.connectorKey}`;
+    const identity = drawnMark(connector.connectorKey, connector.displayName);
     if (seen.has(identity)) continue;
     seen.add(identity);
     kept.push(connector);

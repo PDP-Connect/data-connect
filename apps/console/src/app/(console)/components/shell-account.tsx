@@ -377,15 +377,24 @@ export function ShellAccountDrawerAction() {
 function FittedName({ name, className }: { name: string; className: string | undefined }) {
   const element = useRef<HTMLSpanElement>(null);
   const [firstOnly, setFirstOnly] = useState(false);
+  // Counts the times the room may have changed. A change while the whole name shows leaves `firstOnly`
+  // as it was, so the count is what makes the measuring below run again.
+  const [measured, setMeasured] = useState(0);
   // Before paint, while the whole name is on show: does it overflow the box it is in?
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `measured` only says "measure again"; the effect reads the box, not the count.
   useLayoutEffect(() => {
     const box = element.current;
     if (box && !firstOnly && box.scrollWidth > box.clientWidth) setFirstOnly(true);
-  }, [firstOnly]);
-  // A wider (or narrower) window may give the whole name room (or take it away): measure again.
+  }, [firstOnly, measured]);
+  // A wider (or narrower) window may give the whole name room (or take it away), and so may a font that
+  // arrives after first paint: start from the whole name and measure again.
   useEffect(() => {
-    const remeasure = () => setFirstOnly(false);
+    const remeasure = () => {
+      setFirstOnly(false);
+      setMeasured(count => count + 1);
+    };
     window.addEventListener("resize", remeasure);
+    void document.fonts?.ready.then(remeasure);
     return () => window.removeEventListener("resize", remeasure);
   }, []);
   const first = /^\S+/u.exec(name.trim())?.[0] ?? name;

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import { escapeHtml, renderActionRow, renderHostedDocument, renderNewPasswordField, renderPageIntro } from "./hosted-ui.ts";
 import { createOwnerLoginRateLimiter, type OwnerLoginRateLimitRequest } from "./owner-login-rate-limit.ts";
 import { isBlockedOwnerPassword } from "./owner-password-blocklist.ts";
-import { createOwnerPasswordVerifier } from "./owner-password-verifier.ts";
+import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH, ownerPasswordLength } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 
 interface SetupRequest extends OwnerLoginRateLimitRequest {
@@ -135,10 +136,10 @@ export function mountOwnerSetupRoutes(
       res.status(403).send(renderSetupPage({ error: "That setup code did not work.", errorField: "token", token: submittedToken }));
       return;
     }
-    if (Array.from(password).length < 15) {
+    if (ownerPasswordLength(password) < OWNER_PASSWORD_MIN_LENGTH) {
       res
         .status(400)
-        .send(renderSetupPage({ error: "Use a password with at least 15 characters.", errorField: "password", token: submittedToken }));
+        .send(renderSetupPage({ error: NEW_PASSWORD_TOO_SHORT, errorField: "password", token: submittedToken }));
       return;
     }
 

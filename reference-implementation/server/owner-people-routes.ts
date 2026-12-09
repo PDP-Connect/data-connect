@@ -15,6 +15,7 @@
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -275,12 +276,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const newPassword = field(req, "newPassword");
 		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
-			error(
-				res,
-				400,
-				"owner_password_too_short",
-				`New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`,
-			);
+			error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
 			return;
 		}
 		if (isBlockedOwnerPassword(newPassword)) {
@@ -728,7 +724,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		if (Array.from(password).length < OWNER_PASSWORD_MIN_LENGTH) {
-			error(res, 400, "owner_password_too_short", `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
+			error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
 			return;
 		}
 		if (isBlockedOwnerPassword(password)) {

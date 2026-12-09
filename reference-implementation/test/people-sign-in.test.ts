@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import { after, before, test } from "node:test";
 
 import { issueOwnerToken } from "../server/auth.ts";
@@ -197,6 +198,13 @@ test("the forgot-password page says what a new password takes, before anyone typ
 	assert.match(html, /<label for="r-pw">New password<\/label>/);
 	assert.match(html, /id="r-pw" type="password" name="newPassword" minlength="15"/);
 	assert.match(html, /<span id="r-pw-hint">At least 15 characters\.<\/span><button [^>]*data-show-password="r-pw"[^>]*>Show<\/button>/);
+});
+
+test("a new password that is too short is turned away with the same sentence on every page that asks for one", async () => {
+	const tooShort = "short one";
+	const recover = await post("", "/owner/recover", { newPassword: tooShort, recoveryCode: "not-a-real-code" });
+	assert.equal(recover.status, 400);
+	assert.deepEqual(recover.body, { error: { code: "owner_password_too_short", message: NEW_PASSWORD_TOO_SHORT } });
 });
 
 test("a recovery code is shown once, works once, replaces itself and ends that person's sessions", async () => {

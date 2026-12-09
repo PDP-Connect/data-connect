@@ -3,6 +3,7 @@
 
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
+import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -525,6 +526,34 @@ test("owner-auth: /setup rejects a common password and accepts a long unlisted o
       assert.ok(Array.from(longPassword).length >= 64);
       assert.equal((await claim(longPassword)).status, 201);
       assert.equal((await login(asUrl, longPassword)).status, 302);
+    }
+  );
+});
+
+test("owner-auth: /setup turns away a password one character short with the shared sentence, and takes one of exactly the minimum", async () => {
+  const setupToken = "setup-token-for-minimum";
+  await withServer(
+    {
+      referenceOrigin: "https://setup.example.test",
+      trustedMetadataHosts: "localhost",
+      ownerSetupToken: setupToken,
+    },
+    async ({ asUrl }) => {
+      const claim = (password: string) =>
+        fetch(`${asUrl}/setup`, {
+          body: new URLSearchParams({ token: setupToken, password }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+      const unlisted = "maple-orbit-canyon-velvet-lantern";
+      const oneShort = unlisted.slice(0, NEW_PASSWORD_MIN_LENGTH - 1);
+      assert.equal(Array.from(oneShort).length, NEW_PASSWORD_MIN_LENGTH - 1);
+      const refused = await claim(oneShort);
+      assert.equal(refused.status, 400);
+      assert.ok((await refused.text()).includes(NEW_PASSWORD_TOO_SHORT), "the setup page says the shared sentence, the one the other pages say");
+      const exact = unlisted.slice(0, NEW_PASSWORD_MIN_LENGTH);
+      assert.equal(Array.from(exact).length, NEW_PASSWORD_MIN_LENGTH);
+      assert.equal((await claim(exact)).status, 201);
     }
   );
 });

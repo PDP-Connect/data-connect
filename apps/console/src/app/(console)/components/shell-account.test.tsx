@@ -522,3 +522,22 @@ for (const [name, shown] of [
     assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
   });
 }
+
+test("the header name follows the window: whole when wide, first name once narrowed, whole again when widened", async () => {
+  let room = 200;
+  const window = mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return room; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  assert.equal(shown(), "Maya Rivera", "the whole name fits in 200 px");
+  const resizeTo = async (width: number) => {
+    room = width;
+    await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  };
+  await resizeTo(100);
+  assert.equal(shown(), "Maya", "narrowed to 100 px the name that fitted is measured again and gives way to the first name");
+  await resizeTo(200);
+  assert.equal(shown(), "Maya Rivera", "widened again, the whole name comes back");
+});

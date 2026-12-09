@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password"
+import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password"
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -65,7 +65,7 @@ export function OwnerPasswordSetting({
     if (practice) { setMessage("This is a practice state. Your password is unchanged."); return }
     setMessage(null)
     if (Array.from(newPassword).length < NEW_PASSWORD_MIN_LENGTH) {
-      setMessage(`Use at least ${NEW_PASSWORD_MIN_LENGTH} characters for the new password.`)
+      setMessage(NEW_PASSWORD_TOO_SHORT)
       return
     }
     if (newPassword !== confirmation) {
