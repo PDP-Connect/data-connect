@@ -4,7 +4,7 @@
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
-import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW, UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
@@ -84,9 +84,9 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       : accounts > 0 ? packagesCopy.uninstallInUse(accounts) : null;
     const auto = autoUpdateFor(input.autoUpdate ?? null, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
     // A release that stopped a sync is never offered again: no Update button, no count.
-    const skipped = auto && model.action?.digest !== undefined && auto.skippedDigests.includes(model.action.digest) ? auto : null;
+    const skipped = isSkippedRelease(auto, model.action?.digest) ? auto : null;
     const offered = model.action?.kind === "update" && !skipped;
-    const held = offered && auto?.held && auto.held.digest === model.action?.digest ? auto.held : null;
+    const { held, waits } = offered ? updateWaitsForPerson(input.autoUpdate ?? null, auto, model.action?.digest) : { held: null, waits: false };
     const skippedAt = auto?.skipped?.at;
     const date = input.formatDate;
     const updateBlock = model.activationState === "update_available" && model.hostBlockReason
@@ -98,7 +98,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       canUpdate: offered && Boolean(model.action?.digest),
       autoUpdateKnown: input.autoUpdate != null,
       ...(auto?.blocked ? { blocked: true } : {}),
-      needsYou: Boolean(auto?.blocked && offered) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
+      needsYou: waits,
       held,
       failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest && date
         ? couldntInstallUpdate(date(auto.installFailed.at)) : null,

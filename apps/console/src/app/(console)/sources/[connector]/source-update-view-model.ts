@@ -3,7 +3,7 @@ import { readServerData } from "../../lib/server-read.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
-import { autoUpdateFor } from "../../lib/connector-auto-update-contract.ts";
+import { autoUpdateFor, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
@@ -31,11 +31,11 @@ export async function buildSourceUpdateModel(
   const auto = autoUpdateFor(autoUpdate, connectorId, target?.connector_key, current?.connector_id);
   // A blocked source with no newer release has nothing to review and nothing to press, so the page says nothing.
   if (!target || !current || target.digest === current.digest ||
-      new Set(targets.map((entry) => entry.digest)).size !== 1 || auto?.skippedDigests.includes(target.digest)) return null;
+      new Set(targets.map((entry) => entry.digest)).size !== 1 || isSkippedRelease(auto, target.digest)) return null;
 
-  // A held release or a blocked automatic update needs the person's review.
-  const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;
-  if (autoUpdate?.enabled === true && !held && !auto?.blocked) return null;
+  // The same rule as the Settings row: an update that installs on its own shows nothing here.
+  const { held, waits } = updateWaitsForPerson(autoUpdate, auto, target.digest);
+  if (!waits) return null;
 
   const otherSources = Object.entries(existingSources.byConnector)
     .filter(([key]) => matches(key))

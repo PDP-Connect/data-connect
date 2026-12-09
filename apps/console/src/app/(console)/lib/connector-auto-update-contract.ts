@@ -114,3 +114,18 @@ export function autoUpdateFor(view: ConnectorAutoUpdateView | null, ...keys: rea
   }
   return null;
 }
+
+/** Whether this release was skipped for good (it stopped a sync). A skipped release is never offered. */
+export function isSkippedRelease(auto: SourceAutoUpdateView | null, digest: string | undefined): boolean {
+  return auto !== null && digest !== undefined && auto.skippedDigests.includes(digest);
+}
+
+/**
+ * Whether an update the page would offer waits for the person, and the hold that says why. One rule for every page:
+ * it waits when the switch is off or not known, when this release is held, or when automatic updates are blocked for the source.
+ * (A skipped release is not offered at all: ask `isSkippedRelease` first.)
+ */
+export function updateWaitsForPerson(view: ConnectorAutoUpdateView | null, auto: SourceAutoUpdateView | null, digest: string | undefined): { held: HeldUpdateView | null; waits: boolean } {
+  const held = auto?.held && auto.held.digest === digest ? auto.held : null;
+  return { held, waits: view?.enabled !== true || held !== null || Boolean(auto?.blocked) };
+}
