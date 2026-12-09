@@ -737,7 +737,9 @@ test("setup, approval and consent cards show no codes, flags or ISO times", () =
     ),
   ];
   // RAISE rule 1: changed route details use a separate approval action label.
-  assert.match(html[1] ?? "", /Use the new details/);
+  assert.match(html[1] ?? "", /Approve again/);
+  assert.match(html[1] ?? "", /I approve this connection again\./);
+  assert.doesNotMatch(html[1] ?? "", /changed details|new details/, "the approval claims no change");
   assert.match(html[1] ?? "", /DataConnect asks you to approve this connection again\. Nothing about it has changed unless it says so below\./);
   assert.doesNotMatch(html[1] ?? "", /Turn on again/);
   for (const markup of html) {

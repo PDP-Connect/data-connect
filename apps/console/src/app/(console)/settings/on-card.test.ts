@@ -1228,10 +1228,16 @@ test("a kept route that waits for approval again says so, offers Review changes,
     assert.doesNotMatch(text(), /stopped working|Turn on again|Check again/, "nothing stopped, so no stopped sentence and no button that restarts it");
     assert.doesNotMatch(text(), /DataConnect was updated/, "the reason sits above the approval, not on the card");
     await press(/^Review changes$/);
-    const approval = container.querySelector('section[aria-label="Changed details approval"]');
+    const approval = container.querySelector('section[aria-label="Approval again"]');
     assert.ok(approval, "the approval opens");
     const first = [...approval.children].map((node) => node.textContent);
     assert.deepEqual(first.slice(0, 2), ["Approve this connection again", line], "the line is the first thing above the approval");
     assert.match(approval.textContent ?? "", /Connects to: 127\.0\.0\.1:37807/, "the approval still shows its facts");
+    assert.doesNotMatch(approval.textContent ?? "", /changed details|new details/, "nothing says the details changed when they may not have");
+    const box = approval.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.equal(box?.closest("label")?.textContent?.trim(), "I approve this connection again.");
+    const button = [...approval.querySelectorAll("button")].find((node) => node.textContent === "Approve again");
+    assert.ok(button, "the button says Approve again");
+    assert.equal(button.disabled, true, "it stays off until the box is ticked");
   }, t);
 });

@@ -204,6 +204,9 @@ export const CHECKING_LINE = "Checking that the address works…";
 /** Above the approval a kept route asks for again, for instance after an update: why it asks, and that nothing else moved. */
 export const REAPPROVE_LINE =
   "DataConnect asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+/** The tick box and the button of that approval. They claim no change: the details may be the same. */
+export const REAPPROVE_CHECKBOX = "I approve this connection again.";
+export const REAPPROVE_BUTTON = "Approve again";
 /** Under "Needs your action" on a route that waits for that approval. */
 export const REAPPROVE_SENTENCE = "Review this connection and approve it again to keep using it.";
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
