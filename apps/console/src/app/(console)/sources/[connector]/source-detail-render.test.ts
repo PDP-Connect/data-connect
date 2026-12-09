@@ -193,7 +193,7 @@ test("a service connected twice is its full name in the title, and breaks after 
   const { window } = await renderDemo("heading-account-wrap");
   const header = window.document.querySelector("header.rr-g-page__head");
   const title = header?.querySelector("h1");
-  assert.equal(title?.textContent, `Northwind - ${longAccountName}`);
+  assert.equal(title?.textContent, `Northwind · ${longAccountName}`);
   assert.equal(header?.querySelector(".rr-g-page__source-account"), null, "one name, not a title with a second line");
   assert.deepEqual(
     [...(title?.querySelectorAll("wbr") ?? [])].map((point) => point.previousSibling?.textContent?.slice(-1)),
@@ -691,10 +691,11 @@ test("one name for the source: the service when it is connected once, the full n
   assert.match(one.body.textContent ?? "", /Remove Northwind\b/);
   const two = (await renderDemo("two-accounts")).window.document;
   const text = (two.body.textContent ?? "").replace(/\s+/gu, " ");
-  assert.equal(two.querySelector("h1")?.textContent, "Northwind - Work", "the title");
-  assert.match(two.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ?? "", /Northwind - Work/, "the breadcrumb");
-  assert.match(text, /Remove Northwind - Work/, "the Remove button");
-  assert.match(text, /Stops syncing Northwind - Work\./, "the sentence under it");
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind · Work", "the title");
+  assert.ok(two.querySelector("h1 bdi.rr-source-name"), "the title is drawn by the shared name, which wraps at @, . and - and never cuts it");
+  assert.match(two.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ?? "", /Northwind · Work/, "the breadcrumb");
+  assert.match(text, /Remove Northwind · Work/, "the Remove button");
+  assert.match(text, /Stops syncing Northwind · Work\./, "the sentence under it");
   assert.doesNotMatch(text, /Stops syncing Northwind\./, "no sentence names only the service");
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");

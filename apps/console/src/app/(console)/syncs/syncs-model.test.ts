@@ -1877,8 +1877,8 @@ test("sync lists name each source by the one shared name: the service once, the 
   const home = steam("cin_home", "Home");
   const runs = [run({ connection_id: "cin_work", run_id: "run_work" }), run({ connection_id: "cin_home", last_at: "2026-06-13T04:00:05Z", run_id: "run_home" })];
   const twice = buildSyncsViewModel({ connectors: [work, home], runs });
-  assert.deepEqual(twice.groups.map((group) => group.name).sort(), ["Steam - Home", "Steam - Work"]);
-  assert.deepEqual(twice.recentSyncs.map((entry) => entry.connectionName).sort(), ["Steam - Home", "Steam - Work"]);
+  assert.deepEqual(twice.groups.map((group) => group.name).sort(), ["Steam · Home", "Steam · Work"]);
+  assert.deepEqual(twice.recentSyncs.map((entry) => entry.connectionName).sort(), ["Steam · Home", "Steam · Work"]);
   const once = buildSyncsViewModel({ connectors: [work], runs: [runs[0]!] });
   assert.deepEqual(once.groups.map((group) => group.name), ["Steam"]);
   assert.deepEqual(once.recentSyncs.map((entry) => entry.connectionName), ["Steam"]);
@@ -1892,6 +1892,6 @@ test("sync list names reach the setup-in-progress cards too", () => {
     ],
     runs: [],
   });
-  assert.deepEqual(model.pendingSetupCards.map((card) => card.name), ["Steam - Work"]);
-  assert.deepEqual(model.groups.map((group) => group.name), ["Steam - Home"]);
+  assert.deepEqual(model.pendingSetupCards.map((card) => card.name), ["Steam · Work"]);
+  assert.deepEqual(model.groups.map((group) => group.name), ["Steam · Home"]);
 });

@@ -34,7 +34,7 @@ test("the inspector names its source as the lists do: the service when connected
   assert.equal(once?.connectionSourceName, "Steam");
   assert.equal(once?.connectionServiceName, "Steam");
   const twice = await buildPeek(peekOf("cin_room"), new Map([[room.connection_id, room], [lounge.connection_id, lounge]]), dataSource, "http://rs");
-  assert.equal(twice?.connectionSourceName, "Steam - Game room");
+  assert.equal(twice?.connectionSourceName, "Steam · Game room");
   assert.equal(twice?.connectionServiceName, "Steam");
 });
 
@@ -107,16 +107,16 @@ test("one connected account: the facet and its feed row carry the service name",
 
 test("two or three connected accounts: every facet and every row carries 'Service - Account', and the ids that key links and filters stay put", async () => {
   const two = await namesOf([steam("cin_room", "Game room"), steam("cin_lounge", "Lounge")]);
-  assert.deepEqual(two.facets, [["cin_room", "Steam - Game room"], ["cin_lounge", "Steam - Lounge"]].sort((a, b) => (a[1] ?? "").localeCompare(b[1] ?? "")));
-  assert.deepEqual(new Map(two.rows), new Map([["cin_room", "Steam - Game room"], ["cin_lounge", "Steam - Lounge"]]));
+  assert.deepEqual(two.facets, [["cin_room", "Steam · Game room"], ["cin_lounge", "Steam · Lounge"]].sort((a, b) => (a[1] ?? "").localeCompare(b[1] ?? "")));
+  assert.deepEqual(new Map(two.rows), new Map([["cin_room", "Steam · Game room"], ["cin_lounge", "Steam · Lounge"]]));
   const three = await namesOf([steam("cin_room", "Game room"), steam("cin_lounge", "Lounge"), steam("cin_attic", "Attic")]);
-  assert.deepEqual(new Map(three.rows), new Map([["cin_room", "Steam - Game room"], ["cin_lounge", "Steam - Lounge"], ["cin_attic", "Steam - Attic"]]));
+  assert.deepEqual(new Map(three.rows), new Map([["cin_room", "Steam · Game room"], ["cin_lounge", "Steam · Lounge"], ["cin_attic", "Steam · Attic"]]));
   assert.deepEqual(new Map(three.facets), new Map(three.rows));
 });
 
 test("an explicit account label wins over the saved name when the service is connected twice", async () => {
   const { rows } = await namesOf([steam("cin_room", "Game room", { display_name: "Steam - old nickname" }), steam("cin_lounge", "Lounge")]);
-  assert.equal(new Map(rows).get("cin_room"), "Steam - Game room");
+  assert.equal(new Map(rows).get("cin_room"), "Steam · Game room");
 });
 
 test("another service's connections do not make this service look doubled", async () => {
@@ -130,7 +130,20 @@ test("a partly loaded inventory never claims one account when the rest are unrea
   const lone = await namesOf([steam("cin_room", "Game room", { display_name: "Game room" })], true);
   assert.deepEqual(lone.rows, [["cin_room", "Game room"]]);
   const seenTwice = await namesOf([steam("cin_room", "Game room"), steam("cin_lounge", "Lounge")], true);
-  assert.deepEqual(new Map(seenTwice.rows), new Map([["cin_room", "Steam - Game room"], ["cin_lounge", "Steam - Lounge"]]));
+  assert.deepEqual(new Map(seenTwice.rows), new Map([["cin_room", "Steam · Game room"], ["cin_lounge", "Steam · Lounge"]]));
+});
+
+test("unnamed connections: a lone one is the service alone, two are told apart by the day each was added, on facets and rows alike", async () => {
+  const unnamed = (id: string, addedAt: string): RefConnectorIdentitySummary => {
+    const { connection_account_label: _label, ...rest } = steam(id, "");
+    return { ...rest, connection_added_at: addedAt, display_name: "Steam" };
+  };
+  const lone = await namesOf([unnamed("cin_a", "2026-12-09T12:00:00Z")]);
+  assert.deepEqual(lone.facets, [["cin_a", "Steam"]]);
+  assert.deepEqual(lone.rows, [["cin_a", "Steam"]]);
+  const two = await namesOf([unnamed("cin_a", "2026-12-09T12:00:00Z"), unnamed("cin_b", "2026-11-03T12:00:00Z")]);
+  assert.deepEqual(new Map(two.rows), new Map([["cin_a", "Steam · added Dec 9"], ["cin_b", "Steam · added Nov 3"]]));
+  assert.deepEqual(new Map(two.facets), new Map(two.rows));
 });
 
 test("naming changes no request: the feed is asked for the same records whatever the names are", async () => {

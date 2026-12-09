@@ -587,6 +587,35 @@ test("one requested account shows its name, and a number when another connection
 	}
 });
 
+test("an account with no name carries its added date only when another unnamed account of the service needs telling apart", async () => {
+	for (const scenario of ["alone", "beside a named one", "beside an unnamed one"]) {
+		const caps = {
+			canonicalConnectorKey: (id: string) => id,
+			getConnectorManifest: async () => ({
+				display_name: "Spotify",
+				source_declaration: { source: { id: "spotify", kind: "connector" } },
+			}),
+			listActiveBindingsForGrant: async () => {
+				const first = { connectorInstanceId: "cin_spotify_1", display_name: "", createdAt: "2026-03-03T12:00:00Z" };
+				const second = { connectorInstanceId: "cin_spotify_2", display_name: scenario === "beside a named one" ? "Work" : "", createdAt: "2026-03-09T12:00:00Z" };
+				return scenario === "alone" ? [first] : [first, second];
+			},
+			projectBindingForWire: (binding: { connectorInstanceId: string; display_name: string }) => ({
+				connection_id: binding.connectorInstanceId,
+				display_name: binding.display_name,
+			}),
+		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+		const lookup = createConsentSourceNameLookup(caps);
+		for (const pending of [SINGLE_PENDING, PENDING]) {
+			const response = await invoke(mount(lookup, pending), "GET /consent", "html");
+			assert.equal(response.statusCode, 200);
+			const html = String(response.body).replace(/<\/?bdi>/gu, "");
+			const expected = { alone: "", "beside a named one": "", "beside an unnamed one": "added Mar 3" }[scenario];
+			assert.deepEqual(Object.values(accountLines(html)), [expected], scenario);
+		}
+	}
+});
+
 test("default frozen continuous review distinguishes omitted, null and dated expiry", async () => {
 	for (const expiry of [undefined, null, "2027-01-02T12:00:00Z"]) {
 		const pending = structuredClone(PENDING);

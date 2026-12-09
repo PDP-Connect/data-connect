@@ -303,3 +303,18 @@ test("filterSourceGroups recomputes the group total over the surviving streams",
   const filtered = filterSourceGroups(groups, "channels");
   assert.equal(filtered[0]?.loadedTotal, 1);
 });
+
+test("a source group carries the one shared name as given, and the filter finds it by the account part", () => {
+  const steam = con("conn_steam_home", "steam", "Steam · weekly-shopping@example.com", ["games"]);
+  const lone = con("conn_github", "github", "GitHub", ["repos"]);
+  const groups = computeSourceGroupedStreamFacets({
+    connections: [steam, lone],
+    excludeStreams: [],
+    feed: [entry("conn_steam_home", "games"), entry("conn_github", "repos")],
+    passes: ALL,
+    selectedConnectionIds: [],
+    selectedStreams: [],
+  });
+  assert.deepEqual(groups.map((group) => group.displayName).sort(), ["GitHub", "Steam · weekly-shopping@example.com"]);
+  assert.deepEqual(filterSourceGroups(groups, "shopping@example").map((group) => group.connectionId), ["conn_steam_home"]);
+});
