@@ -915,10 +915,9 @@ async function renderHostedMcpPickerValidationPage(
     // needs the reason, not a replacement page.
     return res.status(400).json({ error: "invalid_request", error_description: message });
   }
-  const ownerSubjectId = consentScopeFromRequest(req).personId;
   const csrfToken = ctx.ensureCsrfToken(req, res);
   const html = await renderHostedMcpSourceSelection(
-    ownerSubjectId,
+    consentScopeFromRequest(req),
     req.body || {},
     csrfToken,
     ctx.providerName,
@@ -988,7 +987,7 @@ async function rejectIfHostedMcpReviewDigestStale(
   req: RouteRequest,
   res: RouteResponse,
   body: Record<string, unknown>,
-  ownerSubjectId: string,
+  person: PersonScope,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
 ): Promise<boolean> {
@@ -999,7 +998,7 @@ async function rejectIfHostedMcpReviewDigestStale(
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   let freshDigest: string;
   try {
-    freshDigest = await resolveHostedMcpPickerSnapshotDigest(ctx.consentPickerCaps, ownerSubjectId, clientDisplay);
+    freshDigest = await resolveHostedMcpPickerSnapshotDigest(ctx.consentPickerCaps, person, clientDisplay);
   } catch {
     await renderHostedMcpPickerValidationPage(
       req,
@@ -1031,7 +1030,7 @@ async function renderHostedMcpChallengePicker(
 ): Promise<unknown> {
   const client = challenge.client as OAuthClient;
   return res.send(await renderHostedMcpSourceSelection(
-    challenge.ownerSubjectId,
+    consentScopeFromRequest(req),
     { ...challenge.authorizeParams, consent_challenge: challenge.id },
     ctx.ensureCsrfToken(req, res),
     ctx.providerName,
@@ -1379,7 +1378,7 @@ async function handleHostedMcpPackageApproval(
 
   const ownerSubjectId = consentScopeFromRequest(req).personId;
 
-  if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
+  if (await rejectIfHostedMcpReviewDigestStale(req, res, body, consentScopeFromRequest(req), client, ctx)) {
     return;
   }
 
@@ -1524,13 +1523,14 @@ function submittedStreamFields(value: unknown): Map<string, string[]> {
  *    recomputation and bind nothing.
  */
 async function buildChallengeApprovalBody(
+  person: PersonScope,
   challenge: ConsentChallengeRecord,
   submitted: Record<string, unknown>,
   ctx: MountAsAuthorizeContext
 ): Promise<Record<string, unknown>> {
   const model = await buildHostedMcpConsentChallengeModel(
     challenge.id,
-    challenge.ownerSubjectId,
+    person,
     ctx.consentPickerCaps,
     ctx.consentUi,
     toPendingGrantRequestClient(challenge.client as OAuthClient),
@@ -1855,7 +1855,6 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = typeof body.consent_challenge === "string" ? body.consent_challenge.trim() : "";
       if (!id) return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
       const scope = consentScopeFromRequest(req);
-      const ownerSubjectId = scope.personId;
       const challenge = await consentChallengeStore.readPending(scope, id);
       if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
       // The saved decision fixes the length; a posted length would be ignored, so refuse it.
@@ -1880,7 +1879,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ...req,
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
-      if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
+      if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, scope, client, ctx)) return;
       return await issueHostedMcpDecision(req, res, withIssuerOfRequest(ctx, req), {
         clientId,
         redirectUri,
@@ -1984,7 +1983,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       }
       const model = await buildHostedMcpConsentChallengeModel(
         challenge.id,
-        challenge.ownerSubjectId,
+        consentScopeFromRequest(req),
         ctx.consentPickerCaps,
         ctx.consentUi,
         toPendingGrantRequestClient(challenge.client as OAuthClient),
@@ -2009,7 +2008,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         }
         // Resolve and validate before consuming, so invalid decisions can be
         // corrected. The shared issuer atomically consumes just before minting.
-        const body = await buildChallengeApprovalBody(challenge, submitted, ctx);
+        const body = await buildChallengeApprovalBody(consentScopeFromRequest(req), challenge, submitted, ctx);
         const { response, redirectUrl } = captureRedirectResponse(res);
         const boundRequest = { ...req, body, wantsJson: true };
         await handleHostedMcpPackageApproval(

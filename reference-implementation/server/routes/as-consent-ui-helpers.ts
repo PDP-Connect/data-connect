@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import type { PersonScope } from "../person-scope.ts";
 import {
   connectionAccountLabels,
   approvalAppName,
@@ -122,7 +123,12 @@ export interface ConsentPickerCapabilities {
    * grantable (`HostedMcpPickerRow.streams` stays the full manifest list, so
    * an owner can still pre-authorize a stream with no data yet).
    */
-  listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  listStreamsWithRecords: (opts: {
+    connectorId: string;
+    connectorInstanceId: string | null;
+    /** The signed-in person whose holdings the count describes; the read covers only their connections. */
+    person: PersonScope;
+  }) => Promise<string[]>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -748,10 +754,10 @@ function computeHostedMcpPickerSnapshotDigest(
  */
 export async function resolveHostedMcpPickerSnapshotDigest(
   caps: ConsentPickerCapabilities,
-  ownerSubjectId: string,
+  person: PersonScope,
   client: HostedMcpPickerSnapshotClientFacts | null
 ): Promise<string> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
+  const rows = await listHostedMcpPickerRows(caps, person);
   return computeHostedMcpPickerSnapshotDigest(rows, client);
 }
 
@@ -888,7 +894,7 @@ async function resolveConsentClientLogo(
 
 export async function buildHostedMcpConsentChallengeModel(
   challenge: string,
-  ownerSubjectId: string,
+  person: PersonScope,
   caps: ConsentPickerCapabilities,
   ui: ConsentUiRenderer,
   client: PendingGrantRequest["client"] | null,
@@ -900,7 +906,7 @@ export async function buildHostedMcpConsentChallengeModel(
   redirectUri: string | null = null,
   clientLogoFetchOptions?: FetchClientLogoOptions
 ): Promise<HostedMcpConsentChallengeModel> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
+  const rows = await listHostedMcpPickerRows(caps, person);
   const clientDisplay = client ? buildConsentClientDisplay(client, ui) : null;
   // `displayName`, not `titleName`: spec-core.md:673 requires the resolved
   // display name when the metadata carries one, with `client_id` only as the
@@ -1018,9 +1024,10 @@ export async function buildHostedMcpConsentChallengeModel(
  */
 async function buildConnectorPickerRows(
   connectorId: string,
-  ownerSubjectId: string,
+  person: PersonScope,
   caps: ConsentPickerCapabilities
 ): Promise<HostedMcpPickerRow[]> {
+  const ownerSubjectId = person.personId;
   const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
   if (!manifest) {
     return [];
@@ -1080,7 +1087,7 @@ async function buildConnectorPickerRows(
       // of any held data), never to the manifest count (which would silently
       // resurrect the bug this fixes).
       const heldStreamNames = new Set(
-        await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null }).catch(() => [])
+        await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null, person }).catch(() => [])
       );
       const heldStreamCount = manifestStreams.reduce(
         (count, stream) => (heldStreamNames.has(stream.name) ? count + 1 : count),
@@ -1337,7 +1344,7 @@ function buildStreamPreview(streams: Array<{ name: string; description: string |
 
 export async function listHostedMcpPickerRows(
   caps: ConsentPickerCapabilities,
-  ownerSubjectId = "owner_local"
+  person: PersonScope
 ): Promise<HostedMcpPickerRow[]> {
   const connectorIds = await caps.listRegisteredConnectorIds();
   const rows: HostedMcpPickerRow[] = [];
@@ -1346,7 +1353,7 @@ export async function listHostedMcpPickerRows(
       continue;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps)));
+    rows.push(...(await buildConnectorPickerRows(connectorId, person, caps)));
   }
   rows.sort((a, b) => {
     const typeOrder = a.connectorTypeLabel.localeCompare(b.connectorTypeLabel);
@@ -3442,7 +3449,7 @@ function buildHostedMcpRetentionSentence(clientName: string): string {
  * when no `authorization_details` or `connector_id` is specified.
  */
 export async function renderHostedMcpSourceSelection(
-  ownerSubjectId: string,
+  person: PersonScope,
   query: AuthorizeQueryParams | null | undefined,
   csrfToken: string,
   providerName: string,
@@ -3464,7 +3471,7 @@ export async function renderHostedMcpSourceSelection(
     connectionsUrl?: string | null;
   } = {}
 ): Promise<string> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
+  const rows = await listHostedMcpPickerRows(caps, person);
 
   // Client identity (client-display:672-677): resolve the same way the
   // reviewed/single-consent pages do, and render it here too — this picker is
