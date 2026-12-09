@@ -6,50 +6,31 @@
  *
  * A stored connector definition declares `capabilities.auth.deployment_config`:
  * the client values its sign-in needs, each optionally read from an
- * environment variable (`env_alias`) and each saved per `identity group` in
- * the provider-app-config store. A definition is data an owner (or a package)
- * adds, so it may only reach values that belong to its own sign-in:
+ * environment variable (`env_alias`) and each saved per identity group in the
+ * provider-app-config store. A definition is data an owner (or a package)
+ * adds, so a value belongs to it only through a shipped connector:
  *
- *  1. Environment variables: only names shaped like a provider app's own
- *     client values, `<PROVIDER>_..._CLIENT_ID | _CLIENT_SECRET |
- *     _REDIRECT_URI`, and never the server's own `PDPP_` or `DATACONNECT_`
- *     names. Every shipped connector's declared names fit this shape.
- *  2. Saved app values: the saved app of an identity group belongs to the
- *     sign-in addresses it was registered for. A definition may use a group
- *     only if it signs in at the same authorization and token addresses as
- *     the group's shipped connectors (when any ship) or, failing that, as
- *     every other registered definition in the group.
+ *  1. Environment variables: a definition may read an env alias only if a
+ *     shipped definition declares that same alias and signs in at the same
+ *     authorization and token addresses. No other server value is reachable.
+ *  2. Saved app values: a saved app belongs to the sign-in addresses it was
+ *     registered for. A definition may use an identity group only if it signs
+ *     in at the same addresses as the group's shipped definitions (when any
+ *     ship) or, failing that, as every other registered definition in the
+ *     group (a group nobody else declares is the definition's own).
  *
  * `providerSignInRefusal` is the only function that decides this. Adding or
  * replacing a definition and Connect both call it; `providerSignInEnv` builds
- * the only environment sign-in ever receives from the same name rule.
+ * the only environment sign-in receives, from the same shipped match.
  */
 
 import { invalidConnectorManifest } from "../connector-manifest-validation.ts";
-
-const PROVIDER_VALUE_ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:CLIENT_ID|CLIENT_SECRET|REDIRECT_URI)$/;
-const SERVER_OWN_ENV_PREFIXES = ["PDPP_", "DATACONNECT_"] as const;
 
 /** Shape of a stored definition this module reads; everything is optional because stored data is untrusted. */
 export interface SignInDefinitionLike {
   readonly capabilities?: { readonly auth?: Record<string, unknown> | null } | null;
   readonly connector_id?: unknown;
   readonly connector_key?: unknown;
-}
-
-export function providerSignInEnvNameAllowed(name: string): boolean {
-  return PROVIDER_VALUE_ENV_NAME.test(name) && !SERVER_OWN_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
-}
-
-/** The only environment a connector's sign-in receives: allowed names, nothing else. */
-export function providerSignInEnv(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
-  const picked: Record<string, string> = {};
-  for (const [name, value] of Object.entries(source)) {
-    if (typeof value === "string" && providerSignInEnvNameAllowed(name)) {
-      picked[name] = value;
-    }
-  }
-  return picked;
 }
 
 function trimmed(value: unknown): string | null {
@@ -95,6 +76,34 @@ function signInAddresses(definition: SignInDefinitionLike): string {
   return JSON.stringify([trimmed(section?.authorization_url), trimmed(section?.token_url)]);
 }
 
+/** The env aliases this definition may read: those declared by shipped definitions that sign in at its addresses. */
+export function providerSignInEnvNames(definition: SignInDefinitionLike, shipped: readonly SignInDefinitionLike[]): ReadonlySet<string> {
+  const section = auth(definition);
+  if (!(trimmed(section?.authorization_url) && trimmed(section?.token_url))) {
+    return new Set();
+  }
+  const own = signInAddresses(definition);
+  return new Set(
+    shipped.filter((other) => signInAddresses(other) === own).flatMap((other) => declaredEnvNames(other))
+  );
+}
+
+/** The only environment a definition's sign-in receives: the values of the env aliases it may read, nothing else. */
+export function providerSignInEnv(
+  source: Readonly<Record<string, string | undefined>>,
+  definition: SignInDefinitionLike,
+  shipped: readonly SignInDefinitionLike[]
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const name of providerSignInEnvNames(definition, shipped)) {
+    const value = source[name];
+    if (typeof value === "string") {
+      picked[name] = value;
+    }
+  }
+  return picked;
+}
+
 export interface SignInPeers {
   /** Definitions that ship with the app. */
   readonly shipped: readonly SignInDefinitionLike[];
@@ -110,9 +119,10 @@ export function providerSignInRefusal(definition: SignInDefinitionLike, peers: S
   if (!declaresSignInValues(definition)) {
     return null;
   }
-  const outside = declaredEnvNames(definition).find((name) => !providerSignInEnvNameAllowed(name));
+  const allowed = providerSignInEnvNames(definition, peers.shipped);
+  const outside = declaredEnvNames(definition).find((name) => !allowed.has(name));
   if (outside !== undefined) {
-    return `This connector's sign-in asks for the setting "${outside}", which a connector's sign-in may not use. A sign-in setting must end in _CLIENT_ID, _CLIENT_SECRET or _REDIRECT_URI and must not start with PDPP_ or DATACONNECT_.`;
+    return `This connector's sign-in asks for the setting "${outside}". A connector's sign-in may read a setting from the server's settings only when a built-in connector uses that setting and signs in at the same addresses. Save the app's values for this connector instead.`;
   }
   const group = effectiveGroup(definition);
   const sharing = (definitions: readonly SignInDefinitionLike[]) =>

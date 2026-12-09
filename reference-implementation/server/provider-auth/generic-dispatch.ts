@@ -47,7 +47,8 @@ interface GenericProviderAuthDispatchOptions {
       secret: string;
     }) => Promise<unknown> | unknown;
   };
-  readonly deploymentConfigResolver: DeploymentConfigResolver;
+  /** The resolver a definition's sign-in reads its values through; it sees only that definition's own values. */
+  readonly deploymentConfigResolverFor: (manifest: ProviderAuthManifestLike) => DeploymentConfigResolver;
   readonly resolveManifest: (connectorId: string) => Promise<ProviderAuthManifestLike | null>;
   /**
    * The sentence to refuse with when the definition names a value outside its own
@@ -130,7 +131,7 @@ function persistenceContextFromSourceBinding(
  */
 export function createGenericProviderAuthDispatch({
   credentialStoreFactory,
-  deploymentConfigResolver,
+  deploymentConfigResolverFor,
   resolveManifest,
   signInRefusal,
 }: GenericProviderAuthDispatchOptions): ProviderAuthExchanger {
@@ -139,14 +140,25 @@ export function createGenericProviderAuthDispatch({
       const manifest = await requireManifest(resolveManifest, connectorId);
       await requireOwnValues(signInRefusal, manifest);
       const adapter = await requireAdapter(manifest, connectorId);
-      return adapter.exchangeCode({ code, deploymentConfigResolver, manifest, redirectUri, state });
+      return adapter.exchangeCode({
+        code,
+        deploymentConfigResolver: deploymentConfigResolverFor(manifest),
+        manifest,
+        redirectUri,
+        state,
+      });
     },
 
     async initiateAuthorization({ connectorId, redirectUri, state }) {
       const manifest = await requireManifest(resolveManifest, connectorId);
       await requireOwnValues(signInRefusal, manifest);
       const adapter = await requireAdapter(manifest, connectorId);
-      return adapter.initiateAuthorization({ deploymentConfigResolver, manifest, redirectUri, state });
+      return adapter.initiateAuthorization({
+        deploymentConfigResolver: deploymentConfigResolverFor(manifest),
+        manifest,
+        redirectUri,
+        state,
+      });
     },
 
     async runInventoryOrTest({ connectorId, tokens }): Promise<ProviderAccount[]> {

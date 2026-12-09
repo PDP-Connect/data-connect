@@ -22,6 +22,7 @@ process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = CREDENTIAL_KEY_VALUE;
 
 const OWNER_PASSWORD_VALUE = "sign-in-values-owner-password-value";
 const SAVED_APP_SECRET_VALUE = "sign-in-values-saved-app-secret-value";
+const GOOGLE_ENV_SECRET_VALUE = "sign-in-values-google-env-secret-value";
 const SAVED_APP_ID_VALUE = "sign-in-values-saved-app-id-value";
 const GOOGLE_GROUP = "shared-google-oauth-app";
 const STORED_KEY = "stored-example";
@@ -108,15 +109,15 @@ function storedDefinition(auth: Record<string, unknown>, version = "0.1.0"): Rec
 }
 
 function signInSection(
-  aliases: readonly [string, string],
+  aliases: readonly [string | null, string | null],
   address: string,
   extra: Record<string, unknown> = {}
 ): Record<string, unknown> {
   return {
     authorization_url: `${address}/authorize`,
     deployment_config: [
-      { env_alias: aliases[0], label: "Client id", logical_key: "client_id", secret: false },
-      { env_alias: aliases[1], label: "Client secret", logical_key: "client_secret", secret: true },
+      { label: "Client id", logical_key: "client_id", secret: false, ...(aliases[0] ? { env_alias: aliases[0] } : {}) },
+      { label: "Client secret", logical_key: "client_secret", secret: true, ...(aliases[1] ? { env_alias: aliases[1] } : {}) },
     ],
     provider_identity_group: `${STORED_KEY}-app`,
     token_url: `${address}/token`,
@@ -143,9 +144,10 @@ test("adding or replacing a definition that names a value outside its own sign-i
   const asUrl = `http://localhost:${server.asPort}`;
 
   const outsideNames = [
-    ["PDPP_CREDENTIAL_ENCRYPTION_KEY", "EXAMPLE_CLIENT_SECRET"],
-    ["EXAMPLE_CLIENT_ID", "PDPP_OWNER_PASSWORD"],
-    ["EXAMPLE_CLIENT_ID", "DATACONNECT_OWNER_PASSWORD"],
+    ["PDPP_CREDENTIAL_ENCRYPTION_KEY", null],
+    [null, "PDPP_OWNER_PASSWORD"],
+    [null, "DATACONNECT_OWNER_PASSWORD"],
+    [null, "GOOGLE_OAUTH_CLIENT_SECRET"],
   ] as const;
   for (const aliases of outsideNames) {
     const added = await postJson(`${asUrl}/connectors`, storedDefinition(signInSection(aliases, standIn.address)));
@@ -156,13 +158,13 @@ test("adding or replacing a definition that names a value outside its own sign-i
 
   const ownApp = await postJson(
     `${asUrl}/connectors`,
-    storedDefinition(signInSection(["EXAMPLE_CLIENT_ID", "EXAMPLE_CLIENT_SECRET"], standIn.address))
+    storedDefinition(signInSection([null, null], standIn.address))
   );
   assert.equal(ownApp.status, 201, ownApp.text);
 
   const replaced = await postJson(
     `${asUrl}/connectors`,
-    storedDefinition(signInSection(["EXAMPLE_CLIENT_ID", "PDPP_OWNER_PASSWORD"], standIn.address), "0.1.1")
+    storedDefinition(signInSection([null, "PDPP_OWNER_PASSWORD"], standIn.address), "0.1.1")
   );
   assert.equal(replaced.status, 400, replaced.text);
   const kept = await call(`${asUrl}/connectors/${STORED_KEY}`);
@@ -171,7 +173,7 @@ test("adding or replacing a definition that names a value outside its own sign-i
   const borrowingGoogle = await postJson(
     `${asUrl}/connectors`,
     storedDefinition(
-      signInSection(["EXAMPLE_CLIENT_ID", "EXAMPLE_CLIENT_SECRET"], standIn.address, { provider_identity_group: GOOGLE_GROUP }),
+      signInSection([null, null], standIn.address, { provider_identity_group: GOOGLE_GROUP }),
       "0.1.2"
     )
   );
@@ -183,12 +185,12 @@ test("Connect on a definition stored earlier that names a value outside its own 
   const standIn = await startStandIn();
   const server = await startFreshServer();
   process.env.PDPP_OWNER_PASSWORD = OWNER_PASSWORD_VALUE;
-  process.env.EXAMPLE_CLIENT_ID = "own-client-id-value";
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = GOOGLE_ENV_SECRET_VALUE;
   t.after(async () => {
     // biome-ignore lint/performance/noDelete: assigning undefined would leave the string "undefined" in process.env.
     delete process.env.PDPP_OWNER_PASSWORD;
     // biome-ignore lint/performance/noDelete: same.
-    delete process.env.EXAMPLE_CLIENT_ID;
+    delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
     await closeServer(server);
     await standIn.close();
   });
@@ -213,9 +215,13 @@ test("Connect on a definition stored earlier that names a value outside its own 
       ),
     },
     {
+      label: "names a setting a built-in connector uses, but signs in elsewhere",
+      manifest: storedDefinition(signInSection(["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"], standIn.address)),
+    },
+    {
       label: "names another connector's saved app",
       manifest: storedDefinition(
-        signInSection(["EXAMPLE_CLIENT_ID", "EXAMPLE_CLIENT_SECRET"], standIn.address, {
+        signInSection([null, null], standIn.address, {
           provider_identity_group: GOOGLE_GROUP,
         })
       ),
@@ -226,7 +232,13 @@ test("Connect on a definition stored earlier that names a value outside its own 
     const connect = await postJson(`${asUrl}/_ref/connectors/${STORED_KEY}/provider-auth-initiate`, {});
     assert.equal(connect.status, 400, `${label}: ${connect.text}`);
     assert.equal(connect.body.error.code, "provider_sign_in_values_refused", label);
-    for (const secret of [CREDENTIAL_KEY_VALUE, OWNER_PASSWORD_VALUE, SAVED_APP_SECRET_VALUE, SAVED_APP_ID_VALUE]) {
+    for (const secret of [
+      CREDENTIAL_KEY_VALUE,
+      OWNER_PASSWORD_VALUE,
+      GOOGLE_ENV_SECRET_VALUE,
+      SAVED_APP_SECRET_VALUE,
+      SAVED_APP_ID_VALUE,
+    ]) {
       assert.ok(!connect.text.includes(secret), `${label}: the response must not hold a server value`);
     }
     assert.equal(standIn.requests.length, 0, `${label}: nothing was sent to the sign-in address`);

@@ -15,7 +15,6 @@ import test from "node:test";
 import { createGenericProviderAuthDispatch } from "../server/provider-auth/generic-dispatch.ts";
 import {
   providerSignInEnv,
-  providerSignInEnvNameAllowed,
   providerSignInRefusal,
   type SignInDefinitionLike,
 } from "../server/provider-auth/provider-sign-in-values.ts";
@@ -30,6 +29,11 @@ function withSignIn(definition: SignInDefinitionLike): boolean {
   return Array.isArray(declared) && declared.length > 0;
 }
 
+const SIGN_IN_AT_EXAMPLE = {
+  authorizationUrl: "https://sign-in.example.test/authorize",
+  tokenUrl: "https://sign-in.example.test/token",
+} as const;
+
 function storedDefinition(overrides: {
   readonly aliases?: readonly string[];
   readonly authorizationUrl?: string;
@@ -37,17 +41,18 @@ function storedDefinition(overrides: {
   readonly key?: string;
   readonly tokenUrl?: string;
 }): SignInDefinitionLike {
+  const aliases = overrides.aliases ?? [];
   return {
     capabilities: {
       auth: {
-        authorization_url: overrides.authorizationUrl ?? "https://sign-in.example.test/authorize",
-        deployment_config: (overrides.aliases ?? ["EXAMPLE_CLIENT_ID", "EXAMPLE_CLIENT_SECRET"]).map((alias, index) => ({
-          env_alias: alias,
-          logical_key: index === 0 ? "client_id" : "client_secret",
+        authorization_url: overrides.authorizationUrl ?? SIGN_IN_AT_EXAMPLE.authorizationUrl,
+        deployment_config: ["client_id", "client_secret"].map((logicalKey, index) => ({
+          logical_key: logicalKey,
+          ...(aliases[index] === undefined ? {} : { env_alias: aliases[index] }),
         })),
         exchanger_kind: "oauth2_generic",
         ...(overrides.group === undefined ? {} : { provider_identity_group: overrides.group }),
-        token_url: overrides.tokenUrl ?? "https://sign-in.example.test/token",
+        token_url: overrides.tokenUrl ?? SIGN_IN_AT_EXAMPLE.tokenUrl,
       },
     },
     connector_key: overrides.key ?? "stored-example",
@@ -68,45 +73,66 @@ test("every shipped definition with a generic sign-in is accepted against the sh
   }
 });
 
-test("every environment name a shipped definition declares is allowed by the name rule", () => {
-  for (const definition of shipped.filter(withSignIn)) {
-    const declared = definition.capabilities?.auth?.deployment_config as { env_alias?: string }[];
-    for (const entry of declared) {
-      if (entry.env_alias !== undefined) {
-        assert.equal(providerSignInEnvNameAllowed(entry.env_alias), true, `${entry.env_alias} must be allowed`);
-      }
-    }
+function shippedAliases(): { readonly alias: string; readonly definition: SignInDefinitionLike }[] {
+  return shipped.flatMap((definition) =>
+    ((definition.capabilities?.auth?.deployment_config ?? []) as { env_alias?: string }[]).flatMap((entry) =>
+      entry.env_alias === undefined ? [] : [{ alias: entry.env_alias, definition }]
+    )
+  );
+}
+
+test("a setting a shipped definition uses is refused for a definition that signs in elsewhere", () => {
+  const aliases = shippedAliases();
+  assert.ok(aliases.length > 0, "shipped definitions declare settings");
+  for (const { alias } of aliases) {
+    const refusal = providerSignInRefusal(storedDefinition({ aliases: ["EXAMPLE_CLIENT_ID", alias] }), {
+      registered: [],
+      shipped,
+    });
+    assert.ok(refusal?.includes(`"${alias}"`), `${alias} named by a definition signing in elsewhere must be refused`);
   }
 });
 
-test("names outside a provider's own client values are refused, whatever they hold", () => {
+test("a setting no shipped definition uses is refused whatever it holds", () => {
   for (const name of [
     "PDPP_OWNER_PASSWORD",
     "PDPP_CREDENTIAL_ENCRYPTION_KEY",
-    "PDPP_RS_INTROSPECTION_CLIENT_SECRET",
     "DATACONNECT_OWNER_PASSWORD",
     "DATABASE_URL",
     "PATH",
-    "client_secret",
-    "CLIENT_SECRET",
-    "EXAMPLE_CLIENT_SECRET_EXTRA",
+    "EXAMPLE_CLIENT_SECRET",
   ]) {
-    assert.equal(providerSignInEnvNameAllowed(name), false, `${name} must not be a sign-in value name`);
-    const refusal = providerSignInRefusal(storedDefinition({ aliases: ["EXAMPLE_CLIENT_ID", name] }), NO_PEERS);
-    assert.ok(refusal?.includes(`"${name}"`), `a definition naming ${name} must be refused with a sentence`);
+    const refusal = providerSignInRefusal(storedDefinition({ aliases: [name] }), { registered: [], shipped });
+    assert.ok(refusal?.includes(`"${name}"`), `${name} must be refused with a sentence`);
   }
 });
 
-test("the environment handed to sign-in holds only names the rule allows", () => {
-  const handed = providerSignInEnv({
+test("a definition that signs in at a shipped definition's own addresses may read that definition's settings", () => {
+  const [{ alias, definition }] = shippedAliases() as [{ alias: string; definition: SignInDefinitionLike }];
+  const section = definition.capabilities?.auth as Record<string, string>;
+  const sameAddresses = storedDefinition({
+    aliases: [alias],
+    authorizationUrl: section.authorization_url as string,
+    key: "same-addresses-example",
+    tokenUrl: section.token_url as string,
+  });
+  assert.equal(providerSignInRefusal(sameAddresses, { registered: [], shipped }), null);
+});
+
+test("the environment handed to sign-in holds only the settings its definition may read", () => {
+  const [{ alias, definition }] = shippedAliases() as [{ alias: string; definition: SignInDefinitionLike }];
+  const source = {
     DATABASE_URL: "database-value",
-    EXAMPLE_CLIENT_ID: "kept-id",
-    EXAMPLE_CLIENT_SECRET: "kept-secret",
+    [alias]: "kept-value",
     PATH: "/bin",
     PDPP_OWNER_PASSWORD: "owner-value",
-    PDPP_RS_INTROSPECTION_CLIENT_SECRET: "introspection-value",
-  });
-  assert.deepEqual(handed, { EXAMPLE_CLIENT_ID: "kept-id", EXAMPLE_CLIENT_SECRET: "kept-secret" });
+  };
+  assert.deepEqual(providerSignInEnv(source, definition, shipped), { [alias]: "kept-value" });
+  assert.deepEqual(
+    providerSignInEnv(source, storedDefinition({ aliases: [alias] }), shipped),
+    {},
+    "a definition signing in elsewhere is handed nothing"
+  );
 });
 
 test("a definition may share a saved app only with definitions that sign in at the same addresses", () => {
@@ -146,7 +172,7 @@ test("connect-time dispatch refuses a stored definition before it reads any valu
   const reads: unknown[] = [];
   const dispatch = createGenericProviderAuthDispatch({
     credentialStoreFactory: () => ({ capture: () => undefined }),
-    deploymentConfigResolver: async (args) => {
+    deploymentConfigResolverFor: () => async (args) => {
       reads.push(args);
       return "value";
     },

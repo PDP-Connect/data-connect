@@ -64,7 +64,7 @@ function buildDispatch() {
         capturedSecrets.push({ connectorInstanceId: args.connectorInstanceId, secret: args.secret });
       },
     }),
-    deploymentConfigResolver: async () => "configured-value",
+    deploymentConfigResolverFor: () => async () => "configured-value",
     resolveManifest: (connectorId) => Promise.resolve(fixtureManifest(connectorId)),
     signInRefusal: () => Promise.resolve(null),
   });

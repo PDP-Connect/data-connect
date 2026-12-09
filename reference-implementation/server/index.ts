@@ -363,7 +363,7 @@ import {
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
 import {
   providerSignInEnv,
-  providerSignInEnvNameAllowed,
+  providerSignInEnvNames,
   providerSignInRefusalFromRegistry,
   type SignInDefinitionLike,
 } from "./provider-auth/provider-sign-in-values.ts";
@@ -3197,13 +3197,18 @@ function buildGenericProviderAuthExchanger(
   credentialStoreFactory: () => ReturnType<typeof createRequestConnectorInstanceCredentialStore>
 ): ProviderAuthExchanger {
   const store = createRequestProviderAppConfigStore();
-  // Sign-in reads environment values only through the provider-sign-in-values name rule,
-  // taken fresh on every read, never the whole process environment.
-  const deploymentConfigResolver: DeploymentConfigResolver = (args) =>
-    createDeploymentConfigResolver({ env: providerSignInEnv(process.env), store })(args);
+  // Sign-in reads environment values only through provider-sign-in-values.ts's rule, taken fresh
+  // on every read for the definition at hand, never the whole process environment.
+  const deploymentConfigResolverFor = (manifest: ProviderAuthManifestLike): DeploymentConfigResolver => {
+    return (args) =>
+      createDeploymentConfigResolver({
+        env: providerSignInEnv(process.env, manifest as SignInDefinitionLike, providerSignInRegistry.loadShipped()),
+        store,
+      })(args);
+  };
   return createGenericProviderAuthDispatch({
     credentialStoreFactory,
-    deploymentConfigResolver,
+    deploymentConfigResolverFor,
     resolveManifest: async (connectorId: string) =>
       (await getConnectorManifest(connectorId)) as unknown as ProviderAuthManifestLike | null,
     signInRefusal: (manifest) =>
@@ -3229,7 +3234,12 @@ function buildGenericProviderAuthExchanger(
 export async function resolveProviderAuthDeploymentEnv(
   manifest: unknown
 ): Promise<Readonly<Record<string, string | undefined>>> {
-  const env: Record<string, string | undefined> = providerSignInEnv(process.env);
+  const env: Record<string, string | undefined> = providerSignInEnv(
+    process.env,
+    manifest as SignInDefinitionLike,
+    providerSignInRegistry.loadShipped()
+  );
+  const mayRead = providerSignInEnvNames(manifest as SignInDefinitionLike, providerSignInRegistry.loadShipped());
   const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
   if (!identityGroup) {
     return env;
@@ -3250,7 +3260,7 @@ export async function resolveProviderAuthDeploymentEnv(
         identityGroup,
         logicalKey: entry.logicalKey,
       });
-      if (value && (entry.envAlias === null || providerSignInEnvNameAllowed(entry.envAlias))) {
+      if (value && (entry.envAlias === null || mayRead.has(entry.envAlias))) {
         env[key] = value;
       }
     })
