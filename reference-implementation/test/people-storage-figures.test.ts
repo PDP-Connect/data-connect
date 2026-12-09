@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   applyRetainedSizeBlobDelta,
   getPersonalRetainedSize,
@@ -55,6 +56,23 @@ async function listing(cookie: string, view = ""): Promise<{ raw: string; body: 
   return { raw, body: JSON.parse(raw) as Listing };
 }
 const FIGURE_FIELDS = /storageBytes|serverStorageBytes/u;
+
+/** Adds a data source for a person, holding nothing. */
+function addSource(person: { connectorId: string; subject: string }, connectorInstanceId: string) {
+  const now = new Date().toISOString();
+  return createRequestConnectorInstanceStore().upsert({
+    connectorId: person.connectorId,
+    connectorInstanceId,
+    createdAt: now,
+    displayName: connectorInstanceId,
+    ownerSubjectId: person.subject,
+    sourceBinding: { kind: "test_account", label: `${connectorInstanceId}@example.invalid` },
+    sourceBindingKey: `${connectorInstanceId}@example.invalid`,
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  });
+}
 const bytesOf = (body: Listing, name: string) => body.people.find((entry) => entry.name === name)?.storageBytes;
 
 test("a member gets no one's total and no server total", async () => {
@@ -93,9 +111,17 @@ test("an admin gets each person's total and the server's total, and nothing fine
   });
   assert.equal(joined.kind, "joined");
 
-  // Never measured: no size and no server total, not 0. A person with no data source stores nothing: 0.
+  // B's new source holds something that was never measured: no size for B and no server total, not 0.
+  // A person with no data source stores nothing: 0.
+  await addSource(B, "cin_people_b_cold");
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 5,
+    connectorId: B.connectorId,
+    connectorInstanceId: "cin_people_b_cold",
+    stream: "attachments",
+  });
   const cold = (await listing(A.sessionCookie)).body;
-  assert.equal(bytesOf(cold, a.name), null);
+  assert.equal(typeof bytesOf(cold, a.name), "number", "A's sources were all measured");
   assert.equal(bytesOf(cold, b.name), null);
   assert.equal(bytesOf(cold, "Cam Empty"), 0, "nothing to measure is a known 0, not never measured");
   assert.equal(cold.serverStorageBytes, null, "no server total while anyone's size was never measured");
@@ -123,6 +149,12 @@ test("an admin gets each person's total and the server's total, and nothing fine
   for (const entry of body.people) {
     assert.equal(bytesOf(managed, entry.name), entry.storageBytes, entry.name);
   }
+
+  // B adds a data source that holds nothing yet: a known 0, so B's size and the server total stay, with no pass.
+  await addSource(B, "cin_people_b_empty");
+  const withEmpty = (await listing(A.sessionCookie)).body;
+  assert.equal(bytesOf(withEmpty, b.name), bBytes, "an empty new source keeps the person's size");
+  assert.equal(withEmpty.serverStorageBytes, body.serverStorageBytes, "and the server total");
 
   // A recount pending after B binds more: B's size stays at the last full measurement.
   await applyRetainedSizeBlobDelta({
@@ -218,7 +250,6 @@ test("deleting the source that first stored a shared file leaves it counted once
   // once and now counts as what B's source keeps.
   for (const moment of ["after the delete", "after the pass"]) {
     if (moment === "after the pass") {
-      // biome-ignore lint/performance/noAwaitInLoops: the pass must run between the two readings.
       await reconcile();
     }
     const later = (await listing(A.sessionCookie)).body;

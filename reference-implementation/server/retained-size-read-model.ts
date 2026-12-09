@@ -690,17 +690,18 @@ export async function listPeopleRetainedBytes(): Promise<Map<string, number | nu
  * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
  * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
  * content-addressed, so two people's connections can bind one blob; `listPeopleRetainedBytes` counts it for both,
- * so the people's sizes can add up to more than this. Null until every owned connection was measured once, the
- * same rule as a person's size. One summary row per connection is read; no record is.
+ * so the people's sizes can add up to more than this. Null until every owned connection was measured once or holds
+ * nothing, the same rule as a person's size. One summary row per connection is read; no record is.
  */
 export async function readServerStoredBytes(): Promise<number | null> {
   const [row] = await sqlAll<{ stored_bytes: number | string | null }>(
-    `SELECT CASE WHEN COUNT(*) = COUNT(r.measured_at) THEN COALESCE(SUM(
-              r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
-              + r.blob_owned_bytes), 0) END AS stored_bytes
-       FROM connector_instances c
-       LEFT JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
-       WHERE c.owner_subject_id IS NOT NULL`
+    `SELECT CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
+              THEN COALESCE(SUM(
+                r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
+                + r.blob_owned_bytes), 0) END AS stored_bytes
+       FROM connector_instances ci
+       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+       WHERE ci.owner_subject_id IS NOT NULL`
   );
   return row?.stored_bytes == null ? null : Number(row.stored_bytes);
 }
