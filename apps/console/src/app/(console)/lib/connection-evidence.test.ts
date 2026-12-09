@@ -1336,7 +1336,7 @@ test("formatSourceHeartbeat never presents a stale status verbatim", () => {
   assert.equal(chip.value, "stale", "beyond the lease the presented health is stale");
   assert.doesNotMatch(chip.label, /starting/, "the dead process's last 'starting' must not be the label");
   assert.match(chip.title, /last said “Starting”/, "but it is retained as dated evidence");
-  assert.match(chip.title, /more than 30 minutes ago/, "and the declared lease is named");
+  assert.match(chip.title, /more than 30 minutes old/, "and the declared lease is named");
 });
 
 test("formatSourceHeartbeat passes a within-lease status through", () => {
@@ -1357,7 +1357,7 @@ test("formatSourceHeartbeat keeps a value it has no name for out of its sentence
     last_heartbeat_status: "warming_up_v9",
   });
   assert.doesNotMatch(`${stale.label} ${stale.title}`, /warming_up_v9/);
-  assert.match(stale.title, /last said something, but that was more than 30 minutes ago/);
+  assert.match(stale.title, /last said something, but that is more than 30 minutes old/);
   const fresh = formatSourceHeartbeat({
     // A value a newer server sends that this console has no name for.
     heartbeat_health: "novel_state" as never,

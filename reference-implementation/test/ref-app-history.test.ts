@@ -15,7 +15,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-test("app history uses the owner gate and rejects invalid UTC distances before reading", async () => {
+test("app history uses the owner gate and rejects malformed UTC offsets before reading", async () => {
   const gate = () => undefined;
   let handlers: unknown[] = [];
   const errors: number[] = [];
@@ -25,7 +25,7 @@ test("app history uses the owner gate and rejects invalid UTC distances before r
     handleError: (_res, error) => { throw error; },
   });
   assert.equal(handlers[0], gate);
-  await (handlers[1] as HistoryHandler)({ query: { first: "2026-11-25", last: "2026-11-25", offset: "10000" } }, { json: () => undefined });
+  await (handlers[1] as HistoryHandler)({ query: { first: "2026-11-25", last: "2026-11-25", offset: "invalid" } }, { json: () => undefined });
   assert.deepEqual(errors, [400]);
 });
 

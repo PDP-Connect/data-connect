@@ -249,7 +249,7 @@ export function readingEntries(
       const by = readingAuthorOf(edge.actorValues, actor);
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}), ...(hasBody && edge.bodyMarkdown ? { markdown: true as const } : {}) });
     }
   }
   return items;

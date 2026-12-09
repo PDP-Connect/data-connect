@@ -588,7 +588,8 @@ test("settings show one explanation per choice, a narrow number, and only useful
 });
 
 
-test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async () => {
+test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
   const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
@@ -908,7 +909,7 @@ test("a schedule that has not produced a sync for days does not read as if all i
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
-  assert.match(html, /It should check about every hour, but the last successful sync was 10 days ago\./);
+  assert.match(html, /It should check about every hour, but the last successful sync was Nov 14\./);
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
 

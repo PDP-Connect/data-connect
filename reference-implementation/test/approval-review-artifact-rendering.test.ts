@@ -512,7 +512,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From 1 Jan 2026 through 1 Jul 2026/);
+      assert.match(html, /From Jan 1, 2026 through Jul 1, 2026/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
       assert.doesNotMatch(html, /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);

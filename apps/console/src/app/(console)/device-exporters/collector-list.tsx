@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { usePersonDate } from "../history/person-date-context.tsx"
 import { PendingButton } from "../components/pending-button.tsx";
 import { ReenrollButton } from "./reenroll-button.tsx";
 import Link from "next/link"
@@ -27,6 +28,7 @@ export function CollectorList({
   referenceBaseUrl?: string
   removeUnusedAction?: (deviceIds: string[]) => Promise<string[]>
 }) {
+  const person = usePersonDate()
   const [removing, setRemoving] = useState<string | null>(null)
   const [sending, stale, unused] = collectorGroups(devices)
   const activeGroups = [sending, stale]
@@ -46,7 +48,7 @@ export function CollectorList({
                 key={device.device_id}
                 label="collector"
                 name={device.display_name || "Your device"}
-                second={`Last heard from ${collectorTime(device.last_heartbeat_at ?? device.last_ingest_at)}`}
+                second={`Last heard from ${collectorTime(device.last_heartbeat_at ?? device.last_ingest_at, person)}`}
               >
                 <div className="rr-g-stack">
                   <div className="rr-g-buttons">

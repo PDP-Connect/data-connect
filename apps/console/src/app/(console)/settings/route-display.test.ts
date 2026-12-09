@@ -23,6 +23,8 @@ import {
 } from "./route-display.ts";
 import { diedRoute, projectCatalogFixture, projectRouteFixture } from "./real-gozar-shapes.fixture.ts";
 
+const PERSON = { language: "en-US", zone: 0 } as const;
+
 // Values copied from the secret-free /v1/owner/reachability/state snapshots of
 // the packaged native walk (plan050 evidence state-snapshots-run2.jsonl, same
 // handle): the server moved the lifecycle to "stale" at validUntil while the
@@ -42,31 +44,31 @@ const releasedRoute: RouteDisplayInput = {
 const utc = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
 
 test("the proof line says how long ago it was checked and never shows an expiry notice", () => {
-  const line = proofLine(staleRoute, Date.parse("2026-11-18T07:08:43.857Z"));
+  const line = proofLine(staleRoute, Date.parse("2026-11-18T07:08:43.857Z"), PERSON);
   assert.equal(line, "Works from the internet · checked just now");
-  assert.equal(proofLine(staleRoute, Date.parse("2026-11-18T07:13:20Z")), "Works from the internet · checked 5 min ago");
+  assert.equal(proofLine(staleRoute, Date.parse("2026-11-18T07:13:20Z"), PERSON), "Works from the internet · checked 5 minutes ago");
   assert.doesNotMatch(line, /expired|Check again|\d{4}-\d{2}-\d{2}T/);
   assert.equal(routeHeadline(staleRoute, "stale", false), "Needs your action");
 });
 
 test("an unverified route is not called working; test data is labelled; no check time is not invented", () => {
-  assert.match(proofLine(releasedRoute, Date.parse("2026-11-18T14:12:04Z")), /^Not confirmed yet · checked 7 hr ago/);
-  assert.match(proofLine(staleRoute, Date.parse("2026-11-18T07:09:00Z"), { synthetic: true }), /^Test data: Works from the internet/);
+  assert.match(proofLine(releasedRoute, Date.parse("2026-11-18T14:12:04Z"), PERSON), /^Not confirmed yet · checked 7 hours ago/);
+  assert.match(proofLine(staleRoute, Date.parse("2026-11-18T07:09:00Z"), { synthetic: true, ...PERSON }), /^Test data: Works from the internet/);
   const unknownTime = { ...staleRoute, verification: { ...staleRoute.verification, observedAt: null } };
-  assert.match(proofLine(unknownTime, 0), /check time unknown/);
+  assert.match(proofLine(unknownTime, 0, PERSON), /check time unknown/);
 });
 
 test("the ended route card omits proof when cleanup is confirmed", () => {
   const now = Date.parse("2026-11-18T07:11:24Z");
-  assert.equal(routeCardProofLine(releasedRoute, now), null);
-  assert.equal(routeCardProofLine(releasedRoute, now, { synthetic: true }), null);
+  assert.equal(routeCardProofLine(releasedRoute, now, PERSON), null);
+  assert.equal(routeCardProofLine(releasedRoute, now, { synthetic: true, ...PERSON }), null);
 });
 
 test("the card never rests on Not confirmed yet: an unverified route has no proof line", () => {
   const now = Date.parse("2026-11-18T07:11:24Z");
   const route = { ...releasedRoute, cleanup: { state: "unconfirmed" } };
-  assert.equal(routeCardProofLine(route, now), null);
-  assert.equal(routeCardProofLine(staleRoute, Date.parse("2026-11-18T07:08:20Z")), "Works from the internet · checked just now");
+  assert.equal(routeCardProofLine(route, now, PERSON), null);
+  assert.equal(routeCardProofLine(staleRoute, Date.parse("2026-11-18T07:08:20Z"), PERSON), "Works from the internet · checked just now");
 });
 
 // The relay library's own words, copied from a fresh install (rehearsal picture 50).
@@ -136,7 +138,7 @@ test("the first check after turning on reads Turning on, with its own line", () 
   const route: RouteDisplayInput = { state: "starting", routeState: "starting", cleanup: { state: "none" }, verification: { status: "unverified", vantage: "this-device", observedAt: null } };
   assert.equal(routeHeadline(route, "checking", false), "Turning on");
   assert.equal(CHECKING_LINE, "Checking that the address works…");
-  assert.equal(routeCardProofLine(route, Date.now()), null);
+  assert.equal(routeCardProofLine(route, Date.now(), PERSON), null);
 });
 
 test("the first check reads Turning on even though the server calls the route unpublished, and a finished check that failed does not", () => {
@@ -324,7 +326,7 @@ test("settled temporary route history shows one quiet session even without an ow
 test("server presentation controls On even when the raw route and lifecycle say verified", () => {
   const route: RouteDisplayInput = { ...staleRoute, presentation: { label: "Unpublished", actions: [], reason: null } };
   assert.equal(routeHeadline(route, "verified", false), "Needs your action");
-  assert.match(proofLine(route, Date.now()), /Not confirmed yet/);
+  assert.match(proofLine(route, Date.now(), PERSON), /Not confirmed yet/);
   assert.equal(routeHeadline({ ...route, presentation: { label: "Verified", actions: [], reason: null } }, "verified", false), "On");
 });
 
