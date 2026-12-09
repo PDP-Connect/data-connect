@@ -220,7 +220,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Name / sign-in name",
+      expect: "Just you so far.",
     }],
   }),
   defineScene({
