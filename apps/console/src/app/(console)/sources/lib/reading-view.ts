@@ -249,7 +249,7 @@ export function readingEntries(
       const by = typeof actor === "string" ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by : null;
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
     }
   }
   return items;

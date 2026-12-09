@@ -30,6 +30,8 @@ test("no page text tells a person to reload or refresh; a retry by hand is a Try
     if (NOT_PAGE_INSTRUCTIONS.some((known) => file.endsWith(known))) continue;
     readFileSync(file, "utf8").split("\n").forEach((line, index) => {
       if (COMMENT.test(line) || /router\.refresh|location\.reload|revalidate|"reload"|\/reload/.test(line)) return;
+      // The pre-script fallback deliberately performs a document reload.
+      if (file.endsWith("/components/bounded-loading.tsx") && line.includes('data-console-reload="" href="">Reload</a>')) return;
       if (TELLS_TO_RELOAD.test(line)) found.push(`${file.slice(CONSOLE_SRC.length + 1)}:${index + 1}`);
     });
   }

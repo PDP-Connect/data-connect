@@ -134,10 +134,16 @@ export const DEVICE_STEPS_LABEL = "What to do";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** No time clause without a usable timestamp. */
-function formatWhen(value: string | null, { now, language = DEFAULT_LANGUAGE, zone, offset }: SourceStatusOptions): string | null {
-  const time = relativeTime(value, { language, now: now.getTime(), zone: zone ?? offset ?? 0 });
-  return time === TIME_NOT_AVAILABLE ? null : time;
+/** The person every time here is worded for: their language and zone, else the default language and the offset (the server's own when none was reported). */
+function personOf(options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): { language: string; zone: PersonZone } {
+  return { language: options.language ?? DEFAULT_LANGUAGE, zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() };
+}
+
+/** One form for "when" on every page: the relative phrase from the one helper ("10 days ago"; a date from 7 days). No time clause without a usable timestamp. */
+function formatWhen(value: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): string | null {
+  if (!value) return null;
+  const phrase = relativeTime(value, { now: options.now.getTime(), ...personOf(options) });
+  return phrase === TIME_NOT_AVAILABLE ? null : phrase;
 }
 
 function action(kind: SourceStatusActionKind, label: string, filled: boolean): SourceStatusAction {
@@ -175,8 +181,8 @@ export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_st
 }
 
 /** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
-export function manualStartWithheldWords(source: RefConnectorSummary, now: Date, name?: string): string | null {
-  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now, name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
+export function manualStartWithheldWords(source: RefConnectorSummary, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, name?: string): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, options.now, personOf(options), name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
   return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
@@ -273,7 +279,8 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
 export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
-function refreshRow(source: RefConnectorSummary, name: string, when: string | null, now: Date): MatchedStatus {
+function refreshRow(source: RefConnectorSummary, name: string, when: string | null, options: SourceStatusOptions): MatchedStatus {
+  const now = options.now;
   const syncedClause = when ? `Last synced ${when}.` : "";
   if (!isScheduled(source.schedule ?? null)) {
     const text = `${when ? `${syncedClause} ` : ""}DataConnect checks ${name} only when you ask.`;
@@ -282,7 +289,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   // Only a next check the server named, and that its scheduler will run, is promised.
   const nextDue = source.schedule?.ineligibility_reason ? null : Date.parse(source.schedule?.next_due_at ?? "");
   if (nextDue !== null && nextDue > now.getTime()) {
-    const next = `Next sync ${formatRelative(new Date(nextDue), now.getTime())}`;
+    const next = `Next sync ${formatRelative(source.schedule?.next_due_at, now.getTime(), personOf(options))}`;
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
@@ -506,7 +513,7 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (code === "records_stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
   if (code === "missing_data" || code === "cannot_collect") return { row: 16, words: withWhen("Trouble syncing"), tone: "plain", action: null , sentence: { text: withWhen("Trouble syncing"), slot: null }, problem: true };
   if (code === "import_complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
-  if (code === "needs_refresh") return refreshRow(source, name, when, options.now);
+  if (code === "needs_refresh") return refreshRow(source, name, when, options);
   if (code === "not_measured") {
     if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
@@ -964,7 +971,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "system_degraded" && code === "needs_refresh") {
     // Nothing stopped: the last copy is old.
-    return refreshRow(source, name, when, options.now);
+    return refreshRow(source, name, when, options);
   }
   if (resolver === "system_degraded") {
     // The run may name a cause even when the server did not.
@@ -992,7 +999,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return unexplained ? saysSyncStopped({ ...degraded }, "unexplained") : { ...degraded };
   }
   if (resolver === "refresh_due") {
-    return refreshRow(source, name, when, options.now);
+    return refreshRow(source, name, when, options);
   }
   if (gap) {
     return gap;
@@ -1085,7 +1092,7 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
 }
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
-  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
+  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(backoff.next_run_at, options.now.getTime(), personOf(options))}` : "";
   if (cause) return `${cause} ${tryAgainOnItsOwn(coming)}`;
   return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
 }
@@ -1139,7 +1146,7 @@ export const firstSyncWords = {
   checkSignIn: "Check the username and password.",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,
   disconnectedNote: `Nothing syncs until you set it up again. ${recordsKept(DEFAULT_LANGUAGE)}`,
-  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result just now.` : "We couldn’t show the result just now.",
+  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
   copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",

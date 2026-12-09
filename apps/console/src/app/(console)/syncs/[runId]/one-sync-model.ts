@@ -3,7 +3,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { needsYouOf } from "@pdpp/display/standing-words";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { clockLabel, sentenceDayLabel, personDay } from "../../history/day-cut.ts";
+import { clockLabel, sentenceDayLabel, personDay, type PersonZone } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
@@ -33,13 +33,13 @@ export interface OneSyncModel {
   viewerIsRunOwner?: boolean;
 }
 /** The sync's source and clock are separate; a missing source lookup never borrows a sibling's account. */
-export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" | "name" | "connector" | "connection">, offset: number, language: string) {
+export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" | "name" | "connector" | "connection">, zone: PersonZone, language: string, now = Date.now()) {
   const source = model.currentSource?.presentation ?? sourcePresentationName({
     id: model.connection ?? "", serviceId: model.connector, service: model.name,
   });
   // The line stands alone under the title, so it starts with a capital like every other line there.
   const time = model.at && Number.isFinite(Date.parse(model.at))
-    ? sentenceCase(`${sentenceDayLabel(personDay(model.at, offset), offset, language)} at ${clockLabel(model.at, offset)}`)
+    ? sentenceCase(`${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`)
     : null;
   return { ...source, time };
 }

@@ -257,6 +257,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 
@@ -8165,8 +8166,9 @@ function connectorImplementationForSummary(
 
 /**
  * The connections' `manual_start` answers: the controller's own, read for every eligible connection at once (see
- * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is not active are not
- * asked: the controller does not start them. A controller without the seam, or a read that fails, gives no answer
+ * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is neither active nor a
+ * draft are not asked: the controller does not start them. A draft is asked, because its first sync (and each retry of
+ * it) is admitted through the setup capability by the same checks as an active connection's manual start. A controller without the seam, or a read that fails, gives no answer
  * (`null`): never "admitted" and never "refused".
  */
 async function readManualStartAdmissions(
@@ -8178,7 +8180,7 @@ async function readManualStartAdmissions(
     return new Map();
   }
   const items = instances
-    .filter((instance) => instance.status === "active" && !isLocalDeviceConnection(instance))
+    .filter((instance) => (instance.status === "active" || instance.status === "draft") && !isLocalDeviceConnection(instance))
     .map((instance) => {
       const manifest = manifestsByConnectorId.get(instance.connectorId);
       return manifest
@@ -10170,7 +10172,7 @@ function pendingGapToRecoveryRow(gap: PendingDetailGapSummary, connectorId: stri
     ...(typeof gap.retryable === "boolean" ? { retryable: gap.retryable } : {}),
     status: typeof gap.status === "string" ? gap.status : null,
     stream: typeof gap.stream === "string" ? gap.stream : null,
-    updated_at: typeof gap.updated_at === "string" ? gap.updated_at : null,
+    updated_at: zoneStoredUtcTimestamp(typeof gap.updated_at === "string" ? gap.updated_at : null),
   };
 }
 

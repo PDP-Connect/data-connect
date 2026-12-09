@@ -12,16 +12,17 @@ import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { startedAgo } from "../../history/day-cut.ts";
+import { relativeTime } from "@pdpp/display/relative-time";
+import type { PersonZone } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { resolveSyncCause, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateBeyond, durationWords, missingRowReason, oneSyncHeading, oneSyncSections, oneSyncSentence, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
+export function OneSyncView({ model, offset, zone = offset, language, now = new Date().getTime(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
-  const heading = oneSyncHeading(m, offset, language);
+  const heading = oneSyncHeading(m, zone, language, now);
   // The one sentence and tone the source page uses for this state, from the shared status words.
   const answer = m.currentSource?.currentAnswer;
   const sourceHref = practice && m.connection
@@ -37,7 +38,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const sentenceFacts = {
     outcome: m.outcome, trigger: m.trigger, viewerIsRunOwner, took, finishedWithGaps: sections.incomplete,
     cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? null },
-    waiting, startedAgo: m.started ? startedAgo(m.started) : null, genericStop: STOPPED_SYNC,
+    waiting, startedAgo: m.started ? relativeTime(m.started, { now, zone, language }) : null, genericStop: STOPPED_SYNC,
   };
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
   const sentence = unexpectedSignIn ? `${oneSyncSentence({ ...sentenceFacts, outcome: "needs_you", waiting: SIGN_IN_PAGE_UNEXPECTED_HEADING })}`

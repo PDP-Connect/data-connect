@@ -22,6 +22,11 @@ export const CONNECTOR_NOT_INSTALLED_CODE = "connector_not_installed";
 /** The reference error code for a run refused because the installed files no longer verify. */
 export const CONNECTOR_INSTALL_INVALID_CODE = "connector_install_invalid";
 
+/** True when the server refused a manual start because the connector must be installed again. */
+export function manualStartNeedsInstall(answer: { readonly admitted: boolean; readonly reason?: string } | null | undefined): boolean {
+  return answer?.admitted === false && (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+}
+
 /** What to tell the person when the connector cannot run until it is installed again. */
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
   const installAgain = `${name} needs to be installed again before it can sync.`;

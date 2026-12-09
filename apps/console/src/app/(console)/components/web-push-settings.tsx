@@ -1,5 +1,6 @@
 "use client";
 import { labelOwnerSession } from "@pdpp/display";
+import { personDateTime, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { countWords } from "@pdpp/display/plain-words";
 import { needsYouOf } from "@pdpp/display/standing-words";
 
@@ -16,6 +17,7 @@ import {
   type WebPushUnavailableCause,
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
+import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button } from "./button.tsx";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -310,17 +312,17 @@ function browserSubscriptionRow(endpoint: string | null, matchesThisBrowser: boo
   };
 }
 
-function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined): DiagnosticRow {
+function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined, when: (at: string | null | undefined) => string): DiagnosticRow {
   const label = "Last delivery health";
   if (lastSubscription?.last_failure_reason) {
     return {
-      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${lastSubscription.last_failure_at ?? "unknown time"}). Use Turn on notifications on the affected device to re-subscribe.`,
+      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${when(lastSubscription.last_failure_at)}). Use Turn on notifications on the affected device to re-subscribe.`,
       label,
       state: "warn",
     };
   }
   if (lastSubscription?.last_success_at) {
-    return { detail: `Last success: ${lastSubscription.last_success_at}.`, label, state: "ok" };
+    return { detail: `Last success: ${when(lastSubscription.last_success_at)}.`, label, state: "ok" };
   }
   return { detail: "No delivery attempt recorded yet.", label, state: "unknown" };
 }
@@ -527,6 +529,7 @@ function buildDiagnostics({
   matchesThisBrowser,
   subscriptions,
   lastSubscription,
+  when,
 }: {
   unavailable: WebPushUnavailableCause | null;
   swState: "registered" | "absent" | "unknown" | "unsupported";
@@ -535,6 +538,8 @@ function buildDiagnostics({
   matchesThisBrowser: boolean;
   subscriptions: WebPushSubscriptionSummary[];
   lastSubscription: WebPushSubscriptionSummary | undefined;
+  /** A server time as the person's own date; the time is not available before the page knows the person's clock. */
+  when: (at: string | null | undefined) => string;
 }): DiagnosticRow[] {
   return [
     secureContextRow(),
@@ -568,7 +573,7 @@ function buildDiagnostics({
       label: "Notification devices the server has for you",
       state: subscriptions.length > 0 ? "ok" : "warn",
     },
-    deliveryHealthRow(lastSubscription),
+    deliveryHealthRow(lastSubscription, when),
   ];
 }
 
@@ -874,6 +879,7 @@ export function WebPushSettings({
     subscriptions: currentSubscriptions,
     swState,
     unavailable,
+    when: (at) => (now === undefined || !at ? TIME_NOT_AVAILABLE : personDateTime(at, deviceZone, language, now)),
   });
 
   const enabled = matchesThisBrowser && !unavailable;
@@ -915,7 +921,7 @@ export function WebPushSettings({
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
-      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
+      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <BoundedLoading><p role="status">Checking this device…</p></BoundedLoading> : on ? <>
         <div>
           <p>On for this browser.</p>
           {onAtEarlierAddress ? <p>Turned on at an earlier address</p> : null}
@@ -955,7 +961,9 @@ export function WebPushSettings({
       {unavailable ? (
         <UnavailableNotice cause={unavailable} />
       ) : checking ? (
-        <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        <BoundedLoading>
+          <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        </BoundedLoading>
       ) : null}
 
       {!unavailable && !checking && !enabled ? (

@@ -187,7 +187,7 @@ function IntrospectResult({ flow }: { flow: FlowState }) {
         {flow.introspectedAt ? (
           <IcTimestamp value={flow.introspectedAt} />
         ) : (
-          "just now"
+          "Time not available"
         )}
       </div>
       <CodeBlock>{JSON.stringify(flow.introspection, null, 2)}</CodeBlock>

@@ -21,7 +21,10 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay, type PersonClock } from "../../history/day-cut.ts";
+import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
+import type { PersonDateSettings } from "../../history/person-date-context.tsx";
+import type { PersonZone } from "@pdpp/display/date-words";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
@@ -221,6 +224,8 @@ export type HomeInputs = HomeReads & {
   clock?: PersonClock | null;
   /** Whether an update is ready for a connector; read only when a source's stop needs one. */
   updateReadyFor?: (connectorId: string) => boolean | undefined;
+  /** The person's own zone from the request (named zone, else offset), for every time Home words. Left out: the clock's zone, else the offset. */
+  zone?: PersonZone;
 };
 
 interface PreparedSource extends HomeSourceRow {
@@ -245,10 +250,10 @@ function approvalReads(approval: PendingApproval): string {
   return phrases.length > 0 ? joinHuman(phrases) : "parts of your data";
 }
 
-function relativeWhen(value: string | null | undefined, now: Date): string | null {
+function relativeWhen(value: string | null | undefined, now: Date, person: PersonDateSettings): string | null {
   if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : formatRelative(date, now.getTime());
+  const words = formatRelative(value, now.getTime(), person);
+  return words === TIME_NOT_AVAILABLE ? null : words;
 }
 
 function oldestFirst<T>(items: T[], at: (item: T) => string | null): T[] {
@@ -272,7 +277,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, language: string, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"]): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"]): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -283,7 +288,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { language, now, offset, updateReady: updateReadyFor?.(source.connector_id) }),
+    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id) }),
   }));
 }
 
@@ -292,9 +297,10 @@ function approvalRow(
   now: Date,
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
+  person: PersonDateSettings,
 ): HomeNeedItem {
   const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
-  const when = relativeWhen(approval.created_at, now);
+  const when = relativeWhen(approval.created_at, now, person);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
@@ -319,12 +325,12 @@ const HOME_NEEDS_LIMIT = 4;
 const HOME_SOURCE_LIMIT = 5;
 export const HOME_APP_LIMIT = 3;
 
-function whenOlderThanAWeek(at: string | null, now: Date): string | null {
-  return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
+function whenOlderThanAWeek(at: string | null, now: Date, person: PersonDateSettings): string | null {
+  return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now, person) : null;
 }
 
-function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date): HomeNeedItem {
-  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now);
+function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, person: PersonDateSettings): HomeNeedItem {
+  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now, person);
   return {
     actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
     href: row.href, iconId: row.source.connector_id, id: row.id,
@@ -334,22 +340,22 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date): Home
   };
 }
 
-function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date): HomeNeedRow[] {
+function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
   const ageAt = (row: PreparedSource) => kind === "waiting"
     ? row.source.last_run?.started_at ?? row.sortAt
     : lastSuccessfulSync(row.source) ?? row.sortAt;
   const sorted = oldestFirst(sources, ageAt);
   const [first] = sorted;
   if (!first) return [];
-  if (sorted.length === 1) return [sourceNeedRow(kind, first, now)];
+  if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
 
-  const when = whenOlderThanAWeek(ageAt(first), now);
+  const when = whenOlderThanAWeek(ageAt(first), now, person);
   return [{
     detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
     kind: "group",
     needKind: kind,
-    items: sorted.map((row) => sourceNeedRow(kind, row, now)),
+    items: sorted.map((row) => sourceNeedRow(kind, row, now, person)),
     name: needGroupLine(kind, sources.length, groupKnownStopped(sources.map(({ source }) => source))),
     syncNote: when ? homeOldestLine(when) : null,
   }];
@@ -397,8 +403,10 @@ export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedAp
 /** `language` is the person's own, for the counts and dates Home writes. */
 export function buildHomeViewModel(input: HomeInputs & { language: string }): HomeData {
   const { language } = input;
+  // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
+  const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.language, input.offset ?? undefined, input.updateReadyFor);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -422,9 +430,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const olderApprovalCount = input.approvals.length - recentApprovals.length;
   const sourceGroups = Map.groupBy(recentSources, needKind);
   const needsFor = (kind: HomeNeedKind) =>
-    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now);
+    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now, person);
   const approvals = oldestFirst(recentApprovals, (approval) => approval.created_at).map((approval) =>
-    approvalRow(approval, input.now, input.hrefs, knownNames),
+    approvalRow(approval, input.now, input.hrefs, knownNames, person),
   );
   const needsInOrder = [
     ...needsFor("waiting"),
@@ -454,7 +462,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         id: app.hrefId,
         name: app.name,
         reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
+        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime(), person) : relativeWhen(app.lastRead, input.now, person),
         ...(endSoon ? { endSoon } : {}),
       };
     });
