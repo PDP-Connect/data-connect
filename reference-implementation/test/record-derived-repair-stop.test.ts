@@ -7,6 +7,7 @@
  * the stop on the durable repair row (so it is visible and retried), and leaves the row for a later round.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,7 +90,7 @@ test("a round stopped while it waits starts no repair, records the stop on the r
 			if (point === "after-snapshot") await gate.promise;
 		});
 
-		const stopped = runRecordDerivedRepairRound({
+		const stopped = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 		});
@@ -117,7 +118,7 @@ test("a round stopped while it waits starts no repair, records the stop on the r
 		// The row is still queued; once its backoff passes, the sweep's round (no signal) finishes it.
 		assert.equal(
 			(
-				await listPendingRecordDerivedRepairs({
+				await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), {
 					connectorId: CONNECTOR_ID,
 					nowIso: "2999-01-01T00:00:00.000Z",
 				})
@@ -125,13 +126,13 @@ test("a round stopped while it waits starts no repair, records the stop on the r
 			1,
 		);
 		__setRecordDerivedRepairHookForTest(null);
-		const later = await runRecordDerivedRepairRound({
+		const later = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
 			connectorId: CONNECTOR_ID,
 			nowIso: "2999-01-01T00:00:00.000Z",
 		});
 		assert.equal(later.completed, 1);
 		assert.equal(
-			(await listPendingRecordDerivedRepairs({ connectorId: CONNECTOR_ID }))
+			(await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID }))
 				.length,
 			0,
 		);
