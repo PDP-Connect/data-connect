@@ -38,6 +38,7 @@ import {
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
@@ -362,17 +363,19 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 
 	get("/owner/people", requirePageAdmin, async (req, res) => {
 		const subjectId = adminSubject(req);
-		const openSubject = deps.enabled ? undefined : subjectId;
+		const rosterScope = deps.enabled
+			? systemScope("signed-in administrator's People roster")
+			: personScopeFromCheckedSubject(subjectId, "read_authority");
 		const [people, totals, invites, activeProvider] = await Promise.all([
-			openSubject === undefined
+			rosterScope.kind === "system"
 				? deps.people.list()
-				: deps.people.findBySubject(openSubject).then((person) => person ? [person] : []),
-			listPeopleRetainedBytes(openSubject),
-			deps.enabled ? listPeopleInvites() : [],
+				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
+			listPeopleRetainedBytes(rosterScope),
+			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
 		const providerContacts = activeProvider
-			? await listActiveOidcSubjects(activeProvider.revision, openSubject)
+			? await listActiveOidcSubjects(activeProvider.revision, rosterScope)
 			: new Map<string, string | null>();
 		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
