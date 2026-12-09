@@ -465,7 +465,7 @@ async function facts() {
           const owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
-          await signIn(owner, stack)
+          await signIn(owner, stack, seeded.adminSignInName)
           const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
           if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
           emit(result, () => JSON.stringify(result, null, 2))

@@ -11,6 +11,7 @@ import { Button, buttonClass } from "../(console)/components/button.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
 import { Field } from "../(console)/components/field.tsx";
 import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
+import { NewPasswordField } from "../(console)/components/new-password-field.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
 import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
@@ -367,9 +368,7 @@ export function InviteFlow() {
                 spellCheck={false}
               />
             </Field>
-            <Field id="invite-password" label="Password">
-              <IcInput autoComplete="new-password" id="invite-password" name="password" required type="password" />
-            </Field>
+            <NewPasswordField id="invite-password" label="Password" name="password" required />
             {problem ? <p role="alert">{problem}</p> : null}
             <Button disabled={busy} type="submit">
               {busy ? "Joining…" : "Continue"}
