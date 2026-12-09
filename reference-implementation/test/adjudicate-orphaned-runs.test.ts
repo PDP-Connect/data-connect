@@ -307,10 +307,11 @@ dbTest("apply writes run.abandoned, never run.failed, and re-projects run_histor
     assert.equal(result.reprojected, 1);
 
     const { rows: events } = await pool.query(
-      `SELECT event_type, status, data_json FROM "${schema}".spine_events WHERE event_type <> 'run.started'`
+      `SELECT event_type, status, data_json, connector_instance_id FROM "${schema}".spine_events WHERE event_type <> 'run.started'`
     );
     assert.equal(events.length, 1);
     assert.equal(events[0].event_type, "run.abandoned");
+    assert.ok(events[0].connector_instance_id, "the abandoned event names the connection the run belonged to");
     assert.equal(events[0].status, "abandoned");
     assert.equal(events[0].data_json.reason, ABANDONED_AT_BOOT_REASON);
     assert.equal(events[0].data_json.caused_by_event_id, "evt_1");

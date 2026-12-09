@@ -429,10 +429,10 @@ export async function adjudicateOrphans({
            event_id, event_type, occurred_at, recorded_at,
            scenario_id, trace_id, actor_type, actor_id,
            object_type, object_id, status, run_id,
-           data_json, version
+           connector_instance_id, data_json, version
          )
          VALUES ($1, 'run.abandoned', $2, $2, $3, $4, 'runtime', $5,
-                 'run', $6, 'abandoned', $7, $8::jsonb, 'v1')
+                 'run', $6, 'abandoned', $7, $8, $9::jsonb, 'v1')
          ON CONFLICT DO NOTHING`,
         [
           eventId,
@@ -442,6 +442,7 @@ export async function adjudicateOrphans({
           orphan.actor_id,
           orphan.run_id,
           orphan.run_id,
+          orphan.connector_instance_id ?? null,
           dataJson,
         ]
       );
