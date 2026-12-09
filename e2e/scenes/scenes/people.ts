@@ -17,6 +17,7 @@ import { steam, steamRun } from "./kit.ts"
 /** Passwords for the made-up people: long and uncommon, as the join form asks. */
 const MAYA_PASSWORD = "lantern-orchard-maya-2026"
 const JO_PASSWORD = "copper-meadow-jo-2026"
+const ADA_PASSWORD = "river-lantern-ada-2026"
 
 /** A made-up sign-in service, turned on by a direct write: the scene world has no sign-in service stand-in. */
 const SERVICE = { issuer: "https://sign-in.hearth.example", label: "Hearth Sign-in" } as const
@@ -477,6 +478,12 @@ export const peopleScenes = [
     title: "Today, for an invited person with their own data source and app",
     steps: memberWithApp,
     pages: [{ path: "/", signedInAs: "maya", expect: "Today" }],
+  }),
+  defineScene({
+    id: "header-long-name",
+    title: "The header for an invited person with a long name: the first name, never dots",
+    steps: [admin, invite("ada", "Alexandria Konstantinopoulos"), join("ada", "ada", ADA_PASSWORD)],
+    pages: [{ path: "/", signedInAs: "ada", expect: "Set up DataConnect" }],
   }),
   defineScene({
     id: "today-admin",
