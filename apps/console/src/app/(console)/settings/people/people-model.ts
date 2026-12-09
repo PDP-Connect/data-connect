@@ -37,9 +37,15 @@ export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
 
 type RosterPerson = PeopleRosterModel["people"][number];
 
-/** The admin, then people who can sign in, then people who are paused, then people being removed. */
+/**
+ * You first, then the other admins, then people who can sign in, then people who are paused, then people
+ * being removed. Several admins are possible, so "You" is placed by who is signed in, not by role.
+ */
 export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
   const rank = (person: RosterPerson) => {
+    if (person.current) {
+      return -1;
+    }
     if (person.state === "being removed") {
       return 3;
     }

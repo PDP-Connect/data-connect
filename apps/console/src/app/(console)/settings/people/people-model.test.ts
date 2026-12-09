@@ -59,3 +59,25 @@ test("space is shown in words a person uses, never in bytes", async () => {
   assert.equal(spaceWords(556), "Under 1 MB");
   assert.equal(spaceWords(1_200_000_000), "1.20 GB");
 });
+
+test("the signed-in person's row comes first even when an earlier admin is listed before them", async () => {
+  const { rosterOrder } = await import("./people-model.ts");
+  const row = (id: string, role: "admin" | "person", current: boolean) => ({
+    id,
+    current,
+    canRestore: false,
+    name: id,
+    signInName: id,
+    signInContact: null,
+    signInMethod: "password",
+    role,
+    state: "active" as const,
+    storageBytes: null,
+  });
+  // As the server lists them: by when each person joined.
+  const listed = [row("first-admin", "admin", false), row("member", "person", false), row("second-admin", "admin", true)];
+  assert.deepEqual(
+    rosterOrder(listed).map((person) => person.id),
+    ["second-admin", "first-admin", "member"]
+  );
+});

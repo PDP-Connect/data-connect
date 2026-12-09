@@ -34,6 +34,8 @@ export interface PersonRecord {
 	readonly isAdmin: boolean;
 	readonly lastSignedInAt: number | null;
 	readonly name: string;
+	/** Where the name came from: `default` is the placeholder an install's first person starts with. */
+	readonly nameSource: "default" | "invite" | "typed" | "provider";
 	readonly personId: string;
 	readonly pausedAt: number | null;
 	readonly purgedAt: number | null;
@@ -50,6 +52,7 @@ interface PersonRow {
 	is_admin: number | string;
 	last_signed_in_at: number | string | null;
 	name: string;
+	name_source: PersonRecord["nameSource"];
 	person_id: string;
 	paused_at: number | string | null;
 	purged_at: number | string | null;
@@ -58,7 +61,7 @@ interface PersonRow {
 	subject_id: string;
 }
 
-const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
+const PERSON_COLUMNS = `person_id, subject_id, name, name_source, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
   (verifier_json IS NOT NULL) AS has_verifier, (recovery_code_hash IS NOT NULL) AS has_recovery_code`;
 
 function toPerson(row: PersonRow): PersonRecord {
@@ -70,6 +73,7 @@ function toPerson(row: PersonRow): PersonRecord {
 		lastSignedInAt:
 			row.last_signed_in_at === null ? null : Number(row.last_signed_in_at),
 		name: row.name,
+		nameSource: row.name_source,
 		personId: row.person_id,
 		pausedAt: row.paused_at === null ? null : Number(row.paused_at),
 		purgedAt: row.purged_at === null ? null : Number(row.purged_at),
