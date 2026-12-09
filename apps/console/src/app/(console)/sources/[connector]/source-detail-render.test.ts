@@ -635,7 +635,7 @@ test("the unmeasured-completeness practice state uses the shared plain sentence 
   assert.equal(syncs.length, 1, "Sync now is offered once");
   // The sync status and the button that acts on it sit together at the top, before the sections and the Manage rows.
   const actions = document.querySelector('[data-testid="source-actions"]');
-  assert.ok(actions?.contains(syncs[0] ?? null), "Sync now sits with the sync status");
+  assert.ok(actions && syncs[0] && actions.contains(syncs[0]), "Sync now sits with the sync status");
   const sentence = document.querySelector('[data-testid="source-state-sentence"]');
   assert.ok(sentence && sentence.compareDocumentPosition(actions) & 4, "the button follows the sentence");
   const manage = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Manage");
