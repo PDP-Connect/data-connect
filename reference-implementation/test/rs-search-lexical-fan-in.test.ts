@@ -451,6 +451,52 @@ test("client-mode fan-in: request connection_id outside grant raises connection_
   );
 });
 
+test("client-mode fan-in: the binding's connector plans the search and is the connector of every hit", async () => {
+  // The binding manifest names its connector only in `storage_binding` (an app approved for a source has no
+  // connector key of its own). The planner and the snapshot builder must be given that one connector.
+  const bindingSpecs = [
+    {
+      connectorInstanceId: "cin_gmail_A",
+      manifest: {
+        storage_binding: { connector_id: "gmail", connector_instance_id: "cin_gmail_A" },
+        streams: [{ name: "messages" }],
+      },
+    },
+  ];
+  const deps = makeClientDepsWithBindings(bindingSpecs, { cin_gmail_A: [hit("gmail", "cin_gmail_A", "A1")] });
+  const plannedWith: Array<string | null> = [];
+  const snapshotWith: Array<string | null> = [];
+  const planBase = deps.buildSearchPlanForGrant;
+  const snapshotBase = deps.buildSnapshot;
+  deps.buildSearchPlanForGrant = (args) => {
+    plannedWith.push(args.connectorId);
+    return planBase(args);
+  };
+  deps.buildSnapshot = (args) => {
+    snapshotWith.push(...args.perConnectorPlans.map((plan) => plan.connectorId));
+    return snapshotBase(args);
+  };
+  const out = await executeSearchLexical({ actor: clientActor, query: { q: "foo" } }, deps);
+  assert.deepEqual(plannedWith, ["gmail"]);
+  assert.deepEqual(snapshotWith, ["gmail"]);
+  assert.deepEqual(
+    out.envelope.data.map((d) => d.connector_id),
+    ["gmail"]
+  );
+});
+
+test("client-mode fan-in: a binding that names no connector plans nothing and is reported skipped", async () => {
+  const deps = makeClientDepsWithBindings([], {});
+  deps.resolveClientBindings = () => [{ connectorInstanceId: "cin_unnamed", manifest: { streams: [{ name: "messages" }] } }];
+  deps.buildSearchPlanForGrant = () => assert.fail("a binding with no connector must not be planned");
+  deps.buildSnapshot = () => assert.fail("nothing is planned, so nothing is searched");
+  const out = await executeSearchLexical({ actor: clientActor, query: { q: "foo" } }, deps);
+  assert.deepEqual(out.envelope.data, []);
+  const skipped = (out.envelope.meta?.warnings || []).find((w) => w.code === "source_skipped_not_applicable");
+  assert.ok(skipped);
+  assert.equal(skipped.detail?.connection_id, "cin_unnamed");
+});
+
 // ─── Plan-hash binding-set determinism ───────────────────────────────────
 
 test("owner-mode fan-in: cursor pins the issued snapshot even if binding ordering changes on the next call", async () => {

@@ -98,6 +98,8 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  /** The label for the fallback title of an unnamed record. */
+  recordTitleLabel?: string | undefined;
   feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */

@@ -17,6 +17,8 @@ import {
   humanizeFieldLabel,
   humanRecordTitle,
   parseFieldRole,
+  streamSingularLabel,
+  type StreamManifestEntry,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -2618,6 +2620,7 @@ interface ManifestMetadata {
   childTitles: Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
+  recordTitleLabels: Map<string, string>;
   /**
    * Declared presentation ROLES (field name → role: which card SLOT a field
    * fills), keyed by connector::stream. The manifest-side parallel of
@@ -2656,7 +2659,7 @@ interface ManifestMetadata {
 interface ManifestStream {
   consent_time_field?: unknown;
   cursor_field?: unknown;
-  display?: { label?: string; feed_role?: FeedRole };
+  display?: StreamManifestEntry["display"] & { feed_role?: FeedRole };
   parent_streams?: string[];
   query?: { expand?: Array<{ name: string }>; range_filters?: Record<string, unknown> };
   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
@@ -2895,6 +2898,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     childTitles: new Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
+    recordTitleLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
@@ -2912,6 +2916,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       indexManifestStream(connectorKey, stream, maps);
       const streams = manifest.streams as ManifestStream[];
       const key = searchTimestampMetadataKey(connectorKey, stream.name);
+      maps.recordTitleLabels.set(key, streamSingularLabel(stream.name, stream, summary));
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, ownRecordContentFields(stream));
@@ -2955,6 +2960,7 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
       : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
+    recordTitleLabel: meta.recordTitleLabels.get(key),
   };
 }
 
