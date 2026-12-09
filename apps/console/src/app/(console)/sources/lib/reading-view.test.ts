@@ -159,9 +159,10 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("with no declared kinds no author is named and nothing is a step", () => {
+test("with no declared kinds readable author names are tidied and nothing is a step", () => {
   const items = readingEntries(mixed, noKindsEdge);
-  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
+  assert.deepEqual(items.map(item => item.kind === "message" && item.by?.who === "other" ? item.by.name : null),
+    ["User", "Tool", "Tool", "Assistant", null, "Critic"]);
   assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
 });
 

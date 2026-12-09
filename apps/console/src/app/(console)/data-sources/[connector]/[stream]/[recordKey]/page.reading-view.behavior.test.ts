@@ -236,16 +236,22 @@ test("the conversation renders strong formatting while an explicit plain body st
   }
 });
 
-test("a manifest that declares no actor values names no author and hides no step", async () => {
+test("a manifest with no actor classes tidies readable senders and leaves steps unfolded", async () => {
   manifestStreams = chatgptStreams({ actorValues: false });
+  const row = messages[2]!;
+  const actor = row.data.role;
+  row.data.role = "\uFEFFada";
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    // The declared event time still shows above each message, with no author beside it.
+    // The rejected sender keeps its date alone. Other rows show the tidied sender before the date.
     assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
     assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
-    assert.ok(!html.includes("User") && !html.includes("Assistant"));
+    assert.match(html, /reading__who">User · <time/);
+    assert.match(html, /reading__who">Tool · <time/);
+    assert.doesNotMatch(html, /reading__who">Ada/);
   } finally {
+    row.data.role = actor;
     manifestStreams = manifest.streams;
   }
 });

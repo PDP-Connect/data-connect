@@ -75,6 +75,9 @@ const streams = [
   },
   { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
 ];
+const publishedGitHub = JSON.parse(readFileSync(new URL("../../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/github/manifest.json", import.meta.url), "utf8"));
+const gitHubEvent = { id: "evt-1", type: "PushEvent", created_at: "2026-12-04T09:00:00Z", repository_full_name: "octocat/Hello-World" };
+streams.push({ ...publishedGitHub.streams.find((stream: { name: string }) => stream.name === "events"), name: "github_activity" });
 const data: Record<string, unknown> = {
   author_kind: "user",
   folder: "Inbox",
@@ -124,12 +127,14 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
+      if (stream === "github_activity") return { data: gitHubEvent, emitted_at: gitHubEvent.created_at, expanded: {}, id: gitHubEvent.id, object: "record", stream, warnings: [] };
       if (stream === "channels") return { data: id === markdownChannel.id ? markdownChannel : channel, emitted_at: data.received_at, expanded: {}, id, object: "record", stream, warnings: [] };
       if (stream === "mail_bodies") return body;
       if (stream === "hrv") return { data: statusData, emitted_at: statusAt, expanded: {}, id: statusData.id, object: "record", stream, warnings: [] };
       return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
     },
     getStreamMetadata: async (_c: string, stream: string) =>
+      stream === "github_activity" ? { expand_capabilities: [], field_capabilities: {} } :
       stream === "hrv"
         ? { expand_capabilities: [], field_capabilities: {}, consent_time_field: "date", cursor_field: "date" }
         : stream === "channels"
@@ -439,5 +444,79 @@ test("the record renders formatting in expanded message text", async () => {
     assert.match(await render(), /Use <strong>this<\/strong> first/);
   } finally {
     body.data.text = original;
+  }
+});
+
+test("a repository value stays in the readable fields of a GitHub activity record", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const element = await Page({
+    params: Promise.resolve({ connector: "cin_1", recordKey: gitHubEvent.id, stream: "github_activity" }),
+    searchParams: Promise.resolve({}),
+  });
+  const html = renderToStaticMarkup(element as React.ReactElement);
+  assert.match(html, /Repository full name<.*>octocat\/Hello-World</);
+});
+
+for (const [value, byline] of [["user", "You"], ["tool", null], ["robot", null]] as const) {
+  test(`a blank subject keeps the classified ${value} heading and byline`, async () => {
+    const original = { ...data };
+    const originalActorNames = actorNames;
+    actorNames = ["author_kind"];
+    withBody = false;
+    Object.assign(data, { author_kind: value, snippet: "Hello there", subject: "" });
+    try {
+      const html = await withOnlyActor("author_kind", render);
+      assert.match(html, new RegExp(`<h1[^>]*>From ${value}</h1>`));
+      if (byline) assert.match(html, new RegExp(`From ${byline}`));
+      else assert.match(html, new RegExp(`Author kind</span><p[^>]*>${value}</p>`));
+      assert.match(html, /Hello there/);
+    } finally {
+      actorNames = originalActorNames;
+      delete data.snippet;
+      Object.assign(data, original);
+    }
+  });
+}
+
+for (const [raw, label] of [
+  ["ada", "Ada"], ["ışık", "Işık"], ["ada@example.test", null], ["https://example.test/sender", null],
+  ["a1b2c3d4e5f6", null], ["\uFEFFada", null],
+] as const) {
+  for (const expanded of [false, true]) {
+    test(`an undeclared ${label ?? JSON.stringify(raw)} sender on a ${expanded ? "full message" : "snippet"}`, async () => {
+      const original = { ...data };
+      withBody = expanded;
+      Object.assign(data, { from_name: raw, snippet: "Hello there", subject: "" });
+      try {
+        const html = await withOnlyActor("from_name", render);
+        assert.match(html, new RegExp(`<h1[^>]*>${label ? `From ${label}` : "Hello there"}</h1>`));
+        assert.doesNotMatch(html, /rr-g-record-author|From name<|From Ada.*From Ada/);
+        assert.match(html, expanded ? /Hello, the renewal is attached/ : /rr-g-record-text">Hello there/);
+        if (!label) {
+          const technical = await withOnlyActor("from_name", () => render("messages", { technical: "1" }));
+          const dom = new JSDOM(technical);
+          try {
+            assert.ok(dom.window.document.body.textContent?.includes(raw));
+          } finally {
+            dom.window.close();
+          }
+        }
+      } finally {
+        delete data.snippet;
+        Object.assign(data, original);
+      }
+    });
+  }
+}
+
+test("a subject that happens to be From Ada keeps its separate sender line", async () => {
+  const original = { ...data };
+  withBody = false;
+  Object.assign(data, { from_name: "ada", snippet: "Hello there", subject: "From Ada" });
+  try {
+    assert.equal((await withOnlyActor("from_name", render)).match(/From Ada/g)?.length, 2);
+  } finally {
+    delete data.snippet;
+    Object.assign(data, original);
   }
 });

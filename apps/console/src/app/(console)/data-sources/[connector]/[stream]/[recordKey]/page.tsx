@@ -73,7 +73,7 @@ import { midSentenceKind, sourceRecordLabel } from "../../../../lib/source-recor
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { declaredActorValues, type ReadingStream, decodeDeclaredText, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
+import { type ReadingStream, decodeDeclaredText, readingAuthorLabel, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
@@ -306,9 +306,10 @@ export default async function RecordDetailPage({
   const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
   const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, streamSingularLabel(streamName, childManifestStream, summary),
-    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes,
+    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes, identifiers,
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
@@ -389,7 +390,6 @@ export default async function RecordDetailPage({
   // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
   // manifest names show in the open, and dates and yes/no values sit under one fold.
-  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
   // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
@@ -397,18 +397,22 @@ export default async function RecordDetailPage({
   const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
     if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
     if (isPageCode(value, fieldCapabilities.find(field => field.name === name)?.schema) || recordWebUrl(value)) return undefined;
-    const classes = declaredActorValues((fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined)?.x_pdpp_actor_values);
-    const by = classes ? readingAuthorOf(classes, value) : null;
-    return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
+    const by = detail.actors.get(name)?.by;
+    return by ? readingAuthorLabel(by, serviceName) : undefined;
   };
   const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);
   const ownBody = !reading && textPartCount === 0 ? formattedChildBody?.text ?? detail.body : undefined;
   const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
   const sender = senderValue && detail.sender ? senderValue : undefined;
-  const author = chosen?.label;
-  const promoted = new Set([chosen?.name, ownBody ? formattedChildBody?.field ?? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
-  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical");
+  const author = chosen?.name === detail.titleSenderField ? undefined : chosen?.label;
+  const promoted = new Set([chosen?.name, ownBody ? formattedChildBody?.field ?? detail.bodyField : undefined, sender ? detail.senderField : undefined, detail.titleSenderField]);
+  const shown = fieldEntries.flatMap(([name, value]) => {
+    const actor = detail.actors.get(name);
+    if (promoted.has(name) || actor?.hide || placed([name, value]) === "technical") return [];
+    const displayValue = actor?.undeclared && actor.by?.who === "other" ? actor.by.name : value;
+    return [[name, displayValue] as const];
+  });
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
@@ -448,7 +452,9 @@ export default async function RecordDetailPage({
       </TechnicalPage> : <RecordPage
         title={formattedChildBody ? humanRecordTitle(formattedChildBody.title)?.slice(0, 80) ?? detailPreview.title ?? "Record" : detailPreview.title ?? "Record"}
         origin={updatedAt}
-        sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
+        sender={detail.actors.get(detail.senderField ?? "")?.undeclared
+          ? detail.senderField !== detail.titleSenderField ? sender : undefined
+          : sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
         body={ownBody}
         bodyMarkdown={ownBody ? Boolean(formattedChildBody) || formattedRecordText(ownBody, recordTextMediaType(fieldCapabilities.find(field => field.name === detail.bodyField)?.schema)) : undefined}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
