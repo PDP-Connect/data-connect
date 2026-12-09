@@ -69,7 +69,11 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
-import { declaredRecordEventTimeField, firstSemanticTimeValue, invalidStoredSemanticTime, recordEventTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import {
+  declaredRecordEventTimeField,
+  recordSemanticTimeForStorage,
+  shouldBackfillStoredSemanticTime,
+} from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
   getChangeHistoryLimit,
@@ -664,22 +668,17 @@ function cursorValue(data: JsonObject | null, manifestStream: ManifestStream | n
   return value === undefined || value === null ? null : String(value);
 }
 
-// SEMANTIC time (when the thing happened) to stamp on a record at ingest, for
-// the Explore merged-timeline sort. Resolves the manifest consent_time_field
-// (preferred) then cursor_field from `data`, coerced epoch-aware, yielding
-// SEMANTIC_TIME_UNKNOWN (empty string) when no semantic field is declared or the
-// value is missing/unparseable/a sentinel. An unknown date is stored as ABSENT
-// rather than backfilled with ingest time; readers COALESCE to emitted_at for
-// ordering. Mirrors computeIngestSemanticTime in the SQLite path (records.ts)
-// via the shared coercion leaf, so the two backends cannot drift apart.
-function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null): string {
-  if (!data || typeof data !== "object") {
-    return SEMANTIC_TIME_UNKNOWN;
-  }
-  return (
-    firstSemanticTimeValue(data as JsonObject, [manifestStream?.consent_time_field, manifestStream?.cursor_field]) ??
-    SEMANTIC_TIME_UNKNOWN
-  );
+// Use the pinned event role for device attempts and the stored declaration
+// otherwise. Legacy sort fields apply only when no event role exists.
+function semanticTimeValue(
+  data: unknown,
+  manifestStream: ManifestStream | null,
+  eventTimeField = declaredRecordEventTimeField(manifestStream)
+): string {
+  return recordSemanticTimeForStorage(data, eventTimeField, [
+    manifestStream?.consent_time_field,
+    manifestStream?.cursor_field,
+  ]);
 }
 
 const manifestStreamCache = new Map<string, ManifestStream | null>();
@@ -804,11 +803,14 @@ const RECORD_DERIVED_REPAIR_PAGE = 256;
 /** The manifest-derived record columns for one stream, as `postgresRepairRecordDerivedColumnsPage` reads them. */
 export function recordDerivedColumnsStream(manifestStream: unknown): ManifestStream {
   const candidate = (manifestStream ?? {}) as ManifestStream;
-  return manifestStreamFromFacts({
-    consentTimeField: nonEmptyJsonField(candidate.consent_time_field),
-    cursorField: nonEmptyJsonField(candidate.cursor_field),
-    primaryKey: primaryKeyFieldsFor(candidate),
-  });
+  return {
+    ...manifestStreamFromFacts({
+      consentTimeField: nonEmptyJsonField(candidate.consent_time_field),
+      cursorField: nonEmptyJsonField(candidate.cursor_field),
+      primaryKey: primaryKeyFieldsFor(candidate),
+    }),
+    ...(candidate.schema ? { schema: candidate.schema } : {}),
+  };
 }
 
 /**
@@ -836,6 +838,7 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
   readonly withinChunk?: (client: PostgresTransactionClient, lastRecordKey: string) => Promise<void>;
 }): Promise<{ readonly done: boolean; readonly lastRecordKey: string | null; readonly updated: number }> {
   const { connectorId, connectorInstanceId, manifestStream, stream } = input;
+  const eventTimeField = declaredRecordEventTimeField(manifestStream);
   // Bounded like the chunk transactions below, so a page that stalls anywhere ends at the statement timeout and
   // cannot hold the one-repair-at-a-time chain for ever.
   const page = await postgresQueryBounded(
@@ -874,8 +877,8 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
             cursor: cursorValue(data, manifestStream),
             primary: primaryKeyText(data, row.record_key, manifestStream),
             recordKey: String(row.record_key),
-            semanticTime: invalidStoredSemanticTime(row.semantic_time)
-              ? semanticTimeValue(data, manifestStream)
+            semanticTime: shouldBackfillStoredSemanticTime(row.semantic_time, eventTimeField)
+              ? semanticTimeValue(data, manifestStream, eventTimeField)
               : row.semantic_time,
           };
         });
@@ -930,9 +933,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
 
   const streamFacts = manifest.streams
     .map((manifestStream) => ({
-      consentTimeField: nonEmptyJsonField(manifestStream?.consent_time_field),
-      cursorField: nonEmptyJsonField(manifestStream?.cursor_field),
-      primaryKey: primaryKeyFieldsFor(manifestStream),
+      manifestStream: recordDerivedColumnsStream(manifestStream),
       stream: typeof manifestStream?.name === "string" ? manifestStream.name : null,
     }))
     .filter((facts): facts is typeof facts & { stream: string } => typeof facts.stream === "string");
@@ -963,7 +964,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
         connectorId,
         connectorInstanceId,
         manifest: manifest as unknown as Record<string, unknown>,
-        manifestStream: manifestStreamFromFacts(facts),
+        manifestStream: facts.manifestStream,
         stream: facts.stream,
       });
       updated += page.updated;
@@ -1072,7 +1073,7 @@ export function postgresPrepareDeviceFinalRecords(
         ) as JsonObject;
         const facts = attemptContext?.streams?.[input.stream] ?? null;
         const manifestStream = facts ? manifestStreamFromFacts(facts) : null;
-        const semanticTime = recordEventTimeForStorage(data, facts?.eventTimeField);
+        const semanticTime = semanticTimeValue(data, manifestStream, facts?.eventTimeField ?? null);
         const cursor = cursorValue(data, manifestStream);
         const primary = primaryKeyText(data, recordKey, manifestStream);
         await client.query(
@@ -2130,8 +2131,10 @@ export async function postgresIngestRecord(
   }
   const storedCursorValue = op === "delete" ? null : cursorValue(data ?? null, manifestStream);
   const storedPrimaryKeyText = op === "delete" ? recordKey : primaryKeyText(data ?? null, recordKey, manifestStream);
-  const eventTimeField = attemptStreamFacts ? attemptStreamFacts.eventTimeField : declaredRecordEventTimeField(manifestStream);
-  const storedSemanticTime = op === "delete" ? null : recordEventTimeForStorage(data, eventTimeField);
+  const eventTimeField = attemptStreamFacts
+    ? attemptStreamFacts.eventTimeField ?? null
+    : declaredRecordEventTimeField(manifestStream);
+  const storedSemanticTime = op === "delete" ? null : semanticTimeValue(data, manifestStream, eventTimeField);
 
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(

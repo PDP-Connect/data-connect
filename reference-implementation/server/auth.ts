@@ -6547,7 +6547,7 @@ export async function registerConnector(
     const { backfillSqliteRecordSemanticTimesForManifest } = await import("./records.ts");
     await backfillSqliteRecordSemanticTimesForManifest(
       storedManifest as Parameters<typeof backfillSqliteRecordSemanticTimesForManifest>[0],
-      { mode: "invalid" }
+      { mode: "automatic" }
     );
   }
 

@@ -127,7 +127,7 @@ export function coerceSemanticTimeValue(value: unknown): string | null {
   return null;
 }
 
-/** A publication may repair a malformed legacy value, but preserves dates and deliberate absence. */
+/** Identify a nonempty stored value that is not a usable date. */
 export function invalidStoredSemanticTime(value: string | null | undefined): boolean {
   return !!value && coerceSemanticTimeValue(value) === null;
 }
@@ -181,4 +181,27 @@ export function firstSemanticTimeValue(data: Record<string, unknown>, fields: re
     }
   }
   return null;
+}
+
+/** One storage rule for a save or a repair. A declared event never falls back to other fields. */
+export function recordSemanticTimeForStorage(
+  data: unknown,
+  eventTimeField: string | null | undefined,
+  legacyFields: readonly unknown[]
+): string {
+  if (eventTimeField) {
+    return recordEventTimeForStorage(data, eventTimeField);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  return firstSemanticTimeValue(data as Record<string, unknown>, legacyFields) ?? SEMANTIC_TIME_UNKNOWN;
+}
+
+/** Backfill missing or malformed event dates; keep the prior drift repair for streams without an event role. */
+export function shouldBackfillStoredSemanticTime(
+  value: string | null | undefined,
+  eventTimeField: string | null | undefined
+): boolean {
+  return !eventTimeField || !value || invalidStoredSemanticTime(value);
 }
