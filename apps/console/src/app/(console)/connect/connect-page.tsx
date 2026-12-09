@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import Link from "next/link";
 import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
 import { AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
 import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
@@ -19,7 +21,6 @@ import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
-import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
@@ -84,6 +85,7 @@ export function ConnectView({
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
+  const { language } = usePersonDate();
   const assistant = selectedAssistant(appId);
   const sameComputer = serverAddress.kind === "this-computer";
   const unknownServer = serverAddress.kind === "unknown";
@@ -126,9 +128,8 @@ export function ConnectView({
   const accessSummary = (app: AppAccess) => {
     const names = app.sources.slice(0, 2);
     const remaining = app.sources.length - names.length;
-    return remaining > 0
-      ? `${names.join(", ")} and ${remaining} more data sources`
-      : names.join(" and ");
+    if (remaining > 0) names.push(`${formatCount(remaining, language)} more data sources`);
+    return joinList(names, language);
   };
   const accessRow = (app: AppAccess) => {
     const local = !app.verifiedHost && app.place === "this computer";
@@ -170,7 +171,7 @@ export function ConnectView({
           </div>
         );
       })}
-      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/apps" /> : null}
+      {moreApprovals > 0 ? <Row name={`${formatCount(moreApprovals, language)} more requests`} href="/apps" /> : null}
     </>
   );
   const [approvedApp] = approvedApps;
@@ -184,16 +185,16 @@ export function ConnectView({
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
     { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
+    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
     if (otherSources > 0) {
-      names.push(`${otherSources} more data sources`);
+      names.push(`${formatCount(otherSources, language)} more data sources`);
     }
-    const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
-    const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
+    const from = names.length ? ` from ${joinList(names, language)}` : "";
+    const countLine = `It read ${countWords(latestRead.count, { one: "record", other: "records" }, language)}${from}.`;
     const title = `${readApp.name} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
@@ -213,7 +214,7 @@ export function ConnectView({
             <RowGroup>
               <ViewerZoneRecordRows records={records} now={latestRead.now} zone={zone} />
             </RowGroup>
-            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {formatCount(more, language)} more</p> : null}
           </div>
         ) : null}
         {recordsFailed ? <AppReadRecordsUnavailable /> : null}
@@ -336,7 +337,7 @@ export function ConnectView({
     title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
     content: blocked || passwordMissing || !mcpUrl ? (
-      <p className="rr-g-second">{awaitingCopyValue(assistant.copyKind, steps.length)}</p>
+      <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
     ) : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
@@ -345,8 +346,8 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        {assistant.copyKind === "command"
-          ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
+        {assistant.commandForAddress
+          ? <CopyField value={assistant.commandForAddress(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}

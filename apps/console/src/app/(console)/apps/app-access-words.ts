@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApproval, PendingApprovalClient } from "../lib/ref-client.ts";
-import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
@@ -13,18 +13,19 @@ import { appActiveConnections, appSourceName } from "./app-access.ts";
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
 
 export function appServiceLabel(name: string, accountCount: number): string {
-  return accountCount > 1 ? `${name} (${accountCount} accounts)` : name;
+  if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;
+  return name;
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
-  return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
+  return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));
 }
 
 /** A short description of the kinds a source allows, shared by Home and Apps. */
-export function appAccessKindLine(row: AppAccess["sourceAccess"][number]): string {
+export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
-  return kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+  return joinList(kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds, language);
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
@@ -68,7 +69,7 @@ export function appReadableSourceCount(count: number): string {
   if (!count) {
     return "Data source count unavailable";
   }
-  return `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+  return countWords(count, { one: "data source", other: "data sources" }, "en-US");
 }
 
 export function appHomeReadingLine(scope: string, lastRead: string | null): string {

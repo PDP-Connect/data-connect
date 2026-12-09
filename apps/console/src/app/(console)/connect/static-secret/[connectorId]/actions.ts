@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CREDENTIAL_STORAGE_NOT_READY } from "../../../lib/connect-error-words.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { rethrowControlFlow } from "../../../lib/control-flow.ts";
@@ -97,7 +98,7 @@ export async function replaceStaticSecretCredentialAction(formData: FormData) {
   if (setup.deployment_readiness.state !== "ready") {
     redirect(
       pageHrefWithConnectionId(connectorId, connectionId, {
-        error: setup.deployment_readiness.guidance ?? "Credential storage is not ready.",
+        error: setup.deployment_readiness.guidance ?? CREDENTIAL_STORAGE_NOT_READY,
       })
     );
   }
@@ -173,7 +174,7 @@ export async function createStaticSecretConnectionAction(formData: FormData) {
   if (setup.deployment_readiness.state !== "ready") {
     redirect(
       pageHref(connectorId, {
-        error: setup.deployment_readiness.guidance ?? "Credential storage is not ready.",
+        error: setup.deployment_readiness.guidance ?? CREDENTIAL_STORAGE_NOT_READY,
       })
     );
   }

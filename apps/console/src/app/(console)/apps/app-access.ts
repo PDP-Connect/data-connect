@@ -5,10 +5,10 @@ import {
   approvalAppName,
   unknownAppName,
   formatConnectorNameForDisplay,
-  formatRelative,
   humanizeFieldLabel,
   type SourceDisplayInput,
 } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { personDay } from "../history/day-cut.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
@@ -643,6 +643,5 @@ export function formatAppLastRead(value: string | null, now = Date.now()): strin
   if (!value) {
     return "Has not read anything yet";
   }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, now);
+  return relativeTime(value, { language: "en-US", now, zone: 0 });
 }

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFinishedWellRunStatus } from "@pdpp/display/run-status";
 import type { ConnectionHealthCondition, ConnectionHealthSnapshot } from "./connection-health.ts";
 import type { RenderedVerdict, RequiredAction, SatisfactionContract } from "./rendered-verdict.ts";
 
@@ -67,7 +68,7 @@ function attentionResolved(conditions: ConnectionHealthSnapshot["conditions"] | 
 }
 
 function runSucceeded(run: SatisfactionRunEvidence | null | undefined): boolean {
-  return run?.status === "succeeded" || run?.status === "completed" || run?.status === "success";
+  return isFinishedWellRunStatus(run?.status);
 }
 
 function scheduleAttachedAndEnabled(schedule: SatisfactionScheduleEvidence | null | undefined): boolean {

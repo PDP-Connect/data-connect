@@ -36,7 +36,7 @@ const threeNamed = { files: [{ filename: "a" }, { filename: "b" }, { filename: "
 const threeIds = { files: ["f1", "f2", "f3"] };
 
 test("a message with only files is shown in a list, worded from the names when declared and by count when not", async () => {
-  assert.deepEqual(await asList(manifestWith(declaredNames), threeNamed), { shown: true, title: "a, b and 1 more" });
+  assert.deepEqual(await asList(manifestWith(declaredNames), threeNamed), { shown: true, title: "a, b, and 1 more" });
   assert.deepEqual(await asList(manifestWith(declaredIds), threeIds), { shown: true, title: "3 files" });
   assert.deepEqual(await asList(manifestWith(declaredIds), { files: ["f1"] }), { shown: true, title: "1 file" });
 });
@@ -75,7 +75,7 @@ test("inside the conversation the same record reads with the same words", () => 
     assert.ok(item?.kind === "message");
     return item.text;
   };
-  assert.equal(label(declaredNames, threeNamed), "a, b and 1 more");
+  assert.equal(label(declaredNames, threeNamed), "a, b, and 1 more");
   assert.equal(label(declaredIds, threeIds), "3 files");
   const nullable = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { filename: { type: ["string", "null"], x_pdpp_role: "primary-title" } } } };
   assert.equal(label(nullable, { files: [{ filename: "report.pdf" }] }), "report.pdf");

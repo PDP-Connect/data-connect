@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
 import type { HarnessLimits } from "./types.ts";
 import type { FailureCode } from "./failure-words.ts";
 
@@ -79,7 +80,7 @@ export interface Exchange {
 	status: ExchangeStatus;
 }
 
-const count = (n: number) => n.toLocaleString("en-US");
+const count = (n: number) => formatCount(n, "en-US");
 
 /**
  * The prompt tokens line, said once for the page and the report: tokens worked

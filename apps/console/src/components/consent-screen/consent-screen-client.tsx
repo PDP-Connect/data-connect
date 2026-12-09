@@ -55,13 +55,19 @@ import {
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
-import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { personInstant, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
+import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
+import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
+import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
+import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
@@ -127,26 +133,12 @@ function todayPlusDays(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
-
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
 // never disagrees with the picker's own browser-native display next to it.
 // The <input type="date"> element's `value` stays ISO — that's the HTML
 // date-input contract, not a rendering choice.
-function humanDate(iso: string): string {
-  if (!iso) {
-    return "";
-  }
-  const [year, month, day] = iso.split("-").map(Number);
-  if (!(year && month && day)) {
-    return iso;
-  }
-  return HUMAN_DATE_FMT.format(new Date(Date.UTC(year, month - 1, day)));
+function humanDate(iso: string, language: string): string {
+  return personInstant(iso) === null ? TIME_NOT_AVAILABLE : personDateWithYear(iso, language, true);
 }
 
 function exactCutoffSentence(end: string | number, timeZone?: string): string {
@@ -174,31 +166,31 @@ function fieldDisplayLabel(field: ConsentStreamModel["fields"][number]): string 
   return plainCopy(field.label || humanFieldName(field.name));
 }
 
-function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; until: string }): string {
+function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; until: string }, language: string): string {
   if (!stream.timePhrase) {
     return "";
   }
   if (range.since && range.until) {
-    return `Data from ${humanDate(range.since)} to ${humanDate(range.until)}`;
+    return `Data from ${humanDate(range.since, language)} to ${humanDate(range.until, language)}`;
   }
   if (range.since) {
-    return `Data from ${humanDate(range.since)} onward`;
+    return `Data from ${humanDate(range.since, language)} onward`;
   }
   if (range.until) {
-    return `Data through ${humanDate(range.until)}`;
+    return `Data through ${humanDate(range.until, language)}`;
   }
   return "All dates";
 }
 
-function limitSummary(stream: ConsentStreamModel, fields: Record<string, boolean>, range?: { since: string; until: string }): string {
+function limitSummary(stream: ConsentStreamModel, fields: Record<string, boolean>, language: string, range?: { since: string; until: string }): string {
   const parts: string[] = [];
   const selected = stream.fields.filter(field => fields[field.name]).length;
-  if (stream.fields.length && selected < stream.fields.length) parts.push(`${selected} of ${stream.fields.length} fields`);
+  if (stream.fields.length && selected < stream.fields.length) parts.push(`${formatCount(selected, language)} of ${formatCount(stream.fields.length, language)} fields`);
   if (range?.since) {
-    parts.push(`from ${humanDate(range.since)}`);
+    parts.push(`from ${humanDate(range.since, language)}`);
   }
   if (range?.until) {
-    parts.push(`through ${humanDate(range.until)}`);
+    parts.push(`through ${humanDate(range.until, language)}`);
   }
   return parts.join(" · ");
 }
@@ -275,8 +267,9 @@ function StreamRow({
   const descriptionId = `consent-${stream.id}-description`;
   const sinceInputId = `consent-${stream.id}-since`;
   const untilInputId = `consent-${stream.id}-until`;
+  const { language } = usePersonDate();
   const range = ranges[rangeKey] ?? { since: "", until: "" };
-  const limits = limitSummary(stream, selectedFields, range);
+  const limits = limitSummary(stream, selectedFields, language, range);
   const hasFieldMatch = Boolean(searchQuery) && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
   const showNarrowing = hasFieldMatch || (limiting && (selected || Boolean(limits)));
 
@@ -322,7 +315,7 @@ function StreamRow({
             <span id={labelId}><bdi>{stream.label}</bdi></span>
             <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi>
           </label>
-          {descriptionClamped || descriptionExpanded ? <button
+          {descriptionClamped || descriptionExpanded ? <Button tone="link"
             aria-controls={descriptionId}
             aria-expanded={descriptionExpanded}
             className={styles.description}
@@ -333,7 +326,7 @@ function StreamRow({
             }}
             ref={descriptionButtonRef}
             type="button"
-          >{descriptionExpanded ? "Less" : "More"}</button> : null}
+          >{descriptionExpanded ? "Less" : "More"}</Button> : null}
         </div>
         {limits ? <p className={styles.limitSummary}>{limits}</p> : null}
         {selected || limits ? (
@@ -356,7 +349,7 @@ function StreamRow({
                 <div className={styles.streamRange}>
                   {stream.timeMeaning ? <p className={styles.timeMeaning}>Dates use: <bdi>{stream.timeMeaning}</bdi></p> : null}
                   {range.since || range.until ? (
-                    <span className="pdpp-caption">{dataRangeSummary(stream, range)}</span>
+                    <span className="pdpp-caption">{dataRangeSummary(stream, range, language)}</span>
                   ) : null}
 
                   <div><label className="pdpp-caption" htmlFor={sinceInputId}>
@@ -391,13 +384,13 @@ function StreamRow({
                   <legend className={`pdpp-caption ${styles.fieldPanelLegend}`}>
                     <span>Fields</span>
                     <span className={styles.fieldBulkActions}>
-                      <button className={styles.fieldBulkAction} onClick={onSelectAll} type="button">
+                      <Button tone="link" className={styles.fieldBulkAction} onClick={onSelectAll} type="button">
                         Select all
-                      </button>
+                      </Button>
                       <span aria-hidden="true">·</span>
-                      <button className={styles.fieldBulkAction} onClick={onSelectNone} type="button">
+                      <Button tone="link" className={styles.fieldBulkAction} onClick={onSelectNone} type="button">
                         Select none
-                      </button>
+                      </Button>
                     </span>
                   </legend>
                   <p className="rr-g-second">{recordIdentifierDisclosure}</p>
@@ -484,10 +477,11 @@ function SourceRow({
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
   source: ConsentSourceModel;
 }) {
+  const { language } = usePersonDate();
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
-  const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id]));
-  const allSelected = selected.length === total && total > 0;
+  const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
+  const allSelected = ordinaryListsChosen(source, selection[source.id]);
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -520,27 +514,28 @@ function SourceRow({
             <input
               aria-label={rowLabel}
               checked={allSelected}
+              disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
                 if (el) {
-                  el.indeterminate = selected.length > 0 && !allSelected;
+                  el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
                 }
               }}
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
+            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
-        <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
           aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
-        </Button>
+        </Button> : null}
       </div>
       <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
-        {source.streams.map((stream) => (
+        {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
@@ -583,12 +578,13 @@ function ReviewSourceRow({
   shownAccount: string;
   source: ConsentSourceModel;
 }) {
+  const { language } = usePersonDate();
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = grouped ? shownAccount || "Account" : source.name;
   // One kind needs no count: the ticked kind below it is the whole list.
-  const count = source.streams.length === 1 ? "" : `${source.streams.length} kinds${limited ? " · some limited" : ""}`;
+  const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} kinds${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
@@ -602,7 +598,7 @@ function ReviewSourceRow({
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
-        {collapsible ? (
+        {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
             aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
             disabled={Boolean(searchQuery)}
@@ -612,17 +608,23 @@ function ReviewSourceRow({
         ) : null}
       </div>
       <div className={styles.streamList} id={`kinds-${source.id}`} hidden={!expanded}>
-        {source.streams.map(stream => (
-          <div className={styles.streamRow} key={stream.id}>
-            <Check aria-hidden="true" className={styles.reviewCheck} />
-            <div className={styles.streamContent}>
-              <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
-              {limits[stream.id] ? <p className={styles.limitSummary}><bdi>{limits[stream.id]}</bdi></p> : null}
-            </div>
-          </div>
+        {source.streams.filter(stream => !stream.inventoryOnly).map(stream => (
+          <ReviewStreamRow key={stream.id} stream={stream} limit={limits[stream.id]} />
         ))}
       </div>
     </section>
+  );
+}
+
+function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
+  return (
+    <div className={styles.streamRow}>
+      <Check aria-hidden="true" className={styles.reviewCheck} />
+      <div className={styles.streamContent}>
+        <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+        {limit ? <p className={styles.limitSummary}><bdi>{limit}</bdi></p> : null}
+      </div>
+    </div>
   );
 }
 
@@ -715,9 +717,11 @@ function jumpToSources(event: { preventDefault(): void }) {
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
-  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
+  const { language } = usePersonDate();
+  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
+  // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
-    ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
+    ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")),
   })).filter(source => source.streams.length > 0) }, [inputModel, review]);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
@@ -805,6 +809,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
   const activeSource = visibleSources[activeIndex];
+  const technical = technicalLists(visibleSources);
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -825,13 +830,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     }
     setSelection((prev) => ({
       ...prev,
-      [sourceId]: Object.fromEntries(source.streams.map((s) => [s.name, checked])),
+      [sourceId]: withBulkChoice(source, checked, prev[sourceId]),
     }));
   }
 
   function selectShown(checked: boolean) {
     setSelection(previous => ({ ...previous, ...Object.fromEntries(visibleSources.map(source => [
-      source.id, Object.fromEntries(source.streams.map(stream => [stream.name, checked])),
+      source.id, withBulkChoice(source, checked, previous[source.id]),
     ])) }));
   }
 
@@ -867,7 +872,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     setFieldSelection(previous => ({ ...previous, ...fields }));
     setRanges(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
   }
-  const limitedAccounts = model.sources.filter(source => source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id])));
+  const limitedAccounts = model.sources.filter(source => source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id])));
   const invalidRange = model.sources.some(source => source.streams.some(stream => {
     const range = ranges[stream.id];
     return selection[source.id]?.[stream.name] && range?.since && range.until && range.until < range.since;
@@ -883,7 +888,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (e.key === "Enter" && activeIndex >= 0 && visibleSources[activeIndex]) {
       e.preventDefault();
       const source = visibleSources[activeIndex];
-      const allSelected = source.streams.every((s) => selection[source.id]?.[s.name]);
+      const allSelected = ordinaryListsChosen(source, selection[source.id]);
       toggleSource(source.id, !allSelected);
     } else if (e.key === "Escape") {
       setSearch("");
@@ -1076,7 +1081,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
       {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
-      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min)} to {humanDate(grantExpiryDateBounds().max)}.</p> : null}
+      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min, language)} to {humanDate(grantExpiryDateBounds().max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
   );
@@ -1108,29 +1113,29 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           value={search}
         />
         {search && (
-          <button
+          <Button tone="link"
             aria-label="Clear search"
             className={styles.searchClear}
             onClick={clearSearch}
             type="button"
           >
             ×
-          </button>
+          </Button>
         )}
       </div>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
-        {visibleSources.length} of {model.sources.length} data sources match
+        {formatCount(visibleSources.length, language)} of {formatCount(model.sources.length, language)} data sources match
       </div> : null}
     </>
   ) : null;
   // One service with several data sources already says its count beside its name; a second line would repeat it.
   const singleService = services.length === 1 && services[0]![1].length > 1;
-  const dataSourceCount = singleService ? null : `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
+  const dataSourceCount = singleService ? null : countWords(model.sources.length, { one: "data source", other: "data sources" }, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{formatCount(accounts.length, language)} data sources</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
@@ -1186,10 +1191,10 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                 <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
               </div>
             </div>
-            {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{limitedAccounts.length} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
+            {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{formatCount(limitedAccounts.length, language)} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
             {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
               <span>{hiddenTickedCount} more ticked, not shown.</span>
-              <button type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</button>
+              <Button tone="link" type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</Button>
             </div> : null}
             {noMatch}
             {services.map(([service, accounts]) => <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1222,6 +1227,31 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             })}</section>)}
           </>
         )}
+        {technical.length ? (
+          <TechnicalDisclosure label={technicalListLabel(technical.length, language)} open={Boolean(query)}>
+            {technical.map(({ source, stream }) => (
+              <div key={stream.id} className={styles.streamList}>
+                <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
+                {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
+                  <StreamRow
+                    onRemoveLimits={() => removeLimits([stream])}
+                    onSelectAll={() => selectFields(stream.id, true)}
+                    onSelectNone={() => selectFields(stream.id, false)}
+                    onToggle={() => toggleStream(source.id, stream.name)}
+                    onToggleField={(fieldName, checked) => toggleField(stream.id, fieldName, checked)}
+                    ranges={ranges}
+                    searchQuery={query}
+                    selected={Boolean(selection[source.id]?.[stream.name])}
+                    selectedFields={fieldSelection[stream.id] ?? {}}
+                    setRange={setRange}
+                    source={source}
+                    stream={stream}
+                  />
+                )}
+              </div>
+            ))}
+          </TechnicalDisclosure>
+        ) : null}
       </section>
     </RowGroup>
   );
@@ -1257,9 +1287,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
             {policyLinks.map((link) => (
-              <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
+              <OpenExternalLink href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
                 <bdi>{model.client.name}</bdi>'s {plainCopy(link.label).toLowerCase()}
-              </a>
+              </OpenExternalLink>
             ))}
           </div>
         ) : null}
@@ -1279,6 +1309,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   setExpiry: (value: string) => void;
   options: ConsentScreenModel["grantExpiry"]["options"];
 }) {
+  const { language } = usePersonDate();
   // Quick-fill chips come from the server's own bounded option set, so the
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
@@ -1290,7 +1321,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
           if (option.days !== null) setExpiry(todayPlusDays(option.days));
           if (option.id === "custom" && !expiry) setExpiry(todayPlusDays(90));
         }}>
-        {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry) : option.label}
+        {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
       <span>End date (UTC)</span>
