@@ -28,8 +28,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, isApprovalOfferedKind, unverifiedAppWarning } from "@pdpp/display";
 
+import { grantExpiryDateBounds } from "../server/hosted-mcp-grant-expiry.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
   encodeHostedMcpSelection,
@@ -319,16 +320,41 @@ test("the source picker keeps its posted field names and values", async () => {
     ["grant_duration", "90d"],
     ["grant_duration", "1y"],
     ["grant_duration", "never"],
+    ["grant_duration", "custom"],
   ]);
+  // "Pick a date" posts its day in its own field, bounded as the server bounds it.
+  const bounds = grantExpiryDateBounds();
+  assert.match(html, new RegExp(`<input type="date" class="hosted-ui-end-date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" aria-label="End date \\(UTC\\)"`));
   assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
   // Each radio names the pair the page script hashes; the server expands the same pair.
   assert.deepEqual(
     Array.from(html.matchAll(/name="grant_duration" value="([^"]+)" data-access-mode="([^"]*)" data-grant-expiry="([^"]*)"/g)).map((m) => m.slice(1)),
-    [["24h", "single_use", ""], ["90d", "continuous", "90d"], ["1y", "continuous", "1y"], ["never", "continuous", "never"]]
+    [["24h", "single_use", ""], ["90d", "continuous", "90d"], ["1y", "continuous", "1y"], ["never", "continuous", "never"], ["custom", "continuous", ""]]
   );
 
   assert.match(html, /name="decision" value="cancel" formaction="\/oauth\/authorize\/mcp-package\/cancel" formnovalidate/);
   assert.match(html, /name="decision" value="allow"/);
+});
+
+// Both approval pages offer the same kinds: the six bookkeeping kinds the app's page never offered are not offered
+// here either. Offering less never lets a page approve more; the issuer still grants only the names posted.
+test("the server-drawn page leaves out the bookkeeping kinds the app's page leaves out", async () => {
+  const bookkeeping = ["backup_inventory", "cache_inventory", "coverage_diagnostics", "config_inventory", "context_mode", "session_index"];
+  const manifest = {
+    ...mustExist(MANIFESTS[SPOTIFY_ID], "spotify manifest"),
+    streams: [{ description: "Tracks you saved", name: "saved_tracks" }, ...bookkeeping.map((name) => ({ description: null, name }))],
+  };
+  const html = await renderPicker(makeCaps({
+    getConnectorManifest: async (connectorId: string) => (connectorId === SPOTIFY_ID ? manifest : MANIFESTS[connectorId] ?? null),
+    listStreamsWithRecords: async ({ connectorId }: { connectorId: string }) =>
+      connectorId === SPOTIFY_ID ? manifest.streams.map((stream) => stream.name) : defaultListStreamsWithRecords({ connectorId }),
+  }));
+  const offered = Array.from(html.matchAll(/data-stream-name="([^"]+)"/g), (match) => match[1]);
+  assert.ok(offered.includes("saved_tracks"), "control: the person's own kind is offered");
+  for (const name of bookkeeping) {
+    assert.equal(offered.includes(name), false, `${name} is not offered`);
+    assert.equal(isApprovalOfferedKind(name), false, `${name}: the shared rule the app's page also reads`);
+  }
 });
 
 // ── Acceptance criterion 4: placeholder/URL labels not owner-visible ─────────
@@ -680,6 +706,7 @@ test("empty connector set renders a calm owner message with no form controls", a
   // still refuse, and is told what to do next.
   assert.match(html, /Connect one, then start this request again/i, "the empty state names the way out");
   assert.match(html, /value="cancel"/, "refusal is reachable even with nothing to grant");
+  assert.match(html, /<a class="hosted-ui-button" data-variant="ghost" href="\/">Go to Home<\/a>/, "Home is offered, as on the console's empty approval");
   assert.equal(inputsWith(html, "data-hosted-mcp-source-checkbox").length, 0, "no source checkboxes in empty state");
   assert.equal(html.includes("data-hosted-mcp-select-sources"), false, "no bulk toolbar in empty state");
 });
@@ -688,7 +715,7 @@ test("empty connector set renders a calm owner message with no form controls", a
 // The hosted-MCP authorize shortcut never receives `authorization_details`
 // from the client — this picker assigns its own fixed purpose to every grant it
 // issues. The app declared nothing, so the page shows no purpose at all: a purpose
-// shows only when the app declared it, worded "{App} says this is for: …" (as the
+// shows only when the app declared it, worded as the app's own quoted words (as the
 // console words it). Neither the server's default sentence, its description, nor its
 // registry code may reach the owner.
 
@@ -702,6 +729,8 @@ test("picker never shows its own default purpose, as a server sentence or as the
     "context for your AI assistant",
     HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
+    "says: “",
+    "says it wants your data",
     "Purpose description",
     "The app says",
   ]) {
@@ -715,15 +744,23 @@ test("picker never shows its own default purpose, as a server sentence or as the
   assert.equal(html.includes("What this server sets and what the app said"), false, "no block exists to hold a default purpose");
 });
 
+test("the app's own purpose is quoted word for word, as the console quotes it", () => {
+  // The console's consent-screen runtime test asserts this same sentence for the same words.
+  const lines = renderPurposeLines("ChatGPT", [
+    { declared: true, purpose_code: "assist.search", purpose_description: "Rank my client streams, then tokens!" },
+  ], ui);
+  assert.equal(lines, '<p class="pdpp-caption"><bdi>ChatGPT says: “Rank my client streams, then tokens!”</bdi></p>');
+});
+
 test("a purpose the app declared is shown as the app's claim, even when it matches the picker default", () => {
   const lines = renderPurposeLines("ChatGPT", [
     { declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: "assist.search", purpose_description: "Help me plan meals." },
   ], ui);
-  assert.match(lines, /ChatGPT says this is for: Help me plan meals\./);
+  assert.match(lines, /ChatGPT says: “Help me plan meals\.”/);
   assert.ok(lines.includes(HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION), "an app-declared purpose remains visible when its words match the picker default");
-  assert.equal(lines.split("ChatGPT says this is for:").length - 1, 2, "duplicate declared wording is shown once");
+  assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines("ChatGPT", [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
     "",
@@ -1005,7 +1042,7 @@ test("picker asks how long as one list, with the same four words as the console"
   // The labels come from the shared approval words, in this order.
   const labels = Array.from(html.matchAll(/name="grant_duration" value="[^"]+"[^>]*\/>\s*<span class="hosted-ui-access-mode-body">\s*<span class="hosted-ui-access-mode-label"><bdi>([^<]+)<\/bdi>/g)).map((match) => match[1]);
   assert.deepEqual(labels, Object.values(approvalDurationChoiceLabels));
-  assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it"]);
+  assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]);
   // The default is bounded, so a forgotten grant closes by itself.
   assert.match(html, /name="grant_duration" value="90d"[^>]*checked \/>/);
   assert.equal((html.match(/<input type="radio" name="grant_duration"[^>]*checked/g) ?? []).length, 1);
@@ -1123,7 +1160,11 @@ test("an owner with nothing connected gets a way out, with or without a console 
   // abandoning the tab and leaving it with no response at all.
   const bare = await renderPicker(emptyCaps);
   assert.match(bare, /value="cancel"/, "the empty picker always offers a refusal");
-  assert.equal(/<a\s[^>]*href/.test(bare), false, "no link is invented when the route resolved no URL");
+  assert.deepEqual(
+    [...bare.matchAll(/<a\s[^>]*href="([^"]*)"/gu)].map((match) => match[1]),
+    ["/"],
+    "no link is invented when the route resolved no URL: only Home, as the expired request page offers"
+  );
 
   // With one, it points somewhere the owner can actually act.
   const linked = await renderPicker(emptyCaps, { connectionsUrl: "https://console.example/connections" });

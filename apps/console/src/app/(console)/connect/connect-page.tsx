@@ -14,7 +14,7 @@ import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalAppName, approvalIdentity, localAppName } from "@pdpp/display";
+import { approvalAppName, approvalIdentity, approvalLabels, localAppName } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -98,12 +98,18 @@ export function ConnectView({
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
-  if (outcome?.state === "refused" || outcome?.state === "expired") {
-    const refused = outcome.state === "refused";
+  if (outcome?.state === "expired") {
+    // Only the app can send a new request, so the page names it and sends the person there, or on to Home.
+    return <TaskPage
+      title={`The request from ${approvalAppName(outcome.name, "this app")} ran out.`}
+      intro={`Nothing was shared. Go back to ${approvalAppName(outcome.name, "the app")} and ask again.`}
+      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>} />;
+  }
+  if (outcome?.state === "refused") {
     const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
-      title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
-      intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      title={`You did not allow ${approvalAppName(outcome.name, "this app")}.`}
+      intro={`${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.`}
       submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
   }
   if (!assistant)
@@ -160,7 +166,8 @@ export function ConnectView({
           returnHost: knownAppPlace(app.place),
         });
         return (
-          <div key={app.pendingId}>
+          // Each request is one stack, so it keeps the group's row spacing under "Review requests".
+          <div className="rr-g-stack" key={app.pendingId}>
             <p className="rr-g-second"><bdi>{identity.title}</bdi></p>
             {identity.address ? <p className="rr-g-second"><bdi>{identity.address}</bdi></p> : null}
             {identity.warning ? <p className="rr-g-second">{identity.warning}</p> : null}

@@ -539,6 +539,7 @@ function request(
     body = { request_uri: select(p.pendingConsent.requestUri) };
     if (template === "/consent/approve") {
       body.approval_review_revision = ids.approvalReviewRevision;
+      body.confirm_reviewed_decision = "1";
     }
   }
   if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup") {
