@@ -142,7 +142,7 @@ test("an update that lands between selection and spawn does not start the old co
   assert.deepEqual(launched, [], "no child started from the replaced version");
   const terminal = await getRunTerminalEvent("run_update_before_spawn", "owner_local");
   assert.equal(terminal?.status, "failed");
-  assert.equal(terminal?.data?.reason, "launch_failed");
+  assert.equal(terminal?.data?.reason, "implementation_changed_before_launch");
 });
 
 test("an update still publishing when the run reaches the spawn is waited for, then the old code is refused", async (t) => {
