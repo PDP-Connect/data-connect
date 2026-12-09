@@ -71,6 +71,7 @@ import {
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
+import { requestArrivedWhileReachableFromOutside } from "./request-locality.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
@@ -195,8 +196,8 @@ export interface OwnerAuthPlaceholderOptions {
    * Whether a request is proven to come from the device the server runs on.
    * With owner auth off, only such a request is admitted as the owner: a
    * request through a tunnel, or from a page that points its own host name at
-   * this machine, is refused. Defaults to "every request is", for fixtures that
-   * build the placeholder without a request pipeline.
+   * this machine, is refused. Defaults to "no request is", so wiring that
+   * leaves it out admits nobody as the owner rather than everybody.
    */
   isFromThisDevice?: (req: AuthRequest) => boolean;
   /**
@@ -1423,12 +1424,27 @@ async function handleDesktopPairingRedeem(
     });
 }
 
-/** The refusal for an owner request that does not come from this device while the server has no owner password. */
+/** The refusal, with no password set, for a request from another device. */
 export const LOCAL_REQUESTS_ONLY = {
   code: "local_requests_only",
   message:
-    "This server has no owner password, so it answers owner requests only from the device it runs on. Set an owner password to reach it from anywhere else.",
+    "This server has no password, so it answers only the computer it runs on. To use it from here, set a password where this server runs, then start it again.",
 } as const;
+
+/**
+ * The refusal, with no password set, while the server may be reachable from outside: then no request is proven
+ * to come from this computer, so this computer is refused too. Same code, so callers need not tell them apart.
+ */
+export const NOT_ANSWERING_WHILE_REACHABLE = {
+  code: LOCAL_REQUESTS_ONLY.code,
+  message:
+    "This server has no password. It may still be reachable from outside, so it is not answering, even on this computer. Set a password where this server runs, then start it again.",
+} as const;
+
+/** The no-password refusal for this request: which of the two states it was refused in. */
+export function localRequestsOnlyRefusal(req: unknown): { readonly code: string; readonly message: string } {
+  return requestArrivedWhileReachableFromOutside(req) ? NOT_ANSWERING_WHILE_REACHABLE : LOCAL_REQUESTS_ONLY;
+}
 
 function handleDisabledOwnerSession(
   req: AuthRequest,
@@ -1448,7 +1464,7 @@ function handleDisabledOwnerSession(
       .status(403)
       .setHeader("Content-Type", "application/json")
       .json({
-        error: { ...LOCAL_REQUESTS_ONLY, type: "permission_error" },
+        error: { ...localRequestsOnlyRefusal(req), type: "permission_error" },
       });
     return;
   }
@@ -1484,7 +1500,7 @@ export function createOwnerAuthPlaceholder({
   sameSite = "lax",
   forceSecureCookies = false,
   allowUnauthenticatedWhenDisabled = true,
-  isFromThisDevice = () => true,
+  isFromThisDevice = () => false,
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   householdProviderOrigin,
@@ -1776,8 +1792,9 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
-  async function readOpenPersonRole() {
-    const person = await openInstancePerson(people);
+  /** The open server's person and admin flag for this request: nobody unless it comes from this device. */
+  async function readOpenPersonRole(req: AuthRequest) {
+    const person = await openInstancePerson(people, isFromThisDevice(req));
     return { person, isAdmin: isLiveAdmin(person) };
   }
 
@@ -1968,7 +1985,7 @@ export function createOwnerAuthPlaceholder({
       if (typeof candidate === "string" && /^tok_[A-Za-z0-9_-]{43}$/u.test(candidate)) {
         const candidateSubject = enabled
           ? current?.sub ?? null
-          : (await openInstanceSession(people, () => {}))?.sub ?? null;
+          : (await openInstanceSession(people, isFromThisDevice(req), () => {}))?.sub ?? null;
         if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
           res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
         }
@@ -1985,7 +2002,7 @@ export function createOwnerAuthPlaceholder({
         await requireOwnerSession(req, res, () => { admitted = true; });
         if (!admitted) return;
 
-        const { person, isAdmin } = await readOpenPersonRole();
+        const { person, isAdmin } = await readOpenPersonRole(req);
         if (accountView && person) {
           res.status(200).json({
             object: "owner_account",
@@ -2113,8 +2130,8 @@ export function createOwnerAuthPlaceholder({
       // Only the two roster-page reads may use the open administrator.
       // Writes and invite acceptance still use the signed-in session reader.
       ...(!enabled && allowUnauthenticatedWhenDisabled ? {
-        readOpenAdministrator: async () => {
-          const { person, isAdmin } = await readOpenPersonRole();
+        readOpenAdministrator: async (req) => {
+          const { person, isAdmin } = await readOpenPersonRole(req as unknown as AuthRequest);
           return person && isAdmin ? { sub: person.subjectId } : null;
         },
       } : {}),

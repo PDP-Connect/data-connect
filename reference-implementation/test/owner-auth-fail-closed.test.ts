@@ -137,9 +137,10 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=false → HTML caller red
 });
 
 // ── disabled + allowed (local-dev / override) → open fall-through preserved ──
-test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (local-dev convenience)", async () => {
+test("disabled auth + allowUnauthenticatedWhenDisabled=true → a request from this device falls through (local-dev convenience)", async () => {
   const auth = createOwnerAuthPlaceholder({
     allowUnauthenticatedWhenDisabled: true,
+    isFromThisDevice: () => true,
     password: null,
   });
   const { res, nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
@@ -147,12 +148,14 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (l
   assert.equal(res._sent, false, "no response written when falling through");
 });
 
-test("default (no posture supplied) preserves the historical open fall-through", async () => {
-  // buildAsApp defaults the flag to true when no posture is supplied, so
-  // low-level fixtures that construct the placeholder directly stay open.
+test("with no locality answer wired, the open posture admits nobody as the owner", async () => {
+  // A wiring that leaves out isFromThisDevice must not count every request as this device.
   const auth = createOwnerAuthPlaceholder({ password: null });
-  const { nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
-  assert.equal(nextCalled, true);
+  const { res, nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
+  assert.equal(nextCalled, false);
+  assert.equal(res.statusCode, 403);
+  const jsonBody = typeof res.body === "object" ? res.body : null;
+  assert.equal(jsonBody?.error?.code, "local_requests_only");
 });
 
 // ── enabled (password set) → always requires a session regardless of flag ────
@@ -194,7 +197,7 @@ test("GET /owner/session: disabled auth that fails closed answers 401, not 204",
 
 test("GET /owner/session: disabled auth in the open local-dev posture answers 204", async () => {
   const route = ownerSessionRoute(
-    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: true, password: null })
+    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: true, isFromThisDevice: () => true, password: null })
   );
   const { req, res } = makeReqRes({ accept: "application/json" });
   await route(req, res);

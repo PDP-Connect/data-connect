@@ -18,6 +18,7 @@
  * restart the process.
  */
 
+import { readFileSync, statSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
@@ -90,4 +91,39 @@ export function createRemoteAccessConfigStore(
   }
 
   return { load, save }
+}
+
+/**
+ * Reads whether the saved remote-access posture is anything but "off", for a
+ * check that runs on every request. The file is parsed again only when its
+ * size, inode or modification time changes. A missing file is "off"; a file
+ * that cannot be read, parsed or validated counts as on.
+ */
+export function remoteAccessPostureOnReader(dataDir: string): () => boolean {
+  const path = remoteAccessConfigPath(dataDir)
+  let stamp: string | null = null
+  let on = true
+  return () => {
+    let current: string
+    try {
+      const stat = statSync(path, { bigint: true })
+      current = `${stat.ino}:${stat.size}:${stat.mtimeNs}`
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        stamp = null
+        return false
+      }
+      return true
+    }
+    if (current !== stamp) {
+      try {
+        const validated = validateRemoteAccessConfig(JSON.parse(readFileSync(path, "utf8")) as RemoteAccessConfig)
+        on = !validated.ok || validated.config.posture !== "off"
+      } catch {
+        on = true
+      }
+      stamp = current
+    }
+    return on
+  }
 }

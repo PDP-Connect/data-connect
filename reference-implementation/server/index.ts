@@ -114,7 +114,7 @@ import { createFileLocalConnectorSourceStore } from "./connector-install/local-s
 import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
-import { remoteAccessConfigPath } from "./remote-access-store.ts";
+import { remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
 import type { OwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
 import { appConfigPath, createAppConfigStore } from "./app-config-store.ts";
@@ -980,6 +980,12 @@ interface ServerOpts {
    * Defaults to the injected reachability service's.
    */
   publishedOrigins?: () => readonly string[];
+  /**
+   * Whether the server may be reachable through a relay right now, so that no request is proven to come
+   * from this device (`isProvenLocalRequest`). `startServer` supplies it; defaults to the injected
+   * reachability service's answer.
+   */
+  reachableFromOutside?: () => boolean;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   /** Test seam for detached startup recovery; production uses the retry policy defaults. */
@@ -1814,6 +1820,10 @@ function resourceUnconfiguredError(): ApiError {
 
 function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
   return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
+}
+
+function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
+  return opts.reachableFromOutside ?? (() => opts.reachability?.service?.mayCarryOutsideRequests() === true);
 }
 
 // Without a request: the configured (or loopback runtime) address. With one: the address of
@@ -4842,11 +4852,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
   const publishedOrigins = resolvePublishedOrigins(opts);
+  const reachableFromOutside = resolveReachableFromOutside(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
       publishedOrigins,
+      reachableFromOutside,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -5002,9 +5014,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     readSession: async (req) =>
       ownerAuth.enabled
         ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
-        : !requestIsFromThisDevice(req)
-          ? null
-          : openInstanceSession(readAuthorityPeople, (activePeople) => {
+        : openInstanceSession(readAuthorityPeople, requestIsFromThisDevice(req), (activePeople) => {
             if (openInstanceAmbiguityLogged) {
               return;
             }
@@ -5020,7 +5030,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   app.use((async (req: ReqLike, _res: ResLike, next: () => void) => {
     if (!ownerAuth.enabled && req.path?.startsWith("/_ref/") && requestIsFromThisDevice(req)) {
       try {
-        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, () => {});
+        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, requestIsFromThisDevice(req), () => {});
       } catch (error) {
         req.openInstanceError = error;
       }
@@ -7638,11 +7648,13 @@ function buildRsApp(opts: ServerOpts = {}) {
       (authority) => service?.approvesChallengeAuthority(authority) ?? false
     );
   }
+  const reachableFromOutside = resolveReachableFromOutside(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
       publishedOrigins,
+      reachableFromOutside,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -9983,8 +9995,16 @@ async function startServerOwned(
   // the held routes through this one accessor once the service exists.
   let reachability: StartedReachability | undefined = opts.reachability;
   const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
+  // Until the host has started (or found it has no) reachability service, routes left by an earlier
+  // run may still deliver requests here, so nothing is proven local before then.
+  let reachabilitySettled = opts.reachability !== undefined;
+  const remoteAccessPostureOn = remoteAccessPostureOnReader(runtimeDataDir);
+  const reachableFromOutside =
+    opts.reachableFromOutside ??
+    (() => !reachabilitySettled || reachability?.service?.mayCarryOutsideRequests() === true || remoteAccessPostureOn());
   const asApp = buildAsApp({
     publishedOrigins,
+    reachableFromOutside,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -10203,9 +10223,12 @@ async function startServerOwned(
       }
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
+  // The service now answers for every route it holds, including the restart reconcile it just began.
+  reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     publishedOrigins,
+    reachableFromOutside,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,

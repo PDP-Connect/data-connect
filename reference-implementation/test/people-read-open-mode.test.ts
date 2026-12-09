@@ -34,7 +34,7 @@ import {
 	type TestServer,
 } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
-import { gmailManifest } from "./helpers/people/world.ts";
+import { gmailManifest, signInAs } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
@@ -404,6 +404,79 @@ test("the decision handler refuses another person's challenge without the picker
 	} finally {
 		await closeTestServer(server);
 		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [secondRemovedAt ?? null, SECOND]);
+	}
+});
+
+/** A request a proxy or tunnel forwards from another device, as the server receives it on loopback. */
+const FROM_ANOTHER_DEVICE = { "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Host": "abc-123.lhr.life" } as const;
+
+test("owner auth off: the People roster and setup reads answer only this device, and a request from another device gets nothing", async () => {
+	// PostgreSQL keeps one database for the whole file: retire a second person left active by an earlier test.
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const server = await open();
+	try {
+		const read = async (path: string, headers: Record<string, string> = {}) => {
+			const response = await fetch(`http://localhost:${server.asPort}${path}`, {
+				headers: { Accept: "application/json", ...headers },
+				redirect: "manual",
+			});
+			return { status: response.status, text: await response.text() };
+		};
+		const [owner] = await sqlAll<{ person_id: string; subject_id: string }>(
+			"UPDATE people SET name = ?, name_source = 'typed', sign_in_name = ? WHERE subject_id = ? RETURNING person_id, subject_id",
+			["Open Roster Owner", "open-roster-owner", FIRST],
+		);
+		assert.ok(owner, "the open server's owner exists");
+		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+			const remote = await read(path, FROM_ANOTHER_DEVICE);
+			assert.equal(remote.status, 401, `${path} from another device: ${remote.text.slice(0, 200)}`);
+			assert.ok(!remote.text.includes("open-roster-owner"), `${path} from another device names the owner's sign-in`);
+			assert.ok(!remote.text.includes("Open Roster Owner"), `${path} from another device names the owner`);
+		}
+		const roster = await read("/owner/people");
+		assert.equal(roster.status, 200, roster.text.slice(0, 200));
+		const people = (JSON.parse(roster.text) as { people: { name: string; role: string; signInName: string | null }[] }).people;
+		assert.deepEqual(
+			people.map(({ name, role, signInName }) => ({ name, role, signInName })),
+			[{ name: "Open Roster Owner", role: "admin", signInName: "open-roster-owner" }],
+			"this device reads the owner's own row",
+		);
+		const setup = await read("/owner/people/first-invite");
+		assert.equal(setup.status, 200, setup.text.slice(0, 200));
+		assert.equal((JSON.parse(setup.text) as { signInName: string | null }).signInName, "open-roster-owner");
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET sign_in_name = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+	}
+});
+
+test("owner sign-in on: an administrator's session reads the People roster and setup from another device", async () => {
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const password = "people-open-roster-password";
+	const server = await startServer({
+		asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true,
+		ownerAuthPassword: password,
+		ownerAuthSubjectId: FIRST,
+		autoEnrollEligibleSchedules: false, startClientEventDeliveryWorker: false,
+		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
+		storageBackend: postgresUrl ? "postgres" : "sqlite",
+	});
+	try {
+		const asUrl = `http://localhost:${server.asPort}`;
+		// Earlier tests leave other people with sign-in names, so sign in by name.
+		await sqlAll("UPDATE people SET sign_in_name = ? WHERE subject_id = ? RETURNING subject_id", ["open-roster-owner", FIRST]);
+		const cookie = await signInAs(asUrl, "open-roster-owner", password);
+		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+			const response = await fetch(`${asUrl}${path}`, {
+				headers: { Accept: "application/json", Cookie: cookie, ...FROM_ANOTHER_DEVICE },
+				redirect: "manual",
+			});
+			const text = await response.text();
+			assert.equal(response.status, 200, `${path}: ${text.slice(0, 200)}`);
+		}
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET sign_in_name = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
 	}
 });
 

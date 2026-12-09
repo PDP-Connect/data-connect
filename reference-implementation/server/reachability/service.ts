@@ -788,6 +788,21 @@ export class ReachabilityService {
     }
     return origins;
   }
+  /**
+   * Whether anything this process published, is publishing, or has not yet confirmed closed may
+   * still carry a request here from outside this device. A relay delivers such a request from a
+   * loopback peer with whatever Host its caller chose, so while this is true no request can be
+   * proven to come from this device. Fails closed: a route counts until its cleanup is confirmed,
+   * and so do an apply in progress, boot recovery and the restart reconcile.
+   */
+  mayCarryOutsideRequests(): boolean {
+    if (this.starting || this.applying !== null || this.recoveryPending || this.restartPending) return true;
+    if (this.unreconciled.size > 0 || this.unsettled.size > 0 || this.externalOrigins.size > 0) return true;
+    for (const route of this.routes.values()) {
+      if (route.cleanup.state !== "confirmed") return true;
+    }
+    return false;
+  }
   // The cached row still proves its address: usable, verified, its proof not past its validity
   // (the same rule `state()` applies to the lifecycle), and no failure observed since. An
   // owner-kept address ("Your own address") counts too: the library proved it reaches this
