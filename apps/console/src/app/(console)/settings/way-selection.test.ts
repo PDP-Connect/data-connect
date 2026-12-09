@@ -258,7 +258,7 @@ test("a selected way whose provider has left the catalog stays selected and bloc
     await settle();
     assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
-    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
+    assert.ok(alerts.some((alert) => /The way you chose can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
     assert.equal(container.querySelectorAll("[aria-label='Choose a way'] input:checked").length, 0, "the row is gone, so nothing else is checked for the person");
   }, /Tailscale · public address/);
 });
@@ -821,7 +821,7 @@ test("for an assistant on the internet with no ready way that keeps its address,
 
 test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
   const notReady = { prerequisites: [prerequisite("domain", "missing")] };
-  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", notReady), way("ngrok-https-edge", notReady)] };
   await withScreen(host(() => catalog), async ({ container, settle }) => {
     await settle();
     assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare\./);
@@ -869,8 +869,8 @@ test("an inventory without new facts renders the integration way list", async ()
     // The captions, order, selection and fold from the integration list for this catalog.
     assert.deepEqual(rows, [
       ["Your own address", "Needs a web address you already use.", true, false],
-      ["Cloudflare", "Needs a domain you own.", false, false],
-      ["ngrok", "Free. Needs an ngrok account.", false, false],
+      ["Cloudflare", "Needs a domain you own, set up with Cloudflare.", false, false],
+      ["ngrok", "Free. Needs an ngrok account. ngrok shows its own warning page before your sign-in page.", false, false],
       ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Example Assistant.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");

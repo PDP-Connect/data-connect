@@ -341,7 +341,7 @@ test("Check and turn on belongs to the way it was pressed on: a pick that lands 
   })();
   let drafted = "";
   const handler = host({
-    "/catalog": ok({ ...catalog, providers: [provider, { ...provider, providerId: "cloudflare-named", label: "Cloudflare" }] }),
+    "/catalog": ok({ ...catalog, providers: [provider, { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") }] }),
     "/drafts": (call) => {
       drafted = String(call.body?.providerId);
       return ok(drafted === "localhost-run" ? draftWith([effectful], [originInput]) : draftWith([]));

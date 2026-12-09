@@ -656,7 +656,7 @@ test("Turning on shows the three steps in place of the operation card", async ()
   await withScreen(host({ "/state": turningOn() }), async ({ text }) => {
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checked this computer/);
-    assert.match(text(), /Connecting to Temporary address/);
+    assert.match(text(), /Connecting to the temporary address/);
     assert.match(text(), /Checking it works from the internet/);
     assert.doesNotMatch(text(), /Working on it|Check again|Turn on remote access/);
   });
@@ -1001,7 +1001,7 @@ test("a review that expires between the console's check and the approve is refus
 test("a hung old draft does not block preparation of a newly selected way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const never = deferred<Result>();
-  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const nextDraft = { ...draftWith(), draftId: "d-next" };
   const nextReview = review("rev-next", "digest-next");
   nextReview.candidate.providerId = other.providerId;

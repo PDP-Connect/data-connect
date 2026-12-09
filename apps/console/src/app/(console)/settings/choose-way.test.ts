@@ -58,16 +58,17 @@ const tailscale = (setup: string, extra: string[] = []) => [
   prerequisite("local-setup", setup),
   ...extra.map((state) => prerequisite("funnel", state)),
 ];
+// In the library's own order: the page lists ways in the order the catalog gives them.
 const ids = [
   "localhost-run",
   "tailscale-funnel",
+  "own-address",
   "cloudflare-named",
   "ngrok-https-edge",
+  "tunnl-gg",
   "tailscale-private",
   "lan",
-  "own-address",
   "ngrok-tls-passthrough",
-  "tunnl-gg",
 ];
 const detectOnly = way("ngrok-tcp-passthrough", {
   availability: { session: { reason: "deferred by Lead", state: "detect-only" } },
@@ -651,7 +652,7 @@ test("for an internet assistant the temporary address sits last under Other ways
   assert.equal(more.at(-1)!.providerId, "localhost-run");
   assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Claude.");
   const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
-  assert.match(unnamed.line, /add a new one to your assistant\.$/);
+  assert.match(unnamed.line, /add the new address to your assistant\.$/);
 });
 
 test("in Settings the temporary address stays in the list with the short line", () => {
@@ -704,14 +705,14 @@ const ownId = "own-address";
 const otherId = "cloudflare-named";
 
 for (const [row, declaration, providerId, temporary, suggestedName] of [
-  [1, stable, trialId, false, "Temporary address"],
-  [2, stable, ownId, false, "Your own address"],
+  [1, stable, trialId, false, "the temporary address"],
+  [2, stable, ownId, false, "your own address"],
   [3, { addressStability: known("ephemeral") }, trialId, true, null],
   [4, { addressStability: known("ephemeral") }, ownId, true, null],
   [5, { addressStability: notKnown("not-observed") }, trialId, true, null],
-  [6, { addressStability: notKnown("not-observed") }, ownId, false, "Your own address"],
+  [6, { addressStability: notKnown("not-observed") }, ownId, false, "your own address"],
   [7, {}, trialId, true, null],
-  [8, {}, ownId, false, "Your own address"],
+  [8, {}, ownId, false, "your own address"],
 ] as const) {
   test(`address stability row ${row} agrees across ranking, offer, suggestion and stopped copy`, () => {
     const inventory = projected(way(providerId, declaration), way(otherId, stable));

@@ -558,7 +558,7 @@ test("a route the host lost is Needs your action within one poll, with Turn on a
     lost = true;
     await tick(3_000);
     assert.match(text(), /Needs your action/);
-    assert.match(text(), /Your address stopped working\. Temporary address closed the connection\./);
+    assert.match(text(), /Your address stopped working\. The temporary address closed the connection\./);
     assert.match(text(), /update it wherever you pasted the old one/);
     assert.doesNotMatch(text(), /Next: connect|Turns off at/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
@@ -895,7 +895,7 @@ test("the Turn on card lists known-empty facts as None and counts only unknown o
   withFacts.candidate.consent.facts = facts;
   await withScreen(host({ "/drafts/d-1/review": ok(withFacts) }), async ({ allText }) => {
     assert.match(allText(), /Account\s*None/);
-    assert.match(allText(), /1 fact Temporary address doesn't publish\./);
+    assert.match(allText(), /1 fact the temporary address doesn't publish\./);
     assert.doesNotMatch(allText(), /Region/);
   });
 });

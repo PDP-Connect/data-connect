@@ -23,7 +23,7 @@ import { ProviderSetup } from "./provider-setup.tsx";
 import { ConsentDisclosures, PlainDisclosure, RuntimeRouteConsentCard, SetupApprovalCard } from "./reachability-consent.tsx";
 import { diagnosticsText } from "./diagnostics.tsx";
 import { setupCards } from "./setup-services.ts";
-import { libraryWayFacts, projectCatalogFixture, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayFacts, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
 import { serviceHeading, wayWordsById } from "./way-words.ts";
 import { TurnOnCard } from "./turn-on.tsx";
 
@@ -965,7 +965,7 @@ test("the Tailscale setup card names the family, not the way", () => {
     providerId, providerLabel, draftId: null, usage: "durable", committed: false,
     setup: { operationId: `op-${providerId}`, actionId: "tailscale-setup", expectedConfigurationRevision: "r" },
   });
-  const catalog = projectCatalogFixture({ catalogRevision: "c", observedAt: "x", schemaVersion: 1, providers: ["tailscale-funnel", "localhost-run"].map((id) => provider(id, `Library label ${id}`, "internet")) });
+  const catalog = { providers: ["tailscale-funnel", "localhost-run"].map((id) => ({ providerId: id, ...libraryWayFacts(id) })) };
   const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")], (id) => serviceHeading(wayWordsById(catalog, id)));
   assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
 });
