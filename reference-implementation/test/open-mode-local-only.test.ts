@@ -20,8 +20,10 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import test from "node:test";
+import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
@@ -56,7 +58,35 @@ const NOT_THIS_DEVICE: ReadonlyArray<{ headers: (port: number) => Headers; name:
     headers: () => ({ Host: "abc-123.lhr.life", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https" }),
     name: "a tunnel's public host with a client address",
   },
-  { headers: () => ({ Host: "attacker.example" }), name: "a page that points its own host name at this machine" },
+  {
+    // DNS rebinding: the page's own origin now resolves to this machine, so the browser sends the
+    // attacker's name as Host and Origin, the request is same-origin for the page, and the page reads the reply.
+    headers: (port) => ({ Host: `attacker.example:${port}`, Origin: `http://attacker.example:${port}` }),
+    name: "a DNS-rebinding page",
+  },
+  {
+    // A name that merely starts with "127." is a public DNS name, not a loopback address.
+    headers: (port) => ({ Host: `127.evil.example:${port}`, Origin: `http://127.evil.example:${port}` }),
+    name: "a DNS-rebinding page served from a name that starts with 127.",
+  },
+  { headers: (port) => ({ Host: `127.0.0.1.nip.io:${port}` }), name: "a public name that resolves to 127.0.0.1 (nip.io)" },
+  {
+    headers: (port) => ({
+      Host: `127.0.0.1:${port}`,
+      "X-Forwarded-Host": "127.evil.example",
+      "X-Forwarded-Proto": "http",
+    }),
+    name: "the console forwarding a host that starts with 127.",
+  },
+  {
+    headers: (port) => ({ Host: `localhost:${port}`, Forwarded: "for=127.0.0.1;host=evil.example;proto=https" }),
+    name: "a Forwarded header that names another host",
+  },
+  {
+    // On Debian and Ubuntu the computer's own name maps to 127.0.1.1. It is refused: only the loopback names count.
+    headers: (port) => ({ Host: `my-laptop:${port}` }),
+    name: "the computer's own host name",
+  },
   { headers: (port) => ({ Host: `192.168.1.20:${port}` }), name: "a LAN address" },
   { headers: (port) => ({ Host: `printer.local:${port}` }), name: "a .local name" },
   {
@@ -165,24 +195,58 @@ test("with no owner password, a request from this device is the owner", async ()
   });
 });
 
-test("with no owner password, a request that does not come from this device gets no owner route and no owner token", async () => {
+test("with no owner password, a request that does not come from this device gets no owner route and no owner token", async (t) => {
   await withServer({}, async ({ asPort }) => {
     for (const { headers, name } of NOT_THIS_DEVICE) {
-      for (const path of ["/_ref/records/timeline?limit=1", "/_ref/explore/records?limit=1", "/_ref/connections", "/_ref/deployment"]) {
-        const answer = await send(asPort, "GET", path, headers(asPort));
-        assert.equal(answer.status, 403, `${name} ${path}: ${answer.body.slice(0, 200)}`);
-        assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "local_requests_only", `${name} ${path}`);
-      }
-      const { steps, token } = await mintOwnerToken(asPort, headers(asPort));
-      assert.equal(token, null, `${name}: no owner token is issued`);
-      // Starting a sign-in is open to any app; approving it is the owner's act.
-      assert.deepEqual(
-        steps.map((step) => step.status).slice(0, 2),
-        [200, 403],
-        `${name}: starting a sign-in answers, approving it is refused: ${JSON.stringify(steps.map((step) => step.body.slice(0, 80)))}`
-      );
-      assert.ok(!steps.some((step) => step.body.includes("access_token")), `${name}: no step carries a token`);
+      await t.test(name, async () => {
+        for (const path of ["/_ref/records/timeline?limit=1", "/_ref/explore/records?limit=1", "/_ref/connections", "/_ref/deployment"]) {
+          const answer = await send(asPort, "GET", path, headers(asPort));
+          assert.equal(answer.status, 403, `${path}: ${answer.body.slice(0, 200)}`);
+          assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "local_requests_only", path);
+        }
+        const { steps, token } = await mintOwnerToken(asPort, headers(asPort));
+        assert.equal(token, null, "no owner token is issued");
+        // Starting a sign-in is open to any app; approving it is the owner's act.
+        assert.deepEqual(
+          steps.map((step) => step.status).slice(0, 2),
+          [200, 403],
+          `starting a sign-in answers, approving it is refused: ${JSON.stringify(steps.map((step) => step.body.slice(0, 80)))}`
+        );
+        assert.ok(!steps.some((step) => step.body.includes("access_token")), "no step carries a token");
+      });
     }
+  });
+});
+
+const SPOTIFY = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
+
+test("with no owner password, a request that does not come from this device cannot register a connector", async (t) => {
+  await withServer({}, async ({ asPort }) => {
+    const manifest = JSON.stringify({ ...SPOTIFY, connector_id: canonicalConnectorKeyFromManifest(SPOTIFY) });
+    const register = (headers: Headers) =>
+      send(asPort, "POST", "/connectors", { "Content-Type": "application/json", ...headers }, manifest);
+    for (const { headers, name } of NOT_THIS_DEVICE) {
+      await t.test(name, async () => {
+        const answer = await register(headers(asPort));
+        assert.equal(answer.status, 403, answer.body.slice(0, 200));
+        assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "local_requests_only");
+      });
+    }
+    const local = await register({ Host: `localhost:${asPort}` });
+    assert.equal(local.status, 201, `this device still registers a connector: ${local.body.slice(0, 200)}`);
+  });
+});
+
+test("with an owner password, a request with no session cannot register a connector", async () => {
+  await withServer({ ownerAuthPassword: "open-mode-local-only password 4231" }, async ({ asPort }) => {
+    const answer = await send(
+      asPort,
+      "POST",
+      "/connectors",
+      { "Content-Type": "application/json", Host: "abc-123.lhr.life" },
+      JSON.stringify({ ...SPOTIFY, connector_id: canonicalConnectorKeyFromManifest(SPOTIFY) })
+    );
+    assert.equal(answer.status, 401, answer.body.slice(0, 200));
   });
 });
 
