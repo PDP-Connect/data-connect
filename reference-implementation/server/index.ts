@@ -183,6 +183,7 @@ import {
   requireResolvedPersistedGrantState,
   resolveOAuthClient,
   endAppAccess,
+  providerSignInRegistry,
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
@@ -360,6 +361,12 @@ import {
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
+import {
+  providerSignInEnv,
+  providerSignInEnvNameAllowed,
+  providerSignInRefusalFromRegistry,
+  type SignInDefinitionLike,
+} from "./provider-auth/provider-sign-in-values.ts";
 import {
   getLastPostgresDerivedIndexMaintenanceReceipt,
   parsePostgresDerivedIndexMaintenanceWindow,
@@ -755,6 +762,7 @@ import {
 } from "./stores/presentation-screen-state-store.ts";
 import {
   createDeploymentConfigResolver,
+  type DeploymentConfigResolver,
   createPostgresProviderAppConfigStore,
   createSqliteProviderAppConfigStore,
 } from "./stores/provider-app-config-store.ts";
@@ -3188,14 +3196,18 @@ async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGr
 function buildGenericProviderAuthExchanger(
   credentialStoreFactory: () => ReturnType<typeof createRequestConnectorInstanceCredentialStore>
 ): ProviderAuthExchanger {
-  const deploymentConfigResolver = createDeploymentConfigResolver({
-    store: createRequestProviderAppConfigStore(),
-  });
+  const store = createRequestProviderAppConfigStore();
+  // Sign-in reads environment values only through the provider-sign-in-values name rule,
+  // taken fresh on every read, never the whole process environment.
+  const deploymentConfigResolver: DeploymentConfigResolver = (args) =>
+    createDeploymentConfigResolver({ env: providerSignInEnv(process.env), store })(args);
   return createGenericProviderAuthDispatch({
     credentialStoreFactory,
     deploymentConfigResolver,
     resolveManifest: async (connectorId: string) =>
       (await getConnectorManifest(connectorId)) as unknown as ProviderAuthManifestLike | null,
+    signInRefusal: (manifest) =>
+      providerSignInRefusalFromRegistry(manifest as SignInDefinitionLike, providerSignInRegistry),
   });
 }
 
@@ -3214,10 +3226,10 @@ function buildGenericProviderAuthExchanger(
  * resolver must always consult the store even when the env var is already
  * set.
  */
-async function resolveProviderAuthDeploymentEnv(
+export async function resolveProviderAuthDeploymentEnv(
   manifest: unknown
 ): Promise<Readonly<Record<string, string | undefined>>> {
-  const env: Record<string, string | undefined> = { ...process.env };
+  const env: Record<string, string | undefined> = providerSignInEnv(process.env);
   const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
   if (!identityGroup) {
     return env;
@@ -3227,6 +3239,7 @@ async function resolveProviderAuthDeploymentEnv(
     return env;
   }
   const resolver = createDeploymentConfigResolver({
+    env,
     store: createRequestProviderAppConfigStore(),
   });
   await Promise.all(
@@ -3237,7 +3250,7 @@ async function resolveProviderAuthDeploymentEnv(
         identityGroup,
         logicalKey: entry.logicalKey,
       });
-      if (value) {
+      if (value && (entry.envAlias === null || providerSignInEnvNameAllowed(entry.envAlias))) {
         env[key] = value;
       }
     })
@@ -6997,6 +7010,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
     resolveRegisteredConnectorManifest,
     setReferenceTraceId,
+    signInRefusal: (manifest: unknown) =>
+      providerSignInRefusalFromRegistry(manifest as SignInDefinitionLike, providerSignInRegistry),
   };
   if (providerAuthCtx.exchanger) {
     mountRefProviderAuthInitiate(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthInitiate>[1]);

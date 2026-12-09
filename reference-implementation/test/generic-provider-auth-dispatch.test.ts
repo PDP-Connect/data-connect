@@ -66,6 +66,7 @@ function buildDispatch() {
     }),
     deploymentConfigResolver: async () => "configured-value",
     resolveManifest: (connectorId) => Promise.resolve(fixtureManifest(connectorId)),
+    signInRefusal: () => Promise.resolve(null),
   });
 }
 

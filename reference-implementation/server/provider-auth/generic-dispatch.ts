@@ -49,6 +49,11 @@ interface GenericProviderAuthDispatchOptions {
   };
   readonly deploymentConfigResolver: DeploymentConfigResolver;
   readonly resolveManifest: (connectorId: string) => Promise<ProviderAuthManifestLike | null>;
+  /**
+   * The sentence to refuse with when the definition names a value outside its own
+   * sign-in (see provider-sign-in-values.ts), else null. Judged before any value is read.
+   */
+  readonly signInRefusal: (manifest: ProviderAuthManifestLike) => Promise<string | null>;
 }
 
 async function requireManifest(
@@ -80,6 +85,16 @@ async function requireAdapter(manifest: ProviderAuthManifestLike, connectorId: s
     );
   }
   return adapter;
+}
+
+async function requireOwnValues(
+  signInRefusal: GenericProviderAuthDispatchOptions["signInRefusal"],
+  manifest: ProviderAuthManifestLike
+): Promise<void> {
+  const refusal = await signInRefusal(manifest);
+  if (refusal !== null) {
+    throw new GenericProviderAuthDispatchError("provider_sign_in_values_refused", refusal, 400);
+  }
 }
 
 function secretBundleFromFields(fields: Readonly<Record<string, string>>): string {
@@ -117,16 +132,19 @@ export function createGenericProviderAuthDispatch({
   credentialStoreFactory,
   deploymentConfigResolver,
   resolveManifest,
+  signInRefusal,
 }: GenericProviderAuthDispatchOptions): ProviderAuthExchanger {
   return {
     async exchangeCode({ code, connectorId, redirectUri, state }): Promise<ProviderAuthTokens | null> {
       const manifest = await requireManifest(resolveManifest, connectorId);
+      await requireOwnValues(signInRefusal, manifest);
       const adapter = await requireAdapter(manifest, connectorId);
       return adapter.exchangeCode({ code, deploymentConfigResolver, manifest, redirectUri, state });
     },
 
     async initiateAuthorization({ connectorId, redirectUri, state }) {
       const manifest = await requireManifest(resolveManifest, connectorId);
+      await requireOwnValues(signInRefusal, manifest);
       const adapter = await requireAdapter(manifest, connectorId);
       return adapter.initiateAuthorization({ deploymentConfigResolver, manifest, redirectUri, state });
     },

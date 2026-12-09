@@ -286,6 +286,11 @@ export interface MountRefProviderAuthContext {
    */
   resolveDeploymentEnv?: (manifest: ConnectorManifestLike) => Promise<Readonly<Record<string, string | undefined>>>;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ConnectorManifestLike | null>;
+  /**
+   * The sentence to refuse Connect with when the definition names a value outside its own
+   * sign-in, else null (provider-sign-in-values.ts). Judged before readiness or any value is read.
+   */
+  signInRefusal?: (manifest: ConnectorManifestLike) => Promise<string | null>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
 }
 
@@ -493,6 +498,18 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
             ownerSubjectId,
           });
           ctx.pdppError(res, 404, "not_found", `Connector '${connectorId}' is not registered.`);
+          return;
+        }
+
+        const refusal = await ctx.signInRefusal?.(manifest);
+        if (refusal) {
+          await emitInitiateAudit(ctx, req, res, {
+            connectorId,
+            error: errWithCode("provider_sign_in_values_refused"),
+            outcome: "failed",
+            ownerSubjectId,
+          });
+          ctx.pdppError(res, 400, "provider_sign_in_values_refused", refusal);
           return;
         }
 
