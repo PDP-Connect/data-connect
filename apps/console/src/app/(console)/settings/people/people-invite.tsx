@@ -82,7 +82,7 @@ export function PeopleInvite({
   const opening: InviteStep = canInvite ? { kind: "name" } : { kind: "remote-access" };
   const [step, setStep] = useState<InviteStep>(startOpen && invitingAllowed ? opening : { kind: "closed" });
   const [message, setMessage] = useState("");
-  // An attempt whose answer was lost may have made an invitation. Its key is kept outside this box
+  // An attempt whose answer was lost may have made an invitation. Its key lives outside this box
   // (invite-attempt.ts), so closing the box, the box moving to the page header once an invitation exists,
   // or a reload cannot lose it, and trying again with that name returns that invitation, with the same
   // link, instead of making a second one. If the admin changes the name, that is a different invitation
