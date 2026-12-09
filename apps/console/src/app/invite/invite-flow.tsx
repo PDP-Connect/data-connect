@@ -373,7 +373,7 @@ export function InviteFlow() {
         <SaveRecoveryCode
           code={screen.code}
           invitedBy={screen.invitedBy}
-          password={chosenPassword}
+          passwordRef={chosenPassword}
           signedIn={screen.signedIn}
         />
       );
@@ -383,12 +383,12 @@ export function InviteFlow() {
 function SaveRecoveryCode({
   code,
   invitedBy,
-  password,
+  passwordRef,
   signedIn,
 }: {
   code: string;
   invitedBy: string;
-  password: { current: string };
+  passwordRef: { current: string };
   signedIn: boolean;
 }) {
   const [saved, setSaved] = useState(false);
@@ -396,17 +396,17 @@ function SaveRecoveryCode({
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const offerHelp = signedIn && Boolean(invitedBy) && Boolean(password.current);
+  const offerHelp = signedIn && Boolean(invitedBy) && Boolean(passwordRef.current);
 
   async function continueWithHelp() {
     setBusy(true);
     setProblem("");
     try {
-      const response = await postOwner("/owner/sign-in-help", { on: true, currentPassword: password.current });
+      const response = await postOwner("/owner/sign-in-help", { on: true, currentPassword: passwordRef.current });
       if (response.status !== 204) {
         throw new Error("Admin help was not turned on");
       }
-      password.current = "";
+      passwordRef.current = "";
       window.location.replace("/");
     } catch {
       setProblem(JOIN_HELP_FAILED);
