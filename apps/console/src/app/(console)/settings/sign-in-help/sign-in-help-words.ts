@@ -21,9 +21,9 @@ export const HELP_LINK_ADDRESS_GONE =
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;
 }
-export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under Password and sign-in.";
+export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.";
 
-/** Settings › Password and sign-in. */
+/** Settings › My sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
 /**
  * What help does once on (design lead, #1418), in Settings after "On." and on the invite step's recovery-code

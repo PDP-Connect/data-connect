@@ -12,7 +12,7 @@ import { Field } from "../../components/field.tsx";
 import { CHANGE_NOT_SAVED, SETTING_LABEL, SETTING_OFF, SETTING_OFF_DETAIL, SETTING_PASSWORD_PROMPT, settingOn } from "./sign-in-help-words.ts";
 import { turnSignInHelp } from "./turn-sign-in-help.ts";
 
-/** Settings › Password and sign-in › "Let an admin help me get back in". Only shown to a person with their own password. */
+/** Settings › My sign-in › "Let an admin help me get back in". Only shown to a person with their own password. */
 export function SignInHelpSetting({ on, hasRecoveryCode }: { on: boolean; hasRecoveryCode: boolean }) {
   const router = useRouter();
   const [asking, setAsking] = useState(false);

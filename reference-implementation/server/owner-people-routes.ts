@@ -243,9 +243,6 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 
-/** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
-const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
-
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
 const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
   <h2>Ask the person who manages this DataConnect</h2>
@@ -343,14 +340,15 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
 			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
-<p>${RECOVER_WITH_CODE}</p>
+<p>${words.recoverWithCode}</p>
 <form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
-  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" aria-describedby="r-code-help" required /><p id="r-code-help" class="hosted-ui-muted">${words.recoveryCodeHelp}</p></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.resetEffect}</p></div>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
+  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
+  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.newPasswordHelp(OWNER_PASSWORD_MIN_LENGTH)}</p></div>
+  <p id="r-effect" class="pdpp-body">${words.resetEffect}</p>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary" aria-describedby="r-effect">Set new password</button></div>
 </form>`
 			: problem
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`

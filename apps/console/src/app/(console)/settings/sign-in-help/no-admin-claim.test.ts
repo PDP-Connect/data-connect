@@ -51,7 +51,7 @@ test("the claim check catches the sentences it is meant to stop", () => {
   for (const sentence of [
     "It works only in the browser where you turned this on, for whoever is using it.",
     "This link can’t be used any more. Ask for a new one.",
-    "Couldn’t turn on admin help. You can turn it on later in Settings, under Password and sign-in.",
+    "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.",
   ]) {
     assert.equal(claimIn(sentence), undefined, sentence);
   }

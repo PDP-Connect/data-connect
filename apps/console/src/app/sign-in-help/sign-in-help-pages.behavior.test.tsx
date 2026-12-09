@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The words a person reads about admin help, on the real pages, against a real server: the setting in
-// Settings › Password and sign-in, and the page a help link opens when it is opened in another browser or at an
+// Settings › My sign-in, and the page a help link opens when it is opened in another browser or at an
 // address the server no longer uses. Only the browser around the link page is a stand-in (JSDOM); its calls go to
 // the real server with the cookie and the address that browser would send.
 import assert from "node:assert/strict";
