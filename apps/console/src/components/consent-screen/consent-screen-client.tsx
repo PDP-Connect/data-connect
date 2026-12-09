@@ -43,6 +43,7 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalLabels,
+  approvalCheckDates,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -703,7 +704,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (!purpose.declared) {
     return undefined;
   }
-  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
+  return approvalPurpose(model.client.name, purpose.description, purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -1014,7 +1015,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (invalidExpiry) {
       summary = "Choose an end date first.";
     } else if (invalidRange) {
-      summary = "Check the dates you limited.";
+      summary = approvalCheckDates;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
