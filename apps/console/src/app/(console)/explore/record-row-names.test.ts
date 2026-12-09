@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
@@ -247,4 +247,48 @@ test("records saved from a removed data source name it once, whole, next to a li
     "steam-removed": { home: "Steam (removed)", explore: "Steam (removed)", source: "Steam (removed)" },
     "steam-named": { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)", source: "Steam · scene-account (removed)" },
   });
+});
+
+test("every lens names a removed data source's records once, whole: the timeline, a date range and search", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"], ...extra });
+  const sources = [
+    steam("steam-live", { connection_account_label: "added Jan 1" }),
+    steam("steam-removed", { display_name: "steam", connection_account_label: "", source_visibility: "archived" }),
+    steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" }),
+  ];
+  const at = "2026-12-05T10:00:00Z";
+  const timeline = sources.map(source => ({ ...record("steam", "owned_games", `game-${source.connection_id}`, { appid: source.connection_id, name: "A game", played_at: at }, at), connector_instance_id: source.connection_id }));
+  const manifest = { connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games", consent_time_field: "played_at" }] };
+  const data = new Proxy({
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [manifest],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    listExploreTimeline: async () => ({ data: timeline, has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at }),
+    queryRecords: async (_connector: string, _stream: string, options: { connectorInstanceId?: string }) => ({
+      data: timeline.filter(row => row.connector_instance_id === options.connectorInstanceId).map(row => ({ data: row.data, emitted_at: at, id: row.record_key, object: "record", stream: "owned_games" })),
+      has_more: false,
+      object: "list",
+    }),
+    searchRecordsLexical: async () => ({
+      data: sources.map(source => ({ connection_id: source.connection_id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${source.connection_id}`, stream: "owned_games" })),
+      has_more: false,
+      object: "list",
+    }),
+  }, { get: (target, name) => name in target ? target[name as keyof typeof target] : () => Promise.reject(new Error(`${String(name)} not stubbed`)) }) as never;
+  // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
+  const lines = (feed: readonly ExplorerFeedEntry[]) => Object.fromEntries(feed.map(entry => [entry.connectionId, {
+    home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
+    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+  }]));
+  const removed = { home: "Steam (removed)", explore: "Steam (removed)" };
+  const named = { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)" };
+  for (const [lens, params] of [["timeline", {}], ["date range", { since: "2026-12-01", until: "2026-12-10" }], ["search", { q: "game" }]] as const) {
+    const { feed } = await assembleExplorerData(params, data, "https://rs.test");
+    const named_ = lines(feed);
+    assert.deepEqual({ removed: named_["steam-removed"], named: named_["steam-named"] }, { removed, named }, `${lens}: ${JSON.stringify(named_)}`);
+    assert.equal(named_["steam-live"]?.home.startsWith("Steam"), true, `${lens}: the live account is still named`);
+    assert.doesNotMatch(named_["steam-live"]?.home ?? "", /removed/u, `${lens}: the live account is not called removed`);
+  }
 });
