@@ -12,15 +12,15 @@ import { Field } from "../(console)/components/field.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import {
   LINK_ENDS_SESSIONS,
+  LINK_ADDRESS_CHANGED,
   LINK_OTHER_BROWSER,
-  LINK_OTHER_BROWSER_DETAIL,
   LINK_USE_RECOVERY_CODE,
   LINK_SIGNED_IN,
   LINK_UNAVAILABLE,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
 
 type Screen =
-  | { kind: "loading" | "unavailable" | "signed-in" | "other-browser" | "failed" }
+  | { kind: "loading" | "unavailable" | "signed-in" | "other-browser" | "address-changed" | "failed" }
   | { kind: "form"; signInName: string | null }
   | { kind: "done"; signInName: string | null };
 
@@ -43,6 +43,8 @@ async function refusal(response: Response): Promise<Screen | null> {
       return { kind: "signed-in" };
     case "sign_in_help_other_browser":
       return { kind: "other-browser" };
+    case "sign_in_help_address_changed":
+      return { kind: "address-changed" };
     case "sign_in_help_link_unavailable":
     case "owner_auth_disabled":
       return { kind: "unavailable" };
@@ -139,9 +141,11 @@ export function SignInHelpFlow() {
         </TaskPage>
       );
     case "other-browser":
+    case "address-changed":
+      // One way on from here: the recovery code. Trying again in this browser cannot work.
       return (
-        <TaskPage title={LINK_OTHER_BROWSER}>
-          <p>{LINK_OTHER_BROWSER_DETAIL}</p>
+        <TaskPage title="Choose a new password">
+          <p role="status">{screen.kind === "other-browser" ? LINK_OTHER_BROWSER : LINK_ADDRESS_CHANGED}</p>
           <Link href="/owner/recover" prefetch={false}>
             {LINK_USE_RECOVERY_CODE}
           </Link>

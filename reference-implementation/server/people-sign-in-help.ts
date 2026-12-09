@@ -230,7 +230,8 @@ export async function issueSignInHelpLink(
 }
 
 /** The link's row, only while every condition for using it holds. */
-const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash, h.name AS helper_name
+const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash,
+	  p.sign_in_help_origin AS origin, h.name AS helper_name
 	FROM people_sign_in_help_links l
 	JOIN people p ON p.person_id = l.person_id
 	JOIN people h ON h.person_id = l.helper_id
@@ -243,24 +244,39 @@ interface UsableRow {
 	subject_id: string;
 	sign_in_name: string | null;
 	device_hash: string | null;
+	origin: string | null;
 	helper_name: string;
 }
 
 /** A link that works, opened in a browser other than the one where the person turned help on. */
 export const OTHER_BROWSER = "other_browser";
+/** A link that works, opened at an address other than the one the person's browser used to turn help on. */
+export const ADDRESS_CHANGED = "address_changed";
+export type NotThisBrowser = typeof OTHER_BROWSER | typeof ADDRESS_CHANGED;
 
-/**
- * Whether a link can be used now in this browser (`device` is its device cookie), who it is for and who made
- * it. Changes nothing.
- */
+/** The browser a link is opened in: its device cookie, and the address (Origin) its page was loaded from. */
+export interface HelpBrowser {
+	readonly device: string | undefined;
+	readonly origin: string | null;
+}
+
+/** Why this browser cannot use the link, or null when it can. The address is checked first: a browser at
+ * another address never holds the device cookie, which is kept per address. */
+function notThisBrowser(row: UsableRow, browser: HelpBrowser): NotThisBrowser | null {
+	if (row.origin !== null && browser.origin !== null && browser.origin !== row.origin) { return ADDRESS_CHANGED; }
+	return isTheDevice(row.device_hash, browser.device) ? null : OTHER_BROWSER;
+}
+
+/** Whether a link can be used now in this browser, who it is for and who made it. Changes nothing. */
 export async function previewSignInHelpLink(
 	token: string,
-	device: string | undefined,
-): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | typeof OTHER_BROWSER | null> {
+	browser: HelpBrowser,
+): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | NotThisBrowser | null> {
 	if (!TOKEN_PATTERN.test(token)) { return null; }
 	const [row] = await sqlAll<UsableRow>(USABLE_LINK, [hashToken(token), nowSeconds()]);
 	if (!row) { return null; }
-	if (!isTheDevice(row.device_hash, device)) { return OTHER_BROWSER; }
+	const refused = notThisBrowser(row, browser);
+	if (refused) { return refused; }
 	return { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name };
 }
 
@@ -268,14 +284,15 @@ export async function previewSignInHelpLink(
  * Spend the link and set the new password in one fenced write: the password is set, every session and token
  * for scripts and tools of the person ends, and the notice is left. No session is made for anyone. Returns
  * null when the link cannot be used (unknown, used, expired, cancelled, or help taken away since it was made),
- * and `OTHER_BROWSER` when it is opened anywhere but the browser where the person turned help on.
+ * and `OTHER_BROWSER` or `ADDRESS_CHANGED` when it is opened anywhere but the browser, at the address, where
+ * the person turned help on.
  */
 export async function useSignInHelpLink(input: {
 	readonly token: string;
-	/** The device cookie of the browser using the link; only the person's own browser has the right one. */
-	readonly device: string | undefined;
+	/** The browser using the link; only the person's own browser, at the address it used, can. */
+	readonly browser: HelpBrowser;
 	readonly newVerifier: OwnerPasswordVerifier;
-}): Promise<{ readonly signInName: string | null } | typeof OTHER_BROWSER | null> {
+}): Promise<{ readonly signInName: string | null } | NotThisBrowser | null> {
 	if (!TOKEN_PATTERN.test(input.token)) { return null; }
 	const verifierJson = JSON.stringify(parseOwnerPasswordVerifier(input.newVerifier));
 	return await fence(async (tx) => {
@@ -283,7 +300,8 @@ export async function useSignInHelpLink(input: {
 		const [link] = await tx.query<UsableRow>(USABLE_LINK, [hashToken(input.token), now]);
 		if (!link) { return null; }
 		// The link stays unused: the person can still open it in their own browser.
-		if (!isTheDevice(link.device_hash, input.device)) { return OTHER_BROWSER; }
+		const refused = notThisBrowser(link, input.browser);
+		if (refused) { return refused; }
 		await tx.exec("UPDATE people_sign_in_help_links SET used_at = ? WHERE link_id = ? AND used_at IS NULL", [now, link.link_id]);
 		await tx.exec(
 			"UPDATE people SET verifier_json = ?, sign_in_help_notice_link_id = ? WHERE person_id = ?",

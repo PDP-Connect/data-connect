@@ -29,7 +29,7 @@ export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it 
 /** Settings › Password and sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
 export const SETTING_ON =
-  "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. You’d see a notice the next time you sign in.";
+  "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in.";
 export const SETTING_OFF = "Off. Only your recovery code, or a device that is still signed in, gets you back in.";
 export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
 
@@ -50,8 +50,10 @@ export function linkMadeSentence(name: string): string {
 export const LINK_UNAVAILABLE = "This link can’t be used any more. Ask for a new one.";
 export const LINK_SIGNED_IN = "Sign out first. This link is for someone signing in again.";
 /** The admin holds the link too, so it works only where the person turned help on. */
-export const LINK_OTHER_BROWSER = "Open this link in the browser where you turned on admin help.";
-export const LINK_OTHER_BROWSER_DETAIL = "The person who sent it can’t use it for you. Without that browser, use your recovery code.";
+export const LINK_OTHER_BROWSER =
+  "This link works only in the browser where you turned on sign-in help. Open it there, or use your recovery code.";
+export const LINK_ADDRESS_CHANGED =
+  "This link no longer works, because this server’s address has changed. Use your recovery code to sign in.";
 export const LINK_USE_RECOVERY_CODE = "Use your recovery code";
 export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends access for your scripts and tools.";
 

@@ -301,6 +301,18 @@ test("a link is made on the address B's browser used, and not at all once the se
 	assert.equal(made.status, 201);
 	assert.equal(new URL(String(made.body?.link)).origin, here, "on the address B's browser used");
 	assert.equal(made.body?.onPersonsAddress, true);
+
+	// Opened at another address, even with B's browser cookie, the link is refused as an address change, unspent.
+	const token = tokenOf(made.body?.link);
+	const elsewhere = "https://a-new-address.example";
+	const looked = await call(device.B ?? "", "/owner/sign-in-help/preview", { token }, elsewhere);
+	assert.equal(looked.status, 403);
+	assert.equal((looked.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_changed");
+	const tried = await call(device.B ?? "", "/owner/sign-in-help/use", { newPassword: nextPassword(), token }, elsewhere);
+	assert.equal(tried.status, 403);
+	assert.equal((tried.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_changed");
+	assert.ok(await signInB(), "B's password is unchanged");
+	assert.equal((await call(device.B ?? "", "/owner/sign-in-help/preview", { token }, here)).status, 200, "at B's address it still works");
 });
 
 test("turning help off ends an unused link at once, and both people see why", async () => {
