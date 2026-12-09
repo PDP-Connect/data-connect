@@ -201,6 +201,7 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
     await approvals.approvePendingApproval({
       approvalId: "approval-9",
       approvalReviewRevision: "review-revision-2",
+      confirmed: true,
       kind: "consent",
       requestUri: "urn:request:9",
     }),
@@ -216,6 +217,23 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
     confirm_reviewed_decision: true,
     request_uri: "urn:request:9",
   });
+});
+
+test("approvePendingApproval never sends the confirmation unless the person ticked it", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+  for (const confirmed of [undefined, false]) {
+    await approvals.approvePendingApproval({
+      approvalId: "approval-9",
+      approvalReviewRevision: "review-revision-2",
+      kind: "consent",
+      requestUri: "urn:request:9",
+      ...(confirmed === undefined ? {} : { confirmed }),
+    });
+  }
+  for (const call of fetchMock.mock.calls) {
+    assert.equal(JSON.parse(String(call.arguments[1]?.body)).confirm_reviewed_decision, false);
+  }
 });
 
 test("an owner-device approval posts the code the owner typed, and sends nothing without one", async (t) => {
@@ -250,7 +268,7 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
     return requests.length === 1 ? Response.json(review) : Response.json({ ok: true });
   });
 
-  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged"), { ok: true });
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", true), { ok: true });
 
   assert.equal(fetchMock.mock.callCount(), 2);
   assert.deepEqual(requests.map(({ path, method }) => [path, method]), [
@@ -277,7 +295,7 @@ test("staged consent review does not expose authorization-server error details",
   );
 
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent review failed (403)." },
   );
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -296,7 +314,7 @@ test("malformed staged consent review does not expose response text", async (t) 
   );
 
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent review returned an invalid response." },
   );
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -331,14 +349,14 @@ test("staged consent approval and denial failures do not expose response text", 
   responses = [Response.json(review), jsonFailure(403)];
   requestIndex = 0;
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent approval failed (403)." },
   );
 
   responses = [Response.json(review), malformedSuccess()];
   requestIndex = 0;
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent approval returned an invalid response." },
   );
 

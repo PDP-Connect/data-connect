@@ -73,7 +73,7 @@ async function homeData(failures: Record<string, "down" | "refused">, skipped?: 
   for (const key of Object.keys(failing)) delete failing[key];
   Object.assign(failing, failures);
   const { default: Page } = await page;
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   return (await standing(result, skipped)).props.data;
 }
 

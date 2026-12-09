@@ -19,7 +19,7 @@ const NOON_UTC = Date.parse("2026-12-08T12:00:00.000Z");
 const utc = { language: "en-US", zone: 0, now: NOON_UTC };
 
 /** The /state answer the server gives, with nothing else on. */
-const answer = (stayOn: StayOnState) => ({ routes: [], reasons: {}, stayOn });
+const answer = (stayOn: StayOnState) => ({ route: null, stayOn });
 const view = (stayOn: StayOnState, settings = { language: "en-US", zone: 0 }, showAction = true) =>
   renderToStaticMarkup(
     <PersonDateProvider settings={settings}>
@@ -106,7 +106,7 @@ test("off with no cause shows nothing beyond the page's own Off", () => {
 });
 
 test("a /state answer without stayOn (a host that keeps nothing on) shows nothing", () => {
-  assert.equal(stayOnOf({ routes: [] }), null);
+  assert.equal(stayOnOf({ route: null }), null);
   assert.equal(stayOnOf(null), null);
 });
 

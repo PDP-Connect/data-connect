@@ -52,17 +52,8 @@ const CONSOLE_STAGE_NAME = STAGE_DIRECTORY[STAGE_DIRECTORY.length - 1]
 // self-contained and does not need a monorepo checkout to find manifests.
 const CONNECTOR_MANIFEST_PACKAGE = "@pdpp/polyfill-connectors"
 
-// resolve-connector-icon-simple-icons.ts reads this package the same way —
-// dynamic fs paths against a resolved install root, not a static import — so
-// it hits the identical standalone-tracing gap and needs the same explicit
-// copy. Icons are looked up by name once a manifest's own bundled icon is
-// absent (see NOTICE for the third-party-brand posture this vendors under).
-const SIMPLE_ICONS_PACKAGE = "simple-icons"
-
-// Where an install may have put a package. pnpm links a package only into the
-// workspace projects that declare it (the connector package into
-// reference-implementation, simple-icons into apps/console), where npm's
-// hoisting also left a copy at the root. Look in each place, root first.
+// pnpm links packages into the workspace projects that declare them; npm
+// may hoist them to the root. Look in each place, root first.
 const INSTALL_DIRECTORIES = [".", "apps/console", "reference-implementation"]
 
 function installedPackageDirectory(root, packageName) {
@@ -221,44 +212,6 @@ function stageConnectorManifestsPackage(root, stagedRuntimeDirectory) {
     mkdirSync(dirname(targetModulePath), { recursive: true })
     cpSync(sourceModulePath, targetModulePath)
   }
-}
-
-function stageSimpleIconsPackage(root, stagedRuntimeDirectory) {
-  const sourcePackageDirectory = installedPackageDirectory(
-    root,
-    SIMPLE_ICONS_PACKAGE
-  )
-  if (!sourcePackageDirectory) {
-    // simple-icons is the layer-2 vendored-icon lookup, not a hard
-    // dependency of the console booting: a manifest without a bundled icon
-    // (layer 1) and no simple-icons match (layer 2) still renders the
-    // deterministic Monogram (layer 3). Degrade quietly rather than failing
-    // the whole stage.
-    return
-  }
-  const targetPackageDirectory = stagedPackageDirectory(
-    stagedRuntimeDirectory,
-    SIMPLE_ICONS_PACKAGE
-  )
-  mkdirSync(targetPackageDirectory, { recursive: true })
-  // Stage only what resolve-connector-icon-simple-icons.ts needs: package.json
-  // (root detection), data/simple-icons.json (slug lookup), and icons/ (the
-  // SVGs themselves). Skip the .mjs/.js/.d.ts module entrypoints — nothing
-  // here imports simple-icons as a module.
-  cpSync(
-    join(sourcePackageDirectory, "package.json"),
-    join(targetPackageDirectory, "package.json")
-  )
-  cpSync(
-    join(sourcePackageDirectory, "data"),
-    join(targetPackageDirectory, "data"),
-    { recursive: true }
-  )
-  cpSync(
-    join(sourcePackageDirectory, "icons"),
-    join(targetPackageDirectory, "icons"),
-    { recursive: true }
-  )
 }
 
 function findServer(standaloneDirectory) {
@@ -807,7 +760,6 @@ export function stageConsoleStack({
       recursive: true,
     })
     stageConnectorManifestsPackage(root, stagedRuntimeDirectory)
-    stageSimpleIconsPackage(root, stagedRuntimeDirectory)
     writeLauncher(temporaryDirectory, serverRelativePath)
     writeManifest(
       temporaryDirectory,

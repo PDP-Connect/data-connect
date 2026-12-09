@@ -27,7 +27,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 function policy(signedIn: { on: boolean }) {
-  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663, socketHomeUsable: () => undefined });
+  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663 });
 }
 
 const refusedWith = (code: string) => (error: unknown) => error instanceof ReachabilityError && error.code === code;
@@ -93,10 +93,9 @@ test("a server install started with no owner password reports remote access as n
     ownerAuthSubjectId: "server_password_gate_owner",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    // With no password, nothing counts as this computer until the boot listing shows nothing is published.
-    // Where the library cannot be listed (a sandbox whose folders its state-path check refuses), the listing
-    // times out and the server rightly refuses even this computer, so this test needs a host that can list.
-    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 10_000 },
+    // With no password, nothing counts as this computer until the library has settled what an earlier run
+    // left. Where it cannot (a sandbox whose folders its state-path check refuses), the server rightly
+    // refuses even this computer, so this test needs a host whose folders the library accepts.
     reachabilityProfile: "server",
     reconcilePolyfillManifests: false,
     rsPort,

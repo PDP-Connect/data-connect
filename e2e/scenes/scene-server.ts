@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { startSceneServer } from "../../reference-implementation/test/helpers/world-seams.ts"
+import { verifiedSceneClientTransport } from "./verified-client.ts"
 
 // SCENE_CODE_ROOT runs another checkout's server (calibration on old code).
 const here = dirname(fileURLToPath(import.meta.url))
@@ -81,6 +82,7 @@ const options = {
     ? { worldSeams: { connectorRegistry: createWorldRegistry(worldDir, codeRoot, sceneProgram) } }
     : { connectorInstallService: createSceneInstallService(catalogFile, join(codeRoot, "reference-implementation/test/fixtures/shipped-manifests/connectors")) }),
   ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
+  cimdFetchDependencies: verifiedSceneClientTransport,
   connectorPathResolver: sceneConnectorPath,
   staticSecretCredentialProber: sceneProber,
   reachabilityProfile: "server" as const,

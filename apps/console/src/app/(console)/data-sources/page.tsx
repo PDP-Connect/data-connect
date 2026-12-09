@@ -33,7 +33,6 @@ import { StateMark } from "../components/state-mark.tsx";
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
