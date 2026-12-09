@@ -825,8 +825,11 @@ function validateCallbackStateAndCode(
   return Promise.resolve({ code, connectorId, now, ownerSubjectId, pending, stateToken });
 }
 
+// The provider's return consumed this sign-in: each answer below says to start a new one.
 const RELEASE_CHANGED_MESSAGE =
-  "This connector or its app settings changed while you were signing in. Nothing was saved. Connect it again.";
+  "This connector or its app settings changed while you were signing in, so nothing was saved. Start connecting it again.";
+const RELEASE_UNREADABLE_MESSAGE =
+  "This connector or its app settings could not be read, so nothing was saved. Start connecting it again.";
 
 /**
  * The release and app settings the provider's return continues with: those the sign-in started with, read again
@@ -841,7 +844,27 @@ async function resolveStartedRelease(
   validated: ValidatedCallbackState
 ): Promise<ProviderSignInRelease | "rejected"> {
   const { connectorId, ownerSubjectId, pending } = validated;
-  const release = await ctx.resolveSignInRelease(connectorId).catch(() => null);
+  let release: ProviderSignInRelease | null;
+  try {
+    release = await ctx.resolveSignInRelease(connectorId);
+  } catch (err) {
+    // No release any more (uninstalled, or its install no longer verifies) says so in its own words; any other
+    // failure is a read that did not complete, not a change.
+    const code = (err as { code?: unknown } | null)?.code;
+    const refusal =
+      code === "provider_auth_release_required"
+        ? { code, message: (err as Error).message, reason: "release_required", status: 409 }
+        : { code: "provider_auth_release_unreadable", message: RELEASE_UNREADABLE_MESSAGE, reason: "release_unreadable", status: 503 };
+    await emitCallbackAudit(ctx, res, {
+      connectorId,
+      error: errWithCode(refusal.code),
+      failureReason: refusal.reason,
+      outcome: "failed",
+      ownerSubjectId,
+    });
+    ctx.pdppError(res, refusal.status, refusal.code, refusal.message);
+    return "rejected";
+  }
   if (release && release.fence === pending.releaseFence) {
     return release;
   }
@@ -929,28 +952,46 @@ async function exchangeCodeAndRunInventory(
   return { accounts, tokens };
 }
 
+/**
+ * Connects each account on its own: an account either finishes, or is left as it was before (a working connection
+ * keeps its tokens; a new one stays an unlisted draft that the next sign-in finishes). One account's failure
+ * does not undo or stop another's, and the answer says how many were connected.
+ */
 async function activateAllAccounts(
   ctx: MountRefProviderAuthContext,
   validated: ValidatedCallbackState,
   release: ProviderSignInRelease,
   tokens: ProviderAuthTokens,
   accounts: ProviderAccount[]
-): Promise<ConnectorInstance[]> {
+): Promise<{ activated: ConnectorInstance[]; failures: unknown[] }> {
   const store = ctx.createRequestConnectorInstanceStore();
   const activated: ConnectorInstance[] = [];
+  const failures: unknown[] = [];
   for (const account of accounts) {
-    // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    const instance = await activateConnectorInstanceForAccount(store, ctx.exchanger, {
-      account,
-      connectorId: validated.connectorId,
-      now: validated.now,
-      ownerSubjectId: validated.ownerSubjectId,
-      release,
-      tokens,
-    });
-    activated.push(instance);
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+      const instance = await activateConnectorInstanceForAccount(store, ctx.exchanger, {
+        account,
+        connectorId: validated.connectorId,
+        now: validated.now,
+        ownerSubjectId: validated.ownerSubjectId,
+        release,
+        tokens,
+      });
+      activated.push(instance);
+    } catch (err) {
+      failures.push(err);
+    }
   }
-  return activated;
+  return { activated, failures };
+}
+
+function accountsIncompleteMessage(connected: number, total: number): string {
+  const accounts = total === 1 ? "account" : "accounts";
+  return (
+    `${connected} of ${total} ${accounts} ${connected === 1 ? "was" : "were"} connected; ` +
+    "the rest could not be saved. Start connecting again to finish them."
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -999,7 +1040,33 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
       if ((await resolveStartedRelease(ctx, res, validated)) === "rejected") {
         return;
       }
-      const activatedInstances = await activateAllAccounts(ctx, validated, release, exchanged.tokens, exchanged.accounts);
+      const { activated: activatedInstances, failures } = await activateAllAccounts(
+        ctx,
+        validated,
+        release,
+        exchanged.tokens,
+        exchanged.accounts
+      );
+      if (failures.length > 0 && activatedInstances.length === 0) {
+        throw failures[0];
+      }
+      if (failures.length > 0) {
+        await emitCallbackAudit(ctx, res, {
+          accountIds: activatedInstances.map((i) => i.connectorInstanceId),
+          connectorId: resolvedConnectorId,
+          error: failures[0],
+          failureReason: "accounts_incomplete",
+          outcome: "failed",
+          ownerSubjectId: resolvedOwnerSubjectId,
+        });
+        ctx.pdppError(
+          res,
+          500,
+          "provider_auth_accounts_incomplete",
+          accountsIncompleteMessage(activatedInstances.length, exchanged.accounts.length)
+        );
+        return;
+      }
 
       await emitCallbackAudit(ctx, res, {
         accountIds: activatedInstances.map((i) => i.connectorInstanceId),
