@@ -512,7 +512,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From Jan 1, 2026 through Jul 1, 2026/);
+      assert.match(html, /From Jan\u00a01,\u00a02026 through Jul\u00a01,\u00a02026/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
       assert.doesNotMatch(html, /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
@@ -884,7 +884,7 @@ for (const batch of [false, true]) {
       const html = await defaultPage(asUrl, requestUri);
       const disclosure = buildHostedMcpHeldDataDisclosure("This app", "");
       assert.ok(!html.includes("This app did not say how long"));
-      assert.ok(html.includes("<details><summary>What happens to data it has read</summary>"));
+      assert.ok(html.includes('<details class="hosted-ui-details"><summary>What happens to data it has read</summary>'));
       for (const text of [...disclosure.summary, ...disclosure.details]) {
         assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);
       }

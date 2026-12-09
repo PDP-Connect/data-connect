@@ -18,7 +18,7 @@ export const approvalLabels = {
   duration: "For how long",
   after: "After you allow",
   allow: "Allow",
-  deny: "Don't allow",
+  deny: "Don’t allow",
   technical: "Technical details",
 };
 
@@ -39,7 +39,8 @@ export const approvalPickerNote = "Anything you leave unticked stays private.";
 export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
-export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+export const approvalHeldDataLabel = "What happens to data it has read";
 
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
@@ -118,13 +119,22 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
+  // The date only tells two connections of one service apart. A service with one live connection needs none,
+  // and a recovered archive is no second connection, so it does not count.
+  const perService = new Map<string, Set<string>>();
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const ids = perService.get(account.service) ?? new Set<string>();
+    perService.set(account.service, ids.add(account.id));
+  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const label = preferredAccountLabel(account);
+    const stated = statedConnectionAccount(account);
+    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -272,6 +282,8 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** Beside the address an approved app sends the person back to, in technical details. */
+export const approvalReturnsTo = "Returns to";
 /** Where the person goes after approving, when this request's app details could not be read. */
 export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
@@ -584,6 +596,38 @@ export function approvalSummaryLine(count: number, duration: string): string {
 
 export function approvalCopies(app: string): string {
   return `Removing access stops new reads. ${app} may keep what it has already read.`;
+}
+
+/** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
+export function approvalHeldDataDisclosure(clientName: string, retentionSentence = "") {
+  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
+  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
+  return {
+    summary: [
+      // §6:1288,1290: held data and the absence of a stated retention ceiling.
+      `${approvalCopies(clientName)}${retentionSentence ? ` ${retentionSentence}` : ""}`,
+      // §6:1284: independent recipients differ from processors; this is a duty, not prevention.
+      `${clientName} is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.`,
+    ],
+    details: [
+      // §6:1288,1291.
+      `${clientName} may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.`,
+      // §6:1292: reconciliation attempts and retries, not successful delivery.
+      `${clientName} learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.`,
+      // §6:1293.
+      `${clientName} may fail to get an answer when it checks. There is no maximum delay before it learns of your request.`,
+      // §6:1294.
+      `${clientName} does not check while it is not running. It learns of your request only when it next runs and gets an answer.`,
+      // §6:1295.
+      `If this server stops answering for good and no time limit was stated, ${middleName} may keep and use the data for the approved purpose indefinitely.`,
+      // §6:1297; §7 Erasure: complete scope and all three stated exclusions plus legal retention.
+      `Deleting data from ${middleName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
+      // §6:1298.
+      `${clientName} must still follow any stated time limit for keeping data. You can decline access if no limit is stated.`,
+      // §6:1299. Conditional because the server cannot know whether an app offers deletion.
+      `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
+    ],
+  };
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;

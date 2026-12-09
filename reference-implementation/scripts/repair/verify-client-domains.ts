@@ -48,6 +48,7 @@ import {
   verifyClientDomains,
 } from "../../server/client-domain-verification.ts";
 import { systemScope } from "../../server/person-scope.ts";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -185,6 +186,10 @@ export function openStore(
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  const postgresUrl = process.env.PDPP_DATABASE_URL;
+  if (postgresUrl) {
+    await admitOwnerOperationDatabase("verify-client-domains", postgresUrl);
+  }
   const opened = openStore(args);
   try {
     const summary = await verifyClientDomains({

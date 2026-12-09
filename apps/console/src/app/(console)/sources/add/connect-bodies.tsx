@@ -235,7 +235,7 @@ export function KeyConnectBody({
                         {isKey ? null : helpLink}
                         <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
                         <div>
-                          <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
+                          <SubmitButton gate={{ enforced: !keyIsOptional, fields }}>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
                         </div>
                       </>
                     ),

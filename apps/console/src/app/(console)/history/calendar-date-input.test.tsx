@@ -9,7 +9,7 @@ import {CalendarDateInput} from "./calendar-date-input.tsx";
 import {PersonDateProvider} from "./person-date-context.tsx";
 Object.assign(globalThis,{React});
 // The year is left out in the current year, so the date is checked with and without it.
-for(const [value,display] of [["","Choose a date"],["2026-11-25",/^(?:.*)25 Nov(?: 2026)?(?:.*)$/]] as const) {
+for(const [value,display] of [["","Choose a date"],["2026-11-25",/^(?:.*)25\u00a0Nov(?: 2026)?(?:.*)$/]] as const) {
  test(`calendar date keeps its native ISO contract: ${value}`,()=>{
   const dom=new JSDOM(renderToStaticMarkup(<PersonDateProvider settings={{language:"en-GB",zone:0}}><form><CalendarDateInput name="date" defaultValue={value} aria-label="Date" /></form></PersonDateProvider>));
   const input=dom.window.document.querySelector("input");assert.ok(input);

@@ -34,10 +34,13 @@ test("a route being turned off reads Turning off; an unconfirmed close reads Nee
   assert.equal(remoteAccessWords(state(snapshot({ status: "cleanup-unconfirmed", cleanup: { state: "unconfirmed", next: null } }))), "Needs you")
 })
 
-test("when the card cannot read remote access, the row gives the card's own first sentence", async () => {
+test("when the card cannot read remote access, the row gives the card's own words: what happened, then what to do", async () => {
   const { remoteAccessRowWords } = await import("./remote-access-summary.ts")
   const { publicError } = await import("./reachability-errors.ts")
-  assert.equal(remoteAccessRowWords({ ok: false, ...publicError("service_unreachable") }), "DataConnect's background service isn't running")
+  assert.equal(
+    remoteAccessRowWords({ ok: false, ...publicError("service_unreachable") }),
+    "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Try again."
+  )
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError(undefined) }), "Could not check")
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError("not_a_known_code") }), "Could not check")
   assert.equal(remoteAccessRowWords({ ok: true, data: state(null) }), "Off")

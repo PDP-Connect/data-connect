@@ -7,6 +7,7 @@ import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { approvalConfirmation } from "@pdpp/display";
 import { Callout, MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
 import { Textarea } from "@pdpp/operator-ui/components/ui/textarea";
+import { approvalLabels } from "@pdpp/display";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
@@ -331,14 +332,14 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
-          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">Don't allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">{approvalLabels.deny}</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">The app will not get access to the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
+              <span>{approvalLabels.deny}</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
           </form>
         </details>

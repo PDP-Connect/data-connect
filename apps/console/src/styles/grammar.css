@@ -116,6 +116,10 @@
   line-height: var(--leading-second);
   color: var(--foreground-faint);
 }
+.rr-g-page__trail > span {
+  display: inline-flex;
+  gap: var(--gap-tight);
+}
 .rr-g-page__trail a {
   color: inherit;
   text-underline-offset: var(--underline-offset-tight);
@@ -878,6 +882,7 @@ button.rr-g-row {
 }
 .rr-g-copy:focus-within {
 }
+/* Read-only by look: the filled box of .rr-g-code, not the outlined box of a field one types in. */
 .rr-g-copy {
   display: flex;
   align-items: center;
@@ -885,8 +890,8 @@ button.rr-g-row {
   min-width: 0;
   min-height: var(--button-large);
   padding: var(--copy-pad) var(--copy-pad) var(--copy-pad) var(--field-pad-inline);
-  background: var(--background);
-  border: var(--hairline) solid var(--control-border);
+  background: var(--muted);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-control);
 }
 .rr-g-copy__value {

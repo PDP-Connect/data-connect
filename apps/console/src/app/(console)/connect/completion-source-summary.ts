@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { formatCount, joinList, joinListWithoutSerialComma } from "@pdpp/display/plain-words";
 
 /** The completion row names up to three readable sources; when there are more, name the first two. */
 export function completionSourceSummary(sources: readonly string[], language: string): string {
@@ -10,7 +10,5 @@ export function completionSourceSummary(sources: readonly string[], language: st
   if (names.length < 3) return joinList(names, language);
 
   // Keep the locale's conjunction and leave punctuation in source names alone.
-  const parts = new Intl.ListFormat(language, { type: "conjunction" }).formatToParts(names);
-  const lastSeparator = parts.findLastIndex((part) => part.type === "literal");
-  return parts.map((part, index) => index === lastSeparator ? part.value.replace(/^,(?=\s)/u, "") : part.value).join("");
+  return joinListWithoutSerialComma(names, language);
 }

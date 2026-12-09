@@ -285,6 +285,31 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
   });
 });
 
+test("an approval of a staged request sends false unless the person ticked, and the server's refusal is an error, not a grant", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const sent: Array<Record<string, unknown>> = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    if (path === "/consent/review") {
+      return Response.json({
+        approval_review: { client: { client_id: "client-staged" } },
+        approval_review_revision: "revision-staged",
+        request_uri: "urn:request:staged",
+      });
+    }
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sent.push(body);
+    // The authorization server grants nothing unless the field is true.
+    return body.confirm_reviewed_decision === true
+      ? Response.json({ ok: true })
+      : Response.json({ error: "invalid_request" }, { status: 400 });
+  });
+  await assert.rejects(approvals.approveConsentRequest("urn:request:staged", false), /Consent approval failed \(400\)/);
+  assert.equal(sent[0]?.confirm_reviewed_decision, false, "an unticked approval is a false on the wire");
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", true), { ok: true });
+  assert.equal(sent[1]?.confirm_reviewed_decision, true, "only the ticked approval sends true");
+});
+
 test("staged consent review does not expose authorization-server error details", async (t) => {
   const approvals = await loadOperatorApprovals();
   const fetchMock = t.mock.method(globalThis, "fetch", async () =>
