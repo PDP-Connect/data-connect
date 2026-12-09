@@ -34,6 +34,7 @@ import { DirectoryLockBusyError } from "./directory-lock.ts";
 import {
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
+  readAutoUpdateInstantMs,
   type AutoUpdateStateStore,
   type ConnectorAutoUpdateState,
   type FirstRunEvidence,
@@ -136,9 +137,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     // An unused connector source must not keep a phase open indefinitely. Use a fixed window
     // from the durable swap timestamp, not from when this process started or first polled.
-    const deadline = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS;
+    const phaseStart = readAutoUpdateInstantMs(phase.since);
+    if (phaseStart === null) throw new AutoUpdateStateUnreadableError(`connector:${connectorId}`);
+    const deadline = phaseStart + FIRST_SYNC_WINDOW_MS;
     const windowEnded = Date.parse(now()) >= deadline;
-    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since, { before: new Date(deadline).toISOString() }));
+    const seen = firstPerSource(await deps.settledRuns(connectorId, new Date(phaseStart).toISOString(), { before: new Date(deadline).toISOString() }));
     const evidence: Record<string, FirstRunEvidence> = { ...phase.evidence };
     let learned = false;
     for (const [sourceId, run] of seen) {
@@ -248,9 +251,16 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
 
   /** An unattended retry waits for the affected sources to recover on the restored version. */
   async function releaseRetryGates(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<void> {
-    const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since && attempt.affectedSourceIds?.length);
-    if (!waiting.length) return;
-    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null, { latestSuccess: true });
+    const restoredAt = readAutoUpdateInstantMs(record.activatedAt);
+    if (restoredAt === null) return;
+    const waitingSince = Object.values(state.attempts ?? {}).flatMap((attempt) => {
+      if (!attempt.awaitingOldSuccess || !attempt.affectedSourceIds?.length) return [];
+      const since = readAutoUpdateInstantMs(attempt.since);
+      return since === null ? [] : [since];
+    });
+    const earliest = waitingSince.sort((a, b) => a - b)[0];
+    if (earliest === undefined) return;
+    const runs = await deps.settledRuns(record.connectorId, new Date(earliest).toISOString(), { latestSuccess: true });
     await deps.state.mutate(record.connectorId, (fresh) => {
       const attempts = { ...fresh.attempts };
       let touched = false;
@@ -260,9 +270,15 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
         // The wait is for the restored version to sync again. With another digest active (the owner installed one by
         // hand), a success says nothing about it, and a run before this digest was activated ran on something else.
         if (attempt.restoredDigest !== record.digest) continue;
-        const since = Math.max(Date.parse(attempt.since), Date.parse(record.activatedAt));
+        const waitingAt = readAutoUpdateInstantMs(attempt.since);
+        if (waitingAt === null) continue;
+        const since = Math.max(waitingAt, restoredAt);
         if (attempt.affectedSourceIds.every((id) =>
-          runs.some((run) => run.sourceId === id && run.status === "succeeded" && Date.parse(run.startedAt) >= since)
+          runs.some((run) => {
+            if (run.sourceId !== id || run.status !== "succeeded") return false;
+            const started = readAutoUpdateInstantMs(run.startedAt);
+            return started !== null && started >= since;
+          })
         )) {
           attempts[digest] = { ...attempt, awaitingOldSuccess: false };
           touched = true;
