@@ -263,6 +263,11 @@ export class ReachabilityService {
     }
     return draft;
   }
+  // The lifecycle follows one route. An event about another held handle never moves it; with no
+  // route followed yet, the event is the lifecycle's to accept or refuse.
+  private follows(handle: Handle): boolean {
+    return this.lifecycle.handle === null || sameHandle(this.lifecycle.handle, handle);
+  }
   private route(id: string, generation: number): Route {
     const route = this.routes.get(id);
     if (!route || route.handle.generation !== generation) {
@@ -915,8 +920,7 @@ export class ReachabilityService {
     if (stopTombstone) {
       // The lifecycle follows one route. A retry for another retained handle closes that handle
       // without rebinding, stopping or settling the route the lifecycle tracks.
-      const tracked = this.lifecycle.handle;
-      const own = tracked === null || sameHandle(tracked, handle);
+      const own = this.follows(handle);
       if (own) {
         // A retry arrives from any phase (an open review, or a stop that did not confirm).
         // Restore the intent where the lifecycle takes it; otherwise just bind the handle.
@@ -1413,7 +1417,10 @@ export class ReachabilityService {
   }
   private async checkOnce(id: string, generation: number): Promise<Route> {
     const route = this.route(id, generation);
-    this.transition({ type: "check" });
+    // A check of another held route (a retained or replaced handle a stale page still names)
+    // records only that route's own proof. With no route followed, the transition refuses.
+    const tracked = this.follows(route.handle);
+    if (tracked) this.transition({ type: "check" });
     const epoch = this.lifecycle.epoch;
     const proofCall = { handle: route.handle };
     this.proofCalls.set(handleKey(route.handle), proofCall);
@@ -1424,7 +1431,7 @@ export class ReachabilityService {
       // The outcome goes into the proof record before any answer is composed. A stop or a consent
       // change that moved the lifecycle on while this check waited means a passing result no
       // longer applies; a failing one still withdraws the route.
-      const moved = epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking";
+      const moved = tracked && (epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking");
       if (moved) {
         if (!this.accepts(current, Date.now())) this.withdrawProof(route.handle);
         return this.route(id, generation);
@@ -1437,18 +1444,20 @@ export class ReachabilityService {
         this.routes.set(id, current);
         this.unsettled.delete(id);
       }
-      this.transition({ epoch: this.lifecycle.epoch, type: proven ? "proof-passed" : "proof-failed" });
+      if (tracked) this.transition({ epoch: this.lifecycle.epoch, type: proven ? "proof-passed" : "proof-failed" });
       return fenced ? this.route(id, generation) : current;
     } catch (error) {
-      // A check that failed could not re-observe the target, so the last one no longer vouches for
-      // the label, and the cached row no longer vouches for the address.
-      this.servedTarget = null;
+      // A failed provider call is evidence about this route only: its own proof is withdrawn. It
+      // says nothing about the live listener, so the served target (which every route's proof is
+      // judged against) is left as the last read set it; a failed read clears it on its own.
       this.withdrawProof(route.handle);
-      if ((error as { code?: string }).code === "route_not_found") this.unsettled.delete(id);
-      if ((error as { code?: string }).code === "proof_refresh_unsupported") {
-        this.reasons.set(id, "proof_refresh_unsupported");
+      const code = (error as { code?: string }).code;
+      if (code === "route_not_found") this.unsettled.delete(id);
+      if (code === "proof_refresh_unsupported") this.reasons.set(id, "proof_refresh_unsupported");
+      // Only the route the lifecycle follows moves it.
+      if (tracked && code === "proof_refresh_unsupported") {
         this.transition({ type: "proof-refresh-unsupported" });
-      } else {
+      } else if (tracked) {
         const failed = reduceLifecycle(this.lifecycle, { type: "proof-failed" });
         if (failed.accepted) {
           this.lifecycle = failed.state;

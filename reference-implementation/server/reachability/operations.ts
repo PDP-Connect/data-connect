@@ -211,12 +211,15 @@ export class ReachabilityOperations {
     const prior = await this.read(next.operationId).catch(() => null);
     if (!prior || prior.operationId !== next.operationId) return next;
     if (prior.handle && next.handle && !sameHandle(prior.handle, next.handle)) return next;
-    // A confirmation recorded first (shutdown closed the route) stays final, but the effect's own
-    // failure still says how it ended: a start that failed is not a start that turned on.
+    // Cleanup evidence recorded first (shutdown closed the route, or its deadline wrote the route
+    // as owed) stays, but the effect's own failure says how the start ended and replaces any code
+    // written before it: the owed-route default ("reachability_unavailable") only stands in for
+    // a cause the effect had not yet reported. A start that failed is not a start that turned on.
+    const failureCode = next.failureCode ?? prior.failureCode;
     if (prior.cleanupConfirmed === true) {
-      return { ...prior, failureCode: prior.failureCode ?? next.failureCode, handle: prior.handle ?? next.handle };
+      return { ...prior, failureCode, handle: prior.handle ?? next.handle };
     }
-    if (prior.cleanupConfirmed === false && next.cleanupConfirmed !== true) return prior;
+    if (prior.cleanupConfirmed === false && next.cleanupConfirmed !== true) return { ...prior, failureCode };
     return next;
   }
   async list(): Promise<OperationRecord[]> {

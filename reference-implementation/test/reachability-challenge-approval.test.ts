@@ -263,7 +263,8 @@ test("a desktop's first Turn on, with no check yet, is offered by discovery and 
     // Tailscale Funnel offers session and durable routes, not attached ones: asking for attached is
     // refused as setup_required before any provider runs. The durable recipe is the one this
     // fixture runs elsewhere; the test needs only a usage the provider advertises.
-    const provider = (await service.inventory()).providers.find((item) => item.providerId === "tailscale-funnel")
+    // Read with the refresh review itself uses: an unrefreshed list has not probed availability yet.
+    const provider = (await service.inventory(true)).providers.find((item) => item.providerId === "tailscale-funnel")
     assert.equal(provider?.availability.durable?.state, "available", "the provider advertises the usage the test asks for")
     const shown = await review(service, "tailscale-funnel", { kind: "durable", routeId: "owner-route" })
     const applying = service.apply("operation-1", shown.id, consent(shown))
@@ -560,9 +561,12 @@ async function stubbedStart(t: import("node:test").TestContext, input: {
   const settingsApplied: string[] = []
   // `closeGate`, when set, holds every provider close until it settles; `closeStarted` resolves
   // at the first close. `onAcknowledge` sees every disconnect acknowledgment, in order.
+  // `routeStatus` and `targetRead`, when set, answer every check's provider call and live listener read.
   const controls = {
     closeGate: null as Promise<void> | null,
     onAcknowledge: async () => {},
+    routeStatus: null as ((handle: { id: string }) => Promise<FakeRoute>) | null,
+    targetRead: null as (() => Promise<string>) | null,
   }
   let closeBegan = () => {}
   const closeStarted = new Promise<void>(resolve => { closeBegan = resolve })
@@ -581,14 +585,14 @@ async function stubbedStart(t: import("node:test").TestContext, input: {
       return { ...allocated, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
     },
     listProviders: async () => ({ providers: [] }),
-    routeStatus: async () => (statusReads++, started),
+    routeStatus: async (call: { handle: { id: string } }) => (statusReads++, controls.routeStatus ? controls.routeStatus(call.handle) : started),
     watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
       await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
       yield* []
     })(),
   } as never, {
     acknowledgeDisconnect: () => controls.onAcknowledge(),
-    currentTarget: async () => (answered && input.targetRead ? input.targetRead() : listener),
+    currentTarget: async () => (controls.targetRead ? controls.targetRead() : answered && input.targetRead ? input.targetRead() : listener),
     hostSettings: {
       read: async () => ({ revision: "settings-1" }),
       apply: async (settings: { mode: string }) => {
@@ -737,6 +741,80 @@ test("a shutdown that records a replaced start's confirmed close first still lea
   assert.equal(record.stage, "settled")
   assert.equal(record.cleanupConfirmed, true)
   assert.equal(record.failureCode, "operation_superseded", "the start's failure survives the earlier confirmation")
+})
+
+// The deadline passed while the start's close was still running, so shutdown wrote the route as
+// owed; the close then confirmed. The start's own failure reaches the journal last and must still
+// say the start was replaced, whether its own close confirmed or not.
+test("a replaced start that shutdown first wrote as owed keeps its own failure code", async (t) => {
+  const { ReachabilityOperations } = await import("../server/reachability/operations.ts")
+  const root = mkdtempSync(join(tmpdir(), "reachability-owed-then-replaced-"))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const journal = new ReachabilityOperations(root, true)
+  for (const [n, laterConfirmed, ownClose] of [[1, true, "confirmed"], [2, false, "unknown"]] as const) {
+    let fail: (error: unknown) => void = () => {}
+    const { operationId } = await journal.start("start", null, () => new Promise((_resolve, reject) => { fail = reject }))
+    const handle = { id: `route-${n}`, generation: 1, kind: "attached" } as const
+    await journal.recordCleanupUnconfirmed(operationId, handle)
+    if (laterConfirmed) await journal.recordRecovered(operationId, { cleanup: { nextAction: null, state: "confirmed" }, handle } as never)
+    fail(Object.assign(new Error("replaced"), { code: "operation_superseded", route: { cleanup: { state: ownClose }, handle } }))
+    await journal.idle()
+    const record = await journal.read(operationId)
+    assert.equal(record.failureCode, "operation_superseded", `case ${n}: the owed-route default gives way to the start's own code`)
+    assert.equal(record.cleanupConfirmed, laterConfirmed, `case ${n}: the cleanup evidence stays as recorded`)
+  }
+})
+
+// A stale Settings page still names an earlier route (A) the app has closed, while the current
+// route (B) is verified. A's check failing at its provider is about A alone: B stays offered and
+// Verified, and the lifecycle that follows B does not move. A failed or empty listener read is
+// different: it is evidence about every route, so it withdraws B too.
+test("a check of an earlier, closed route that fails at its provider leaves the current route offered and Verified", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  assert.equal((await start.recorded()).failureCode, null)
+  const { service } = start
+  const current = service.state().routes[0]!
+  const offered = () => assert.deepEqual(service.publishedOrigins(), [start.origin], "discovery still offers the current route")
+  const verified = () => assert.equal(service.presentation(service.state().routes.find(route => route.handle.id === current.handle.id)!).label, "Verified")
+  offered()
+  const inner = service as unknown as { routes: Map<string, FakeRoute> }
+  const held = inner.routes.get(current.handle.id)!
+  const earlier = { ...held, cleanup: { nextAction: null, state: "confirmed" }, handle: { ...held.handle, id: "earlier-route" }, published: null } as FakeRoute
+  inner.routes.set("earlier-route", earlier)
+  const phase = service.state().lifecycle.phase
+  // Alone: A's provider call is refused.
+  const gone = () => Object.assign(new Error("gone"), { code: "route_not_found" })
+  start.controls.routeStatus = async (handle) => { if (handle.id === "earlier-route") throw gone(); return held }
+  await assert.rejects(service.check("earlier-route", earlier.handle.generation), { code: "route_not_found" })
+  offered()
+  verified()
+  assert.equal(service.state().lifecycle.phase, phase, "the lifecycle of the current route does not move")
+  // Synchronized: A's provider call is held while B's check runs and passes, then refused.
+  let asked = () => {}
+  const askedA = new Promise<void>(resolve => { asked = resolve })
+  let refuse = () => {}
+  const refused = new Promise<void>(resolve => { refuse = resolve })
+  start.controls.routeStatus = async (handle) => {
+    if (handle.id !== "earlier-route") return held
+    asked()
+    await refused
+    throw gone()
+  }
+  const stale = service.check("earlier-route", earlier.handle.generation)
+  await askedA
+  await service.check(current.handle.id, current.handle.generation)
+  refuse()
+  await assert.rejects(stale, { code: "route_not_found" })
+  offered()
+  verified()
+  assert.equal(service.state().lifecycle.phase, "verified")
+  // A's provider answers, but the live listener read returns nothing: no proof can count.
+  start.controls.routeStatus = async (handle) => (handle.id === "earlier-route" ? earlier : held)
+  start.controls.targetRead = async () => null as unknown as string
+  await service.check("earlier-route", earlier.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [], "an empty listener read withdraws every route")
 })
 
 // After an earlier settings save the host's query names the old listener. If the live read then
