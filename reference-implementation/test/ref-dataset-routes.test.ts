@@ -341,7 +341,7 @@ test("POST /_ref/dataset/summary/reconcile passes the job's residual on, on Post
           return this;
         },
         post(_path: string, ...args: unknown[]) {
-          capture.handler = args.at(-1) as typeof capture.handler;
+          capture.handler = args.at(-1) as NonNullable<typeof capture.handler>;
           return this;
         },
       },
