@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { countForm, countWords, formatCount, joinList } from "./plain-words.ts";
+import { countForm, countWords, formatCount, joinList, joinListWithoutSerialComma } from "./plain-words.ts";
 
 test("counts group digits in the requested language", () => {
   assert.equal(formatCount(1204, "en-US"), "1,204");
@@ -54,4 +54,10 @@ test("standalone count forms use the same grammar without inserting a number", (
   const french = { one: "enregistrement", other: "enregistrements" };
   assert.equal(countForm(0, french, "fr"), french.one);
   assert.equal(countForm(2, french, "fr"), french.other);
+});
+
+test("the list without a serial comma keeps the language's conjunction and drops only the last comma", () => {
+  assert.equal(joinListWithoutSerialComma(["Gmail", "Slack", "Notion"], "en-US"), "Gmail, Slack and Notion");
+  assert.equal(joinListWithoutSerialComma(["Gmail", "Slack"], "en-US"), "Gmail and Slack");
+  assert.equal(joinListWithoutSerialComma(["Smith, Jones", "Slack", "Notion"], "en-US"), "Smith, Jones, Slack and Notion");
 });

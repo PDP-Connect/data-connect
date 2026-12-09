@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -149,7 +149,7 @@ export function ActivityDays({ removalsTruncated = false, ...props }: Parameters
  * the week; an app that never could read has nothing to filter for.
  */
 export function appFilterOptions(apps: AppAccess[]) {
-  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
+  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>compareNames(a.name,b.name)).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
 export function ActivityView({ rows, changes, apps, sources, removals, removalsTruncated, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;

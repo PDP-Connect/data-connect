@@ -849,7 +849,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     return streams.length ? [{ source, streams }] : [];
   });
 
-  const query = search.trim().toLowerCase();
+  // A date's non-breaking space is typed as a plain space.
+  const query = search.trim().toLowerCase().replace(/\s+/g, " ");
   const visibleSources = useMemo(() => {
     if (!query) {
       return model.sources;
@@ -857,7 +858,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     return model.sources.filter((source) => {
       const text = [source.name, accountLabels.get(source.connectionId || source.id), ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
-        .toLowerCase();
+        .toLowerCase()
+        .replace(/\s+/g, " ");
       return text.includes(query);
     });
   }, [accountLabels, model.sources, query]);

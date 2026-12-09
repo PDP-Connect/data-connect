@@ -24,6 +24,7 @@ import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-l
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 export interface AppAccess {
   offset?: number;
@@ -640,7 +641,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
     ),
   ];
 }

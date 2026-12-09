@@ -67,7 +67,7 @@ test("Off since names the time in the person's own zone and the day when it was 
   assert.match(east?.sentence ?? "", /^Off since 12:30\sAM\./u);
   assert.match(west?.sentence ?? "", /^Off since 6:30\sPM\./u);
   const yesterday = stayOnWords(status, { language: "en-US", zone: 0, now: Date.parse("2026-12-10T09:00:00.000Z") });
-  assert.match(yesterday?.sentence ?? "", /^Off since Dec 8, 11:30\sPM\./u);
+  assert.match(yesterday?.sentence ?? "", /^Off since Dec\s8, 11:30\sPM\./u);
 });
 
 test("an unknown cause reads the plain fallback, never a code", () => {

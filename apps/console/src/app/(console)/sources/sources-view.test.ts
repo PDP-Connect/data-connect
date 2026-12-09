@@ -58,7 +58,7 @@ test("each rendered source status carries the shared words, status row, and conn
       assert.match(markup, new RegExp(`data-source-id="${summary.connection_id}"`));
       // The time may sit in its own item, so compare the words as text, whole and in order; the dot between them is drawn by the style.
       assert.ok(
-        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ")),
+        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ").replace(/\s+/g, " ")),
         `status words missing for row ${status.row}`
       );
       if (status.words.includes(" · ")) {
@@ -537,7 +537,7 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
   const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
-  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00 PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
   const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
   assert.match(quietButton, /data-tone="outlined"/);
   assert.doesNotMatch(quietButton, /disabled/);

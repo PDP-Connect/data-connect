@@ -16,6 +16,7 @@ mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
 mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: live } });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
@@ -70,7 +71,7 @@ for (const demo of settingsPracticeNames) {
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.ok(container.querySelector("#owner-password"), "keeps the #owner-password anchor");
     assert.match(text, /Where you.re signed in/);
-    assert.match(text, /Signed in on \d+ devices/);
+    assert.match(text, /\d+ sign-ins active/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {
       assert.match(text, /You haven’t set a password/);

@@ -56,14 +56,14 @@ test("Last seen and signed in on one row are worded in the page's language and t
   const seconds = (iso: string) => Date.parse(iso) / 1000;
   const sessions = [{ id: "s1", label: "Chrome on Linux", createdAt: seconds("2026-11-29T03:00:00Z"), lastSeenAt: seconds("2026-11-30T03:00:00Z"), ipAddress: null, current: true }];
   try {
-    for (const [language, expected] of [["en-US", "Last seen Nov 29 · signed in Nov 28"], ["en-GB", "Last seen 29 Nov · signed in 28 Nov"]] as const) {
+    for (const [language, expected] of [["en-US", "Last seen Nov\u00a029 · signed in Nov\u00a028"], ["en-GB", "Last seen 29\u00a0Nov · signed in 28\u00a0Nov"]] as const) {
       await act(async () => root.render(createElement(PersonDateProvider, { settings: { language, zone: 0 }, children: createElement(SignedInSessions, { sessions }) })));
       assert.match(container.textContent ?? "", new RegExp(expected), language);
     }
     // Recent: still a distance in the viewer's day.
     const recent = [{ ...sessions[0]!, lastSeenAt: seconds("2026-12-08T18:00:00Z") }];
     await act(async () => root.render(createElement(PersonDateProvider, { settings: { language: "en-US", zone: 0 }, children: createElement(SignedInSessions, { sessions: recent }) })));
-    assert.match(container.textContent ?? "", /Last seen 2 hours ago · signed in Nov 28/);
+    assert.match(container.textContent ?? "", /Last seen 2 hours ago · signed in Nov\u00a028/);
   } finally {
     await act(async () => root.unmount()); dom.window.close();
     if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;

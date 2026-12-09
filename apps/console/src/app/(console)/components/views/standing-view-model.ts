@@ -1,4 +1,4 @@
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { compareNames, countWords, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
@@ -484,7 +484,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     .sort((left, right) =>
       sourceListRank(left) - sourceListRank(right) ||
       lastSyncTime(right) - lastSyncTime(left) ||
-      left.name.localeCompare(right.name)
+      compareNames(left.name, right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;

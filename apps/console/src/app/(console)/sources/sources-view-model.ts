@@ -1,4 +1,4 @@
-import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
+import { compareNames, countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
@@ -948,7 +948,7 @@ export function orderSourcesForList(instances: readonly SourceInstanceView[]): S
   return [...instances].sort((a, b) => {
     const priority = (instance: SourceInstanceView) =>
       instance.statusWords.tone === "attention" ? 0 : instance.statusWords.row === 11 ? 1 : 2;
-    return priority(a) - priority(b) || a.displayName.localeCompare(b.displayName);
+    return priority(a) - priority(b) || compareNames(a.displayName, b.displayName);
   });
 }
 

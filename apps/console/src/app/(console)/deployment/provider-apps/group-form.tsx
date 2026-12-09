@@ -17,7 +17,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 // "keep the existing value" — the placeholder says so explicitly, and the
 // input has no `defaultValue`, so a stored value is never round-tripped into
 // the DOM for the owner (or anyone reading a page source dump) to see.
-function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number] }) {
+function FieldInput({ field }: { field: ProviderAppConfigGroup["logical_keys"][number] }) {
   return (
     <Field
       help={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
@@ -60,12 +60,12 @@ export function GroupForm({
   action: (formData: FormData) => void | Promise<void>;
   group: ProviderAppConfigGroup;
 }) {
-  const allConfigured = group.fields.every((field) => field.configured);
+  const allConfigured = group.logical_keys.every((field) => field.configured);
   return (
     <RowGroup label={group.provider_identity_label}>
       <form action={action} className="rr-g-form">
         <input name="identity_group" type="hidden" value={group.identity_group} />
-        {group.fields.map((field) => (
+        {group.logical_keys.map((field) => (
           <FieldInput field={field} key={field.logical_key} />
         ))}
         <div className="rr-g-form__submit">
