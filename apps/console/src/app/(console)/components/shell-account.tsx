@@ -8,6 +8,8 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { Button, buttonClass } from "./button.tsx";
+import { FailureNotice } from "./failure-notice.tsx";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
@@ -48,13 +50,14 @@ export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; o
   const expectedScope = useContext(OwnerAccountScopeContext);
   const kind = account?.csrfToken === null ? "open" : account ? "signed" : null;
   const scopeConfirmed = Boolean(account && expectedScope && account.preferencesScope === expectedScope.preferencesScope && kind === expectedScope.kind);
-  if (status.signedOut) return <section><a href="/owner/login">Sign in</a></section>;
+  if (status.signedOut) return <section><a className={buttonClass({ tone: "filled" })} href="/owner/login">Sign in</a></section>;
   if (status.rememberedView) return <section><a href="/explore">Explore</a></section>;
+  // A retry appears only with a failure. While the check is still running there is nothing to retry.
   if (status.unavailable) {
-    return <section aria-live="polite" role="status"><p>Your session could not be verified.</p><button onClick={onRetry} type="button">Try again</button></section>;
+    return <section aria-live="polite" role="status"><FailureNotice retry={<Button onClick={onRetry} tone="outlined">Try again</Button>}>Your session could not be verified.</FailureNotice></section>;
   }
   if (status.checking || !scopeConfirmed) {
-    return <section aria-busy="true" aria-live="polite" role="status"><p>Checking your session…</p><button onClick={onRetry} type="button">Try again</button></section>;
+    return <section aria-busy="true" aria-live="polite" role="status"><p>Checking your session…</p></section>;
   }
   return children;
 }

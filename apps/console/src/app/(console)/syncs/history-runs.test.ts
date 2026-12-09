@@ -34,7 +34,17 @@ test("round 5: current owner action leads history; recovered failures stay ordin
   )
   assert.ok(html.indexOf("Needs you") < html.indexOf('data-row="sync"'))
   assert.match(html, /href="\/data-sources\/practice-source-0"/)
-  assert.doesNotMatch(html, /<button|pdpp-btn|Your Venmo/)
+  assert.doesNotMatch(html, /<button|Your Venmo/)
+  // The owner's step is a pressable button to the same data source page, beside the row's words, not words inside a link.
+  const page = new JSDOM(html).window.document
+  const label = answer.action?.label
+  assert.ok(label, "the answer names a step")
+  const buttons = [...page.querySelectorAll("a.pdpp-btn")]
+  assert.equal(buttons.length, 1)
+  assert.equal(buttons[0]!.textContent, label)
+  assert.equal(buttons[0]!.getAttribute("href"), "/data-sources/practice-source-0")
+  assert.equal(buttons[0]!.parentElement?.closest("a"), null, "not nested inside the row's own link")
+  assert.ok(![...page.querySelectorAll('[data-tone="attention"]')].some((mark) => mark.textContent?.includes(label)), "the step is no longer plain words in the warning line")
   sources[0]!.currentAnswer = { ...answer, needsYou: false }
   const recovered = renderToStaticMarkup(
     React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })

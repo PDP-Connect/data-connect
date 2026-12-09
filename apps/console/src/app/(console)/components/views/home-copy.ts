@@ -79,3 +79,8 @@ export function homeFullAccessLine(count: number): string {
 }
 
 export const HOME_RECORD_ROW_LIMIT = 6;
+
+/** The Home summary could not be read and none is on screen. */
+export const HOME_SUMMARY_NOT_LOADED = "Couldn’t load the Home summary.";
+/** A refresh failed while the summary it replaces is still on screen: that summary is not lost, only out of date. */
+export const HOME_SUMMARY_NOT_UPDATED = "Couldn’t update this.";

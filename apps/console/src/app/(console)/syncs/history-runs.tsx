@@ -4,6 +4,8 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
+import Link from "next/link"
+import { buttonClass } from "../components/button.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { ConnectorMark } from "../components/connector-mark.tsx"
 import { StateMark } from "../components/state-mark.tsx"
@@ -84,6 +86,7 @@ export function HistoryRuns({
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
     const incomplete = historyRunHasUncopiedRecords(row, source)
+    const step = source?.currentAnswer?.action?.label
     const outcome =
       row.outcome === "finished"
         ? `${incomplete ? FINISHED_PARTIAL_SYNC : "Finished"} · ${runCountPhrase("finished", row.records, language).replace(/^c/, "C")}`
@@ -118,18 +121,17 @@ export function HistoryRuns({
         }
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
         name={name}
-        second={
-          urgent ? (
-            <StateMark tone="attention">
-              {outcome} {source?.currentAnswer?.action?.label}
-            </StateMark>
-          ) : (
-            outcome
-          )
-        }
+        second={urgent ? <StateMark tone="attention">{outcome}</StateMark> : outcome}
         time={historyTime(row.at, zone, now)}
         label="sync"
-      />
+      >
+        {/* The step is its own control beside the row's words, to the same data source page the row opens. */}
+        {urgent && step ? (
+          <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>
+            {step}
+          </Link>
+        ) : null}
+      </Row>
     )
   }
   return (

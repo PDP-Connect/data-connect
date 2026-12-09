@@ -4,11 +4,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { act } from "react";
+import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -495,4 +498,21 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
+});
+
+test("while the session is still being checked there is no Try again; a failed check offers one as a shared button", async () => {
+  mount((() => new Promise<Response>(() => undefined)) as typeof fetch);
+  assert.match(host?.textContent ?? "", /Checking your session/);
+  assert.equal(host?.querySelector("button"), null, "nothing has failed, so there is nothing to retry");
+  assert.doesNotMatch(host?.textContent ?? "", /Try again/);
+  await act(async () => root?.unmount());
+  dom?.window.close();
+
+  mount(async () => Response.json({ ...mayaAnswer, preferencesScope: "" }));
+  await flush();
+  assert.match(host?.textContent ?? "", /Your session could not be verified/);
+  const retry = host?.querySelector("button");
+  assert.equal(retry?.textContent, "Try again");
+  assert.equal(retry?.getAttribute("data-slot"), "button", "the shared Button, not a bare control");
+  assert.ok(host?.querySelector(".border-destructive\\/30"), "inside the shared notice");
 });

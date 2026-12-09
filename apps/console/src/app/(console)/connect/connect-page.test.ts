@@ -105,7 +105,7 @@ test("a page that could not tell who is asking gives owner setup advice to no on
       } else {
         assert.match(html, /DataConnect could not check how this server is reached\./);
       }
-      assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
+      assert.match(html, new RegExp(`<a class="[^"]*pdpp-btn[^"]*" href="/connect${appId ? `\\?app=${appId}` : ""}">Try again<`), "Try again is a button to the same address");
       assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
     }
   }

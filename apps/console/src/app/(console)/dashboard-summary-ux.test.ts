@@ -21,7 +21,7 @@ const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*retu
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
+const ERROR_WORDS = /function ReadFailure[\s\S]*<TryAgainLink[\s\S]*\{message\}/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
 

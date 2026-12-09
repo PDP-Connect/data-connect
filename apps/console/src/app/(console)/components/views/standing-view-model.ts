@@ -198,6 +198,8 @@ export interface HomeData {
   /** Pending rows sized from existing count hints; eight when none is available. */
   recordPlaceholderRows: number;
   summaryError: boolean;
+  /** A summary of the account is on screen (the record total is known), so a failed refresh of it did not lose it. */
+  summaryShown: boolean;
   serverUnreachable?: boolean;
   reloadHref: string;
   sourcesHref: string;
@@ -368,13 +370,14 @@ function lastSyncTime({ source }: PreparedSource): number {
   return at ? Date.parse(at) || 0 : 0;
 }
 
-export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
+export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean; summaryShown: boolean } {
   const projection = summary.status === "read" ? summary.value?.projection : undefined;
   const summaryError = summary.status === "failed";
   return {
     warning: (summaryError && !hasRecordTotal) ||
       projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
     summaryError,
+    summaryShown: hasRecordTotal,
   };
 }
 
@@ -526,7 +529,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     : input.summaryFailed
       ? { status: "failed" }
       : { status: "read", value: input.summary };
-  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
+  const { warning, summaryError, summaryShown } = homeSummaryFeedback(summaryRead, recordTotal !== null);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -575,6 +578,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     sourceTotalLink,
     subtitle,
     summaryError,
+    summaryShown,
     serverUnreachable: input.serverUnreachable,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [

@@ -6011,7 +6011,8 @@ export function StatusDot({ pictureSeen, pictureStalled, pictureUnsupported, sta
   const shown: ShownState = pictureUnsupported ? "unsupported" : pictureStalled ? "stalled" : status.display;
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
-      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
+      {/* A status mark never stands without words: a live stream has no word to show, so it shows no dot either. */}
+      {visibleStatusLabel(shown, pictureSeen) ? <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} /> : null}
       {visibleStatusLabel(shown, pictureSeen) ? <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span> : null}
       <span className="sr-only" role="status">
         {statusLabel(shown, pictureSeen)}
