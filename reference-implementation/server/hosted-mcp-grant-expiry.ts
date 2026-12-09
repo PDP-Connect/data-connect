@@ -106,7 +106,7 @@ export const GRANT_END_DATE_FIELD = "grant_end_date";
 export const GRANT_EXPIRY_ZONE_FIELD = "grant_expiry_zone";
 
 /** The refusal for a zone that is not a named zone this server knows. */
-export const GRANT_EXPIRY_ZONE_ERROR = "This page sent a time zone this server does not know. Reload the page and pick the day again.";
+export const GRANT_EXPIRY_ZONE_ERROR = "This server does not know your time zone, so it cannot end access on a day you pick. Choose another length.";
 
 /** A named zone ("Europe/Paris", "UTC") the server knows; never an offset such as "+05:30". */
 export function isNamedTimeZone(zone: string): boolean {

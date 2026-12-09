@@ -33,6 +33,7 @@ import {
   approvalDurationChoiceLength,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
+  approvalBrowserZone,
   approvalEndDayBounds,
   approvalEndOfDay,
   approvalEnd,
@@ -4128,16 +4129,8 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const maxEndDays = ${GRANT_EXPIRY_MAX_DAYS};
   const endDateLabels = ${JSON.stringify({ utc: approvalEndDateLabelUtc, zone: approvalEndDateLabel })};
   // The browser's named zone, checked the way the server checks it; "" (the day ends in UTC) when it has none.
-  const personZone = () => {
-    try {
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      if (zone.length > 128 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone)) return "";
-      new Intl.DateTimeFormat("en-US", { timeZone: zone });
-      return zone;
-    } catch {
-      return "";
-    }
-  };
+  ${approvalBrowserZone.toString()}
+  const personZone = approvalBrowserZone;
   // Today through five years in the person's zone: the same days the server accepts for that zone.
   const applyEndBounds = () => {
     if (!endDate) return;

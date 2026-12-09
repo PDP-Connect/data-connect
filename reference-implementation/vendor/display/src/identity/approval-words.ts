@@ -397,6 +397,27 @@ export function approvalEndOfDay(day: string, inUtc: boolean): string {
 }
 
 /**
+ * The browser's named time zone, the way the server accepts one; "" when it has none (a picked day then ends in UTC).
+ * Both approval pages read the zone through this one function, when the page shows the end and again when the person
+ * presses Allow, so a zone that changed unseen is never sent with a day the person saw in another zone.
+ *
+ * Self-contained on purpose: the server-drawn page puts this function's source into its script.
+ */
+export function approvalBrowserZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (zone.length > 128 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone)) return "";
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return "";
+  }
+}
+
+/** Said when Allow was pressed after the time zone changed: the page now shows the end in the new zone. */
+export const approvalZoneChanged = "Your time zone changed. Check when access ends, then press Allow again.";
+
+/**
  * The days "Pick a date" accepts, as `YYYY-MM-DD` in `timeZone`: from today there (the day still has time left)
  * through the last day that ends within `maxDays` of `nowMs`. The date field's bounds and the server's check both
  * come from this one function, so the field never offers a day the server refuses, or the reverse.

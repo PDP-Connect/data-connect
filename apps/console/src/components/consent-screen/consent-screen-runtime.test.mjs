@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
@@ -1795,6 +1795,33 @@ test("a picked day ends at the end of that day in the owner's time zone, and the
     assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
     // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
     assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a time zone that changed with no event holds Allow: the page shows the end in the new zone and asks again", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 3 Mar is a day in both.
+    process.env.TZ = "America/Los_Angeles";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    const sent = [];
+    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
+    await act(async () => {});
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+    fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
+    // The person travels east and the page hears no focus or visibility event. Sent as seen, the day would end in
+    // Los Angeles, 21 hours after it ends where the person now is.
+    process.env.TZ = "Pacific/Auckland";
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    assert.equal(sent.length, 0, "nothing is sent for a zone the page no longer shows");
+    assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), "the person is asked to check the end and press again");
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], "the second press sends the zone the page now shows");
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
