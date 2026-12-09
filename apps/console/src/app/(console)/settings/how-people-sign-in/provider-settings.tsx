@@ -133,9 +133,7 @@ function SetupScreen({
             type="url"
             value={fields.issuer}
           />
-          <p className="rr-g-prose">Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect.</p>
-          <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-          <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
+          <p className="rr-g-prose">Use the address your sign-in service gives for apps that sign people in.</p>
         </Field>
         <Field id="provider-client-id" label="Client ID">
           <input
@@ -198,7 +196,7 @@ function SetupScreen({
           canSave={settings.tested && !registrationBlocked}
           canTest={canTest}
           save={settings.enable}
-          saveLabel={active ? "Save" : buttonName ? `Turn on ${buttonName}` : "Turn on the sign-in service"}
+          saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
         />
         {feedback ? <ProviderProblem value={feedback} /> : null}
         {feedback && dependentRefusals.has(typeof feedback === "string" ? feedback : feedback.message) ? <AddPasswordHint /> : null}

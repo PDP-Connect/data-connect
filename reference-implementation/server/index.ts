@@ -445,6 +445,7 @@ import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
   listRetainedSizeStreams,
+  readArchivedEntryFacts,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -5516,6 +5517,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       });
       return rows.filter((row) => Number(row.record_count || 0) > 0).map((row) => String(row.stream));
     },
+    readArchivedEntryFacts,
     projectBindingForWire,
   };
   const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);

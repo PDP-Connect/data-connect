@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password"
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -16,6 +17,7 @@ import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { passwordHasControl } from "./owner-password-control.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
+import { NewPasswordField } from "../components/new-password-field.tsx";
 
 /**
  * The one "Owner password" section. `source` comes from the RI
@@ -63,8 +65,8 @@ export function OwnerPasswordSetting({
     if (submitting.current) return
     if (practice) { setMessage("This is a practice state. Your password is unchanged."); return }
     setMessage(null)
-    if (Array.from(newPassword).length < 15) {
-      setMessage("Use at least 15 characters for the new password.")
+    if (Array.from(newPassword).length < NEW_PASSWORD_MIN_LENGTH) {
+      setMessage(NEW_PASSWORD_TOO_SHORT)
       return
     }
     if (newPassword !== confirmation) {
@@ -157,8 +159,7 @@ export function OwnerPasswordSetting({
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
       <p className="rr-g-second">
-        Use at least 15 characters. This browser stays signed in. Your other
-        devices are signed out.
+        This browser stays signed in. Your other devices are signed out.
       </p>
       {message ? (
         <p className="rr-g-second" role="status">
@@ -175,28 +176,23 @@ export function OwnerPasswordSetting({
           value={currentPassword}
         />
       </Field>
-      <Field id="owner-new-password" label="New password">
-        <input
-          autoComplete="new-password"
-          id="owner-new-password"
-          minLength={15}
-          onChange={event => setNewPassword(event.target.value)}
-          required
-          type="password"
-          value={newPassword}
-        />
-      </Field>
-      <Field id="owner-confirm-password" label="Confirm new password">
-        <input
-          autoComplete="new-password"
-          id="owner-confirm-password"
-          minLength={15}
-          onChange={event => setConfirmation(event.target.value)}
-          required
-          type="password"
-          value={confirmation}
-        />
-      </Field>
+      <NewPasswordField
+        id="owner-new-password"
+        label="New password"
+        minLength={NEW_PASSWORD_MIN_LENGTH}
+        onChange={event => setNewPassword(event.target.value)}
+        required
+        value={newPassword}
+      />
+      <NewPasswordField
+        hint={false}
+        id="owner-confirm-password"
+        label="Confirm new password"
+        minLength={NEW_PASSWORD_MIN_LENGTH}
+        onChange={event => setConfirmation(event.target.value)}
+        required
+        value={confirmation}
+      />
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={busy} type="submit">
           {busy ? "Changing…" : "Change password"}

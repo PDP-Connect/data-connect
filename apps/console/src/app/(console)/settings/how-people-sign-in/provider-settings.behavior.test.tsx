@@ -125,6 +125,20 @@ test("offers the configured address when the sign-in settings are open at a diff
   );
 });
 
+test("before the administrator names a sign-in service, the page names none", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      const words = container.textContent ?? "";
+      assert.match(words, /copy this into your sign-in service/);
+      assert.equal(button(container, "Turn on your sign-in service").disabled, true);
+      assert.equal(container.querySelector<HTMLInputElement>("#provider-label")?.value, "");
+      // Product names the page used to offer, as an address hint and as the pre-filled button name.
+      assert.doesNotMatch(words, /Pocket ID|Authentik|Authelia|Keycloak/);
+    }
+  );
+});
+
 test("stages the draft and uses a new browser CSRF token in the native test form", async () => {
   let draft: typeof active | null = null;
   const actions: string[] = [];
@@ -806,8 +820,8 @@ test("uses the provider's own words for its fields, and names the provider only 
       assert.equal(name.value, "", "the name is typed, not pre-filled");
       assert.equal(name.hasAttribute("placeholder"), false);
       assert.match(text, /People see this on the sign-in page, as "Continue with <name>"\./, "the help quotes the sign-in page's button");
-      assert.match(text, /Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect\./);
-      assert.ok(button(container, "Turn on the sign-in service"));
+      assert.doesNotMatch(text, /Pocket ID|Authentik|Authelia|Keycloak/, "no product is named until the administrator names one");
+      assert.ok(button(container, "Turn on your sign-in service"));
     }
   );
   // Once the provider has a name, the instruction uses it.

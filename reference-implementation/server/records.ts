@@ -8023,7 +8023,7 @@ function malformedFanInToken(): Error & { code: string } {
 }
 
 function parseFanInState(internalCursor: string): Record<string, unknown> {
-  let state: unknown = null;
+  let state: unknown;
   try {
     state = JSON.parse(internalCursor);
   } catch {

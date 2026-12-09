@@ -21,11 +21,14 @@ const maya = { password: "a password for Maya on this server", signInName: "maya
 /** The owner's name in the mock is Sam; no owner route renames a person, so the fixture writes it. */
 const ownerIsSam = { store: "owner-name", sql: ["UPDATE people SET name = 'Sam' WHERE is_admin = 1"], why: "The fixture owner is named Sam, as in the approved mock; there is no owner route that renames a person." } as const
 
+/** The owner's sign-in name, chosen by the check before a first invitation. */
+const admin = { adminSignInName: "admin" } as const
+
 export const peopleInviteScenes = [
   defineScene({
-    id: "invite-link",
+    id: "invite-pages",
     title: "An invite link: intro, what it means, choose how you'll sign in, unavailable, and the owner opening someone else's link",
-    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         absent: ["Maya"],
@@ -42,13 +45,13 @@ export const peopleInviteScenes = [
         expect: "It can unlock the saved sign-ins for everyone’s sources here.",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro-open",
-        open: "What that means",
+        actions: [{ open: "What that means" }],
         path: link,
         signedOut: true,
       },
       {
         actions: [{ name: "Continue", role: "button" }],
-        also: ["Name", "Sign-in name", "You’ll type this to sign in.", "Use at least 15 characters. Common passwords are not allowed.", "Show password"],
+        also: ["Name", "Sign-in name", "You’ll type this to sign in.", "At least 15 characters.", "Show"],
         expect: "Set a password",
         expectedConsole: refusedOnPurpose,
         name: "accept-password",
@@ -75,7 +78,7 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-recovery",
     title: "A person joins by invite and is shown their recovery code once",
-    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         absent: ["download a copy of your data"],
@@ -92,7 +95,7 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-home",
     title: "A person joins by invite, saves the recovery code and lands on their own Home",
-    steps: [ownerIsSam, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         acceptInvite: { ...maya, landOnHome: true },
@@ -109,7 +112,7 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-home-long-name",
     title: "A person with a long name lands on Home: the name in the top bar stays clear of the menu button (photograph at 360 px)",
-    steps: [ownerIsSam, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
+    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
     pages: [
       {
         acceptInvite: { ...maya, landOnHome: true },
@@ -122,9 +125,9 @@ export const peopleInviteScenes = [
     ],
   }),
   defineScene({
-    id: "signin-several",
+    id: "signin-several-forgot",
     title: "Sign in once a second person has joined: name, password, and one Forgot password? line",
-    steps: [ownerIsSam, { invite: { as: "maya", joined: maya, name: "Maya Rivera" } }],
+    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }, { accept: { invite: "maya", ...maya } }],
     pages: [
       {
         also: ["Sign-in name", "Use your recovery code"],

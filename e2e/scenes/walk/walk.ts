@@ -218,7 +218,7 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
   let stop: StopClass = "out-of-steps"
   let error: string | undefined
   let before: WorldFacts | null = null
-  let after: WorldFacts | null = null
+  let after: WorldFacts | null
   let id: string | null = null
   let startMs = 0
   try {

@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
-import { NO_WAY_IN, REMOVE_PERSON_RETENTION_WORDS, removedPersonDateLine } from "pdpp-reference-implementation/sign-in-service-words";
+import { NO_WAY_IN, removedPersonDateLine } from "pdpp-reference-implementation/sign-in-service-words";
+import { PERSON_REMOVAL_RETENTION_DAYS } from "@pdpp/display/person-removal";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -46,8 +47,8 @@ interface Confirmation {
 /** What pausing or removing a person does, said before the admin confirms it. */
 export function confirmationWords(change: Confirmation["change"], name: string): string {
   return change === "pause"
-    ? `${name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`
-    : `Their data sources stop syncing, and their apps and anything else they connected lose access now. ${REMOVE_PERSON_RETENTION_WORDS}`;
+    ? `${name} can’t sign in. Their data sources stop syncing, and their apps, scripts and devices lose access now. Nothing is deleted. You can let them back in any time.`
+    : `Their data sources stop syncing, and their apps, scripts and devices lose access now. Their data here is deleted in ${PERSON_REMOVAL_RETENTION_DAYS} days. Until then you can bring them back.`;
 }
 
 const nameParts = /\s+/;

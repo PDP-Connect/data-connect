@@ -17,7 +17,7 @@ import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium, ownerChecks, showApprovalStart } from "./shoot.ts"
+import { capturePageFailure, fillPath, findChromium, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -67,14 +67,14 @@ async function accountMenuBoxes(name: string, width: number) {
   }
 }
 
-test("the account menu's arrow sits after a short name and after a long one that is cut with an ellipsis", async () => {
+test("the account menu's arrow sits after a short name and after a long one that is cut without dots", async () => {
   const short = await accountMenuBoxes("Admin", 390)
   assert.deepEqual(short.findings, [], "the arrow is not on the name")
   assert.equal(short.clipped, false)
   const long = await accountMenuBoxes("Alexandria Konstantinopoulos Featherston", 390)
   assert.deepEqual(long.findings, [], "the arrow is not on a long name")
   assert.equal(long.clipped, true, "a long name is cut")
-  assert.equal(long.ellipsis, "ellipsis")
+  assert.equal(long.ellipsis, "clip", "a name is never cut with dots")
   assert.ok(long.summaryRight - long.nameRight >= 8, `the arrow and the gap are after the cut name (${long.summaryRight - long.nameRight}px)`)
 })
 
@@ -470,6 +470,7 @@ test("history scenes use the viewer's date when UTC is already tomorrow", () => 
   process.env.TZ = "America/Chicago"
   const seeded: Seeded = {
     approvals: {}, connections: {}, grants: {}, invites: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    closePeople: async () => {}, personState: async () => ({ cookies: [], origins: [] }),
     sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
   }
   try {
@@ -655,6 +656,84 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
       const findings = ownerChecks(facts, "owner_local", "/apps/approvals/request?technical=1")
       assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
     }
+  } finally {
+    await page.close()
+  }
+})
+
+/** The summaries of the folds the checks report outside Technical details. */
+async function foldsFound(body: string): Promise<string[]> {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const facts = await page.evaluate(pageChecks, true)
+    return facts.findings.filter(f => f.rule === "fold-outside-technical").map(f => /: "(.*)"$/.exec(f.detail)?.[1] ?? f.detail)
+  } finally {
+    await page.close()
+  }
+}
+
+test("the shell's account menu marks itself as the one allowed fold", () => {
+  const shell = readFileSync(new URL("../../apps/console/src/app/(console)/components/shell-account.tsx", import.meta.url), "utf8")
+  assert.match(shell, /<details [^>]*data-account-menu=""/)
+})
+
+test("only the account menu is an allowed fold; a fold around it, or one with a Sign out form, is not", async () => {
+  const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
+  const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><div>${signOut}</div></details>`
+  assert.deepEqual(await foldsFound(menu), [])
+  // Not the menu: unrelated content, with or without a Sign out form in it.
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p>${signOut}</details>`), ["More about storage"])
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p></details>`), ["More about storage"])
+  // A fold around the menu does not inherit its exemption; the menu inside it keeps its own.
+  assert.deepEqual(await foldsFound(`<details open><summary>Your account</summary><p>Photos use 4 GB.</p>${menu}</details>`), ["Your account"])
+})
+
+test("an invitation's unlinked product mark is not a finding; the same mark elsewhere still is", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`<header><svg width="20" height="20"></svg>DataConnect</header><main><h1>Sam invited you</h1></main>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const facts = await page.evaluate(pageChecks, true)
+    assert.ok(facts.findings.some(finding => finding.rule === "logo-link"))
+    assert.equal(ownerChecks(facts, "", "/invite#token=x").some(finding => finding.rule === "logo-link"), false)
+    assert.equal(ownerChecks(facts, "", "/settings/people").some(finding => finding.rule === "logo-link"), true)
+  } finally {
+    await page.close()
+  }
+})
+
+// Made up here, in the shapes the server makes (owner-recovery-code.ts, people-store.ts).
+const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"
+const CODE = "K7QW-3MZP-9HRT-XV2C-6NBD"
+
+test("an invitation's token and a recovery code never reach an artifact's words", () => {
+  const masked = maskCapabilities(`/invite#token=${TOKEN} and /invite#token%3D${TOKEN}; code ${CODE}.`)
+  assert.equal(masked.includes(TOKEN), false)
+  assert.equal(masked.includes(CODE), false)
+  assert.match(masked, /^\/invite#token=•{43} and \/invite#token%3D•{43}; code ••••-••••-••••-••••-••••\.$/)
+  // Words that only look alike stay.
+  assert.equal(maskCapabilities("token=short ABCD-EFGH v0.7.63"), "token=short ABCD-EFGH v0.7.63")
+})
+
+test("an invitation's token and a recovery code are masked in the page before its picture and its readings", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`<main>
+      <code aria-label="Invite link">https://home.example.net/invite#token=${TOKEN}</code>
+      <code aria-label="Recovery code">${CODE}</code>
+      <a download="code.txt" href="data:text/plain;charset=utf-8,${CODE}%0A">Download</a>
+      <input aria-label="Copy" value="${CODE}" />
+    </main>`)
+    await maskCapabilitiesInPage(page)
+    const readings = [await page.innerText("body"), await page.locator("body").ariaSnapshot(), await page.content(), await page.locator("input").inputValue()]
+    for (const reading of readings) {
+      assert.equal(reading.includes(TOKEN), false, reading)
+      assert.equal(reading.includes(CODE), false, reading)
+    }
+    assert.ok(readings[0].includes("token=•••"))
+    assert.ok(readings[0].includes("••••-••••-••••-••••-••••"))
   } finally {
     await page.close()
   }

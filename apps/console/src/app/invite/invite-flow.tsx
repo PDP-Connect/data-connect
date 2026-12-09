@@ -12,6 +12,7 @@ import { Button, buttonClass } from "../(console)/components/button.tsx";
 import { Field } from "../(console)/components/field.tsx";
 import { Disclosure } from "../(console)/components/disclosure.tsx";
 import { HouseholdDetail, HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
+import { NewPasswordField } from "../(console)/components/new-password-field.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
 import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
@@ -563,7 +564,7 @@ export function InviteFlow() {
   }
 }
 
-/** Name, sign-in name (started from the name), and a password with its rule stated first. */
+/** Name, sign-in name (started from the name), and a new password with the least the server accepts. */
 function PasswordForm({
   accept,
   busy,
@@ -575,7 +576,6 @@ function PasswordForm({
   invite: Invite;
   problem: string;
 }) {
-  const [show, setShow] = useState(false);
   return (
     <form className="rr-g-form" onSubmit={accept}>
       <Field id="invite-name" label="Name">
@@ -592,18 +592,7 @@ function PasswordForm({
           spellCheck={false}
         />
       </Field>
-      <Field help={PASSWORD_RULE} id="invite-password" label="Password">
-        <IcInput
-          autoComplete="new-password"
-          id="invite-password"
-          name="password"
-          required
-          type={show ? "text" : "password"}
-        />
-      </Field>
-      <label className="rr-g-check">
-        <input checked={show} onChange={(event) => setShow(event.currentTarget.checked)} type="checkbox" /> Show password
-      </label>
+      <NewPasswordField id="invite-password" label="Password" name="password" required />
       {problem ? <p role="alert">{problem}</p> : null}
       <Button disabled={busy} type="submit">
         {busy ? "Joining…" : "Continue"}
@@ -611,9 +600,6 @@ function PasswordForm({
     </form>
   );
 }
-
-/** The server's rule (OWNER_PASSWORD_MIN_LENGTH and its common-password list), said before any refusal. */
-const PASSWORD_RULE = "Use at least 15 characters. Common passwords are not allowed.";
 
 function SaveRecoveryCode({
   code,

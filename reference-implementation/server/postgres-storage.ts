@@ -6105,8 +6105,6 @@ export async function stopRunHistoryIndexBuilds(): Promise<void> {
 async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
   const client = new Client({ connectionString: handle.databaseUrl });
   client.on("error", () => undefined);
-  let lockHeld = false;
-  let bootstrapExclusionHeld = false;
   try {
     await client.connect();
     handle.client = client;
@@ -6116,7 +6114,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     await client.query("SET statement_timeout = 0");
     await client.query(`SET client_connection_check_interval = ${POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS}`).catch(() => undefined);
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
-    lockHeld = lock.rows[0]?.locked === true;
+    const lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
       log("[PDPP] read index maintenance: builder already owned by another process");
       return;
@@ -6125,7 +6123,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
       "SELECT pg_try_advisory_lock_shared($1, $2) AS locked",
       POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
     );
-    bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
+    const bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
     if (!bootstrapExclusionHeld) {
       log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;

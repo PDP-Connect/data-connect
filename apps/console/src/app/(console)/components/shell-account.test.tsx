@@ -21,8 +21,9 @@ function PreferenceScopeProbe() {
   return <output>{useOwnerPreferencesScope()}</output>;
 }
 
-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null, prepare?: (window: JSDOM["window"]) => void) {
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  prepare?.(dom.window);
   host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const browserGlobals: Record<string, unknown> = {
@@ -528,4 +529,64 @@ test("a new name asked for while a read is on its way is read again after that r
   await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
   assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya Lopez", "Maya Lopez"]);
   assert.equal(replies.length, 0);
+});
+
+// jsdom has no layout: give each name box 100 px and each character on show 10 px, so "fits" is decided by the page's own measuring.
+function tenPixelsACharacter(window: JSDOM["window"]) {
+  Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+  Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
+}
+
+for (const [name, shown] of [
+  ["Maya R", "Maya R"],
+  ["Maya Rivera", "Maya"],
+  ["Maya", "Maya"],
+  ["Maya Rivera-Castellanos", "Maya"],
+] as const) {
+  test(`the header shows ${name} as ${shown}, never with dots`, async () => {
+    mount(async () => Response.json({ ...mayaAnswer, name }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name }, tenPixelsACharacter);
+    await flush();
+    const summary = host?.querySelector('aside[aria-label="Mobile account"] summary');
+    assert.ok(summary, "the account control is drawn");
+    assert.equal(summary.textContent, shown);
+    // Cut or not, the control is still named by the whole name.
+    const label = summary.querySelector("[aria-label]")?.getAttribute("aria-label");
+    assert.equal(label ?? summary.textContent, name);
+    assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
+  });
+}
+
+test("the header name follows the window: whole when wide, first name once narrowed, whole again when widened", async () => {
+  let room = 200;
+  const window = mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return room; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  assert.equal(shown(), "Maya Rivera", "the whole name fits in 200 px");
+  const resizeTo = async (width: number) => {
+    room = width;
+    await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  };
+  await resizeTo(100);
+  assert.equal(shown(), "Maya", "narrowed to 100 px the name that fitted is measured again and gives way to the first name");
+  await resizeTo(200);
+  assert.equal(shown(), "Maya Rivera", "widened again, the whole name comes back");
+});
+
+test("the header name is measured again when a font arrives after first paint", async () => {
+  let pixelsACharacter = 10;
+  let fontsArrived: () => void = () => undefined;
+  mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * pixelsACharacter; } });
+    Object.defineProperty(win.document, "fonts", { configurable: true, value: { ready: new Promise<void>(resolve => { fontsArrived = resolve; }) } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  assert.equal(shown(), "Maya", "in the fallback font the whole name (110 px) does not fit in 100 px");
+  pixelsACharacter = 8; // the real font is narrower: the whole name is 88 px
+  await act(async () => { fontsArrived(); });
+  assert.equal(shown(), "Maya Rivera", "once the font is in, the whole name fits and comes back");
 });

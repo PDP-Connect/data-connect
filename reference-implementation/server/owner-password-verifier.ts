@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import crypto from "node:crypto";
+import { NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password";
 
-export const OWNER_PASSWORD_MIN_LENGTH = 15;
+/** One number for the server and for the words every page says about it (`@pdpp/display/new-password`). */
+export const OWNER_PASSWORD_MIN_LENGTH = NEW_PASSWORD_MIN_LENGTH;
 
 const SCRYPT_KEY_LENGTH = 32;
 const SCRYPT_OPTIONS = { maxmem: 64 * 1024 * 1024, N: 16_384, p: 1, r: 8 } as const;

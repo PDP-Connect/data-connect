@@ -37,9 +37,6 @@ function personDataDeleted(when: string): string {
 	return `Their data here is deleted ${when}.`;
 }
 
-/** The Remove confirmation and the dated roster line describe the same deletion and restore window. */
-export const REMOVE_PERSON_RETENTION_WORDS = `${personDataDeleted("in 7 days")} ${UNTIL_THEN}`;
-
 export function removedPersonDateLine(date: string | null, { canRestore, cantRestoreReason, restoreDeadlinePassed }: {
 	readonly canRestore: boolean;
 	readonly cantRestoreReason?: "no_way_in" | undefined;

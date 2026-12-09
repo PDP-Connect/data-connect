@@ -52,6 +52,8 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import {
   ActiveBindingLookupError,
+  archivedChoiceWords,
+  type ArchivedEntryWords,
   buildConsentClientDisplay,
   buildHostedMcpConsentChallengeModel,
   buildHostedMcpAuthorizationDetailForConnector,
@@ -70,6 +72,7 @@ import {
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
 import type { FetchClientLogoOptions } from "../client-logo-cache.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentChallengeStore, type NativeConsentReview } from "../stores/consent-challenge-store.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
@@ -377,6 +380,8 @@ interface SourceEntryAccumulator {
   }>;
   seenChildKeys: Set<string>;
   sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
+  /** For each source, in order: a chosen archived entry's name and line, as the chooser showed them; else null. */
+  archivedWords: Array<ArchivedEntryWords | null>;
   sourcesWithEmptyStreams: Array<{ connectorId: string; connectionId: string | null; connectorLabel: string }>;
   storageBindings: Array<{ connector_id: string }>;
 }
@@ -458,14 +463,23 @@ async function accumulateSourceEntry(
   // only an enforceable constraint when there is more than one to choose
   // among.
   let active: ConsentPickerBinding[];
+  let archivedChoice: ConsentPickerBinding | null = null;
+  let inventory: readonly ConsentPickerBinding[] = [];
   try {
     active = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    // An archived entry (records saved from a removed data source) is grantable only when chosen by its own id.
+    if (connectionId && !active.some((row) => row.connectorInstanceId === connectionId)) {
+      inventory = (await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId })) ?? [];
+      archivedChoice = inventory.find((row) =>
+        row.connectorInstanceId === connectionId && row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId)
+      ) || null;
+    }
   } catch {
     oauthError(res, 500, "server_error", "Unable to verify active connection state");
     return "rejected";
   }
   const activeBindingCount = active.length;
-  if (activeBindingCount === 0) {
+  if (activeBindingCount === 0 && !archivedChoice) {
     oauthError(res, 400, "invalid_request", `No active connection for ${connectorId}`, {
       streams: narrowedStreamNames ?? manifest.streams?.map((stream) => stream.name).filter(Boolean) ?? [],
     });
@@ -474,8 +488,8 @@ async function accumulateSourceEntry(
   let matchedBinding: ConsentPickerBinding | null = null;
   if (connectionId) {
     // Reject silently-pinning a stale connection: the id must still be one
-    // of the connector's currently active bindings.
-    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || null;
+    // of the connector's currently active bindings, or one of its archived entries.
+    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || archivedChoice;
     if (!matchedBinding) {
       oauthError(res, 400, "invalid_request", `Connection ${connectionId} is not active for ${connectorId}`);
       return "rejected";
@@ -493,7 +507,8 @@ async function accumulateSourceEntry(
   // fan-in. The same value already flows to the package member audit metadata
   // below via acc.connectionIds, so "what the owner saw" and "what is enforced"
   // agree when pinned.
-  const pinnedConnectionId = shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
+  // An archived entry is always pinned: an unpinned grant reads the active data sources only.
+  const pinnedConnectionId = archivedChoice || shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
 
   // Per-stream field/date narrowing, validated against this source's own
   // declaration before it can reach the grant engine. Rejecting here rather
@@ -540,6 +555,7 @@ async function accumulateSourceEntry(
     connector_display_name: manifest.display_name || manifest.name || connectorId,
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
+  acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
   return "added";
 }
 
@@ -795,6 +811,7 @@ async function buildSourceAccumulator(
     decisionSources: [],
     seenChildKeys: new Set(),
     sourceMetadata: [],
+    archivedWords: [],
     sourcesWithEmptyStreams: [],
     storageBindings: [],
   };
@@ -1114,8 +1131,10 @@ async function renderNativeMcpConfirmation(
   const sources = acc.decisionSources.map((source, index) => {
     const meta = acc.sourceMetadata[index]!;
     const service = meta.connector_display_name;
+    const archived = acc.archivedWords[index];
     return {
-      name: meta.display_name ? `${service} · ${meta.display_name}` : service,
+      // A chosen archived entry reads as it did on the chooser: its name, with its line under it.
+      ...(archived ? { line: archived.line, name: archived.name } : { name: meta.display_name ? `${service} · ${meta.display_name}` : service }),
       service,
       streams: source.streams.map(stream => ({
         name: stream.name,

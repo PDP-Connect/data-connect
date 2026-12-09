@@ -15,7 +15,7 @@ import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { type PersonZone, clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { resolveSyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../../lib/source-status-words.ts";
-import { runCountPhrase } from "../[runId]/one-sync-model.ts";
+import { COULD_NOT_START_SYNC, runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry, language:string): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records,language)}` : "";
 }
@@ -37,7 +37,7 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
     const missingNames = (row.missing ?? []).filter(gap => gap.stream && !(classified?.some(other => other.stream === gap.stream && other.kind !== "not_retried")))
       .map(gap => historyKindName(sources, row.connection_id, gap.stream));
     const more=[
-      row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
+      row.outcome === "could_not_start" && !stop ? COULD_NOT_START_SYNC : null,
       now,
       incomplete && missingNames.length ? `Not copied: ${joinList([...new Set(missingNames)], language)}.` : row.outcome !== "finished" && incomplete ? "Some records were not copied." : null,
       row.trigger === "manual" ? startedByHandWords(source?.viewerIsRunOwner) : null,

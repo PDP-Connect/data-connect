@@ -61,6 +61,8 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  /** Records saved from a data source that was removed: its row shows the archive sentence even when alone. */
+  readonly archived?: boolean;
   readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
@@ -124,7 +126,7 @@ export interface ConsentReviewFacts {
   readonly approvalId: string;
   /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
   readonly breadth: string;
-  /** An additional explanation if requester details could not be loaded. */
+  /** Non-empty when who is asking could not be read: the identity row then states that and names no app or address. */
   readonly askingNote: string;
   /** When the request ends, or null when its saved review states no end. */
   readonly expiresAt: string | null;

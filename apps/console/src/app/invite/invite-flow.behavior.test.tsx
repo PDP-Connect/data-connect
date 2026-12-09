@@ -918,19 +918,16 @@ test("the sign-in name starts from the name", async () => {
   assert.equal(suggestSignInName("X"), "", "one letter is too short for a sign-in name");
 });
 
-test("the password rule is stated before any error, and Show reveals the password", async () => {
+test("the password box says what it takes before any error, and Show reveals the password", async () => {
   await withInvite(
     () => Response.json(preview),
     async (container) => {
       await act(async () => button(container, "Continue").click());
       assert.equal(container.querySelector('[role="alert"]'), null);
-      assert.match(container.textContent ?? "", /Use at least 15 characters\. Common passwords are not allowed\./);
+      assert.equal(container.querySelector("#invite-password-hint")?.textContent, "At least 15 characters.");
       const password = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.equal(password?.type, "password");
-      const show = Array.from(container.querySelectorAll("label")).find((item) => item.textContent?.includes("Show password"));
-      const box = show?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      assert.ok(box);
-      await act(async () => box.click());
+      await act(async () => button(container, "Show").click());
       assert.equal(container.querySelector<HTMLInputElement>('[name="password"]')?.type, "text");
     }
   );

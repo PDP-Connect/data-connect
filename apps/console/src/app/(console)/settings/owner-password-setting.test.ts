@@ -17,7 +17,7 @@ let loaded: Promise<Setting> | null = null
 function loadSetting(): Promise<Setting> {
   loaded ??= (async () => {
     mock.module("next/navigation", {
-      namedExports: { useRouter: () => ({ refresh: () => {} }) },
+      namedExports: { usePathname: () => "/settings", useRouter: () => ({ refresh: () => {} }) },
     })
     mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
       namedExports: {

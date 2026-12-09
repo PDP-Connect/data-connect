@@ -54,6 +54,7 @@ export {
   appIdentityDescription,
   appNameSharedLine,
   connectedAppIdentity,
+  couldNotCheckWhoIsAsking,
   localAppName,
   unknownAppName,
   approvalReviewNote,
@@ -69,7 +70,8 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
-export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export { archivedEntryLine, archivedNameDetails, type ArchivedEntryFacts, type ArchivedEntryWords } from "./identity/archived-entry.ts";
+export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
@@ -136,6 +138,7 @@ export type {
   TerminalSetupDispositionCopy,
 } from "./source/source-status.ts";
 export {
+  ARCHIVED_SOURCE_SENTENCE,
   deriveRenderedSourceStatus,
   deriveSourceLifecycleFacts,
   deriveSourceVerdictStatus,

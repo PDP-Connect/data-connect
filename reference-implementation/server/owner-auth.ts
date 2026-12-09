@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { labelOwnerSession } from "@pdpp/display";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 
 /**
  * Reference-only owner-auth placeholder.
@@ -2025,7 +2026,7 @@ export function createOwnerAuthPlaceholder({
         res.status(400).json({
           error: {
             code: "owner_password_too_short",
-            message: `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`,
+            message: NEW_PASSWORD_TOO_SHORT,
           },
         });
         return;
