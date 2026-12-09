@@ -44,6 +44,12 @@
 
 import { createHash } from "node:crypto";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import {
+  type PersonScope,
+  type SystemScope,
+  requirePersonScope,
+  requireSystemScope,
+} from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export interface StreamEvidenceClaimPayload {
@@ -185,6 +191,7 @@ function makeClaim(
 export interface StreamEvidenceRunRegistryStore {
   /** Atomically insert the claim and its complete replay payload. */
   claimStreamEvidenceForRunId: (
+    scope: PersonScope,
     connectorInstanceId: string,
     runId: string,
     stream: string,
@@ -195,6 +202,7 @@ export interface StreamEvidenceRunRegistryStore {
    * terminal-evidence write interrupted after the claim committed.
    */
   getStreamEvidenceClaim: (
+    scope: PersonScope,
     runId: string,
     stream: string,
     payload: StreamEvidenceClaimPayload
@@ -203,18 +211,21 @@ export interface StreamEvidenceRunRegistryStore {
 
 export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunRegistryStore {
   function getStreamEvidenceClaim(
+    scope: PersonScope,
     runId: string,
     stream: string,
     payload: StreamEvidenceClaimPayload
   ): StreamEvidenceClaim | null {
+    requirePersonScope(scope);
     assertPayloadDigest(payload);
     assertTerminalEventId(runId, stream, payload);
     const [existing] = [
       ...iterateDynamicSqlAcknowledged<StreamEvidenceClaimRow>(
         `SELECT payload_json, payload_digest, event_id, replay_identity_json
          FROM stream_evidence_run_registry
-        WHERE run_id = ? AND stream = ?`,
-        [runId, stream]
+        WHERE run_id = ? AND stream = ?
+          AND connector_instance_id NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> ?)`,
+        [runId, stream, scope.personId]
       ),
     ];
     if (!existing) {
@@ -253,7 +264,8 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
 
   return {
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this store's cross-backend contract.
-    async claimStreamEvidenceForRunId(connectorInstanceId, runId, stream, payload) {
+    async claimStreamEvidenceForRunId(scope, connectorInstanceId, runId, stream, payload) {
+      requirePersonScope(scope);
       assertPayloadDigest(payload);
       assertTerminalEventId(runId, stream, payload);
       // REVIEWED-DYNAMIC: idempotent insert into the store-owned registry
@@ -263,7 +275,7 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
       // against the same primary key reports `changes === 0` instead of
       // throwing, which is exactly the atomic claim-or-lose signal needed.
       const result = execDynamicSqlAcknowledged(
-        "INSERT OR IGNORE INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ? NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> ?)",
         [
           connectorInstanceId,
           runId,
@@ -272,6 +284,8 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
           payload.replayIdentityJson,
           payload.payloadDigest,
           payload.terminalEventId,
+          connectorInstanceId,
+          scope.personId,
         ]
       );
       if (Number(result.changes || 0) === 1) {
@@ -280,7 +294,7 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
           claimed: true,
         };
       }
-      const existing = getStreamEvidenceClaim(runId, stream, payload);
+      const existing = getStreamEvidenceClaim(scope, runId, stream, payload);
       if (!existing) {
         throw new StreamEvidenceClaimIntegrityError(
           `STREAM_EVIDENCE claim disappeared for (run_id=${runId}, stream=${stream})`
@@ -288,7 +302,7 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
       }
       return { claim: existing, claimed: false };
     },
-    getStreamEvidenceClaim: async (runId, stream, payload) => getStreamEvidenceClaim(runId, stream, payload),
+    getStreamEvidenceClaim: async (scope, runId, stream, payload) => getStreamEvidenceClaim(scope, runId, stream, payload),
   };
 }
 
@@ -298,7 +312,8 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
  * uniqueness row, but it cannot replay a payload written by this repair.
  * Legacy key-only rows are excluded: they are already spent and fail closed.
  */
-export async function getStreamEvidenceRollbackGateStatus(): Promise<StreamEvidenceRollbackGateStatus> {
+export async function getStreamEvidenceRollbackGateStatus(system: SystemScope): Promise<StreamEvidenceRollbackGateStatus> {
+  requireSystemScope(system);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<{ count: string }>(
       `SELECT COUNT(*)::text AS count
@@ -336,15 +351,17 @@ export async function getStreamEvidenceRollbackGateStatus(): Promise<StreamEvide
 
 export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRunRegistryStore {
   async function getStreamEvidenceClaim(
+    scope: PersonScope,
     runId: string,
     stream: string,
     payload: StreamEvidenceClaimPayload
   ): Promise<StreamEvidenceClaim | null> {
+    requirePersonScope(scope);
     assertPayloadDigest(payload);
     assertTerminalEventId(runId, stream, payload);
     const existing = await postgresQuery<StreamEvidenceClaimRow>(
-      "SELECT payload_json, payload_digest, event_id, replay_identity_json FROM stream_evidence_run_registry WHERE run_id = $1 AND stream = $2",
-      [runId, stream]
+      "SELECT payload_json, payload_digest, event_id, replay_identity_json FROM stream_evidence_run_registry WHERE run_id = $1 AND stream = $2 AND connector_instance_id NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> $3)",
+      [runId, stream, scope.personId]
     );
     const [row] = existing.rows;
     if (!row) {
@@ -369,14 +386,16 @@ export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRu
   }
 
   return {
-    async claimStreamEvidenceForRunId(connectorInstanceId, runId, stream, payload) {
+    async claimStreamEvidenceForRunId(scope, connectorInstanceId, runId, stream, payload) {
+      requirePersonScope(scope);
       assertPayloadDigest(payload);
       assertTerminalEventId(runId, stream, payload);
       // `ON CONFLICT ... DO NOTHING RETURNING run_id` returns a row only
       // for the call whose insert actually landed; a concurrent racer that
       // hits the same primary key gets zero rows back, atomically.
       const result = await postgresQuery(
-        "INSERT INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) VALUES ($1, $2, $3, $4, $5, $6, $7) " +
+        "INSERT INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) " +
+          "SELECT $1, $2, $3, $4, $5, $6, $7 WHERE $1 NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> $8) " +
           "ON CONFLICT (run_id, stream) DO NOTHING RETURNING run_id",
         [
           connectorInstanceId,
@@ -386,6 +405,7 @@ export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRu
           payload.replayIdentityJson,
           payload.payloadDigest,
           payload.terminalEventId,
+          scope.personId,
         ]
       );
       if (result.rows.length === 1) {
@@ -394,7 +414,7 @@ export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRu
           claimed: true,
         };
       }
-      const existing = await getStreamEvidenceClaim(runId, stream, payload);
+      const existing = await getStreamEvidenceClaim(scope, runId, stream, payload);
       if (!existing) {
         throw new StreamEvidenceClaimIntegrityError(
           `STREAM_EVIDENCE claim disappeared for (run_id=${runId}, stream=${stream})`

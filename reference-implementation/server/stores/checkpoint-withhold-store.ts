@@ -13,6 +13,12 @@
  * bounded best-effort history affects stall signals only, never cursors/data.
  */
 import { iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export const CHECKPOINT_REPLAY_HORIZON = 64;
@@ -27,6 +33,7 @@ export interface CheckpointScope {
 export interface RecordCheckpointOutcomesInput {
   readonly committed: readonly string[];
   readonly nowIso: string;
+  readonly personScope: PersonScope;
   readonly runId: string;
   readonly scope: CheckpointScope;
   readonly withheld: ReadonlyMap<string, string>;
@@ -70,10 +77,13 @@ function upsertOutcome(postgres: boolean): string {
   const committedResult = postgres
     ? "CASE WHEN substr(last_run_id, 1, 3) = 'v1:' THEN (substr(last_run_id, 4)::jsonb->>'committed')::boolean ELSE false END"
     : "CASE WHEN substr(last_run_id, 1, 3) = 'v1:' THEN json_extract(substr(last_run_id, 4), '$.committed') ELSE 0 END";
+  const connectionFilter = `${p(2)} NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> ${p(10)})`;
+  const updateConnectionFilter = `${row}.connector_instance_id NOT IN (SELECT ci.connector_instance_id FROM connector_instances ci WHERE ci.owner_subject_id <> ${p(10)})`;
   return `
     INSERT INTO connector_checkpoint_withholds
       (connector_id, connector_instance_id, grant_id, state_stream, reason_key, consecutive_runs, last_run_id, updated_at)
-    VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, 1, ${p(9)}, ${p(7)})
+    SELECT ${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, 1, ${p(9)}, ${p(7)}
+    WHERE ${connectionFilter}
     ON CONFLICT (connector_id, connector_instance_id, grant_id, state_stream) DO UPDATE SET
       consecutive_runs = CASE
         WHEN ${seen} THEN ${row}.consecutive_runs
@@ -83,6 +93,7 @@ function upsertOutcome(postgres: boolean): string {
       reason_key = CASE WHEN ${seen} THEN ${row}.reason_key ELSE excluded.reason_key END,
       last_run_id = CASE WHEN ${seen} THEN ${stored} ELSE ${nextLedger} END,
       updated_at = CASE WHEN ${seen} THEN ${row}.updated_at ELSE excluded.updated_at END
+    WHERE ${updateConnectionFilter}
     RETURNING consecutive_runs, ${committedResult} AS committed`;
 }
 
@@ -93,6 +104,7 @@ function outcomeParams(
     input.scope.connectorId, input.scope.connectorInstanceId || "", input.scope.grantId || "",
     stateStream, reasonKey, input.runId, input.nowIso, committed ? 1 : 0,
     `v1:${JSON.stringify({ runs: [input.runId], committed })}`,
+    input.personScope.personId,
   ];
 }
 
@@ -118,6 +130,7 @@ function createSqliteCheckpointWithholdStore(): CheckpointWithholdStore {
   };
   return {
     recordCheckpointOutcomes(input) {
+      requirePersonScope(input.personScope);
       const counts = writeTransaction(() => {
         const result = new Map<string, number>();
         for (const stateStream of input.committed) {
@@ -140,6 +153,7 @@ function createPostgresCheckpointWithholdStore(): CheckpointWithholdStore {
   const sql = upsertOutcome(true);
   return {
     async recordCheckpointOutcomes(input) {
+      requirePersonScope(input.personScope);
       for (const stateStream of input.committed) {
         // biome-ignore lint/performance/noAwaitInLoops: one atomic statement per staged cursor.
         await postgresQuery(sql, outcomeParams(input, stateStream, "", true));

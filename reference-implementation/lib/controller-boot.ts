@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { getDb } from "../server/db.ts";
+import { type SystemScope, requireSystemScope, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { type BootEpoch, emitSpineEvent, setCurrentBootEpoch } from "./spine.ts";
 
@@ -159,7 +160,8 @@ async function loadOrCreateDurableControllerId(): Promise<string> {
  * Concurrent boots from the same controller_id can race
  * (MAX(seq)+1 isn't atomic); single-deploy reference operations don't.
  */
-async function nextSeqForController(controllerId: string): Promise<number> {
+async function nextSeqForController(system: SystemScope, controllerId: string): Promise<number> {
+  requireSystemScope(system);
   if (isPostgresStorageBackend()) {
     const { rows } = await postgresQuery(
       `SELECT COALESCE(MAX((data_json->>'seq')::int), 0) + 1 AS next_seq
@@ -202,7 +204,8 @@ async function nextSeqForController(controllerId: string): Promise<number> {
 export async function emitControllerBootedAndStashEpoch(opts: BootControllerOpts = {}): Promise<BootEpoch> {
   const controllerId = await resolveControllerId(opts);
   const bootEpoch = opts.bootEpoch && opts.bootEpoch.length > 0 ? opts.bootEpoch : randomUUID();
-  const seq = await nextSeqForController(controllerId);
+  const bootSystem = systemScope("boot epoch controller sequence");
+  const seq = await nextSeqForController(bootSystem, controllerId);
 
   await emitSpineEvent({
     actor_id: "controller",
@@ -341,18 +344,19 @@ interface OrphanRow {
  * NOT swallow this — boot must abort. See design brief §3.4 failure
  * semantics.
  */
-export function reconcileOrphanedRunsAtBoot(epoch: BootEpoch): Promise<ReconcileResult> {
+export function reconcileOrphanedRunsAtBoot(system: SystemScope, epoch: BootEpoch): Promise<ReconcileResult> {
+  requireSystemScope(system);
   if (isPostgresStorageBackend()) {
-    return reconcilePostgres(epoch);
+    return reconcilePostgres(system, epoch);
   }
-  return reconcileSqlite(epoch);
+  return reconcileSqlite(system, epoch);
 }
 
 interface PgClient {
   query: <T = unknown>(sql: string, params?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 }
 
-async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
+async function reconcilePostgres(system: SystemScope, epoch: BootEpoch): Promise<ReconcileResult> {
   // Single transaction: SELECT orphans, INSERT run.abandoned for each.
   // Unique-violation on spine_run_abandoned_cause_unique → idempotent no-op.
   return await (withPostgresTransaction as (fn: (c: PgClient) => Promise<ReconcileResult>) => Promise<ReconcileResult>)(
@@ -408,18 +412,18 @@ async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
       let abandoned = 0;
       for (const orphan of rows) {
         // biome-ignore lint/performance/noAwaitInLoops: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-        const inserted = await emitRunAbandoned(client, orphan, epoch, "postgres");
+        const inserted = await emitRunAbandoned(system, client, orphan, epoch, "postgres");
         if (inserted) {
           abandoned += 1;
         }
       }
-      const repaired = await repairTerminalRunHistoryDriftPostgres(client);
+      const repaired = await repairTerminalRunHistoryDriftPostgres(system, client);
       return { abandoned, repaired, selected: rows.length };
     }
   );
 }
 
-function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
+function reconcileSqlite(system: SystemScope, epoch: BootEpoch): Promise<ReconcileResult> {
   const db = getDb();
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   if (!db) {
@@ -494,21 +498,23 @@ function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
     // The raw INSERT below carries its own idempotency via the
     // spine_run_abandoned_cause_unique partial index.
     // eslint-disable-next-line no-await-in-loop
-    const inserted = emitRunAbandonedSyncSqlite(orphan, epoch);
+    const inserted = emitRunAbandonedSyncSqlite(system, orphan, epoch);
     if (inserted) {
       abandoned += 1;
     }
   }
-  const repaired = repairTerminalRunHistoryDriftSqlite();
+  const repaired = repairTerminalRunHistoryDriftSqlite(system);
   return Promise.resolve({ abandoned, repaired, selected: orphans.length });
 }
 
 async function emitRunAbandoned(
+  system: SystemScope,
   client: PgClient,
   orphan: OrphanRow,
   epoch: BootEpoch,
   _backend: "postgres" | "sqlite"
 ): Promise<boolean> {
+  requireSystemScope(system);
   const eventId = `evt_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const occurredAt = new Date().toISOString();
   const dataJson = JSON.stringify({
@@ -545,7 +551,7 @@ async function emitRunAbandoned(
         dataJson,
       ]
     );
-    await projectAbandonedRunHistoryPostgres(client, orphan, occurredAt, dataJson);
+    await projectAbandonedRunHistoryPostgres(system, client, orphan, occurredAt, dataJson);
     return true;
   } catch (err) {
     // Idempotency: a prior reconciler already abandoned this orphan.
@@ -559,7 +565,8 @@ async function emitRunAbandoned(
   }
 }
 
-function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolean {
+function emitRunAbandonedSyncSqlite(system: SystemScope, orphan: OrphanRow, epoch: BootEpoch): boolean {
+  requireSystemScope(system);
   const db = getDb();
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   if (!db) {
@@ -605,7 +612,7 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
       orphan.run_id,
       dataJson
     );
-    projectAbandonedRunHistorySqlite(orphan, occurredAt, dataJson);
+    projectAbandonedRunHistorySqlite(system, orphan, occurredAt, dataJson);
     return true;
   } catch (err) {
     // Idempotency on SQLite: better-sqlite3 throws SqliteError with
@@ -664,6 +671,7 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
 // ─────────────────────────────────────────────────────────────────────────
 
 async function projectAbandonedRunHistoryPostgres(
+  system: SystemScope,
   client: PgClient,
   orphan: OrphanRow,
   at: string,
@@ -765,7 +773,8 @@ interface DriftedRunRow {
   run_id: string;
 }
 
-function repairTerminalRunHistoryDriftSqlite(): number {
+function repairTerminalRunHistoryDriftSqlite(system: SystemScope): number {
+  requireSystemScope(system);
   const db = getDb();
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   if (!db) {
@@ -835,7 +844,8 @@ function repairTerminalRunHistoryDriftSqlite(): number {
   return repaired;
 }
 
-async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<number> {
+async function repairTerminalRunHistoryDriftPostgres(system: SystemScope, client: PgClient): Promise<number> {
+  requireSystemScope(system);
   // Set-based on Postgres: DISTINCT ON picks the earliest terminal event
   // per run, and the same `status = 'running'` fence keeps it idempotent.
   const { rowCount } = await client.query(
@@ -866,7 +876,7 @@ async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<
   return rowCount ?? 0;
 }
 
-function projectAbandonedRunHistorySqlite(orphan: OrphanRow, at: string, factsJson: string): void {
+function projectAbandonedRunHistorySqlite(system: SystemScope, orphan: OrphanRow, at: string, factsJson: string): void {
   if (!(orphan.run_id && orphan.connector_instance_id)) {
     return;
   }
