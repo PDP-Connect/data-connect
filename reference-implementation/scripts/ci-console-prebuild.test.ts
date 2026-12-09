@@ -395,7 +395,7 @@ test("the stacked People PRs run the PostgreSQL shards", async () => {
   const repoRoot = join(__dirname, "../..");
   const workflow = await readFile(join(repoRoot, ".github/workflows/reference-implementation-postgres.yml"), "utf8");
   assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate's own test runs before it decides");
-  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$EVENT_NAME" "\$BASE_REF"/, "the Decide step runs the gate script");
 
   // A change to a document is not one of the lane's inputs, so only the base decides.
   // Give bash a file as stdin: a gate that can decide from the base alone may
@@ -508,8 +508,10 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
   const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
   const gate = workflowJob(workflow, "gate");
   const decide = workflowStep(gate, "Decide");
-  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate job tests the decision first");
-  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/);
+  const laneTest = workflowStep(gate, "Test the PostgreSQL lane gate");
+  assert.match(laneTest, /bash scripts\/ci\/postgres-lane-gate-test\.sh/);
+  assert.ok(gate.indexOf(laneTest) < gate.indexOf(decide), "the gate job tests the decision first");
+  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate\.sh "\$EVENT_NAME" "\$BASE_REF"/);
   const mainBoundPullRequestRunsLane = (changedPath: string) =>
     execFileSync("bash", [join(REPO_ROOT, "scripts/ci/postgres-lane-gate.sh"), "pull_request", "main"], {
       encoding: "utf8",
