@@ -31,6 +31,7 @@
 // Injectable interfaces allow deterministic test coverage without live provider
 // credentials (see spec requirement: "No live provider credentials").
 
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { buildConnectionSetupPlan, type ProofProvenance } from "../connection-setup-plan.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -281,7 +282,8 @@ interface ConnectorManifestLike {
 export interface MountRefProviderAuthContext {
   canonicalConnectorKey: (value: string | null | undefined) => string | null;
   configuredProviderAuthConnectorKeys?: readonly string[];
-  createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
+  /** The connection store a sign-in writes through; a connection it activates takes `release`'s default schedule. */
+  createRequestConnectorInstanceStore: (release: ProviderSignInRelease) => ConnectorInstanceStore;
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
@@ -848,8 +850,8 @@ async function resolveStartedRelease(
   try {
     release = await ctx.resolveSignInRelease(connectorId);
   } catch (err) {
-    // No release any more (uninstalled, or its install no longer verifies) says so in its own words; any other
-    // failure is a read that did not complete, not a change.
+    // No release any more (uninstalled) says so in its own words; any other failure, including an install that
+    // cannot be read or no longer verifies, is a read that did not complete, not a change.
     const code = (err as { code?: unknown } | null)?.code;
     const refusal =
       code === "provider_auth_release_required"
@@ -964,7 +966,7 @@ async function activateAllAccounts(
   tokens: ProviderAuthTokens,
   accounts: ProviderAccount[]
 ): Promise<{ activated: ConnectorInstance[]; failures: unknown[] }> {
-  const store = ctx.createRequestConnectorInstanceStore();
+  const store = ctx.createRequestConnectorInstanceStore(release);
   const activated: ConnectorInstance[] = [];
   const failures: unknown[] = [];
   for (const account of accounts) {
@@ -987,11 +989,14 @@ async function activateAllAccounts(
 }
 
 function accountsIncompleteMessage(connected: number, total: number): string {
-  const accounts = total === 1 ? "account" : "accounts";
-  return (
-    `${connected} of ${total} ${accounts} ${connected === 1 ? "was" : "were"} connected; ` +
-    "the rest could not be saved. Start connecting again to finish them."
+  // "1 of 2 accounts was connected": the verb agrees with the connected count, the noun with the total.
+  const ofTotal = `of ${countWords(total, { one: "account", other: "accounts" }, COUNT_LANGUAGE)}`;
+  const connectedOfTotal = countWords(
+    connected,
+    { one: `${ofTotal} was connected`, other: `${ofTotal} were connected` },
+    COUNT_LANGUAGE
   );
+  return `${connectedOfTotal}; the rest could not be saved. Start connecting again to finish them.`;
 }
 
 // ---------------------------------------------------------------------------
