@@ -113,6 +113,7 @@ export interface MountRefAdminContext {
   readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
   /** The MCP address this server publishes (the deployment report's `mcp_resource`), or null when it has none. */
   readonly getMcpResource: () => string | null;
+  readonly resolveSameWifiPaused?: (resource: string | null) => Promise<import("../reachability/lan-pause.ts").DesktopLanPauseReason | undefined>;
   /** Whether this person is an admin of the server (an admin, not a member, sets up the server's address). */
   readonly isServerAdmin: (scope: PersonScope) => Promise<boolean>;
   readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
@@ -472,8 +473,14 @@ export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): 
   app.get("/_ref/server-address", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const youRunThisServer = await ctx.isServerAdmin(ctx.ownerPersonScope(req));
+      const resource = ctx.getMcpResource();
+      const sameWifiPaused = await ctx.resolveSameWifiPaused?.(resource);
       res.set("Cache-Control", "no-store");
-      res.json({ object: "server_address", mcp_resource: ctx.getMcpResource(), you_run_this_server: youRunThisServer });
+      res.json({
+        object: "server_address",
+        you_run_this_server: youRunThisServer,
+        ...(sameWifiPaused ? { same_wifi_paused: sameWifiPaused } : { mcp_resource: resource }),
+      });
     } catch (err) {
       ctx.handleError(res, err);
     }

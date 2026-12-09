@@ -440,3 +440,46 @@ test("save never persists an observation that arrived in a request", async () =>
     assert.equal(onDisk.origin_verified, undefined);
   });
 });
+
+test("supervised paused LAN load retains the selection but clears stale publication and allows Off", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "remote-access.json");
+    const stale = {
+      posture: "my_devices_only",
+      provider: null,
+      fields: {
+        PDPP_BIND_HOST: "192.168.20.4",
+        PDPP_REFERENCE_ORIGIN: "http://192.168.20.4:4321",
+        PDPP_TRUSTED_HOSTS: "192.168.20.4",
+        PDPP_TRUSTED_PROXIES: "",
+      },
+      my_devices_only: { lan_host: "192.168.20.4" },
+      console_port: 4321,
+    };
+    const bytes = JSON.stringify(stale);
+    await writeFile(path, bytes);
+    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: "public_address" });
+    assert.deepEqual(await store.load(), {
+      ...offRemoteAccessConfig(),
+      posture: "my_devices_only",
+      console_port: 4321,
+      lan_paused: "public_address",
+    });
+    assert.equal(await readFile(path, "utf8"), bytes, "a paused read must not rewrite the saved choice");
+    await store.save(offRemoteAccessConfig());
+    assert.deepEqual(await store.load(), offRemoteAccessConfig());
+  });
+});
+
+test("supervised paused LAN load handles no stored address without accepting an invalid pin", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "remote-access.json");
+    const selected = { ...offRemoteAccessConfig(), posture: "my_devices_only" };
+    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: "no_network" });
+    await writeFile(path, JSON.stringify(selected));
+    assert.equal((await store.load()).lan_paused, "no_network");
+    await assert.rejects(createRemoteAccessConfigStore(dir).load(), /requires a detected LAN address/);
+    await writeFile(path, JSON.stringify({ ...selected, console_port: 0 }));
+    await assert.rejects(store.load(), /Stored remote-access configuration is invalid/);
+  });
+});

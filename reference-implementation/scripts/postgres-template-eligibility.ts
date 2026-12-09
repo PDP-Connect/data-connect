@@ -251,6 +251,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/explore-undated-count-cap.test.ts",
   // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
   "test/records-placement-columns-boot-lock.test.ts",
+  // Uses PostgreSQL as a fixture for a forced ingest 503 and its event identity, not schema bootstrap.
+  "test/rs-ingest-systemic-failure-server-log.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",
