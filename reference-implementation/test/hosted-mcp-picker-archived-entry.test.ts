@@ -20,6 +20,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { reconcilePersonalRetainedSize } from "../server/retained-size-read-model.ts";
+import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import {
   buildHostedMcpPickerForm,
@@ -27,6 +28,7 @@ import {
   defaultHostedInstanceId,
   exchangePackageCode,
   fetchJson,
+  fetchPickerConsentModel,
   fetchPickerConsentModelFor,
   issueOwnerToken,
   mustExist,
@@ -128,6 +130,36 @@ async function readAfterChoosing(asUrl: string, rsUrl: string, client: Registere
     texts.push(JSON.stringify(read.body));
   }
   return texts.join("\n");
+}
+
+/**
+ * Choose one row on the page without script (the two-step path) and return the final confirmation it shows before
+ * anything is issued.
+ */
+async function confirmationAfterChoosing(asUrl: string, client: RegisteredClient, connectorId: string, connectionId: string): Promise<string> {
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(randomBytes(32).toString("base64url")),
+    client,
+    sourceSelections: [{ connectionId, connectorId, streamNames: ["top_artists"] }],
+    state: `confirm-${connectionId}`,
+  });
+  await bindHostedMcpConsentChallenge(asUrl, params);
+  const challenge = mustExist(params.get("consent_challenge"), "challenge");
+  const model = await fetchPickerConsentModel(asUrl, challenge);
+  assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+  params.delete("decision_digest");
+  params.set("decision", "allow");
+  params.set("review_digest", model.reviewDigest);
+  params.set("confirm_reviewed_decision", "1");
+  const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
+    body: params.toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+    redirect: "manual",
+  });
+  const page = await review.text();
+  assert.equal(review.status, 200, page);
+  return page;
 }
 
 onBothStores("the chooser lists an archived entry that holds records; choosing it grants them and not choosing it withholds them", async (postgresUrl) => {
@@ -283,6 +315,14 @@ onBothStores("after recovery, archived entries of one service are told apart by 
     const told = rows.find((row) => row.connectionId === different);
     assert.equal(told?.name, "Spotify", "named by its service; it had no account");
     assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2} \d{1,2}(, \d{4})?\.$/u, "its line says what it saved and when");
+
+    // The final confirmation of the page without script names the chosen entry as the chooser did, with its line under
+    // it, so two archived entries of one service never look the same on the last step.
+    const confirmation = await confirmationAfterChoosing(asUrl, client, connectorId, different);
+    assert.ok(
+      confirmation.includes(`<bdi>Spotify</bdi><span class="hosted-ui-consent-account"><bdi>${told?.account}</bdi></span>`),
+      `the confirmation shows the entry's name with its line under it (page: ${confirmation.slice(confirmation.indexOf("hosted-ui-consent-kinds"), confirmation.indexOf("hosted-ui-consent-kinds") + 900)})`,
+    );
   } finally {
     await stop(server, postgresUrl);
   }
