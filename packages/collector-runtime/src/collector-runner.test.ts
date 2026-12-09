@@ -10,13 +10,16 @@ import { delimiter, dirname, join } from "node:path";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
+import { createCollectorObservation } from "./collector-observation.ts";
 import type { CollectorConnectorSpec } from "./collector-runner.ts";
 import {
+  buildCollectorGapPayload,
   buildCollectorStartMessage,
   COLLECTOR_STDERR_MAX_BYTES,
   CollectorStateReadError,
   DEFAULT_COLLECTOR_OUTBOX_POLICY,
   drainCollectorOutbox,
+  parseConnectorProtocolLine,
   recoverAndSummarizeOutbox,
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
@@ -8744,7 +8747,61 @@ test("unreadable connector output stops a connector that ignores SIGTERM", async
   }
 });
 
-test("OBSERVATION is negotiated, retained locally, and absent from generic and uploaded results", async () => {
+// These cases exercise only the real parsers and gap projection, never a child or delivery.
+function assertMalformedDoneGaps(readLine: (line: string) => unknown): void {
+  const fixed = "connector exited without terminal DONE";
+  for (const status of ["unrecognized-status", 0]) {
+    assert.throws(
+      () => readLine(JSON.stringify({ type: "DONE", status, records_emitted: 0 })),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        const payload = buildCollectorGapPayload(
+          {
+            connectorId: "fixture",
+            details: error.message,
+            reason: "connector_child_failure",
+            retryable: true,
+            sourceInstanceId: "fixture-source",
+          },
+          "2026-12-09T00:00:00Z"
+        );
+        assert.deepEqual(
+          { details: payload.details, reason: payload.reason },
+          { details: fixed, reason: "connector_child_failure" }
+        );
+        return true;
+      }
+    );
+  }
+}
+
+test("legacy collector rejects unknown and non-string DONE statuses with fixed gap details", () => {
+  assertMalformedDoneGaps((line) => parseConnectorProtocolLine(line, 1, "fixture"));
+});
+
+const OBSERVATION_POSIX_ONLY = process.getuid === undefined ? "owner-local POSIX file permissions unavailable" : false;
+
+test("negotiated collector rejects unknown and non-string DONE statuses with fixed gap details", {
+  skip: OBSERVATION_POSIX_ONLY,
+}, async () => {
+  const observation = createCollectorObservation({
+    baseUrl: "https://fixture.invalid",
+    connectorId: "fixture",
+    declared: true,
+    deviceId: "fixture-device",
+    queuePath: await tempQueuePath(),
+    sourceInstanceId: "fixture-source",
+  });
+  try {
+    assertMalformedDoneGaps((line) => observation.readLine(line, 1));
+  } finally {
+    observation.close();
+  }
+});
+
+test("OBSERVATION is negotiated, retained locally, and absent from generic and uploaded results", {
+  skip: OBSERVATION_POSIX_ONLY,
+}, async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   const queuePath = await tempQueuePath();
   const startPath = join(dirname(queuePath), "start.json");

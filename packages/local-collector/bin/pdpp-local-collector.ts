@@ -688,11 +688,9 @@ async function main(): Promise<void> {
       // connector-protocol package version below. Kept for backward
       // compatibility with existing operator scripts.
       collector_protocol_version: COLLECTOR_PROTOCOL_VERSION,
-      // The @pdpp/connector-protocol package version and capability set this
-      // runtime advertises for pre-spawn placement gating (see
-      // runtime-capabilities.ts). Derived directly from
-      // COLLECTOR_RUNTIME_CAPABILITIES so this output can never drift from
-      // what evaluatePlacement actually checks.
+      // The package version and global capabilities are conservative. For an
+      // individual source, placement and START can additionally include
+      // OBSERVATION after its owner-local store opens.
       protocol_version: COLLECTOR_RUNTIME_CAPABILITIES.protocolVersion,
       protocol_capabilities: [...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities],
       bundled_connectors: BUNDLED_CONNECTOR_IDS,

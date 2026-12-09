@@ -41,7 +41,11 @@ import {
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
 import type { CollectorObservation } from "./collector-observation.ts";
-import { createCollectorObservation } from "./collector-observation.ts";
+import {
+  assertCollectorDoneStatus,
+  createCollectorObservation,
+  MISSING_COLLECTOR_DONE,
+} from "./collector-observation.ts";
 import { compareStrings } from "./compare-strings.ts";
 import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
 import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
@@ -1930,9 +1934,7 @@ async function streamConnectorIntoOutbox(
   // durable recovery gap.
   if (!scanBudgetExceeded && terminalDone?.status !== "succeeded") {
     flushPendingBatch();
-    const details = terminalDone
-      ? `terminal DONE reported ${terminalDone.status}`
-      : "connector exited without terminal DONE";
+    const details = terminalDone?.status === "failed" ? "terminal DONE reported failed" : MISSING_COLLECTOR_DONE;
     recordConnectorChildFailureGap({ details, enqueuedBatches, input });
     throw new Error(`${input.config.connector.connector_id} ${details}`);
   }
@@ -1965,10 +1967,14 @@ function readCollectorProtocolLine(
   return parseConnectorProtocolLine(line, lineNumber, input.config.connector.connector_id);
 }
 
-function parseConnectorProtocolLine(line: string, lineNumber: number, connectorId: string): EmittedMessage | null {
+export function parseConnectorProtocolLine(
+  line: string,
+  lineNumber: number,
+  connectorId: string
+): EmittedMessage | null {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(line);
-    return isRecord(value) && value.type === OBSERVATION_CAPABILITY ? null : (value as EmittedMessage);
+    value = JSON.parse(line) as unknown;
   } catch (error) {
     // Even a malformed legacy OBSERVATION frame must not reach the debug tap.
     if (OBSERVATION_TYPE_TEXT_RE.test(line)) {
@@ -1986,6 +1992,14 @@ function parseConnectorProtocolLine(line: string, lineNumber: number, connectorI
       { cause: error }
     );
   }
+  if (isRecord(value)) {
+    if (value.type === OBSERVATION_CAPABILITY) {
+      return null;
+    }
+    // Outside the JSON catch: a malformed terminal must not reach the raw debug tap.
+    assertCollectorDoneStatus(value);
+  }
+  return value as EmittedMessage;
 }
 
 function writeConnectorProtocolDebugLine(input: {
@@ -2636,6 +2650,18 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
   if (existing) {
     return existing;
   }
+  return input.outbox.enqueue({
+    id,
+    kind: "gap",
+    payload: buildCollectorGapPayload(input, firstSeenAt),
+    sourceInstanceId: input.sourceInstanceId,
+  });
+}
+
+export function buildCollectorGapPayload(
+  input: Omit<EnsureGapInput, "clock" | "outbox">,
+  firstSeenAt: string
+): GapPayload {
   const payload: GapPayload = {
     connectorId: input.connectorId,
     firstSeenAt,
@@ -2657,12 +2683,7 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
   if (details) {
     payload.details = details;
   }
-  return input.outbox.enqueue({
-    id,
-    kind: "gap",
-    payload,
-    sourceInstanceId: input.sourceInstanceId,
-  });
+  return payload;
 }
 
 /**

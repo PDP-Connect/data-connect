@@ -8,6 +8,15 @@ import { createObservationRun, isObservationIdSyntax, validateDiagnosticDescript
 
 const OBSERVATION_TYPE_TEXT_RE = /"type"\s*:\s*"OBSERVATION"/u;
 
+// A terminal status outside the protocol is not a DONE the collector can use.
+export const MISSING_COLLECTOR_DONE = "connector exited without terminal DONE";
+
+export function assertCollectorDoneStatus(message: Record<string, unknown>): void {
+  if (message.type === "DONE" && message.status !== "succeeded" && message.status !== "failed") {
+    throw new Error(MISSING_COLLECTOR_DONE);
+  }
+}
+
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -122,6 +131,7 @@ export function createCollectorObservation(input: {
         throw new Error("Connector emitted a protocol message after terminal DONE");
       }
       if (value.type === "DONE") {
+        assertCollectorDoneStatus(value);
         terminalSeen = true;
         basis = readTerminalBasis(run, input.declared, value);
       }
