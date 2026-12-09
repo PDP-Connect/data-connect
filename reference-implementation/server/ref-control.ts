@@ -110,9 +110,10 @@ import {
 } from "../runtime/static-secret-setup-status.ts";
 import { pickMostUrgentAttention } from "./attention-urgency.ts";
 import {
-  canReadPendingConsent,
   getPersonalOwnerDeviceAuthorization,
   getPersonalPendingConsent,
+  listPersonalPendingConsents,
+  listPersonalPendingOwnerDevices,
   getConnectorManifest,
   getPendingConsent,
   getRegisteredClient,
@@ -10134,61 +10135,20 @@ export async function listPendingApprovals(
   return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
 }
 
-function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
+async function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
   const now = new Date().toISOString();
-  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
-    const [consentRows, deviceRows] = await Promise.all([
-      Promise.all(consents.map(async (row) =>
-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
-      )),
-      Promise.all(devices.map(async (row) => {
-        if (!row.approval_id) {
-          return null;
-        }
-        const visible = await getPersonalOwnerDeviceAuthorization({ approvalId: row.approval_id }, scope);
-        return visible ? buildOwnerDeviceApproval(row) : null;
-      })),
-    ]);
-    const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
-    approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
-    return approvals;
-  }
-  if (isPostgresStorageBackend()) {
-    return Promise.all([
-      postgresQuery(
-        `SELECT device_code, user_code, params_json::text AS params_json, created_at, approval_id
-         FROM pending_consents
-         WHERE status = 'pending'
-           AND expires_at > $1
-         ORDER BY created_at DESC`,
-        [now]
-      ),
-      postgresQuery(
-        `SELECT device_code, user_code, client_id, created_at, approval_id
-         FROM owner_device_auth
-         WHERE status = 'pending'
-           AND expires_at > $1
-         ORDER BY created_at DESC`,
-        [now]
-      ),
-    ]).then(([consents, devices]) =>
-      scopedApprovals(consents.rows as PendingConsentRow[], devices.rows as PendingOwnerDeviceRow[])
-    );
-  }
-  // REVIEWED-BOUNDED: pending consents form a human-driven queue trimmed by the
-  // expires_at predicate; the table cannot meaningfully exceed dozens of rows.
-  const pendingConsents = allowUnboundedReadAcknowledged<PendingConsentRow>(
-    referenceQueries.approvalsListPendingConsents,
-    [now]
-  );
-  // REVIEWED-BOUNDED: in-flight owner CLI device flows form a human-driven queue
-  // trimmed by the expires_at predicate; the table cannot meaningfully exceed
-  // dozens of rows.
-  const pendingDevices = allowUnboundedReadAcknowledged<PendingOwnerDeviceRow>(
-    referenceQueries.approvalsListPendingOwnerDevices,
-    [now]
-  );
-  return scopedApprovals([...pendingConsents], [...pendingDevices]);
+  // Both lists apply the same visibility condition as the single-approval lookups,
+  // so a request the person could not open is never fetched.
+  const [consents, devices] = await Promise.all([
+    listPersonalPendingConsents(scope, allowUnbound, now),
+    listPersonalPendingOwnerDevices(scope, now),
+  ]);
+  const approvals = [
+    ...consents.map((row) => buildConsentApproval(row as unknown as Parameters<typeof buildConsentApproval>[0])),
+    ...devices.map((row) => (row.approval_id ? buildOwnerDeviceApproval(row as unknown as PendingOwnerDeviceRow) : null)),
+  ].filter((approval) => approval !== null);
+  approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
+  return approvals;
 }
 
 /**

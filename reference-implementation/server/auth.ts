@@ -4287,11 +4287,49 @@ export async function getPersonalPendingConsent(
   scope: PersonScope,
   { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
 ): Promise<PendingConsentRow | null> {
-  const subjectId = requirePersonScope(scope).personId;
   const postgres = isPostgresStorageBackend();
-  const key = postgres ? "$1" : ":selector";
   const column = "deviceCode" in selector ? "device_code" : "approval_id";
   const value = "deviceCode" in selector ? selector.deviceCode : selector.approvalId;
+  const sql = pendingConsentSelectSql(postgres, "pending.*", `pending.${column} = ${postgres ? "$1" : ":selector"}`);
+  const binds = pendingConsentVisibilityBinds(scope, allowUnbound, surface);
+  if (postgres) {
+    return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
+      [value, ...binds.positional]
+    );
+  }
+  return getDb().prepare(sql).get<PendingConsentRow>({ ...binds.named, selector: value }) ?? null;
+}
+
+/**
+ * The pending requests one person may see on the waiting surface, read by the same visibility
+ * condition that `getPersonalPendingConsent` applies to a single request, so no row is fetched
+ * for a person who could not open it. Newest first.
+ */
+export async function listPersonalPendingConsents(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  now: string
+): Promise<PendingConsentRow[]> {
+  const postgres = isPostgresStorageBackend();
+  const binds = pendingConsentVisibilityBinds(scope, allowUnbound, "waiting");
+  const sql = `${pendingConsentSelectSql(
+    postgres,
+    `pending.device_code, pending.user_code, pending.params_json${postgres ? "::text AS params_json" : ""}, pending.created_at, pending.approval_id`,
+    `pending.status = 'pending' AND pending.expires_at > ${postgres ? "$1" : ":now"}`
+  )} ORDER BY pending.created_at DESC`;
+  if (postgres) {
+    return (await postgresQuery<PendingConsentRow>(sql, [now, ...binds.positional])).rows;
+  }
+  return getDb().prepare(sql).all<PendingConsentRow>({ ...binds.named, now });
+}
+
+/**
+ * The one statement shape that reads pending requests for a person: the caller's columns and
+ * condition, plus the visibility condition that decides whether a request is visible to them. It
+ * binds, after the caller's first parameter (the selector, or the cutoff time), the values
+ * `pendingConsentVisibilityBinds` returns in order.
+ */
+function pendingConsentSelectSql(postgres: boolean, columns: string, where: string): string {
   const owner = postgres ? "$2" : ":owner";
   const configured = postgres ? "$3" : ":configured";
   const unbound = postgres ? "$4" : ":unbound";
@@ -4315,8 +4353,8 @@ export async function getPersonalPendingConsent(
          FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
          JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
          JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
-  const sql = `SELECT pending.* FROM pending_consents pending
-    WHERE pending.${column} = ${key} AND EXISTS (
+  return `SELECT ${columns} FROM pending_consents pending
+    WHERE ${where} AND EXISTS (
       WITH explicit_connections AS (${explicitConnections}),
            requested_parent AS (SELECT ${parentPackageId} AS package_id)
       SELECT 1 FROM requested_parent
@@ -4347,21 +4385,20 @@ export async function getPersonalPendingConsent(
           )
         ))
     )`;
-  const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
+}
+
+/** The values `pendingConsentSelectSql` binds, positional for PostgreSQL and named for SQLite. */
+function pendingConsentVisibilityBinds(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  surface: NonNullable<PendingConsentAccessOptions["surface"]>
+): { positional: [string, string | null, number, number]; named: Record<string, string | number | null> } {
+  const subjectId = requirePersonScope(scope).personId;
+  const unbound = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
   const native = resolveConfiguredNativeStorageBinding();
-  const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
-  if (postgres) {
-    return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
-      [value, subjectId, nativeConnectionId, unboundMode, Number(surface === "link")]
-    );
-  }
-  return getDb().prepare(sql).get<PendingConsentRow>({
-    configured: nativeConnectionId,
-    link: Number(surface === "link"),
-    owner: subjectId,
-    selector: value,
-    unbound: unboundMode,
-  }) ?? null;
+  const configured = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
+  const link = Number(surface === "link");
+  return { positional: [subjectId, configured, unbound, link], named: { configured, link, owner: subjectId, unbound } };
 }
 
 /** The columns of one pending-consent row that decide whether the request names a person. */
@@ -13262,15 +13299,36 @@ export async function getPersonalOwnerDeviceAuthorization(
   const column = byCode ? "user_code" : "approval_id";
   const value = byCode ? selector.userCode : selector.approvalId;
   const postgres = isPostgresStorageBackend();
-  const ownerBinding = postgres ? "$2" : ":owner";
-  const sql = `SELECT * FROM owner_device_auth
-    WHERE ${column} = ${postgres ? "$1" : ":selector"}
-      AND (subject_id = ${ownerBinding}
-        OR (subject_id IS NULL AND (SELECT COUNT(*) FROM people) = 1))`;
+  const sql = ownerDeviceSelectSql(postgres, "*", `${column} = ${postgres ? "$1" : ":selector"}`);
   if (postgres) {
     return await pgOne<OwnerDeviceAuthRow>(sql, [value, subjectId]);
   }
   return getDb().prepare(sql).get<OwnerDeviceAuthRow>({ owner: subjectId, selector: value }) ?? null;
+}
+
+/**
+ * The pending owner CLI sign-ins one person may see on the waiting surface, read by the same
+ * condition `getPersonalOwnerDeviceAuthorization` applies to a single sign-in. Newest first.
+ */
+export async function listPersonalPendingOwnerDevices(scope: PersonScope, now: string): Promise<OwnerDeviceAuthRow[]> {
+  const subjectId = requirePersonScope(scope).personId;
+  const postgres = isPostgresStorageBackend();
+  const sql = `${ownerDeviceSelectSql(
+    postgres,
+    "device_code, user_code, client_id, created_at, approval_id",
+    `status = 'pending' AND expires_at > ${postgres ? "$1" : ":now"}`
+  )} ORDER BY created_at DESC`;
+  if (postgres) {
+    return (await postgresQuery<OwnerDeviceAuthRow>(sql, [now, subjectId])).rows;
+  }
+  return getDb().prepare(sql).all<OwnerDeviceAuthRow>({ now, owner: subjectId });
+}
+
+/** The one statement shape that reads owner sign-ins for a person; binds the owner after the first parameter. */
+function ownerDeviceSelectSql(postgres: boolean, columns: string, where: string): string {
+  return `SELECT ${columns} FROM owner_device_auth
+    WHERE ${where} AND (subject_id = ${postgres ? "$2" : ":owner"}
+      OR (subject_id IS NULL AND (SELECT COUNT(*) FROM people) = 1))`;
 }
 
 export async function getOwnerDeviceAuthorizationByUserCode(
