@@ -868,7 +868,6 @@
 			"AS DELETE /_ref/connectors/:connectorId/schedule",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
-			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/schedule",
@@ -1273,6 +1272,7 @@
 		"console page /sync-history/:runId/technical": [
 			"AS GET /_ref/connections/:connectorInstanceId/record-rejections",
 			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /_ref/runs/:runId",
 			"AS GET /_ref/runs/:runId/timeline",
