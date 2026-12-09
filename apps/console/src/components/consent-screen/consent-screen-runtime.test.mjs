@@ -1880,3 +1880,55 @@ test("folding a technical list leaves the submitted approval unchanged", async (
     assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
   }
 });
+
+/** The real chooser projection for Spotify, with these removed data sources' archived entries and their held kinds. */
+async function archivedModel(archives, { live = true } = {}) {
+  const archived = (id) => ({
+    connectorId: manifest.connector_id,
+    connectorInstanceId: id,
+    ownerSubjectId: "owner",
+    sourceBinding: { kind: "historical_archive", recovery_reason: "connection_metadata_missing" },
+    status: "paused",
+  });
+  return await buildHostedMcpConsentChallengeModel(
+    "challenge",
+    "owner",
+    {
+      canonicalConnectorKey: () => "spotify",
+      encodeHostedMcpSelection: ({ connectionId }) => connectionId ?? "source",
+      encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
+      getConnectorManifest: async () => manifest,
+      hostedMcpSourceKey: ({ connectionId }) => `spotify:${connectionId}`,
+      isInternalConnectorId: () => false,
+      listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
+      listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
+      listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
+      projectBindingForWire: (binding) => ({ display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : manifest.connector_id, connection_id: binding.connectorInstanceId }),
+    },
+    {},
+    null
+  );
+}
+
+const renderChooser = (chooserModel) => render(createElement(ConsentScreen, {
+  acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+  model: chooserModel,
+  rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+}));
+
+test("two removed data sources the Console would show alike are not offered, even when their held kinds differ", async () => {
+  // The hosted page shows how many kinds each holds; the Console does not. Neither may tell them apart by it.
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["account"]);
+  assert.doesNotMatch(view.container.textContent, /Saved from a data source that was removed\./);
+});
+
+test("a lone removed data source in the Console carries the archive sentence beside its service", async () => {
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"] }, { live: false });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["removed-a"]);
+  const row = view.getByRole("checkbox", { name: /Spotify/ }).closest("section");
+  assert.match(row?.textContent ?? "", /Spotify.*Saved from a data source that was removed\./s);
+});
