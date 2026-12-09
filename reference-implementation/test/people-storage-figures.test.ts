@@ -21,7 +21,7 @@ import {
   rebuildRetainedSize,
   reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
-import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import { createPeopleInvite, createPeopleStore, forPostgres, redeemPeopleInvite } from "../server/stores/people-store.ts";
 import type { PeopleWorld } from "./helpers/people/world.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -133,8 +133,7 @@ test("a member gets no one's total and no server total", async () => {
 
 async function storageFixtureSql(sql: string, ...args: string[]): Promise<void> {
   if (isPostgresStorageBackend()) {
-    let next = 0;
-    await postgresQuery(sql.replace(/\?/gu, () => `${++next}`), args);
+    await postgresQuery(forPostgres(sql), args);
   } else {
     getDb().prepare(sql).run(...args);
   }
@@ -180,10 +179,14 @@ test("Storage distinguishes counted data without a person and uncounted records 
     await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, legacySource);
     assert.equal((await read(false, true)).serverStorageBytes, onlyA.serverStorageBytes, "joining the People roster changes attribution, not the total");
   } finally {
-    await storageFixtureSql("DELETE FROM records WHERE connector_instance_id = ?", absentSource);
-    await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, legacySource);
-    assert.equal((await deleteSource(A, legacySource)).status, 200);
+    try {
+      await storageFixtureSql("DELETE FROM records WHERE connector_instance_id = ?", absentSource);
+    } finally {
+      await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, legacySource);
+      assert.equal((await deleteSource(A, legacySource)).status, 200);
+    }
   }
+  assert.equal((await read(false, false)).serverStorageBytes, neither.serverStorageBytes, "the shared test world retains neither fixture");
 });
 
 test("an admin gets each person's total and the server's total, and nothing finer", async () => {
