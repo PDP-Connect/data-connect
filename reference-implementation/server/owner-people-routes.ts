@@ -141,6 +141,7 @@ function error(res: Res, status: number, code: string, message: string): void {
 /** What each action that waits on the people fence tells the person when the fence could not finish in time. */
 const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
 const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+const YOUR_NAME_REQUIRED_MESSAGE = "Add your name before inviting someone. The invitation shows it.";
 
 /**
  * Run `action`; if the people fence could not finish before its deadline, answer 503 with
@@ -638,6 +639,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
 				signInName: admin?.signInName ?? null,
+				// The admin's own name, shown on every invitation they send; null until they choose one.
+				yourName: admin ? personDisplayName(admin) : null,
 			});
 	});
 
@@ -701,6 +704,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const name = personNameFromInput(field(req, "name"));
 		if (name === null) {
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
+			return;
+		}
+		// An invitation says who sent it, by the admin's own name. A name, once chosen, cannot go back to none.
+		const inviter = await deps.people.findBySubject(adminSubject(req));
+		if (inviter && personDisplayName(inviter) === null) {
+			error(res, 409, "your_name_required", YOUR_NAME_REQUIRED_MESSAGE);
 			return;
 		}
 		// S5 reads the fragment on the invite page and submits it in the request body.

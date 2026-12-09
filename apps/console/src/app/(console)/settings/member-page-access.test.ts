@@ -91,11 +91,19 @@ test("each server management page opens for the admin and answers Page not found
   for (const [, load] of pages.slice(0, 3)) {
     assert.ok(React.isValidElement(await openPage(load)), "the sole signed-in admin can open this page");
   }
+  // The admin has no name of their own yet: an invitation, which shows who sent it, waits for one.
+  const unnamed = await post("/owner/people/invites", { name: "Bea" }, admin);
+  assert.equal(unnamed.status, 409);
+  assert.equal((await unnamed.json() as { error: { code: string } }).error.code, "your_name_required");
+  assert.equal((await post("/owner/me/name", { name: "Ada" }, admin)).status, 204);
   const invite = await post("/owner/people/invites", { name: "Bea" }, admin);
   assert.equal(invite.status, 201);
   const { link } = await invite.json() as { link: string };
   const token = new URLSearchParams(new URL(link).hash.slice(1)).get("token");
   assert.ok(token);
+  const preview = await post("/owner/invite/preview", { token });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json() as { invitedBy: unknown }).invitedBy, "Ada", "the invitation names Ada");
   const accepted = await post("/owner/invite/accept", {
     token, signInName: "bea", password: "a password specific to the invited person",
   });
@@ -103,6 +111,23 @@ test("each server management page opens for the admin and answers Page not found
   const member = accepted.headers.getSetCookie()
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
+
+  await t.test("People and the account menu show the admin's own name; Admin is only the badge", async () => {
+    cookie = admin;
+    const { default: People } = await import("./people/page.tsx");
+    const people = renderToStaticMarkup(await People({ searchParams: Promise.resolve({}) }) as React.ReactElement);
+    assert.match(people, />Ada<span[^>]*>Admin<\/span>/, "the admin's row: their name, then the role badge");
+    assert.equal(people.match(/>Admin</g)?.length, 1, "Admin appears once, as the badge");
+
+    const { readDashboardOwnerAccount } = await import("../lib/owner-account-scope.ts");
+    const { payload, scope } = await readDashboardOwnerAccount();
+    const { OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountHeader } = await import("../components/shell-account.tsx");
+    const header = renderToStaticMarkup(React.createElement(OwnerAccountScopeBoundary, { answer: payload, scope,
+      children: React.createElement(OwnerAccountProvider, { children: React.createElement(ShellAccountHeader) }),
+    }));
+    assert.match(header, /Ada/);
+    assert.doesNotMatch(header, /Admin|Account/);
+  });
 
   const signInRequired = (error: { digest?: string }) =>
     Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login"));

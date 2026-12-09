@@ -38,6 +38,8 @@ export const firstInviteState = z.object({
   invitingAllowed: z.boolean(),
   hasOutsideAddress: z.boolean(),
   signInName: z.string().nullable(),
+  /** The admin's own name, which every invitation shows; null until they choose one, and the invite step asks. */
+  yourName: z.string().nullable(),
 });
 
 export type FirstInviteState = z.infer<typeof firstInviteState>;

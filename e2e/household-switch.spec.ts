@@ -350,6 +350,9 @@ test("one household browser switches from A to B without retaining A's data or a
   })
   const namedAdminCookie = cookie(login.response, "pdpp_owner_session")
   form = await csrf(AS, "/owner/login", namedAdminCookie)
+  result = await postJson(AS, "/owner/me/name", { name: "Ada" }, form.cookie, form.token)
+  expect(result.response.status).toBe(204)
+  form = await csrf(AS, "/owner/login", namedAdminCookie)
   result = await postJson(
     AS,
     "/owner/people/invites",

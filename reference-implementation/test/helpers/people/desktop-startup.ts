@@ -55,6 +55,9 @@ export async function seedSecondDesktopAdmin(
 		invitingAllowed: boolean;
 	};
 	assert.equal(firstInviteBody.invitingAllowed, true);
+	// An invitation shows who sent it, so the owner names themself first.
+	const named = await requestDesktopOwner(origin, "/owner/me/name", { name: "Desktop Owner" }, admin);
+	assert.equal(named.status, 204);
 	const invite = await requestDesktopOwner(
 		origin,
 		"/owner/people/invites",

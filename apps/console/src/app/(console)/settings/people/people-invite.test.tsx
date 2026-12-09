@@ -22,8 +22,19 @@ mock.module("next/navigation", {
 mock.module("next/link", {
   defaultExport: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 });
+// What the dialog sent to the server, in order.
+const sent: { action: "check" | "create"; args: unknown[] }[] = [];
 mock.module(new URL("./people-actions.ts", import.meta.url).href, {
-  namedExports: { checkFirstInvite: async () => ({ ok: false, message: "unused" }), createInvite: async () => ({ ok: false, message: "unused" }) },
+  namedExports: {
+    checkFirstInvite: async (...args: unknown[]) => {
+      sent.push({ action: "check", args });
+      return { ok: true, invitingAllowed: true, signInName: "sam", ownership: { summary: "Everything here is yours." } };
+    },
+    createInvite: async (...args: unknown[]) => {
+      sent.push({ action: "create", args });
+      return { ok: false, message: "unused" };
+    },
+  },
 });
 mock.module(new URL("../owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -46,7 +57,7 @@ async function openInvite(props: { canInvite: boolean; outside: boolean; desktop
         desktop={props.desktop}
         outside={props.outside}
         passwordSet
-        state={{ invitingAllowed: true, hasOutsideAddress: props.outside, signInName: "sam" }}
+        state={{ invitingAllowed: true, hasOutsideAddress: props.outside, signInName: "sam", yourName: "Sam" }}
       />
     )
   );
@@ -75,4 +86,97 @@ test("a private-network address makes a link with the same-network note; a publi
   const outside = await openInvite({ canInvite: true, outside: true, desktop: false });
   assert.ok(outside.includes("Make invite link"));
   assert.equal(outside.includes("from the same network"), false);
+});
+
+async function renderInvite(state: { invitingAllowed: boolean; yourName: string | null }) {
+  const { PeopleInvite } = await import("./people-invite.tsx");
+  doc.body.innerHTML = '<div id="root"></div>';
+  const container = doc.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <PeopleInvite
+        canInvite
+        desktop={false}
+        outside
+        passwordSet
+        state={{ hasOutsideAddress: true, signInName: "sam", ...state }}
+      />
+    )
+  );
+  // The last match: the open step's button, not the trigger behind the dialog.
+  const click = async (text: string) => {
+    const button = [...doc.querySelectorAll("button")].findLast((candidate) => candidate.textContent === text);
+    assert.ok(button, `the ${text} button`);
+    await act(async () => button.click());
+  };
+  const type = async (id: string, value: string) => {
+    const input = doc.getElementById(id);
+    assert.ok(input instanceof dom.window.HTMLInputElement, `#${id} is a text box`);
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+    assert.ok(setValue);
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
+  const submit = async (text: string) => {
+    const button = [...doc.querySelectorAll("button")].find((candidate) => candidate.textContent === text);
+    const form = button?.closest("form");
+    assert.ok(button && form, `the form with ${text}`);
+    await act(async () => form.requestSubmit(button));
+  };
+  /** The text box the "Your name" label points at, and the form it is in; null when the step does not ask. */
+  const yourNameBox = () => {
+    const label = [...doc.querySelectorAll("label")].find((candidate) => candidate.textContent === "Your name");
+    if (!label) return null;
+    const box = doc.getElementById(label.htmlFor);
+    assert.ok(box instanceof dom.window.HTMLInputElement, "the label names a text box");
+    assert.equal(box.required, true);
+    return box;
+  };
+  return { click, type, submit, yourNameBox, unmount: () => act(async () => root.unmount()) };
+}
+
+test("an admin with no name is asked for it with their sign-in name, and the name is sent before the check", async () => {
+  sent.length = 0;
+  const dialog = await renderInvite({ invitingAllowed: false, yourName: null });
+  await dialog.click("Invite someone");
+  const box = dialog.yourNameBox();
+  assert.ok(box, "the step asks for Your name");
+  assert.equal(box.form, doc.getElementById("invite-sign-in-name")?.closest("form"), "in the same step as the sign-in name");
+  await dialog.type(box.id, "Sam Rivera");
+  await dialog.submit("Check what is already here");
+  assert.deepEqual(sent, [{ action: "check", args: ["sam", "Sam Rivera"] }]);
+
+  // Saved: the next step does not ask again.
+  await dialog.click("Invite someone");
+  assert.equal(dialog.yourNameBox(), null);
+  await dialog.unmount();
+});
+
+test("an admin with no name who already passed the check is asked for it with the person's name", async () => {
+  sent.length = 0;
+  const dialog = await renderInvite({ invitingAllowed: true, yourName: null });
+  await dialog.click("Invite someone");
+  const box = dialog.yourNameBox();
+  assert.ok(box, "the step asks for Your name");
+  assert.equal(box.form, doc.getElementById("invite-person-name")?.closest("form"), "in the same form as the person's name");
+  await dialog.type(box.id, "Sam Rivera");
+  await dialog.type("invite-person-name", "Robin");
+  await dialog.submit("Make invite link");
+  assert.deepEqual(sent, [{ action: "create", args: ["Robin", "Sam Rivera"] }]);
+  await dialog.unmount();
+});
+
+test("an admin with a name is not asked again", async () => {
+  sent.length = 0;
+  const dialog = await renderInvite({ invitingAllowed: true, yourName: "Sam" });
+  await dialog.click("Invite someone");
+  assert.equal(dialog.yourNameBox(), null);
+  await dialog.type("invite-person-name", "Robin");
+  await dialog.submit("Make invite link");
+  assert.deepEqual(sent, [{ action: "create", args: ["Robin", undefined] }]);
+  await dialog.unmount();
 });

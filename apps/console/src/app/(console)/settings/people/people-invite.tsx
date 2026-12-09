@@ -12,6 +12,7 @@ import {
   IcDialogPortal,
   IcDialogTitle,
   IcDialogTrigger,
+  IcInput,
 } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,6 +20,7 @@ import { type FormEvent, useRef, useState, useTransition } from "react";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
+import { recheckOwnerAccount } from "../../components/owner-account-context.ts";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import { checkFirstInvite, createInvite } from "./people-actions.ts";
@@ -50,6 +52,8 @@ export function PeopleInvite({
   const sentInvitation = useRef(false);
   const [step, setStep] = useState<InviteStep>({ kind: "closed" });
   const [checked, setChecked] = useState(false);
+  // An invitation shows who sent it: an admin with no name of their own is asked for it in the step they are on.
+  const [named, setNamed] = useState(state.yourName !== null);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const title = inviteTitle(step);
@@ -97,13 +101,18 @@ export function PeopleInvite({
     if (pending) {
       return;
     }
-    const name = String(new FormData(event.currentTarget).get("sign-in-name") ?? "");
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("sign-in-name") ?? "");
+    const yourName = askedName(form);
     setMessage("");
     startTransition(async () => {
-      const result = await checkFirstInvite(name).catch(() => ({
+      const result = await checkFirstInvite(name, yourName).catch(() => ({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));
+      if (result.ok) {
+        nameSaved(yourName);
+      }
       if (!result.ok) {
         setMessage(result.message);
       } else if (result.invitingAllowed) {
@@ -120,21 +129,36 @@ export function PeopleInvite({
     if (pending) {
       return;
     }
-    const name = String(new FormData(event.currentTarget).get("invite-name") ?? "").trim();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("invite-name") ?? "").trim();
+    const yourName = askedName(form);
     setMessage("");
     // Refresh only after closing. The solo header moves once the invitation exists.
     sentInvitation.current = true;
     startTransition(async () => {
-      const result = await createInvite(name).catch(() => ({
+      const result = await createInvite(name, yourName).catch(() => ({
         ok: false as const,
         message: "Couldn’t confirm that the link was made. Close this and check Invitations before trying again.",
       }));
       if (result.ok) {
+        nameSaved(yourName);
         setStep({ kind: "link", name, link: result.link });
       } else {
         setMessage(result.message);
       }
     });
+  }
+
+  /** The admin's own name from the form, when the step asked for it. */
+  function askedName(form: FormData): string | undefined {
+    return named ? undefined : String(form.get("your-name") ?? "");
+  }
+
+  function nameSaved(yourName: string | undefined) {
+    if (yourName !== undefined) {
+      setNamed(true);
+      recheckOwnerAccount();
+    }
   }
 
   return (
@@ -147,6 +171,7 @@ export function PeopleInvite({
           <InvitePanel
             desktop={desktop}
             hasOutsideAddress={outside}
+            askName={!named}
             makeLink={makeLink}
             openInvite={() => setStep({ kind: "name" })}
             pending={pending}
@@ -176,6 +201,7 @@ function inviteTitle(step: InviteStep) {
 }
 
 interface InvitePanelProps {
+  askName: boolean;
   desktop: boolean;
   hasOutsideAddress: boolean;
   makeLink: (event: FormEvent<HTMLFormElement>) => void;
@@ -187,7 +213,17 @@ interface InvitePanelProps {
   step: InviteStep;
 }
 
+/** "Your name", asked of an admin who has none, in the same form as the step's other fields. */
+function YourNameField() {
+  return (
+    <Field help="Shown on the invitations you send." id="invite-your-name" label="Your name">
+      <IcInput autoComplete="name" id="invite-your-name" maxLength={100} name="your-name" required />
+    </Field>
+  );
+}
+
 function InvitePanel({
+  askName,
   step,
   signInName,
   hasOutsideAddress,
@@ -225,6 +261,7 @@ function InvitePanel({
             Every data source, record, app, token, collector, schedule and alert must belong to you.
           </IcDialogDescription>
           <form className="rr-g-form" onSubmit={runCheck}>
+            {askName ? <YourNameField /> : null}
             <Field
               help="You’ll type this when you sign in. Your password stays the same."
               id="invite-sign-in-name"
@@ -267,6 +304,7 @@ function InvitePanel({
             </IcDialogDescription>
           )}
           <form className="rr-g-form" onSubmit={makeLink}>
+            {askName ? <YourNameField /> : null}
             <Field id="invite-person-name" label="Name">
               <input autoComplete="off" id="invite-person-name" maxLength={100} name="invite-name" required />
             </Field>

@@ -371,6 +371,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const ownership = await post("/owner/people/first-invite", { signInName: "sam" }, admin);
 		assert.equal(ownership.status, 200);
 		assert.equal((await body<{ invitingAllowed: boolean }>(ownership)).invitingAllowed, true);
+		assert.equal((await post("/owner/me/name", { name: "Sam" }, admin)).status, 204);
 		const invite = await post("/owner/people/invites", { name: "Maya" }, admin);
 		assert.equal(invite.status, 201);
 		const token = new URLSearchParams(new URL((await body<{ link: string }>(invite)).link).hash.slice(1)).get("token")!;

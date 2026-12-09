@@ -48,7 +48,13 @@ mock.module("next/navigation", {
 mock.module("next/cache", { exports: { revalidatePath: () => undefined } });
 mock.module("../../lib/dashboard-access.ts", { exports: { requireDashboardAccess: async () => undefined } });
 mock.module("../../lib/login-redirect.ts", { exports: { redirectToOwnerLogin: async () => undefined } });
-mock.module("../../lib/owner-token.ts", { exports: { toReferencePublicUrl: (value: string) => value } });
+mock.module("../../lib/owner-token.ts", {
+  exports: {
+    getAsInternalUrl: () => "http://reference.invalid",
+    toReferencePublicUrl: (value: string) => value,
+    withOwnerSessionCookie: async (init: RequestInit) => init,
+  },
+});
 mock.module("./people-data.ts", {
   exports: {
     peopleInviteTarget: async () => ({ kind: "unavailable" }),
@@ -103,7 +109,7 @@ test("a busy answer to the first-invite check shows its words and keeps the type
           desktop={false}
           outside
           passwordSet
-          state={{ hasOutsideAddress: true, invitingAllowed: false, signInName: null }}
+          state={{ hasOutsideAddress: true, invitingAllowed: false, signInName: null, yourName: "Ada" }}
         />,
       ),
     );

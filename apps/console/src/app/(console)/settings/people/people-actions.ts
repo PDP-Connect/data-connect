@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
+import { saveYourName } from "../your-name-actions.ts";
 import { peopleInviteTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
@@ -74,12 +75,32 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
   return { ok: true };
 }
 
-export async function checkFirstInvite(signInName: string): Promise<CheckFirstInviteResult> {
+/**
+ * An invitation shows who sent it, so the invite step asks an admin with no name for theirs (`yourName`) and saves it
+ * through the one naming rule before going on. Undefined when the step did not ask.
+ */
+async function saveInviterName(yourName: string | undefined): Promise<{ ok: false; message: string } | null> {
+  if (yourName === undefined) {
+    return null;
+  }
+  const saved = await saveYourName(yourName);
+  if (!saved.ok) {
+    return saved;
+  }
+  revalidatePath(PEOPLE_PATH);
+  return null;
+}
+
+export async function checkFirstInvite(signInName: string, yourName?: string): Promise<CheckFirstInviteResult> {
   if (typeof signInName !== "string" || !signInNamePattern.test(signInName.trim())) {
     return {
       ok: false,
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
+  }
+  const unsaved = await saveInviterName(yourName);
+  if (unsaved) {
+    return unsaved;
   }
   const response = await postPeople("/owner/people/first-invite", { signInName });
   if (!response.ok) {
@@ -95,11 +116,15 @@ export async function checkFirstInvite(signInName: string): Promise<CheckFirstIn
   return { ok: true, ...outcome.data };
 }
 
-export async function createInvite(name: string): Promise<CreateInvitationResult> {
+export async function createInvite(name: string, yourName?: string): Promise<CreateInvitationResult> {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
   await requireDashboardAccess(PEOPLE_PATH);
+  const unsaved = await saveInviterName(yourName);
+  if (unsaved) {
+    return unsaved;
+  }
   const target = await peopleInviteTarget();
   if (target.kind === "unavailable") {
     return {
