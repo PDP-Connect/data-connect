@@ -14,7 +14,7 @@ import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./
 import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +31,6 @@ import {
   getPdppCliPackageInfo,
   PDPP_CLI_DEFAULT_CLIENT_ID,
 } from "../vendor/cli/src/package-info.ts";
-import type { ProviderAuthManifestLike } from "./polyfill-connectors-runtime.ts";
 import { loadCredentialProbeHelpers } from "./polyfill-connectors-runtime.ts";
 import {
   evaluateStreamHealthAuthority,
@@ -94,6 +93,7 @@ import {
   type Controller,
   createController,
   getScheduleIneligibilityReason,
+  inspectConnectorRelease,
   resolveActiveInstallFirstConnectorPath,
 } from "../runtime/controller.ts";
 import {
@@ -361,7 +361,7 @@ import {
   schedulePostgresSemanticHnswMaintenance,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
+import { createGenericProviderAuthDispatch, GenericProviderAuthDispatchError } from "./provider-auth/generic-dispatch.ts";
 import {
   getLastPostgresDerivedIndexMaintenanceReceipt,
   parsePostgresDerivedIndexMaintenanceWindow,
@@ -614,6 +614,7 @@ import {
   mountRefProviderAuthCallback,
   mountRefProviderAuthInitiate,
   type ProviderAuthExchanger,
+  type ProviderSignInRelease,
 } from "./routes/ref-provider-auth.ts";
 import { mountRefRecordRejections } from "./routes/ref-record-rejections.ts";
 import { mountRefRunObservations } from "./routes/ref-run-observations.ts";
@@ -3022,25 +3023,29 @@ function buildControllerManualUploadRunEnvResolver(dbPath: string) {
 }
 
 /**
- * Every registered manifest, keyed by canonical connector key. Shared by
- * both the identity-group resolvers below and mirrors
+ * The release manifest (`inspectConnectorRelease`: the owner's chosen developer copy, else the verified
+ * install) of every registered connector, keyed by canonical connector key. A connector that is only registered
+ * has no release and is left out: a definition never decides which app settings the owner is offered or may
+ * save. Shared by both the identity-group resolvers below and mirrors
  * `collectConnectorTemplates`'s (owner-connector-templates.ts) enumerate-
  * then-tolerate-invalid-manifests pattern: one connector's malformed
  * manifest must not hide every other connector's provider-app config group.
  */
-async function collectRegisteredManifestsByConnectorKey(): Promise<Map<string, ConnectorManifest>> {
+async function collectReleaseManifestsByConnectorKey(): Promise<Map<string, ConnectorManifest>> {
   const byConnectorKey = new Map<string, ConnectorManifest>();
+  const localStore = createFileLocalConnectorSourceStore();
+  const installStore = createConnectorInstallStore();
   for (const connectorId of await listRegisteredConnectorIds()) {
     const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-      const manifest = await getConnectorManifest(connectorKey);
-      if (manifest) {
-        byConnectorKey.set(connectorKey, manifest as unknown as ConnectorManifest);
+      const release = await inspectConnectorRelease(connectorKey, localStore, installStore);
+      if (release.status === "active") {
+        byConnectorKey.set(connectorKey, release.manifest);
       }
     } catch {
-      // A malformed registered manifest should not hide every other
-      // connector's provider-app config group.
+      // An invalid release should not hide every other connector's
+      // provider-app config group.
     }
   }
   return byConnectorKey;
@@ -3151,7 +3156,7 @@ function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | nu
  * ref-provider-app-config.ts's own contract.
  */
 async function resolveProviderIdentityGroup(identityGroup: string): Promise<ProviderIdentityGroupDescriptor | null> {
-  const manifests = Array.from((await collectRegisteredManifestsByConnectorKey()).values()).filter(
+  const manifests = Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
     (manifest) => manifestProviderIdentityGroup(manifest) === identityGroup
   );
   return manifests.length > 0 ? providerIdentityGroupDescriptorFromManifests(identityGroup, manifests) : null;
@@ -3161,7 +3166,7 @@ async function resolveProviderIdentityGroup(identityGroup: string): Promise<Prov
  * declares, each already resolved to its descriptor. */
 async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGroupDescriptor[]> {
   const manifestsByGroup = new Map<string, ConnectorManifest[]>();
-  for (const manifest of (await collectRegisteredManifestsByConnectorKey()).values()) {
+  for (const manifest of (await collectReleaseManifestsByConnectorKey()).values()) {
     const group = manifestProviderIdentityGroup(manifest);
     if (!group) {
       continue;
@@ -3178,73 +3183,120 @@ async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGr
     .map(([identityGroup, manifests]) => providerIdentityGroupDescriptorFromManifests(identityGroup, manifests));
 }
 
+/** Keys the sign-in fence (`ProviderSignInRelease.fence`); a new key each start, as pending sign-ins live in memory. */
+const PROVIDER_SIGN_IN_FENCE_KEY = randomBytes(32);
+
+/** The identity group the provider-auth adapter asks for: the declared group, else the connector's own key. */
+function adapterIdentityGroup(manifest: ConnectorManifest): string {
+  const own = manifest as unknown as { connector_id?: string | null; connector_key?: string | null };
+  return manifestProviderIdentityGroup(manifest) ?? (own.connector_key?.trim() || own.connector_id?.trim() || "");
+}
+
+/**
+ * Reads a manifest's declared app settings (`capabilities.auth.deployment_config`) once, through the store-first,
+ * environment-fallback resolver (createDeploymentConfigResolver), as the provider-auth adapter asks for them.
+ */
+async function readProviderAppSettings(manifest: ConnectorManifest): Promise<ReadonlyMap<string, string | null>> {
+  const identityGroup = adapterIdentityGroup(manifest);
+  const resolver = createDeploymentConfigResolver({ store: createRequestProviderAppConfigStore() });
+  const values = new Map<string, string | null>();
+  for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+    values.set(
+      entry.logicalKey,
+      identityGroup
+        ? // biome-ignore lint/performance/noAwaitInLoops: A manifest declares a handful of settings, read in order.
+          await resolver({ envAlias: entry.envAlias, identityGroup, logicalKey: entry.logicalKey })
+        : null
+    );
+  }
+  return values;
+}
+
+/**
+ * The environment view setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
+ * `env[entry.envAlias ?? entry.logicalKey]`): `process.env`, with each declared setting's value laid over it when
+ * the manifest declares a `provider_identity_group`. A saved value therefore satisfies readiness as it will win at
+ * the token exchange.
+ */
+function providerAppSettingsEnv(
+  manifest: ConnectorManifest,
+  values: ReadonlyMap<string, string | null>
+): Readonly<Record<string, string | undefined>> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (!manifestProviderIdentityGroup(manifest)) {
+    return env;
+  }
+  for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+    const value = values.get(entry.logicalKey);
+    if (value) {
+      env[entry.envAlias ?? entry.logicalKey] = value;
+    }
+  }
+  return env;
+}
+
+/** Readiness view of a manifest's app settings, for pages that show whether a connector can be connected. */
+async function resolveProviderAuthDeploymentEnv(
+  manifest: unknown
+): Promise<Readonly<Record<string, string | undefined>>> {
+  return providerAppSettingsEnv(
+    manifest as ConnectorManifest,
+    await readProviderAppSettings(manifest as ConnectorManifest)
+  );
+}
+
+/**
+ * The release and app settings a provider sign-in uses (`ProviderSignInRelease`): the connector's release
+ * (`inspectConnectorRelease`, as a run uses), never the registered copy, and its app settings read once. Its
+ * sign-in addresses, adapter kind, identity group and environment aliases therefore come from a verified install
+ * or the owner's own local source. A connector that is only registered has no release, so its sign-in is refused
+ * before any address is built or any request is sent.
+ */
+async function resolveProviderSignInRelease(connectorId: string): Promise<ProviderSignInRelease | null> {
+  const release = await inspectConnectorRelease(
+    connectorId,
+    createFileLocalConnectorSourceStore(),
+    createConnectorInstallStore()
+  ).catch(() => ({ status: "none" }) as const);
+  if (release.status !== "active") {
+    if (await getConnectorManifest(connectorId)) {
+      throw new GenericProviderAuthDispatchError(
+        "provider_auth_release_required",
+        "This connector can sign in to its provider only once it is installed from the catalog. Install it, then connect it.",
+        409
+      );
+    }
+    return null;
+  }
+  const { manifest } = release;
+  const identityGroup = adapterIdentityGroup(manifest);
+  const values = await readProviderAppSettings(manifest);
+  const fence = createHmac("sha256", PROVIDER_SIGN_IN_FENCE_KEY)
+    .update(JSON.stringify([release.path, manifest, [...values]]))
+    .digest("base64url");
+  return {
+    // biome-ignore lint/suspicious/useAwait: The adapter contract is async; the values were read once above.
+    deploymentConfigResolver: async (args) =>
+      args.identityGroup === identityGroup ? (values.get(args.logicalKey) ?? null) : null,
+    deploymentEnv: providerAppSettingsEnv(manifest, values),
+    fence,
+    manifest: manifest as unknown as ProviderSignInRelease["manifest"],
+  };
+}
+
 /**
  * Builds the one generic, manifest-driven `ProviderAuthExchanger` every
  * OAuth connector routes through — replaces the retired per-provider
  * exchangers (google-data-portability.ts, google-oauth-account.ts). Never
  * returns null: readiness is decided per-connector by
- * connection-setup-plan.ts's deployment-readiness check (manifest
- * deployment_config against env + the provider-app-config store), not by
- * whether ANY provider happens to be configured at process start.
+ * connection-setup-plan.ts's deployment-readiness check against the sign-in's
+ * release (`resolveProviderSignInRelease`), not by whether ANY provider
+ * happens to be configured at process start.
  */
 function buildGenericProviderAuthExchanger(
   credentialStoreFactory: () => ReturnType<typeof createRequestConnectorInstanceCredentialStore>
 ): ProviderAuthExchanger {
-  const deploymentConfigResolver = createDeploymentConfigResolver({
-    store: createRequestProviderAppConfigStore(),
-  });
-  return createGenericProviderAuthDispatch({
-    credentialStoreFactory,
-    deploymentConfigResolver,
-    resolveManifest: async (connectorId: string) =>
-      (await getConnectorManifest(connectorId)) as unknown as ProviderAuthManifestLike | null,
-  });
-}
-
-/**
- * Resolves a manifest's declared deployment_config entries against the SAME
- * DB-first, env-fallback resolver the real OAuth exchange uses
- * (createDeploymentConfigResolver), merged OVER process.env (never
- * replacing it — a manifest with no provider_identity_group, or a
- * deployment_config entry neither the store nor the resolver's env fallback
- * has anything for, must still read from the real process environment
- * exactly as it did before this resolver existed). Keyed the way
- * connection-setup-plan.ts's buildDeploymentReadiness reads it
- * (`env[entry.envAlias ?? entry.logicalKey]`). Used for setup readiness, so a Console-configured provider-app-config store
- * value satisfies deployment readiness exactly as it will win at
- * token-exchange time — DB overrides env, not the other way around, so this
- * resolver must always consult the store even when the env var is already
- * set.
- */
-async function resolveProviderAuthDeploymentEnv(
-  manifest: unknown
-): Promise<Readonly<Record<string, string | undefined>>> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
-  if (!identityGroup) {
-    return env;
-  }
-  const entries = connectionConfigDeploymentFieldsFromManifest(manifest as ConnectorManifest);
-  if (entries.length === 0) {
-    return env;
-  }
-  const resolver = createDeploymentConfigResolver({
-    store: createRequestProviderAppConfigStore(),
-  });
-  await Promise.all(
-    entries.map(async (entry) => {
-      const key = entry.envAlias ?? entry.logicalKey;
-      const value = await resolver({
-        envAlias: entry.envAlias,
-        identityGroup,
-        logicalKey: entry.logicalKey,
-      });
-      if (value) {
-        env[key] = value;
-      }
-    })
-  );
-  return env;
+  return createGenericProviderAuthDispatch({ credentialStoreFactory });
 }
 
 function buildControllerProviderAuthRunEnvResolver() {
@@ -6975,6 +7027,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore: () => {
       const store = createRequestConnectorInstanceStore();
       return {
+        getByBinding: async (binding: Parameters<typeof store.getByBinding>[0]) => await store.getByBinding(binding),
         upsert: async (record: unknown) => {
           const instance = await store.upsert(
             record as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["upsert"]>[0]
@@ -7009,8 +7062,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
       return resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl);
     },
-    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
-    resolveRegisteredConnectorManifest,
+    resolveSignInRelease: resolveProviderSignInRelease,
     setReferenceTraceId,
   };
   if (providerAuthCtx.exchanger) {

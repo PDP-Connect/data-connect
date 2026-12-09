@@ -63,6 +63,28 @@ export interface ProviderAccount {
 }
 
 /**
+ * The one connector release and app settings a provider sign-in uses from start to finish: the release a run
+ * uses (a verified catalog install, or the developer copy the owner chose) and the app settings saved for it,
+ * read once. Every stage of one sign-in reads only this object.
+ */
+export interface ProviderSignInRelease {
+  /** App settings read once for this release: the env view readiness reads, keyed as the setup plan reads it. */
+  readonly deploymentEnv: Readonly<Record<string, string | undefined>>;
+  /** Answers the adapter's app-settings questions from the values read once for this release. */
+  readonly deploymentConfigResolver: (args: {
+    readonly identityGroup: string;
+    readonly logicalKey: string;
+    readonly envAlias?: string | null;
+  }) => Promise<string | null>;
+  /**
+   * Opaque. Equal for two reads only when the release and its app settings are the same. A pending sign-in
+   * records it at start, and the provider's return must match it before anything is sent or written.
+   */
+  readonly fence: string;
+  readonly manifest: ConnectorManifestLike;
+}
+
+/**
  * Injectable interface for all provider-side operations. Tests supply a
  * deterministic implementation; production deployments wire real HTTP calls.
  */
@@ -76,6 +98,7 @@ export interface ProviderAuthExchanger {
   exchangeCode: (args: {
     connectorId: string;
     code: string;
+    release: ProviderSignInRelease;
     redirectUri: string;
     state: string;
   }) => Promise<ProviderAuthTokens | null> | ProviderAuthTokens | null;
@@ -86,6 +109,7 @@ export interface ProviderAuthExchanger {
    */
   initiateAuthorization: (args: {
     connectorId: string;
+    release: ProviderSignInRelease;
     redirectUri: string;
     state: string;
   }) => Promise<ProviderAuthInitiateResult> | ProviderAuthInitiateResult;
@@ -97,6 +121,7 @@ export interface ProviderAuthExchanger {
    */
   runInventoryOrTest: (args: {
     connectorId: string;
+    release: ProviderSignInRelease;
     tokens: ProviderAuthTokens;
   }) => Promise<ProviderAccount[]> | ProviderAccount[];
 
@@ -115,6 +140,7 @@ export interface ProviderAuthExchanger {
    */
   storeTokens: (args: {
     connectorId: string;
+    release: ProviderSignInRelease;
     connectorInstanceId: string;
     ownerSubjectId: string;
     tokens: ProviderAuthTokens;
@@ -143,6 +169,8 @@ export interface PendingAuthEntry {
    * what the owner actually authorized.
    */
   readonly redirectUri: string;
+  /** `ProviderSignInRelease.fence` at start; the provider's return must present the same release and settings. */
+  readonly releaseFence: string;
 }
 
 export interface PendingAuthStore {
@@ -205,6 +233,12 @@ interface ConnectorInstance {
 }
 
 interface ConnectorInstanceStore {
+  getByBinding: (binding: {
+    connectorId: string;
+    ownerSubjectId: string;
+    sourceBindingKey: string;
+    sourceKind: string;
+  }) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
   upsert: (record: {
     ownerSubjectId: string;
     connectorId: string;
@@ -275,17 +309,11 @@ export interface MountRefProviderAuthContext {
    */
   hasForwardedOriginSignal?: (req: unknown) => boolean;
   /**
-   * Resolves the deployment-config env view for one connector's manifest,
-   * merging the DB-backed provider-app-config store (authoritative) with
-   * `process.env` (fallback, consulted only when the store has no value) —
-   * the same DB-first, env-fallback order `createDeploymentConfigResolver`
-   * uses for the actual OAuth exchange, so the readiness check answered here
-   * never disagrees with whether the exchange itself can proceed. Optional:
-   * defaults to `process.env` alone (env-only, matching the pre-store
-   * behavior) when omitted.
+   * The connector's release and app settings for a sign-in. Null for a connector that is not registered;
+   * throws `provider_auth_release_required` (409) for one that is registered but has no release. Readiness, the
+   * provider calls and the token store all read the object it returns.
    */
-  resolveDeploymentEnv?: (manifest: ConnectorManifestLike) => Promise<Readonly<Record<string, string | undefined>>>;
-  resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ConnectorManifestLike | null>;
+  resolveSignInRelease: (connectorId: string) => Promise<ProviderSignInRelease | null>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
 }
 
@@ -351,11 +379,12 @@ async function activateConnectorInstanceForAccount(
     ownerSubjectId: string;
     connectorId: string;
     account: ProviderAccount;
+    release: ProviderSignInRelease;
     tokens: ProviderAuthTokens;
     now: string;
   }
 ): Promise<ConnectorInstance> {
-  const { ownerSubjectId, connectorId, account, tokens, now } = args;
+  const { ownerSubjectId, connectorId, account, release, tokens, now } = args;
   const sourceBindingKey = account.accountId;
   const displayName = account.displayLabel ?? account.accountId;
   const sourceBinding = buildProviderAccountSourceBinding(account);
@@ -369,12 +398,18 @@ async function activateConnectorInstanceForAccount(
     sourceKind: "account",
     updatedAt: now,
   };
-  const draftInstance = await store.upsert({ ...sharedRecord, status: "draft" });
+  // A connection that is already active stays active, with its stored tokens, until the new tokens are saved:
+  // a reconnect that fails leaves the working connection as it was. Any other connection is written as a draft
+  // first, so the tokens have a connection to belong to.
+  const existing = await store.getByBinding({ connectorId, ownerSubjectId, sourceBindingKey, sourceKind: "account" });
+  const target =
+    existing?.status === "active" ? existing : await store.upsert({ ...sharedRecord, status: "draft" });
   await exchanger.storeTokens({
     connectorId,
-    connectorInstanceId: draftInstance.connectorInstanceId,
+    connectorInstanceId: target.connectorInstanceId,
     now,
     ownerSubjectId,
+    release,
     sourceBinding,
     tokens,
   });
@@ -483,9 +518,9 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
       try {
         ownerSubjectId = ctx.getOwnerSubjectId(req);
 
-        // Resolve manifest — 404 for unknown connectors.
-        const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
-        if (!manifest) {
+        // Resolve the release — 404 for unknown connectors, 409 for a registered one with no release.
+        const release = await ctx.resolveSignInRelease(connectorId);
+        if (!release) {
           await emitInitiateAudit(ctx, req, res, {
             connectorId,
             error: errWithCode("not_found"),
@@ -505,15 +540,13 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
           proofProvenance: ProofProvenance;
         } = {
           connectorKey: connectorId,
-          manifest,
-          // `resolveRegisteredConnectorManifest` reads the registry only.
+          deploymentEnv: release.deploymentEnv,
+          manifest: release.manifest,
+          // The release is a verified catalog install or the developer copy the owner chose.
           proofProvenance: "registered_catalog",
         };
         if (ctx.configuredProviderAuthConnectorKeys) {
           setupPlanArgs.configuredProviderAuthConnectorKeys = ctx.configuredProviderAuthConnectorKeys;
-        }
-        if (ctx.resolveDeploymentEnv) {
-          setupPlanArgs.deploymentEnv = await ctx.resolveDeploymentEnv(manifest);
         }
         const plan = buildConnectionSetupPlan(setupPlanArgs);
 
@@ -562,11 +595,13 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
           expiresAt,
           ownerSubjectId,
           redirectUri,
+          releaseFence: release.fence,
         });
 
         const initResult = await ctx.exchanger.initiateAuthorization({
           connectorId,
           redirectUri,
+          release,
           state: stateToken,
         });
 
@@ -788,15 +823,47 @@ function validateCallbackStateAndCode(
   return Promise.resolve({ code, connectorId, now, ownerSubjectId, pending, stateToken });
 }
 
+/**
+ * The release and app settings the provider's return continues with: those the sign-in started with, read again
+ * now. A sign-in that started before the connector was updated, its chosen copy changed, or its app settings
+ * changed is stopped here, before any request to the provider and before any connection is written.
+ */
+async function resolveStartedRelease(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  validated: ValidatedCallbackState
+): Promise<ProviderSignInRelease | "rejected"> {
+  const { connectorId, ownerSubjectId, pending } = validated;
+  const release = await ctx.resolveSignInRelease(connectorId).catch(() => null);
+  if (release && release.fence === pending.releaseFence) {
+    return release;
+  }
+  await emitCallbackAudit(ctx, res, {
+    connectorId,
+    error: errWithCode("provider_auth_release_changed"),
+    failureReason: "release_changed",
+    outcome: "failed",
+    ownerSubjectId,
+  });
+  ctx.pdppError(
+    res,
+    409,
+    "provider_auth_release_changed",
+    "This connector or its app settings changed while you were signing in. Nothing was saved. Connect it again."
+  );
+  return "rejected";
+}
+
 async function exchangeCodeAndRunInventory(
   ctx: MountRefProviderAuthContext,
   res: RouteResponse,
   validated: ValidatedCallbackState,
+  release: ProviderSignInRelease,
   redirectUri: string
 ): Promise<{ tokens: ProviderAuthTokens; accounts: ProviderAccount[] } | "rejected"> {
   const { stateToken, code, connectorId, ownerSubjectId } = validated;
 
-  const tokens = await ctx.exchanger.exchangeCode({ code, connectorId, redirectUri, state: stateToken });
+  const tokens = await ctx.exchanger.exchangeCode({ code, connectorId, redirectUri, release, state: stateToken });
 
   if (!tokens) {
     await emitCallbackAudit(ctx, res, {
@@ -817,7 +884,7 @@ async function exchangeCodeAndRunInventory(
 
   let accounts: ProviderAccount[];
   try {
-    accounts = await ctx.exchanger.runInventoryOrTest({ connectorId, tokens });
+    accounts = await ctx.exchanger.runInventoryOrTest({ connectorId, release, tokens });
   } catch (inventoryErr) {
     const errCode = providerErrorCode(inventoryErr, "provider_auth_inventory_failed");
     await emitCallbackAudit(ctx, res, {
@@ -863,6 +930,7 @@ async function exchangeCodeAndRunInventory(
 async function activateAllAccounts(
   ctx: MountRefProviderAuthContext,
   validated: ValidatedCallbackState,
+  release: ProviderSignInRelease,
   tokens: ProviderAuthTokens,
   accounts: ProviderAccount[]
 ): Promise<ConnectorInstance[]> {
@@ -875,6 +943,7 @@ async function activateAllAccounts(
       connectorId: validated.connectorId,
       now: validated.now,
       ownerSubjectId: validated.ownerSubjectId,
+      release,
       tokens,
     });
     activated.push(instance);
@@ -915,12 +984,16 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
       // The code exchange always uses the redirect_uri recorded at initiate:
       // it's the value the provider actually authorized against, regardless
       // of what this callback request's own headers happen to recompute.
-      const exchanged = await exchangeCodeAndRunInventory(ctx, res, validated, validated.pending.redirectUri);
+      const release = await resolveStartedRelease(ctx, res, validated);
+      if (release === "rejected") {
+        return;
+      }
+      const exchanged = await exchangeCodeAndRunInventory(ctx, res, validated, release, validated.pending.redirectUri);
       if (exchanged === "rejected") {
         return;
       }
 
-      const activatedInstances = await activateAllAccounts(ctx, validated, exchanged.tokens, exchanged.accounts);
+      const activatedInstances = await activateAllAccounts(ctx, validated, release, exchanged.tokens, exchanged.accounts);
 
       await emitCallbackAudit(ctx, res, {
         accountIds: activatedInstances.map((i) => i.connectorInstanceId),
