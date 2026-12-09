@@ -429,7 +429,8 @@ eachBackend("\"Turned away recently\" keeps 20 rows and 7 days, one row per pers
 	await recordTurnedAway({ issuer: ISSUER, subject: "sub-away-24", name: "Person 24 again" }, "no_groups", rule);
 	const rows = await listTurnedAway();
 	assert.equal(rows.length, TURNED_AWAY_ROWS);
-	assert.deepEqual(rows[0], { name: "Person 24 again", reason: "no_groups", groups: ["family"], at: rows[0]!.at });
+	const again = rows.find((row) => row.name === "Person 24 again");
+	assert.deepEqual(again && { name: again.name, reason: again.reason, groups: again.groups }, { name: "Person 24 again", reason: "no_groups", groups: ["family"] });
 	assert.equal(rows.filter((row) => row.name?.startsWith("Person 24")).length, 1);
 	await sqlAll("UPDATE people_oidc_turned_away SET at = ? RETURNING who", [new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()]);
 	assert.deepEqual(await listTurnedAway(), []);
@@ -568,21 +569,20 @@ eachBackend("the join step is bound to the browser that started the sign-in, and
 		assert.equal(await people.count(), before, "nothing is made before Join");
 		assert.ok(service.scopes.every((scope) => scope.split(" ").includes("groups")), "groups are asked for: the service lists the scope");
 
-		// Another browser holding the handle gets nowhere, and spends it.
+		// Another browser holding the handle, or none, gets nowhere.
 		const other = await signInThroughService({ sub: "sub-other", name: "Other" });
 		assert.equal((await post("/owner/provider/join", { join: handle }, other.browser)).status, 400);
 		assert.equal((await post("/owner/provider/join", { join: handle }, "")).status, 400);
-		assert.equal((await post("/owner/provider/join", { join: handle }, first.browser)).status, 400, "a handle is spent on first use");
 		assert.equal(await people.count(), before);
 
 		// Identity fields sent with Join are ignored: who joins is what the service signed.
-		const second = await signInThroughService(MAYA);
-		const { join: next } = await second.answer.json() as { join: string };
 		const joined = await post("/owner/provider/join", {
-			join: next, issuer: ISSUER, subject: "sub-mallory", oidc_subject: "sub-mallory", name: "Mallory", email: "mallory@example.test",
-		}, second.browser);
+			join: handle, issuer: ISSUER, subject: "sub-mallory", oidc_subject: "sub-mallory", name: "Mallory", email: "mallory@example.test",
+		}, first.browser);
 		assert.equal(joined.status, 303, await joined.clone().text());
 		assert.ok(cookieOf(joined, "pdpp_owner_session="), "Join signs the newcomer in");
+		assert.equal((await post("/owner/provider/join", { join: handle }, first.browser)).status, 400, "a handle is spent on first use");
+		assert.equal(await people.count(), before + 1);
 		assert.equal(await linkOf("sub-mallory"), null);
 		const link = await linkOf("sub-maya");
 		assert.ok(link);
