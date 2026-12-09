@@ -179,7 +179,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           .run(...values)
       );
     },
-    async expireDue(scope, now, limit) {
+    async expireDue(scope: SystemScope, now, limit) {
       requireSystemScope(scope);
       const nowIso = iso(now);
       // A negative LIMIT means "no limit" in SQLite; a bound that is not a whole count marks nothing.
