@@ -194,6 +194,8 @@ export function maskCapabilities(text: string): string {
 
 /** Mask the same keys in the page itself (text, form values, attributes), so the picture and every reading of it carry the mask. */
 export async function maskCapabilitiesInPage(page: Page): Promise<void> {
+  // The function below is compiled with name helpers the page must have (as every scene page does from its init script).
+  await page.evaluate(NAME_SHIM)
   await page.evaluate(
     ([token, code, maskedToken, maskedCode]) => {
       const tokenPattern = new RegExp(token, "gi")
@@ -216,7 +218,10 @@ export async function maskCapabilitiesInPage(page: Page): Promise<void> {
       }
     },
     [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE] as const
-  ).catch(() => null)
+  ).catch((error: Error) => {
+    // A page that navigated meanwhile is read again by its caller; any other failure must not let a key through.
+    if (!/Execution context was destroyed|navigation/i.test(error.message)) throw error
+  })
 }
 
 export async function captureShots(
