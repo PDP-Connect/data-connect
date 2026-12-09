@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 
 interface PageElement {
   checked: boolean;
@@ -49,10 +50,7 @@ async function withBatchPage(fn: (page: BatchPage) => Promise<void>): Promise<vo
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
-  })) as Awaited<ReturnType<typeof startServer>> & {
-    asServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-    rsServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-  };
+  }));
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const details = [];
@@ -101,12 +99,7 @@ async function withBatchPage(fn: (page: BatchPage) => Promise<void>): Promise<vo
     assert.ok(form);
     await fn({ asUrl, document: window.document, form, requestUri, window });
   } finally {
-    server.asServer.closeAllConnections();
-    server.rsServer.closeAllConnections();
-    await Promise.allSettled([
-      new Promise((resolve) => server.asServer.close(resolve)),
-      new Promise((resolve) => server.rsServer.close(resolve)),
-    ]);
+    await closeTestServer(server);
   }
 }
 
