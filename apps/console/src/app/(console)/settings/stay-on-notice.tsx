@@ -8,13 +8,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CopyAddress } from "../connect/copy-address.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { NEW_ADDRESS_LEAD, OLD_ADDRESS_LEAD, type StayOnDisplayState, stayOnForDisplay, stayOnWords } from "./stay-on-status.ts";
+import { NEW_ADDRESS_LEAD, OLD_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, stayOnWords } from "./stay-on-status.ts";
 
 /** How often the notice reads the status again; the same pace as the server's own check. */
 export const STAY_ON_NOTICE_POLL_MS = 5_000;
 
 /** `showAction` is off where the page's own Turn on is the one button (the Settings card). */
-export function StayOnNoticeView({ status, showAction = true }: { status: StayOnDisplayState | null; showAction?: boolean }) {
+export function StayOnNoticeView({ status, showAction = true }: { status: StayOnState | null; showAction?: boolean }) {
   const dates = usePersonDate();
   const words = stayOnWords(status, dates);
   if (!words || (words.headline === "On" && !words.newAddress)) return null;
@@ -48,7 +48,7 @@ export function StayOnNoticeView({ status, showAction = true }: { status: StayOn
  * owner gets no answer from the owner's remote access, so the notice stays empty and stops reading.
  */
 export function StayOnNotice() {
-  const [status, setStatus] = useState<StayOnDisplayState | null>(null);
+  const [status, setStatus] = useState<StayOnState | null>(null);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;

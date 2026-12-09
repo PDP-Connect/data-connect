@@ -48,7 +48,7 @@ test("before the server's first startup check succeeds, Off is never shown as sa
 });
 
 test("the page, Settings row and Home say what they are checking after a restart", () => {
-  const state = stateOf(null, { exposure: "unknown", stayOn: { state: "returning", since: null, routeId: null } });
+  const state = stateOf(null, { exposure: "unknown", stayOn: { state: "checking", routeId: null } });
   const page = remoteAccessView(input({ state }));
   assert.ok(page.screen === "off" && page.possiblyLive, "Turn off remains available during the check");
   assert.equal(page.headline, "Checking what was left on…");
@@ -75,6 +75,11 @@ test("an unknown result and an address coming back are not the startup check", (
 
   const checked = stateOf(null, { exposure: "none", stayOn: returning.stayOn });
   assert.notEqual(remoteAccessWords(checked), "Checking what was left on…");
+  // A failed check also leaves no route and an unknown exposure: only the server's own "checking" says checking.
+  const failed = stateOf(null, { exposure: "unknown", stayOn: returning.stayOn });
+  const failedPage = remoteAccessView(input({ state: failed }));
+  assert.ok(failedPage.screen === "off" && failedPage.headline === "Unknown, possibly live");
+  assert.notEqual(remoteAccessWords(failed), "Checking what was left on…");
 });
 
 test("an approval names who can read the traffic, with the way's own name; no other step does", () => {
