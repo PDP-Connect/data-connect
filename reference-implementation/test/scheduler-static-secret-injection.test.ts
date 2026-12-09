@@ -1094,7 +1094,7 @@ test("connector stderr progress and retained diagnostics redact secret and proxy
       scope: OWNER_LOCAL_SCOPE,
     });
     await server.controller.awaitRun(handle.run_id);
-    const terminal = await getRunTerminalEvent(handle.run_id, "owner_local");
+    const terminal = await getRunTerminalEvent(handle.run_id, personScopeFromCheckedSubject("owner_local", "owner_session"));
     const serializedTerminal = JSON.stringify(terminal);
     assert.match(serializedTerminal, TOP_LEVEL_REGEX_8);
     assert.equal(serializedTerminal.includes("serverShortNeedle"), false);

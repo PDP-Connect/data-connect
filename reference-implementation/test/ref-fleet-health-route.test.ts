@@ -121,9 +121,9 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   mountRefFleetHealth(
     app,
     fleetHealthTestContext({
-      getFleetHealthVerdict: (ownerSubjectId: string) => {
+      getFleetHealthVerdict: (scope) => {
         // The route asks for the caller's own verdict: the person the read authority names.
-        assert.equal(ownerSubjectId, "owner_local");
+        assert.equal(scope.personId, "owner_local");
         return HEALTHY_VERDICT;
       },
       handleError: (_res: unknown, error: unknown) => {

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
@@ -147,8 +148,8 @@ test("a client whose metadata validates is recorded; one that fails, redirects o
     assert.equal(fixture.maxInFlight, 1, "one client at a time");
 
     // Apps and Activity both say verified for exactly the recorded clients, and for nothing else.
-    const apps = await spine.listAppAccessSqlite(OWNER, NOW);
-    const history = await readAppHistory(OWNER, { first: "2026-11-24", last: "2026-11-25", offset: 0 }, "sqlite");
+    const apps = await spine.listAppAccessSqlite(personScopeFromCheckedSubject(OWNER, "owner_session"), NOW);
+    const history = await readAppHistory(personScopeFromCheckedSubject(OWNER, "owner_session"), { first: "2026-11-24", last: "2026-11-25", offset: 0 }, "sqlite");
     assert.equal(history.mode, "days");
     if (history.mode !== "days") return;
     const verified = (list: { client_id: string; domain_control_verified: boolean }[]) => list.filter((row) => row.domain_control_verified).map((row) => row.client_id).sort();

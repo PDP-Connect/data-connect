@@ -922,7 +922,8 @@ export interface Controller {
    * run id is never a sufficient capability across owners.
    * See add-owner-run-cancellation-control.
    */
-  cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<CancelRunResult>;
+  cancelRun: (runId: string, scope: PersonScope) => Promise<CancelRunResult>;
+  cancelActiveRunForRestoreFailure: (runId: string) => Promise<CancelRunResult> | undefined;
   cancelRunsForPerson: (subjectId: string) => void;
   /**
    * Admission for a launch that bypasses `runNow` (the scheduler's direct
@@ -2717,7 +2718,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // controller so `cancelRun` can refuse a foreign owner's cancellation
   // request instead of trusting a bare run id. See
   // add-owner-run-cancellation-control.
-  const activeRunCancellations = new Map<string, { abort: AbortController; ownerSubjectId: string }>();
+  const activeRunCancellations = new Map<string, { abort: AbortController; scope: PersonScope }>();
 
   function browserSurfaceRuntimeManagement(connectorId: string): BrowserSurfaceRuntimeManagement {
     if (!browserSurfaceLeaseManager?.isManagedConnector(connectorId)) {
@@ -4592,7 +4593,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // Capture terminal evidence while the lease is still held, under the
         // run's actual terminal status (a run that already completed must not
         // record failure evidence).
-        const terminalStatus = await getRunTerminalStatus(runId, scope.personId).catch(() => null);
+        const terminalStatus = await getRunTerminalStatus(runId, scope).catch(() => null);
         await recordSignInProofForRun({
           browserSurfaceLease,
           connectorId,
@@ -4824,7 +4825,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // cancellation of only this run; the runtime cooperatively terminates the
     // connector child. Cleared in finalizeRunCleanup when the run settles.
     const cancellation = new AbortController();
-    activeRunCancellations.set(runId, { abort: cancellation, ownerSubjectId: runOwnerSubjectId });
+    activeRunCancellations.set(runId, { abort: cancellation, scope });
     try {
       if (await isPersonDisabled(runOwnerSubjectId)) cancellation.abort();
     } catch (err) {
@@ -5369,17 +5370,18 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   function cancelRunsForPerson(subjectId: string): void {
     for (const run of activeRunCancellations.values()) {
-      if (run.ownerSubjectId === subjectId) run.abort.abort();
+      if (run.scope.personId === subjectId) run.abort.abort();
     }
   }
 
-  async function cancelRun(runId: string, requestingOwnerSubjectId: string): Promise<CancelRunResult> {
+  async function cancelRun(runId: string, scope: PersonScope): Promise<CancelRunResult> {
+    const requestingOwnerSubjectId = requirePersonScope(scope).personId;
     const cancellation = activeRunCancellations.get(runId);
     if (!cancellation) {
       // No in-memory active run for this id. Distinguish a run that already
       // reached a terminal state (nothing to cancel) from one we never knew
       // about, so the owner gets an honest typed result either way.
-      if (await getRunTerminalStatus(runId, requestingOwnerSubjectId)) {
+      if (await getRunTerminalStatus(runId, scope)) {
         return { run_id: runId, status: "already_terminal" };
       }
       return { run_id: runId, status: "no_active_run" };
@@ -5388,7 +5390,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // (set at runNow admission time). A requester who is not that run's
     // owner gets a typed permission error instead of a cancellation — the
     // arbitrary run id alone must never be a sufficient capability.
-    if (cancellation.ownerSubjectId !== requestingOwnerSubjectId) {
+    if (cancellation.scope.personId !== requestingOwnerSubjectId) {
       throw new ControllerError(
         `Run ${runId} does not belong to owner '${requestingOwnerSubjectId}'.`,
         "run_owner_mismatch",
@@ -5408,12 +5410,17 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { run_id: runId, status: "cancel_requested" };
   }
 
+  function cancelActiveRunForRestoreFailure(runId: string): Promise<CancelRunResult> | undefined {
+    const scope = activeRunCancellations.get(runId)?.scope;
+    return scope ? cancelRun(runId, scope) : undefined;
+  }
+
   // The run's admitted owner, from the same bookkeeping `cancelRun` checks.
   // Owner-facing callers must compare it with the authenticated active person
   // resolved through the people store; a run id alone grants no authority.
   // This lookup also covers the interval before `run.started` reaches the spine.
   function getActiveRunOwnerSubjectId(runId: string): string | null {
-    return activeRunCancellations.get(runId)?.ownerSubjectId ?? null;
+    return activeRunCancellations.get(runId)?.scope.personId ?? null;
   }
 
   function getPendingInteraction(runId: string): PendingInteractionProjection | null {
@@ -5451,6 +5458,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     browserSurfaceLeaseManager,
     blobUploadCredentialHooks: opts.blobUploadCredentialHooks,
     cancelBrowserSurfaceRun: (runId: string) => browserSurface.cancelBrowserSurfaceRun(runId),
+    cancelActiveRunForRestoreFailure,
     cancelRun,
     cancelRunsForPerson,
     cleanupIdleBrowserSurfaces: () => browserSurface.cleanupIdleBrowserSurfaces(),

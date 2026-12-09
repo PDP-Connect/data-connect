@@ -25,9 +25,8 @@ interface App {
 }
 export interface AppAccessRouteContext {
   requireOwnerSession: MiddlewareHandler;
-  ownerSubjectId: (req: Request) => string;
   ownerScope: (req: Request) => PersonScope;
-  list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
+  list: (scope: PersonScope) => AppAccess[] | Promise<AppAccess[]>;
   listRegisteredConnectorManifests: () => Promise<{ data: readonly { connector_id: string; display_name?: string | null }[] }>;
   warn: (error: unknown, message: string) => void;
   endAccess: (
@@ -72,7 +71,7 @@ function parseInput(raw: unknown): RemoveAppAccessInput {
 export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
   app.get("/_ref/app-access", ctx.requireOwnerSession, async (req: Request, res: Response) => {
     try {
-      const apps = await ctx.list(ctx.ownerSubjectId(req));
+      const apps = await ctx.list(ctx.ownerScope(req));
       if (apps.some((registration) => registration.sources.length)) {
         const manifests = await ctx.listRegisteredConnectorManifests().catch((error: unknown) => {
           ctx.warn(error, "Could not read installed connector names for app access");
@@ -103,21 +102,20 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       const input = parseInput(req.body);
       const requestId = req.headers["x-request-id"];
       const context = typeof requestId === "string" ? { request_id: requestId } : {};
-      const subjectId = ctx.ownerSubjectId(req);
       const personScope = ctx.ownerScope(req);
       return res.json(
         await removeAppAccess(input, {
-          list: async () => ctx.list(subjectId),
+          list: async () => ctx.list(personScope),
           authorizePackage: async (id) => {
             const pkg = await ctx.getPackage(id, personScope);
             const ownedGrants = new Set(
-              (await ctx.list(subjectId)).flatMap((entry) =>
+              (await ctx.list(personScope)).flatMap((entry) =>
                 entry.sources.flatMap((source) => source.grant_ids),
               ),
             );
             if (
               !pkg ||
-              pkg.subject_id !== subjectId ||
+              pkg.subject_id !== personScope.personId ||
               !input.client_ids.includes(String(pkg.client_id)) ||
               !Array.isArray(pkg.children) ||
               pkg.children.some((child) => !ownedGrants.has(String(jsonObject(child).grant_id)))

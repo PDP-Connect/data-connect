@@ -353,7 +353,7 @@ test("zombie run (stale generation) is refused when emitting launch-failure term
   await new Promise((res) => setTimeout(res, 300).unref());
 
   // Watchdog must have emitted a run_timed_out terminal for run_1.
-  const timedOutTerminal = await getRunTerminalEvent("run_zombie_1", "owner_local");
+  const timedOutTerminal = await getRunTerminalEvent("run_zombie_1", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.ok(timedOutTerminal, "watchdog must have emitted a terminal for run_zombie_1");
   assert.equal(timedOutTerminal.data?.reason, "run_timed_out", "terminal reason must be run_timed_out");
 

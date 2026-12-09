@@ -188,7 +188,7 @@ test("a run admitted before the connector is uninstalled does not start after it
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "the uninstalled connector did not start");
-  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn", "owner_local");
+  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.data?.reason, "launch_failed");
 });
 

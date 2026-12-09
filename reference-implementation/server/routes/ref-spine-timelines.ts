@@ -25,7 +25,8 @@ import {
   type RefSpineEventsPageInputPagination,
   type RefSpineRunTerminalStatus,
 } from "../../operations/ref-spine-events-page/index.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -60,7 +61,7 @@ export interface MountRefSpineTimelinesContext {
    * returns `null` when the run has no terminal event. Only invoked for
    * `kind === "run"` (trace/grant timelines have no terminal status).
    */
-  getRunTerminalStatus: (runId: string, subjectId: string) => Promise<RefSpineRunTerminalStatus | null> | RefSpineRunTerminalStatus | null;
+  getRunTerminalStatus: (runId: string, scope: PersonScope) => Promise<RefSpineRunTerminalStatus | null> | RefSpineRunTerminalStatus | null;
   handleError: (res: unknown, err: unknown) => void;
   listSpineEventsPage: (
     kind: RefSpineEventsKind,
@@ -129,8 +130,8 @@ function mountTimeline(
       if (!opts) {
         return;
       }
-      const subjectId = ownDataOwner(req);
-      const page = await ctx.listSpineEventsPage(kind, id, { ...opts, subjectId });
+      const scope = ownPersonScope(req);
+      const page = await ctx.listSpineEventsPage(kind, id, { ...opts, subjectId: scope.personId });
       if (!(page.events.length || opts.cursor)) {
         ctx.pdppError(res, 404, "not_found", notFoundMessage);
         return;
@@ -138,7 +139,7 @@ function mountTimeline(
       // Window-independent run terminal status: resolved from the run's
       // most-recent terminal event (bounded `LIMIT 1`), NOT from this page.
       // Run kind only — trace/grant timelines have no terminal status.
-      const terminalStatus = kind === "run" ? await ctx.getRunTerminalStatus(id, subjectId) : null;
+      const terminalStatus = kind === "run" ? await ctx.getRunTerminalStatus(id, scope) : null;
       const envelope = executeRefSpineEventsPage({
         cursor: opts.cursor,
         id,

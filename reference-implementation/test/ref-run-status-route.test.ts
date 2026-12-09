@@ -152,9 +152,9 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
 function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return makeCtx({
     getLatestRunEvent: (runId, connectionId, scope) => getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key, scope) => getRunRecordOutcomes(key, scope.personId),
-    getRunStartedEvent: (runId, scope, connectionId) => getRunStartedEvent(runId, scope.personId, connectionId),
-    getRunTerminalEvent: (runId, scope, connectionId) => getRunTerminalEvent(runId, scope.personId, connectionId),
+    getRunRecordOutcomes: (key, scope) => getRunRecordOutcomes(key, scope),
+    getRunStartedEvent: (runId, scope, connectionId) => getRunStartedEvent(runId, scope, connectionId),
+    getRunTerminalEvent: (runId, scope, connectionId) => getRunTerminalEvent(runId, scope, connectionId),
     listRunConnectionIds: (runId, scope) => listRunLifecycleConnectionIds(runId, scope),
     ...overrides,
   });

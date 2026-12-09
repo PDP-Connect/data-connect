@@ -1060,7 +1060,7 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
         })
       );
       const cancellations = await Promise.all(
-        Array.from(runIds, (runId) => server.controller.cancelRun(runId, OWNER_AUTH_DEFAULT_SUBJECT_ID))
+        Array.from(runIds, (runId) => server.controller.cancelRun(runId, personScopeFromCheckedSubject(OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session")))
       );
       const drain = await server.controller.drainActiveRuns(5000);
       assert.equal(

@@ -18,7 +18,8 @@
 //
 // See openspec/changes/add-owner-run-cancellation-control.
 
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
@@ -43,11 +44,11 @@ export interface RunCancelResult {
 }
 
 export interface RunCancelController {
-  cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<RunCancelResult> | RunCancelResult;
+  cancelRun: (runId: string, scope: PersonScope) => Promise<RunCancelResult> | RunCancelResult;
 }
 
 export interface MountRefRunCancelContext {
-  cancelRun?: (runId: string, requestingOwnerSubjectId: string) => Promise<RunCancelResult> | RunCancelResult;
+  cancelRun?: (runId: string, scope: PersonScope) => Promise<RunCancelResult> | RunCancelResult;
   readonly controller: RunCancelController | null | undefined;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
@@ -88,14 +89,14 @@ function respondToCancelOutcome(
 function requestRunCancellation(
   ctx: Pick<MountRefRunCancelContext, "cancelRun" | "controller">,
   runId: string,
-  requestingOwnerSubjectId: string
+  scope: PersonScope
 ): Promise<RunCancelResult> | RunCancelResult {
   if (ctx.cancelRun) {
-    return ctx.cancelRun(runId, requestingOwnerSubjectId);
+    return ctx.cancelRun(runId, scope);
   }
   // Guarded by the caller: ctx.controller.cancelRun is confirmed callable
   // before requestRunCancellation is invoked.
-  return (ctx.controller as RunCancelController).cancelRun(runId, requestingOwnerSubjectId);
+  return (ctx.controller as RunCancelController).cancelRun(runId, scope);
 }
 
 // True when a controller is wired up and exposes a callable cancelRun.
@@ -110,11 +111,11 @@ export function mountRefRunCancel(app: AppLike, ctx: MountRefRunCancelContext): 
         return ctx.pdppError(res, 404, "not_found", "Controller is not configured on this server");
       }
       const runId = decodeURIComponent(req.params.runId as string);
-      const requestingOwnerSubjectId = ownDataOwner(req);
-      if (!(await ctx.canAccessRun(runId, requestingOwnerSubjectId))) {
+      const scope = ownPersonScope(req);
+      if (!(await ctx.canAccessRun(runId, scope.personId))) {
         return respondToCancelOutcome(res, ctx, runId, { run_id: runId, status: "no_active_run" });
       }
-      const result = await requestRunCancellation(ctx, runId, requestingOwnerSubjectId);
+      const result = await requestRunCancellation(ctx, runId, scope);
       return respondToCancelOutcome(res, ctx, runId, result);
     } catch (err) {
       return ctx.handleError(res, err);

@@ -853,6 +853,7 @@ export interface ControllerLike {
    * schedule object from the resulting instance-id index.
    */
   listSchedules?: (scope: PersonScope) => Promise<readonly unknown[]>;
+  getScheduleForConnection?: (connectorId: string, connectorInstanceId: string) => Promise<unknown>;
   /**
    * Scoped batch equivalent of the controller's `getSchedule`: the same `scheduleToApi`
    * enrichment (runtime projection, refresh policy, schedule history), but
@@ -2769,11 +2770,13 @@ export async function listPublicCatalogConnectorIds(): Promise<string[]> {
 
 function getScheduleFrom(
   controller: ControllerLike | null | undefined,
+  connectorId: string,
   connectorInstanceId: string
 ): Promise<unknown> {
-  // The controller's `getSchedule` takes the reader's person scope, which the
-  // summary readers do not carry yet. Until they do, read the one connection
-  // through the batch reader the summary page already uses.
+  if (controller?.getScheduleForConnection) {
+    return controller.getScheduleForConnection(connectorId, connectorInstanceId);
+  }
+  // Background callers still use their existing connection-list reader.
   if (typeof controller?.listSchedulesForConnections === "function") {
     return Promise.resolve(controller.listSchedulesForConnections([connectorInstanceId])).then(
       (schedules) => schedules.get(connectorInstanceId) ?? null
@@ -8032,7 +8035,7 @@ async function projectConnectorSummaryForInstance(
   if (localDeviceBacked) {
     schedulePromise = Promise.resolve(null);
   } else if (deps.schedulesByInstanceId === null) {
-    schedulePromise = getScheduleFrom(controller, connectorInstanceId);
+    schedulePromise = getScheduleFrom(controller, connectorId, connectorInstanceId);
   } else {
     schedulePromise = Promise.resolve(deps.schedulesByInstanceId.get(connectorInstanceId) ?? null);
   }

@@ -153,7 +153,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     // runAlreadyTerminal(run_zombie_emit_fail_1) is false. If this ever
     // becomes true, the test below stops discriminating anything — fail
     // loudly rather than silently passing for the wrong reason.
-    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
+    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       staleTerminalBeforeReclaim,
       null,
@@ -180,7 +180,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     rejectFns[0]?.(new Error("zombie subprocess late rejection"));
     await new Promise((res) => setTimeout(res, 100).unref());
 
-    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
+    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       staleTerminalAfterZombieCatch,
       null,
@@ -188,7 +188,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
         "runAlreadyTerminal was false, so only the generation-mismatch check can be responsible for this"
     );
 
-    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2", "owner_local");
+    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       replacementTerminal,
       null,

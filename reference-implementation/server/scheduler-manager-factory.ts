@@ -590,7 +590,7 @@ export function createRunManagedConnectorViaController(
     // itself never settles: the watchdog (maxRunWallClockMs) force-finalizes
     // the run and resolves the race independently of the raw promise.
     const terminalStatus = await controller.awaitRun(handle.run_id);
-    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.scope.personId)) as TerminalEvent | null;
+    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.scope)) as TerminalEvent | null;
     return projectManagedControllerTerminalRun(handle, terminalStatus, terminalEvent);
   };
 }

@@ -2222,7 +2222,7 @@ test("owner cancellation during a pending assist releases the lease exactly once
   // reaches the connector child, which reports its own interaction outcome
   // back over IPC -- modeled here by resolving the pending interaction
   // after cancellation has been requested.
-  const cancelResult = await controller.cancelRun("run_owner_cancel", "owner_local");
+  const cancelResult = await controller.cancelRun("run_owner_cancel", OWNER_SCOPE);
   assert.equal(cancelResult.status, "cancel_requested");
   controller.respondToInteraction("run_owner_cancel", {
     interaction_id: "int_owner_cancel",
@@ -2324,7 +2324,7 @@ test("owner cancellation of a run blocked on an INTERACTION finishes it promptly
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 
-  const cancelResult = await controller.cancelRun(runId, "owner_local");
+  const cancelResult = await controller.cancelRun(runId, OWNER_SCOPE);
   assert.equal(cancelResult.status, "cancel_requested");
   // Bounded by the 250 ms SIGTERM grace plus spine writes, not by the
   // interaction's 600 s timeout. No one answers the interaction here.
@@ -2377,9 +2377,9 @@ test("repeated cancellation of an already-terminal run is idempotent and does no
     "manual action should become pending"
   );
 
-  const first = await controller.cancelRun("run_double_cancel", "owner_local");
+  const first = await controller.cancelRun("run_double_cancel", OWNER_SCOPE);
   assert.equal(first.status, "cancel_requested");
-  const second = await controller.cancelRun("run_double_cancel", "owner_local");
+  const second = await controller.cancelRun("run_double_cancel", OWNER_SCOPE);
   assert.equal(second.status, "cancel_requested", "a repeat cancel of the same in-flight run is idempotent");
 
   controller.respondToInteraction("run_double_cancel", {
@@ -2394,7 +2394,7 @@ test("repeated cancellation of an already-terminal run is idempotent and does no
   // nothing here. The observable, harness-independent guarantee is that a
   // cancel call for a settled run never reports `cancel_requested` again
   // (there is no longer any in-memory run to abort) and never throws.
-  const third = await controller.cancelRun("run_double_cancel", "owner_local");
+  const third = await controller.cancelRun("run_double_cancel", OWNER_SCOPE);
   assert.notEqual(
     third.status,
     "cancel_requested",

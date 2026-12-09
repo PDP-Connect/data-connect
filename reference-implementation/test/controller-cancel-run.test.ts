@@ -190,7 +190,7 @@ test("cancelRun aborts only the targeted run; sibling run is untouched", async (
   assert.equal(controller.getActiveRun(CONNECTOR_ID, { connectorInstanceId: "cin_a" })?.run_id, "run_a");
   assert.equal(controller.getActiveRun(SIBLING_ID, { connectorInstanceId: "cin_b" })?.run_id, "run_b");
 
-  const result = await controller.cancelRun("run_a", "owner_local");
+  const result = await controller.cancelRun("run_a", OWNER_SCOPE);
   assert.deepEqual(result, { run_id: "run_a", status: "cancel_requested" });
 
   // run_a's fake observed the abort; run_b's did not.
@@ -225,7 +225,7 @@ test("cancelRun on an unknown run returns no_active_run", async (t) => {
     schedulerStore: createSchedulerStore(),
   });
 
-  const result = await controller.cancelRun("run_does_not_exist", "owner_local");
+  const result = await controller.cancelRun("run_does_not_exist", OWNER_SCOPE);
   assert.deepEqual(result, { run_id: "run_does_not_exist", status: "no_active_run" });
 });
 
@@ -252,7 +252,7 @@ test("cancelRun on a run with a terminal event returns already_terminal", async 
     status: "succeeded",
   });
 
-  const result = await controller.cancelRun("run_finished", "owner_local");
+  const result = await controller.cancelRun("run_finished", OWNER_SCOPE);
   assert.deepEqual(result, { run_id: "run_finished", status: "already_terminal" });
 });
 
@@ -297,7 +297,7 @@ test("after cancel, a new manual run for the same connector is admitted", async 
     /run_already_active|already has an active run/i
   );
 
-  await controller.cancelRun("run_first", "owner_local");
+  await controller.cancelRun("run_first", OWNER_SCOPE);
   await controller.drainActiveRuns(1000).catch(() => undefined);
 
   // Lock cleared → a fresh manual run is admitted.
@@ -336,7 +336,7 @@ test("cancelRun refuses a foreign owner's cancellation request and leaves the ru
 
   // Bob knows Alice's active run id but is not its owner: cancellation must
   // be refused, not silently succeed against another owner's run.
-  await assert.rejects(() => controller.cancelRun("run_alice", "owner_bob"), REGEXP_OWNER_MISMATCH);
+  await assert.rejects(() => controller.cancelRun("run_alice", personScopeFromCheckedSubject("owner_bob", "owner_session")), REGEXP_OWNER_MISMATCH);
 
   // Refused, not merely rejected-then-ignored: the run is still live and
   // never observed a cancel signal.
@@ -344,7 +344,7 @@ test("cancelRun refuses a foreign owner's cancellation request and leaves the ru
   assert.equal(controller.getActiveRun(CONNECTOR_ID, { connectorInstanceId: "cin_alice" })?.run_id, "run_alice");
 
   // The true owner can still cancel it.
-  const result = await controller.cancelRun("run_alice", "owner_alice");
+  const result = await controller.cancelRun("run_alice", ALICE_SCOPE);
   assert.deepEqual(result, { run_id: "run_alice", status: "cancel_requested" });
   assert.equal(run.aborted, true, "the actual owner's cancel request aborts the run");
 

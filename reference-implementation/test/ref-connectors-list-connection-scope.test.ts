@@ -146,7 +146,7 @@ function buildHarness({
     getConnectorDetail: () => unusedByThisRoute("getConnectorDetail"),
     getConnectorSummaryForRoute(routeId: string, options) {
       calls.getConnectorSummaryForRoute.push(routeId);
-      calls.summaryOwners.push(options?.ownerSubjectId);
+      calls.summaryOwners.push(options.scope.personId);
       return summaryForRoute(routeId);
     },
     getFleetHealthVerdict: () => unusedByThisRoute("getFleetHealthVerdict"),
@@ -168,7 +168,7 @@ function buildHarness({
     },
     ...(page
       ? {
-          listConnectorSummaryPage(_ownerSubjectId, request) {
+          listConnectorSummaryPage(_scope, request) {
             calls.listConnectorSummaryPage += 1;
             return typeof page === "function" ? page(request) : page;
           },

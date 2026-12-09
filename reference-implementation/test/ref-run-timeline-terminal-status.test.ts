@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 /**
  * Route/host wiring test for the run-timeline `terminal_status` field.
@@ -85,7 +86,7 @@ function buildHarness(ctx: MountRefSpineTimelinesContext): {
 
 function makeCtx(): MountRefSpineTimelinesContext {
   return {
-    getRunTerminalStatus: (runId) => getRunTerminalStatus(runId, "owner_local"),
+    getRunTerminalStatus: (runId) => getRunTerminalStatus(runId, personScopeFromCheckedSubject("owner_local", "owner_session")),
     handleError(_res, err) {
       throw err;
     },
@@ -142,7 +143,7 @@ test("getRunTerminalStatus resolves the tail terminal event independent of page 
       "precondition: terminal event must be beyond the first page"
     );
 
-    const status = await getRunTerminalStatus(runId, "owner_local");
+    const status = await getRunTerminalStatus(runId, personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(status, "cancelled", "terminal status comes from the tail, not the page window");
   });
 });

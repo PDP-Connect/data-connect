@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -127,11 +128,11 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
       (await listSpineCorrelations("run", { q: id, subjectId })).summaries;
     const reads = [
       { name: "event page", read: (id: string, subjectId: string) => listSpineEventsPage("run", id, { limit: 25, subjectId }) },
-      { name: "start", read: getRunStartedEvent },
-      { name: "terminal event", read: getRunTerminalEvent },
-      { name: "terminal status", read: getRunTerminalStatus },
+      { name: "start", read: (id: string, subjectId: string) => getRunStartedEvent(id, personScopeFromCheckedSubject(subjectId, "owner_session")) },
+      { name: "terminal event", read: (id: string, subjectId: string) => getRunTerminalEvent(id, personScopeFromCheckedSubject(subjectId, "owner_session")) },
+      { name: "terminal status", read: (id: string, subjectId: string) => getRunTerminalStatus(id, personScopeFromCheckedSubject(subjectId, "owner_session")) },
       { name: "record outcomes", read: (id: string, subjectId: string) =>
-        getRunRecordOutcomes({ connectionId: A.connectionId, runId: id }, subjectId) },
+        getRunRecordOutcomes({ connectionId: A.connectionId, runId: id }, personScopeFromCheckedSubject(subjectId, "owner_session")) },
       { name: "correlation search", read: correlation },
       { name: "search", read: searchSpine },
       ...(postgresUrl ? [{ name: "batched run fold", read: (id: string, subjectId: string) =>

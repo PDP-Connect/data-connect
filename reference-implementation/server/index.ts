@@ -5613,13 +5613,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
 
-  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
+  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerScope: ownerPersonScope, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
   mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, requireReadAuthority, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    ownerSubjectId: getOwnerSubjectId,
     ownerScope: ownerPersonScope,
     list: listAppAccess,
     listRegisteredConnectorManifests,
@@ -5866,7 +5865,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `ref.spine.events.page` operation continues to own envelope shape
   // and live-bearer redaction.
   const refSpineTimelinesContext = {
-    getRunTerminalStatus: (runId: string, subjectId: string) => getRunTerminalStatus(runId, subjectId),
+    getRunTerminalStatus,
     handleError,
     // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
     listSpineEventsPage: (kind: string, id: string, opts: unknown) =>
@@ -5896,11 +5895,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
     getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
       getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
+    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope),
     getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunStartedEvent(runId, scope.personId, connectionId),
+      getRunStartedEvent(runId, scope, connectionId),
     getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunTerminalEvent(runId, scope.personId, connectionId),
+      getRunTerminalEvent(runId, scope, connectionId),
     handleError,
     listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
     ownerPersonScope,
@@ -6063,10 +6062,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // claim. A `null` owner means the run is no longer active; cancelRun
       // has nothing left to cancel, so skip the call rather than fabricate
       // an owner identity.
-      const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
-      if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
-      }
+      await controller?.cancelActiveRunForRestoreFailure(run_id);
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
@@ -6099,10 +6095,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation before resolving the blocked interaction so the
         // runtime cannot record success, but resolve before awaiting the
         // cancellation because the connector may need it in order to exit.
-        const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
-        const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
-          : undefined;
+        const cancellation = controller?.cancelActiveRunForRestoreFailure(runId);
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
           status: "cancelled",
@@ -6125,9 +6118,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
-        if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
-          return originalCancelRun(runId, requestingOwnerSubjectId);
+      controller.cancelRun = async (runId, scope) => {
+        if (controller.getActiveRunOwnerSubjectId(runId) !== scope.personId) {
+          return originalCancelRun(runId, scope);
         }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
@@ -6137,7 +6130,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, scope);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {
@@ -6263,17 +6256,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
     canAccessRun,
-    cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
+    cancelRun: async (runId: string, scope: PersonScope) => {
       const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
-      if (owner === requestingOwnerSubjectId && controller) {
-        return controller.cancelRun(runId, requestingOwnerSubjectId);
+      if (owner === scope.personId && controller) {
+        return controller.cancelRun(runId, scope);
       }
-      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
+      const scheduled = await opts.cancelScheduledRun?.(runId, scope.personId);
       if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
         return scheduled;
       }
 
-      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
+      const terminal = await getRunTerminalStatus(runId, scope);
       return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
 
     },
@@ -6344,6 +6337,18 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "controller_unavailable",
         };
 
+  function summaryControllerFor(scope: PersonScope) {
+    if (!controller) {
+      return null;
+    }
+    const activeController = controller;
+    return {
+      ...activeController,
+      getScheduleForConnection: (connectorId: string, connectorInstanceId: string) =>
+        activeController.getSchedule(scope, connectorId, { connectorInstanceId }),
+    };
+  }
+
   const refConnectorsContext = {
     requireReadAuthority,
     canonicalConnectorKey,
@@ -6367,16 +6372,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
-      getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
-      getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+    getConnectorDetail: (id: string, { scope }: { readonly scope: PersonScope }) =>
+      getConnectorDetail(id, summaryControllerFor(scope), { ownerSubjectId: scope.personId }),
+    getConnectorSummaryForRoute: (
+      routeId: string,
+      { profile, scope }: { readonly profile?: ConnectorSummaryPageProfile; readonly scope: PersonScope }
+    ) => getConnectorSummaryForRoute(routeId, summaryControllerFor(scope), {
+      ...(profile === undefined ? {} : { profile }),
+      ownerSubjectId: scope.personId,
+    }),
+    getFleetHealthVerdict: async (scope: PersonScope) => {
+      const ownerSubjectId = scope.personId;
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
       const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
-      const summaries = await listConnectorSummaries(controller, {
+      const summaries = await listConnectorSummaries(summaryControllerFor(scope), {
         includeRunSummaries: "singleton-active",
         ownerSubjectId,
         visibleConnections: inventory,
@@ -6400,7 +6411,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     invalidateConnectorSummariesCache,
     listConnectorSummaryPage: async (
-      ownerSubjectId: string,
+      scope: PersonScope,
       page: {
         connectorId?: string | readonly string[] | null;
         cursor: unknown;
@@ -6410,6 +6421,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         sourcesVisibility?: boolean;
       }
     ) => {
+      const ownerSubjectId = scope.personId;
+      const summaryController = summaryControllerFor(scope);
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
       // excludes a pure recovered historical fragment BEFORE `LIMIT` via a
@@ -6418,7 +6431,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // (Explore, Add Source, manual upload) omits this and reaches the
       // unfiltered branches below unchanged.
       if (page.sourcesVisibility) {
-        const { inventory, ...envelope } = await listConnectorSourcesSummaryPage(controller, {
+        const { inventory, ...envelope } = await listConnectorSourcesSummaryPage(summaryController, {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
@@ -6441,7 +6454,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         readonly next_cursor: string | null;
       };
       if (page.profile === "identity_inventory") {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -6450,7 +6463,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -6459,7 +6472,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           profile: page.profile,
         });
       } else {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -11210,7 +11223,7 @@ export function createReferenceSchedulerManager({
           // From here the run exists: whatever ends it is the outcome of an attempt.
           opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
-          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.scope.personId);
+          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.scope);
           const terminalData =
             terminalEvent?.data && typeof terminalEvent.data === "object"
               ? (terminalEvent.data as Record<string, unknown>)

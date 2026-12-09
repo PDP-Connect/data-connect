@@ -2310,14 +2310,17 @@ test(
           .filter((schedule) => connectorInstanceIds.includes(schedule.connector_instance_id))
           .map((schedule) => [schedule.connector_instance_id, schedule])
       );
-    const directCalls = { listSchedulesForConnections: 0 };
+    const directCalls = { getScheduleForConnection: 0, listSchedulesForConnections: 0 };
     // The page's batch read fails, so each connection reads its own schedule.
     const directController = {
-      listSchedulesForConnections(connectorInstanceIds: readonly string[]) {
+      getScheduleForConnection(connectorId: string, connectorInstanceId: string) {
+        directCalls.getScheduleForConnection += 1;
+        assert.equal(connectorId, CONNECTOR_ID);
+        return Promise.resolve(byConnection([connectorInstanceId]).get(connectorInstanceId) ?? null);
+      },
+      listSchedulesForConnections() {
         directCalls.listSchedulesForConnections += 1;
-        return connectorInstanceIds.length > 1
-          ? Promise.reject(new Error("the batch read is unavailable"))
-          : Promise.resolve(byConnection(connectorInstanceIds));
+        return Promise.reject(new Error("the batch read is unavailable"));
       },
     };
 
@@ -2325,9 +2328,9 @@ test(
     Date.prototype.toISOString = () => NOW;
     try {
       const before = await listConnectorSummaries(directController);
-      assert.equal(
-        directCalls.listSchedulesForConnections,
-        3,
+      assert.deepEqual(
+        directCalls,
+        { getScheduleForConnection: 2, listSchedulesForConnections: 1 },
         "before: the failed batch, then one direct schedule read per connection"
       );
 

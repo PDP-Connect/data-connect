@@ -244,7 +244,7 @@ test("an unreadable config store records a typed terminal and retries with sched
   const [initial, retry] = launches;
   assert.ok(initial && retry);
   assert.ok(retry.at - initial.at >= 950, "the retry uses the normal one-second backoff");
-  const terminal = await getRunTerminalEvent(initial.runId, "owner_local");
+  const terminal = await getRunTerminalEvent(initial.runId, personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.event_type, "run.failed");
   assert.equal(terminal?.data?.reason, "store_unreadable");
   assert.equal(records[0]?.attempt, 2);
@@ -279,7 +279,7 @@ test("automatic runs skip an invalid revision once and resume when the active re
 
   const [initial] = launches;
   assert.ok(initial);
-  const terminal = await getRunTerminalEvent(initial.runId, "owner_local");
+  const terminal = await getRunTerminalEvent(initial.runId, personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.event_type, "run.failed");
   assert.equal(terminal?.data?.reason, "invalid_active_config");
   assert.ok(String(terminal?.data?.failure_message).includes("Confirm a replacement"));
@@ -349,7 +349,7 @@ test("launch crash before run.started emits a typed launch_failed terminal and l
   await controller.drainActiveRuns(1000);
 
   // The phantom window is closed: a typed terminal event exists.
-  const terminal = await getRunTerminalEvent("run_launch_crash", "owner_local");
+  const terminal = await getRunTerminalEvent("run_launch_crash", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.status, "failed");
   assert.equal(terminal?.data?.reason, "launch_failed");
   assert.equal(terminal?.data?.failure_reason, "launch_failed");
@@ -390,7 +390,7 @@ test("launch-failure terminal message is bounded", async (t) => {
   });
   await controller.drainActiveRuns(1000);
 
-  const terminal = await getRunTerminalEvent("run_launch_bounded", "owner_local");
+  const terminal = await getRunTerminalEvent("run_launch_bounded", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.status, "failed");
   const message = String(terminal?.data?.message);
   assert.ok(message.length <= 501, `message bounded (got length ${message.length})`);
@@ -438,7 +438,7 @@ test("post-spawn rejection with a runtime-recorded terminal event is not double-
   await controller.drainActiveRuns(1000);
 
   assert.equal(countTerminalEvents("run_post_spawn"), 1, "runtime terminal is preserved, no controller duplicate");
-  const terminal = await getRunTerminalEvent("run_post_spawn", "owner_local");
+  const terminal = await getRunTerminalEvent("run_post_spawn", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.data?.reason, "connector_reported_failed", "original runtime reason wins");
   assert.equal(
     (terminal?.data as Record<string, unknown> | undefined)?.connector_instance_id,

@@ -387,7 +387,7 @@ test("watchdog emits a typed run_timed_out terminal spine event for hung run", a
   await new Promise((resolve) => setTimeout(resolve, 300).unref());
 
   // Terminal event must exist.
-  const terminal = await getRunTerminalEvent("run_timeout_event", "owner_local");
+  const terminal = await getRunTerminalEvent("run_timeout_event", OWNER_SCOPE);
   assert.equal(terminal?.status, "failed", "timed-out run must have a failed terminal event");
   assert.equal(terminal?.data?.reason, "run_timed_out", "reason must be run_timed_out");
   assert.equal(terminal?.data?.failure_reason, "run_timed_out");
@@ -433,7 +433,7 @@ test("watchdog does not fire for a run that completes within budget", async (t) 
   assert.equal(watchdogWarn, undefined, "watchdog must not fire for a run that completes within budget");
 
   // No run_timed_out terminal event.
-  const terminal = await getRunTerminalEvent("run_fast", "owner_local");
+  const terminal = await getRunTerminalEvent("run_fast", OWNER_SCOPE);
   // run_fast completes normally (no terminal emitted by fake impl) → terminal may be null
   if (terminal) {
     assert.notEqual(terminal.data?.reason, "run_timed_out", "run_timed_out must not appear for a fast run");
@@ -1043,7 +1043,7 @@ test("awaitRun on a run the watchdog force-finalizes reads the watchdog's own te
 
   await controller.awaitRun(handle.run_id);
 
-  const terminal = await getRunTerminalEvent(handle.run_id, "owner_local");
+  const terminal = await getRunTerminalEvent(handle.run_id, OWNER_SCOPE);
   assert.equal(terminal?.data?.reason, "run_timed_out");
   assert.equal(countTerminalEvents(handle.run_id), 1, "exactly one terminal event — no double-terminalization");
 
@@ -1334,7 +1334,7 @@ test("runWatchdogSettlements drains after an owner cancels a run", async (t) => 
     scope: OWNER_SCOPE,
   });
 
-  const result = await controller.cancelRun("run_drain_cancel", "owner_local");
+  const result = await controller.cancelRun("run_drain_cancel", OWNER_SCOPE);
   assert.equal(result.status, "cancel_requested");
 
   await controller.drainActiveRuns(1000);
