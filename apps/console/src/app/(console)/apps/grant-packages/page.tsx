@@ -12,6 +12,8 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { readPersonLanguage } from "../../history/server-day.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { EmptyState } from "@pdpp/operator-ui/components/empty-state";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -49,10 +51,11 @@ export default async function GrantPackagesIndex() {
   }
 
   const items = result.data;
+  const language = await readPersonLanguage();
   return (
     <RecordroomShellWithPalette>
       <ListPage title="Grant packages" intro="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle.">
-      <Section title={`Packages (${items.length})`}>
+      <Section title={`Packages (${formatCount(items.length, language)})`}>
         {items.length === 0 ? (
           <EmptyState
             hint="Grant packages appear here after a hosted-MCP OAuth flow approves more than one source in a single ceremony, or after a single-source MCP package ceremony."
@@ -62,7 +65,7 @@ export default async function GrantPackagesIndex() {
           <DataList>
             {items.map((pkg) => (
               <li key={pkg.package_id}>
-                <PackageRow pkg={pkg} />
+                <PackageRow language={language} pkg={pkg} />
               </li>
             ))}
           </DataList>
@@ -73,9 +76,9 @@ export default async function GrantPackagesIndex() {
   );
 }
 
-function PackageRow({ pkg }: { pkg: GrantPackageSummary }) {
+function PackageRow({ language, pkg }: { language: string; pkg: GrantPackageSummary }) {
   const href = `/apps/grant-packages/${encodeURIComponent(pkg.package_id)}`;
-  const memberLabel = pkg.member_count === 1 ? "1 source" : `${pkg.member_count} sources`;
+  const memberLabel = countWords(pkg.member_count, { one: "source", other: "sources" }, language);
   return (
     <Link className="block px-3 py-2.5 hover:bg-muted/40" href={href}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">

@@ -10,6 +10,7 @@ import { JSDOM } from "jsdom";
 import test from "node:test";
 import { isCurrentBrowserSubscriptionRegistered, WebPushSettings } from "./web-push-settings.tsx";
 import { describeWebPushUnavailable } from "../lib/web-push-availability.ts";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
@@ -99,6 +100,23 @@ const WEB_PUSH_DETAIL_LIVE_REGION_PATTERN =
   /<div aria-atomic="true" aria-live="polite" role="status">[\s\S]*?Last check: \{status\}[\s\S]*?\{testStatus \? <p/;
 const BANNED_VISIBLE_WORDS = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server|vapid|push api)\b/i;
 
+const subscriptionFixture: WebPushSubscriptionSummary = {
+  created_at: "2026-01-01T00:00:00Z",
+  device_label: "Desk computer",
+  endpoint: "https://push.example/one",
+  endpoint_redacted: null,
+  id: "one",
+  last_failure_at: null,
+  last_failure_reason: null,
+  last_success_at: null,
+  last_used_at: null,
+  owner_subject_id: "owner",
+  platform: null,
+  revoked_at: null,
+  updated_at: "2026-01-01T00:00:00Z",
+  user_agent: null,
+};
+
 function visibleNotificationText(config: { enabled: boolean; object: "web_push_config"; public_key: string | null; unavailable_reason: string | null }, subscriptions: WebPushSubscriptionSummary[]) {
   const markup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions }));
   const document = new JSDOM(markup).window.document;
@@ -148,6 +166,22 @@ test("notification server environment is hidden when the server is ready", () =>
     subscriptions: [],
   }));
   assert.doesNotMatch(markup, /Server setting:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY|PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+});
+
+test("Web Push details group saved subscriptions using the request language", () => {
+  const config = { enabled: true, object: "web_push_config" as const, public_key: "key", unavailable_reason: null };
+  const subscriptions = Array.from({ length: 1_234 }, (_, index) => ({
+    ...subscriptionFixture,
+    id: String(index),
+    endpoint: `https://push.example/${index}`,
+    web_origin: "https://console.example",
+  }));
+  const markup = renderToStaticMarkup(createElement(PersonDateProvider, {
+    settings: { language: "de-DE", zone: 0 },
+    children: createElement(WebPushSettings, { config, subscriptions }),
+  }));
+  const count = />([\d.,]+) saved browser subscriptions\./u.exec(markup)?.[1];
+  assert.equal(count, "1.234");
 });
 
 test("source: dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
@@ -249,22 +283,7 @@ test("notification list states keep visible words plain and show only receiving 
   assert.match(emptyText, /Checking this device/);
   assert.doesNotMatch(emptyText, BANNED_VISIBLE_WORDS);
 
-  const subscription: WebPushSubscriptionSummary = {
-    created_at: "2026-01-01T00:00:00Z",
-    device_label: "Desk computer",
-    endpoint: "https://push.example/one",
-    endpoint_redacted: null,
-    id: "one",
-    last_failure_at: null,
-    last_failure_reason: null,
-    last_success_at: null,
-    last_used_at: null,
-    owner_subject_id: "owner",
-    platform: null,
-    revoked_at: null,
-    updated_at: "2026-01-01T00:00:00Z",
-    user_agent: null,
-  };
+  const subscription = subscriptionFixture;
   const revoked = { ...subscription, endpoint: "https://push.example/revoked", id: "revoked", revoked_at: "2026-01-02T00:00:00Z" };
   const rowsMarkup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions: [subscription, revoked] }));
   const rowsDocument = new JSDOM(rowsMarkup).window.document;

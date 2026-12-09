@@ -137,7 +137,7 @@ test("source titles use the manifest or generic label when the saved name is the
   );
 
   assert.equal(named.displayName, "Reddit");
-  assert.equal(unnamed.displayName, "this data source");
+  assert.equal(unnamed.displayName, "New Source");
 });
 
 function lastRun(status: string): NonNullable<RefConnectorSummary["last_run"]> {
@@ -1985,7 +1985,7 @@ test("non-owner states get no generic sync action in either the row or menu", ()
   }
 });
 
-test("data source rows hide catalog package suffixes", () => {
-  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example (Browser Sign-In)", display_name: "example" }));
+test("data source rows show the name the source supplies", () => {
+  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example", display_name: "example" }));
   assert.equal(row.displayName, "Example");
 });

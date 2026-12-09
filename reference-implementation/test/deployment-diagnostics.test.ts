@@ -1300,9 +1300,9 @@ test("index health names the stuck sources by display name and never by id", () 
     indexState: "stale",
     manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
   });
-  // A source with no display name is still named, by its connector's name, never by the stored id.
+  // A source with no display name is still named, by its connector's name in the shared wording, never by the stored id.
   assert.deepEqual(report.semantic.index.health, {
-    behind_sources: ["A", "unknown"],
+    behind_sources: ["A", "Unknown"],
     cause: null,
     cause_detail: null,
     failed_groups: 3,
@@ -1312,7 +1312,7 @@ test("index health names the stuck sources by display name and never by id", () 
     parked_groups: 1,
     source_failures: [
       { connector_id: "https://test.pdpp.dev/connectors/a", name: "A", reason: "the search model did not respond" },
-      { connector_id: "https://test.pdpp.dev/connectors/unknown", name: "unknown", reason: "Indexing is paused until resumed" },
+      { connector_id: "https://test.pdpp.dev/connectors/unknown", name: "Unknown", reason: "Indexing is paused until resumed" },
     ],
   });
 });
@@ -1356,7 +1356,7 @@ test("index health lists each stuck source once and always names a blocked sourc
     },
     manifests: [],
   });
-  assert.deepEqual(noManifest.semantic.index.health?.behind_sources, ["slack"]);
+  assert.deepEqual(noManifest.semantic.index.health?.behind_sources, ["Slack"]);
 });
 
 test("index health carries the cause when the setup is broken, and is absent when not computed", () => {

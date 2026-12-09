@@ -17,6 +17,7 @@ import ExploreError from "./explore/error.tsx";
 import SchedulesError from "./schedules/error.tsx";
 import SourcesError from "./data-sources/error.tsx";
 import SyncsError from "./sync-history/error.tsx";
+import { markRecordsReadFresh } from "./sources/last-known-read.ts";
 
 const pages = [
   ["Data sources", SourcesError],
@@ -44,7 +45,7 @@ for (const [page, Boundary] of pages) {
     };
     Object.assign(globalThis, globals);
     t.mock.method(console, "error", () => {});
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: new Date("2026-12-01T10:05:00Z") });
 
     const container = window.document.getElementById("root");
     assert.ok(container);
@@ -79,9 +80,13 @@ for (const [page, Boundary] of pages) {
       assert.equal(retry.mock.callCount(), 0, "a deterministic request rejection skips quiet retry");
     }
 
+    if (page === "Data sources") markRecordsReadFresh(Date.now() - 5 * 60_000);
     await act(() => {
       renderError(new Error("Read failed"), catches);
     });
+    if (page === "Data sources") {
+      assert.match(container.textContent ?? "", /Updated 5 minutes ago/);
+    }
     for (const delay of [300, 600, 1200, 2400, 4800]) {
       assert.ok(container.querySelector('[aria-busy="true"]'), "quiet retries show loading placeholders");
       assert.equal(container.querySelector("h1"), null);

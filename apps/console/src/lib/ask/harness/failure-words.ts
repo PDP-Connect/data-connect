@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+export const CHAT_ACCESS_ENDED = "Chat's access ended.";
+export const CHAT_SIGN_IN_AGAIN = "Sign in again to keep going.";
+export const CHAT_ACCESS_ENDED_NOTICE = `${CHAT_ACCESS_ENDED} ${CHAT_SIGN_IN_AGAIN}`;
+
 export type FailureCode =
 	| "could_not_connect"
 	| "model_error"
