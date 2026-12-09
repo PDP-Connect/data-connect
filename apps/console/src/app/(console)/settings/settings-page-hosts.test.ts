@@ -19,6 +19,7 @@ let currentAdmin = true
 let loadedRemoteAccess: Promise<RemoteAccessPage> | null = null
 // Whether the request carries the desktop window's reveal proof cookie.
 let revealProof = false
+let credentialRevealPeopleAllowed = true
 
 // The real settings page and real Section chrome, rendered per host. Replaced:
 // the shell (needs the command-palette context), the data loaders (need a
@@ -40,7 +41,13 @@ function loadPage(): Promise<Page> {
     stub("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
     stub("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairing")
     stub("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
-    stub("./recovery-key-setting.tsx", "RecoveryKeySetting", "recovery-key")
+    const { RecoveryKeySetting } = await import("./recovery-key-setting.tsx")
+    mock.module(new URL("./recovery-key-setting.tsx", import.meta.url).href, {
+      namedExports: {
+        RecoveryKeySetting: (props: React.ComponentProps<typeof RecoveryKeySetting>) =>
+          createElement("div", { "data-widget": "recovery-key" }, createElement(RecoveryKeySetting, props)),
+      },
+    })
     mock.module(
       new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href,
       {
@@ -63,7 +70,7 @@ function loadPage(): Promise<Page> {
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
       namedExports: {
         loadOwnerPasswordSet: async () => true,
-        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: true, isAdmin: currentAdmin, source: "app" }),
+        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed, isAdmin: currentAdmin, source: "app" }),
         loadOwnerPasswordSource: async () => "app",
       },
     })
@@ -126,6 +133,17 @@ test("in the desktop app window a managed desktop host renders the Desktop and V
   assert.match(html, /data-widget="desktop-settings"/)
   assert.match(html, /Recovery code/)
   assert.match(html, /data-widget="recovery-key"/)
+  assert.match(html, /Show recovery code/)
+  assert.match(html, /your saved sign-ins/)
+
+  credentialRevealPeopleAllowed = false
+  try {
+    const shared = await render(true)
+    assert.match(shared, /Show recovery code/)
+    assert.match(shared, /everyone&#x27;s saved sign-ins/)
+  } finally {
+    credentialRevealPeopleAllowed = true
+  }
 })
 
 test("a remote browser hides controls for this computer", async () => {

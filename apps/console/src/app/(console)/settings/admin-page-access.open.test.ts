@@ -96,6 +96,13 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   const password = pageMarkup(await Password({}));
   assert.match(password, /Sign-in is off/);
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
+  await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
+    assert.doesNotMatch(settings, /Show password/);
+    assert.doesNotMatch(password, /Show password|id="owner-password"/);
+  });
+  await t.test("with sign-in off, server Settings has no recovery code section", () => {
+    assert.doesNotMatch(settings, /Recovery code|Show recovery code/);
+  });
   assert.match(pageMarkup(await AddSource({ searchParams: Promise.resolve({}) })), /Add a data source/);
 
   const { default: People } = await import("./people/page.tsx");
