@@ -120,7 +120,6 @@ function SourceUpdateSection({
                   return;
                 }
                 setError(result.message);
-                if (result.reason === "release_changed") router.refresh();
                 return;
               }
               setUpdated(true);

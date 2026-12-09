@@ -72,7 +72,6 @@ test("the update read uses connector identity and names only other data sources"
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     held: null,
-    targetDigest: SNAPSHOT.catalog[0]?.digest,
     otherSources: ["Claude Code personal", "Claude Code work"],
     targetDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     targetVersion: "1.5.0",
