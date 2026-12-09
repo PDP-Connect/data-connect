@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readStoredTime } from "@pdpp/display/date-words";
 import type { requireResolvedPersistedGrantState } from "../auth.ts";
 import { getDb } from "../db.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
@@ -54,6 +55,16 @@ function visibilitySql(scopes: EffectiveFilter[], params: unknown[], postgres: b
   }).join(" OR ");
 }
 
+const DAY_MS = 86_400_000;
+const WEEK_EVENT_PAGE_SIZE = 128;
+
+function eventIsInWeek(text: unknown, week: QuestionWeek): boolean {
+  if (typeof text !== "string") return false;
+  const event = readStoredTime(text);
+  if (event.kind === "instant") return event.ms >= week.startMs && event.ms < week.endMs;
+  return event.kind !== "unreadable" && event.day >= week.startDay && event.day < week.endDay;
+}
+
 export async function projectQuestionSource(
   person: PersonScope,
   entry: VisibleStream,
@@ -65,50 +76,62 @@ export async function projectQuestionSource(
   const time = (expression: string) => postgres
     ? `EXTRACT(EPOCH FROM ${expression}) * 1000`
     : `ROUND((julianday(${expression}) - 2440587.5) * 86400000)`;
-  const params: unknown[] = [personId, entry.connectionId, entry.stream];
+  const scopeParams = [personId, entry.connectionId, entry.stream];
+  const recordsInScope = `FROM records
+    WHERE connector_instance_id = ${parameter(2)} AND stream = ${parameter(3)} AND NOT deleted
+      AND connector_instance_id IN (
+        SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${parameter(1)}
+      )`;
+  const readRows = async <Row extends Record<string, unknown>>(sql: string, binds: unknown[]): Promise<Row[]> =>
+    postgres
+      ? (await postgresQuery<Row>(sql, binds)).rows
+      : getDb().prepare(sql).all<Row>(Object.fromEntries(binds.map((value, index) => [`p${index + 1}`, value])));
+  const params: unknown[] = [...scopeParams];
   const visible = visibilitySql(entry.scopes, params, postgres);
   const eventField = entry.eventField;
   const eventScopes = eventField
     ? entry.scopes.filter(({ fields }) => fields === null || fields.includes(eventField))
     : [];
   let eventTime = "NULL";
-  let eventText = "NULL";
   if (eventField && eventScopes.length) {
     const eventVisible = visibilitySql(eventScopes, params, postgres);
     const field = postgres ? postgresRecordJsonTextExpression(eventField) : sqliteRecordJsonTextExpression(eventField);
-    eventText = `CASE WHEN ${eventVisible} THEN ${field} END`;
     eventTime = `CASE WHEN ${eventVisible} THEN ${time(
       postgres ? postgresGrantTimeExpr(eventField) : `CASE WHEN typeof(${field}) = 'text' THEN ${field} END`,
     )} END`;
   }
-  // A written date belongs to that calendar day. An instant belongs to the reader's local day.
-  const withinWeek = week ? `CASE WHEN event_at IS NULL THEN FALSE
-    WHEN LENGTH(event_text) = 10 THEN event_text >= ${parameter(params.push(week.startDay))}
-      AND event_text < ${parameter(params.push(week.endDay))}
-    ELSE event_at >= ${parameter(params.push(week.startMs))}
-      AND event_at < ${parameter(params.push(week.endMs))} END` : "FALSE";
   const emittedTime = time(postgres ? "emitted_at::timestamptz" : "emitted_at");
-
-  // Union overlapping grants before counting. An event date can only guide
-  // the question when a grant exposes both that record and its event field.
-  const sql = `WITH visible_records AS (
-    SELECT ${eventTime} AS event_at, ${eventText} AS event_text, ${emittedTime} AS emitted_at
-    FROM records
-    WHERE connector_instance_id = ${parameter(2)} AND stream = ${parameter(3)} AND NOT deleted
-      AND connector_instance_id IN (
-        SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${parameter(1)}
-      )
-      AND (${visible})
-  )
-  SELECT MAX(COALESCE(event_at, emitted_at)) AS newest,
-    MAX(CASE WHEN ${withinWeek} THEN 1 ELSE 0 END) AS last_week
-  FROM visible_records HAVING COUNT(*) > 1`;
-  type Result = { newest: string | number | null; last_week: number };
-  const row = postgres
-    ? (await postgresQuery<Result>(sql, params)).rows[0]
-    : getDb().prepare(sql).get<Result>(
-        Object.fromEntries(params.map((value, index) => [`p${index + 1}`, value])),
-      );
+  // Union overlapping grants before counting each readable record once.
+  const [row] = await readRows<{ newest: string | number | null }>(`
+    SELECT MAX(COALESCE(${eventTime}, ${emittedTime})) AS newest
+    ${recordsInScope} AND (${visible}) HAVING COUNT(*) > 1`, params);
   if (!row || row.newest === null) return undefined;
-  return { connectionId: entry.connectionId, label: entry.label, newest: Number(row.newest), eventLastWeek: row.last_week === 1 };
+  const source = { connectionId: entry.connectionId, label: entry.label, newest: Number(row.newest) };
+  if (!week || !eventField || !eventScopes.length) return { ...source, eventLastWeek: false };
+
+  const eventParams: unknown[] = [...scopeParams];
+  const eventVisible = visibilitySql(eventScopes, eventParams, postgres);
+  const eventText = postgres ? postgresRecordJsonTextExpression(eventField) : sqliteRecordJsonTextExpression(eventField);
+  // The written prefix of an explicit instant can differ from its UTC day by at most a day.
+  // Keep that margin and any non-date prefix (such as whitespace) for the shared parser to check.
+  const earliest = new Date(week.startMs - DAY_MS).toISOString().slice(0, 10);
+  const latest = new Date(week.endMs + DAY_MS).toISOString().slice(0, 10);
+  const first = parameter(eventParams.push(earliest));
+  const last = parameter(eventParams.push(latest));
+  const candidates = `SELECT record_key, ${eventText} AS event_text ${recordsInScope}
+    AND (${eventVisible})
+    AND (SUBSTR(${eventText}, 1, 1) NOT BETWEEN '0' AND '9'
+      OR SUBSTR(${eventText}, 1, 10) BETWEEN ${first} AND ${last})`;
+  let after: string | undefined;
+  while (true) {
+    const binds = [...eventParams];
+    const seek = after === undefined ? "" : ` AND record_key > ${parameter(binds.push(after))}`;
+    const page = await readRows<{ record_key: string; event_text: unknown }>(
+      `${candidates}${seek} ORDER BY record_key LIMIT ${WEEK_EVENT_PAGE_SIZE}`, binds);
+    if (page.some(({ event_text }) => eventIsInWeek(event_text, week))) {
+      return { ...source, eventLastWeek: true };
+    }
+    if (page.length < WEEK_EVENT_PAGE_SIZE) return { ...source, eventLastWeek: false };
+    after = page.at(-1)?.record_key;
+  }
 }

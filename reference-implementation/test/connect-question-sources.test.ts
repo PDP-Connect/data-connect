@@ -19,18 +19,22 @@ test("Connect questions use two or more live records visible to this exact regis
     assert.deepEqual(await a.as(path).then(({ body }) => body), { data: [] }, "one record is ineligible");
 
     const recent = "2026-11-24T10:00:00Z";
-    async function ingest(key: string, eventAt: string, copiedAt: string) {
+    async function ingest(key: string, eventAt: string, copiedAt: string, count = 1) {
+      const lines = Array.from({ length: count }, (_, index) => {
+        const recordKey = count === 1 ? key : `${key}_${index}`;
+        return JSON.stringify({
+          data: { id: recordKey, received_at: eventAt, subject: "another message", thread_id: "t_a" },
+          emitted_at: copiedAt,
+          key: recordKey,
+        });
+      });
       const response = await fetch(`${world.rsUrl}/v1/ingest/messages?${new URLSearchParams({
         connector_id: person.connectorId,
         connector_instance_id: person.connectionId,
       })}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${person.ownerToken}`, "Content-Type": "application/x-ndjson" },
-        body: JSON.stringify({
-          data: { id: key, received_at: eventAt, subject: "another message", thread_id: "t_a" },
-          emitted_at: copiedAt,
-          key,
-        }) + "\n",
+        body: `${lines.join("\n")}\n`,
       });
       assert.equal(response.status, 200);
     }
@@ -47,6 +51,17 @@ test("Connect questions use two or more live records visible to this exact regis
       data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: false }],
     }, "today’s event does not make last week eligible");
 
+    for (const [key, eventAt, description] of [
+      ["calendar_day", "2026-11-22", "a written Sunday stays in this week"],
+      ["wall_time", "2026-11-22T00:30:00", "a zone-less Sunday at 00:30 keeps its written day"],
+      ["unreadable", "2026-11-20T24:00:00", "an unreadable event cannot prove last week"],
+    ] as const) {
+      await ingest(`message_a_${key}`, eventAt, recent);
+      assert.deepEqual(await a.as(path).then(({ body }) => body), {
+        data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: false }],
+      }, description);
+    }
+
     await ingest("message_a_week_start", "2026-11-22T08:00:00Z", recent);
     assert.deepEqual(await a.as(path).then(({ body }) => body), {
       data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: false }],
@@ -56,10 +71,12 @@ test("Connect questions use two or more live records visible to this exact regis
       data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: true }],
     }, "Sunday belongs to last week for the UK reader");
 
-    await ingest("message_a_last_week", "2026-11-22T07:59:59Z", recent);
+    // Put more than one page of this-week candidates before the qualifying instant.
+    await ingest("message_a_first_page", "2026-11-22T00:30:00", recent, 129);
+    await ingest("message_a_last_week", " 2026-11-22T00:30:00Z", recent);
     assert.deepEqual(await a.as(path).then(({ body }) => body), {
       data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: true }],
-    }, "Saturday night in the reader's zone is part of last week");
+    }, "the same clock with a zone is Saturday in Pacific time, even after a full page of civil Sundays");
     assert.deepEqual(await b.as(path).then(({ body }) => body), { data: [] });
 
     const registration = await a.as("/oauth/register", {
