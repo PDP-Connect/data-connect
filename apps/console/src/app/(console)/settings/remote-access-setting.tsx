@@ -83,6 +83,10 @@ import { ValueReading } from "./value-reading.tsx";
 import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { readSameWifiPauseReason } from "../lib/same-wifi-paused.ts";
 
+// The desktop preserves the Console URL across a managed stack restart, even if
+// the origin changes. This marker opens the list only: it carries no way or approval.
+const CHOOSE_REMOTE_ACCESS_WAY = "choose-remote-access-way";
+
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
 type Operation = {
@@ -293,7 +297,12 @@ export function RemoteAccessSetting({
   // when preparation starts for one. After that a catalog poll changes only
   // which way carries the Recommended badge, never the way being prepared.
   const [pinned, setPinned] = useState<string | null>(null);
-  const [chooseWayManually, setChooseWayManually] = useState(false);
+  // The server render cannot read the browser URL. Do not choose a default until
+  // the first client read, or a remount could prepare it ahead of the marker.
+  const [chooseWayManually, setChooseWayManually] = useState<boolean | null>(null);
+  useEffect(() => {
+    setChooseWayManually(new URLSearchParams(window.location.search).get(CHOOSE_REMOTE_ACCESS_WAY) === "1");
+  }, []);
   // Ways whose own setup ended blocked on an administrator step.
   const [blocks, setBlocks] = useState<Blocks>({});
   // Why the console moved off a way the owner was on.
@@ -621,7 +630,7 @@ export function RemoteAccessSetting({
   const pinnedWay = inventory && pinned ? inventory.providers.find((item) => item.providerId === pinned) : undefined;
   // Once a way is selected it stays selected: if the computer can no longer run it, the page shows it blocked
   // with the reason. Moving to another way is the person's choice, never the page's.
-  const way = pinnedWay ?? (pinned === null && !chooseWayManually ? recommended : undefined);
+  const way = pinnedWay ?? (pinned === null && chooseWayManually === false ? recommended : undefined);
   const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
@@ -1253,14 +1262,12 @@ export function RemoteAccessSetting({
   async function turnOffPausedLan(showWays: boolean) {
     if (!host.known || !host.value.lanPaused) return;
     await turnOff(async () => {
-      const updated = await send<HostSettings>("/host-settings", {
-        expectedRevision: host.value.revision,
-        mode: "off",
-        port: null,
-        acknowledgeDisconnect: true,
-      });
-      if (showWays && updated.mode === "off") {
-        // Off confirms the old way stopped, not permission to prepare another way.
+      if (showWays) {
+        // Record view-only intent before writing Off: the desktop can restart
+        // the page before this request returns, including when the reply is lost.
+        const url = new URL(window.location.href);
+        url.searchParams.set(CHOOSE_REMOTE_ACCESS_WAY, "1");
+        window.history.replaceState(window.history.state, "", url);
         selection.current += 1;
         turnOnAfterCheck.current = null;
         shownReview.current = null;
@@ -1270,6 +1277,12 @@ export function RemoteAccessSetting({
         setChanged(null);
         setChooseWayManually(true);
       }
+      const updated = await send<HostSettings>("/host-settings", {
+        expectedRevision: host.value.revision,
+        mode: "off",
+        port: null,
+        acknowledgeDisconnect: true,
+      });
       setHost({ known: true, value: updated });
     });
   }
@@ -1369,7 +1382,7 @@ export function RemoteAccessSetting({
     (state.journalUnreadable ?? 0) > 0;
   const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
   // Under the list when the list is on screen, so the selected way always has its block there; else where it always was.
-  const actionAreaShown = !lanPaused && idle && (!passwordMissing || chooseWayManually) && !(operation && outcome === "did-not-turn-on");
+  const actionAreaShown = !lanPaused && idle && (!passwordMissing || chooseWayManually === true) && !(operation && outcome === "did-not-turn-on");
   const recoveryBlock = recoveryPending || recoveryBlocked;
   const recoveryNotice = (
     <>

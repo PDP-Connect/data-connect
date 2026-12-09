@@ -2462,10 +2462,10 @@ export interface DeploymentDiagnostics {
 /** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
 export const SERVER_ADDRESS_READ_MS = 5000;
 
-export type ServerAddressResponse = Pick<DeploymentDiagnostics, "mcp_resource"> & {
-  you_run_this_server?: boolean;
-  same_wifi_paused?: SameWifiPauseReason;
-};
+export type ServerAddressResponse = { you_run_this_server?: boolean } & (
+  | { mcp_resource: string | null; same_wifi_paused?: never }
+  | { mcp_resource?: never; same_wifi_paused: SameWifiPauseReason }
+);
 
 /**
  * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment

@@ -478,9 +478,8 @@ export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): 
       res.set("Cache-Control", "no-store");
       res.json({
         object: "server_address",
-        mcp_resource: resource,
         you_run_this_server: youRunThisServer,
-        ...(sameWifiPaused ? { same_wifi_paused: sameWifiPaused } : {}),
+        ...(sameWifiPaused ? { same_wifi_paused: sameWifiPaused } : { mcp_resource: resource }),
       });
     } catch (err) {
       ctx.handleError(res, err);

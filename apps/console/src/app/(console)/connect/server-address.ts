@@ -22,9 +22,13 @@ type AddressDiagnostics = Pick<ServerAddressResponse, "mcp_resource" | "same_wif
 
 export function classifyServerAddress(diagnostics: AddressDiagnostics | null): ServerAddress {
   const resource = diagnostics?.mcp_resource;
-  if (typeof resource !== "string") {
-    return { kind: "unknown" };
+  if (resource === undefined) {
+    // The reference server attributes the pause to its selected address; it
+    // returns the reason instead of that address, never both.
+    const sameWifiPaused = readSameWifiPauseReason(diagnostics?.same_wifi_paused);
+    if (sameWifiPaused !== undefined) return { kind: "unknown", sameWifiPaused };
   }
+  if (typeof resource !== "string") return { kind: "unknown" };
   const url = URL.parse(resource);
   if (!url?.pathname.endsWith("/mcp") || url.search || url.hash) {
     return { kind: "unknown" };
@@ -34,9 +38,6 @@ export function classifyServerAddress(diagnostics: AddressDiagnostics | null): S
     return { kind: "public", address: url.origin, mcpUrl: resource };
   }
   if (reach === "this-computer") {
-    // The member-safe response binds its pause to this selected fallback; never infer it from a local address.
-    const sameWifiPaused = readSameWifiPauseReason(diagnostics?.same_wifi_paused);
-    if (sameWifiPaused !== undefined) return { kind: "unknown", sameWifiPaused };
     return { kind: "this-computer", address: url.origin, mcpUrl: resource };
   }
   return { kind: "unknown" };

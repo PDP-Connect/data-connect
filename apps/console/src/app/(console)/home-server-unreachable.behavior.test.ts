@@ -32,7 +32,7 @@ mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: {
   listOwnerIssuedClients: async () => list(),
   getServerAddress: async () => {
     serverAddressReads++;
-    return { mcp_resource: "http://127.0.0.1:18700/mcp", same_wifi_paused: "no_network", you_run_this_server: true };
+    return { same_wifi_paused: "no_network", you_run_this_server: true };
   },
 } });
 mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
@@ -63,7 +63,7 @@ test("Home does not read or project a Same Wi-Fi pause", async () => {
   serverAddressReads = 0;
   const data = await homeData({});
   assert.equal(serverAddressReads, 0);
-  assert.doesNotMatch(JSON.stringify(data) ?? "", /same_wifi_paused|Same Wi-Fi only|not on a network right now/);
+  assert.doesNotMatch(JSON.stringify(data) ?? "", /same_wifi_paused|Same Wi-Fi only|network DataConnect can use/);
 });
 
 test("Home says it could not reach the server when its reads got no answer at all", async () => {

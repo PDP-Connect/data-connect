@@ -462,9 +462,10 @@ function visibleText(container: Element): string {
 async function withScreen<T>(
   handler: Handler,
   run: (screen: { container: Element; act: typeof act; settle: () => Promise<void> }) => Promise<T>,
-  technical = false
+  technical = false,
+  url = "http://localhost"
 ): Promise<T> {
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  const dom = new JSDOM('<div id="root"></div>', { url });
   Object.assign(globalThis, {
     React,
     window: dom.window,
@@ -531,7 +532,7 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
 });
 
 const pausedWords = [
-  ["no_network", "This computer is not on a network right now. “Same Wi-Fi only” turns back on by itself when it is."],
+  ["no_network", "This computer is not on a network DataConnect can use for “Same Wi-Fi only” right now. It turns back on by itself when it is."],
   ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
 ] as const;
 
@@ -568,7 +569,7 @@ for (const choice of ["Turn off", "Choose another way"]) {
     };
     await withScreen(handler, async ({ container, act, settle }) => {
       await settle();
-      assert.deepEqual(calls, [], "the paused screen must not prepare or start another route");
+      assert.equal(calls.length, 0, "the paused screen must not prepare or start another route");
       const button = [...container.querySelectorAll<HTMLButtonElement>("button")]
         .find((item) => item.textContent === choice);
       assert.ok(button);
@@ -576,12 +577,56 @@ for (const choice of ["Turn off", "Choose another way"]) {
       await settle();
       const off = { url: "/host-settings", body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true } };
       assert.deepEqual(calls.find((call) => call.url === "/host-settings"), off);
-      assert.doesNotMatch(visibleText(container), /This computer is not on a network right now/);
+      assert.doesNotMatch(visibleText(container), /not on a network DataConnect can use/);
       if (choice === "Choose another way") {
         assert.ok(container.querySelector('[aria-label="Turn on remote access"] input[type="radio"]'));
         assert.deepEqual(calls, [off], "choosing to see ways must not prepare or start any route");
       }
     });
+  });
+}
+
+for (const passwordSet of [true, false]) {
+  test(`Choose another way survives the desktop remount without preparing a way (password ${passwordSet ? "set" : "missing"})`, async () => {
+    const writes: string[] = [];
+    let paused = true;
+    let pathAtOff = "";
+    const fallback = readyWorld({ "/state": ok({ routes: [], reasons: {}, starting: false, passwordSet }) });
+    const handler: Handler = (url, body) => {
+      if (body) writes.push(url);
+      if (url !== "/host-settings") return fallback(url, body);
+      if (body) {
+        assert.equal(body.mode, "off");
+        const { pathname, search, hash } = window.location;
+        pathAtOff = pathname + search + hash;
+        paused = false;
+        return ok({ ...host.value, revision: "off-h2" });
+      }
+      return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: "no_network" } } : host);
+    };
+    const offeredWays = (container: Element) => [
+      ...container.querySelectorAll<HTMLInputElement>('[aria-label="Turn on remote access"] input[type="radio"]'),
+    ].map(({ value, checked }) => ({ value, checked }));
+    const beforeRestart = await withScreen(handler, async ({ container, act, settle }) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === "Choose another way");
+      assert.ok(button);
+      await act(async () => button.click());
+      await settle();
+      const ways = offeredWays(container);
+      assert.ok(ways.length > 0, "the list is open");
+      assert.ok(ways.every(({ checked }) => !checked), "Off did not choose another way");
+      return ways;
+    }, false, "http://localhost/settings/remote-access?keep=1#remote-access");
+    // withScreen unmounts and closes the old document. Recreate the URL the
+    // desktop captured at the write, on a different origin like a new port.
+    const returnUrl = new URL(pathAtOff, "http://127.0.0.1:19541");
+    assert.equal(returnUrl.searchParams.get("keep"), "1");
+    assert.equal(returnUrl.hash, "#remote-access");
+    await withScreen(handler, async ({ container, settle }) => {
+      await settle();
+      assert.deepEqual(offeredWays(container), beforeRestart, "same list and no new selection after the remount");
+      assert.deepEqual(writes, ["/host-settings"], "no draft, setup or route starts without another choice");
+    }, false, returnUrl.href);
   });
 }
 

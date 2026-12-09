@@ -4680,27 +4680,33 @@ fn remote_access_restart_needed(
 
 async fn apply_remote_access_observation<RestartFuture>(
     current: RemoteAccessConfig,
-    last_observed: &mut RemoteAccessConfig,
+    last_applied: &mut Option<RemoteAccessConfig>,
     running_lan: Option<&LanLaunchState>,
     restart: impl FnOnce() -> RestartFuture,
 ) -> Result<(), String>
 where
     RestartFuture: std::future::Future<Output = Result<(), String>>,
 {
-    let needs_restart = remote_access_restart_needed(&current, last_observed, running_lan);
-    *last_observed = current;
+    let needs_restart = match last_applied.as_ref() {
+        Some(previous) => remote_access_restart_needed(&current, previous, running_lan),
+        None => true,
+    };
     if needs_restart {
+        // A failed restart can leave no stack to compare on the next tick.
+        // Keep recovery pending until the replacement has actually started.
+        *last_applied = None;
         restart().await?;
     }
+    *last_applied = Some(current);
     Ok(())
 }
 
 pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut last_applied = load_remote_access_config(&app).unwrap_or_else(|error| {
+        let mut last_applied = Some(load_remote_access_config(&app).unwrap_or_else(|error| {
             log::warn!("Remote-access config watcher could not seed its baseline: {error}");
             off_remote_access_config()
-        });
+        }));
         loop {
             tokio::time::sleep(REMOTE_ACCESS_CONFIG_POLL_INTERVAL).await;
             // `Quitting` is absorbing: without this the watcher can see a
@@ -8276,12 +8282,13 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 console.env.vars.get(OsStr::new("HOSTNAME")).cloned(),
             )
         };
-        let mut last_observed = sample();
-        let mut running = LanLaunchState::from_config(&last_observed);
+        let initial = sample();
+        let mut running = LanLaunchState::from_config(&initial);
         assert_eq!(
-            child_settings(&last_observed),
+            child_settings(&initial),
             (Some("no_network".into()), Some("127.0.0.1".into())),
         );
+        let mut last_applied = Some(initial);
 
         for (address, reason, bind) in [
             ("203.0.113.4", Some("public_address"), "127.0.0.1"),
@@ -8291,17 +8298,79 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             let next = sample();
             let prior_running = running.clone();
             apply_remote_access_observation(
-                next.clone(), &mut last_observed, Some(&prior_running), || {
+                next.clone(), &mut last_applied, Some(&prior_running), || {
                     assert_eq!(child_settings(&next), (reason.map(OsString::from), Some(bind.into())));
                     running = LanLaunchState::from_config(&next);
                     std::future::ready(Ok(()))
                 },
             ).await.unwrap();
             assert_eq!(running, LanLaunchState::from_config(&next), "watcher must restart");
-            assert!(!remote_access_restart_needed(&next, &last_observed, Some(&running)));
+            assert_eq!(last_applied.as_ref(), Some(&next));
+            assert!(!remote_access_restart_needed(&next, last_applied.as_ref().unwrap(), Some(&running)));
         }
         assert_eq!(running.bind_host.as_deref(), Some("192.168.20.4"));
         assert_eq!(running.pause_reason, None);
+    }
+
+    #[tokio::test]
+    async fn watcher_retries_failed_lan_recovery_on_a_steady_address() {
+        use crate::remote_access::{resolve_stored_remote_access_config, RemoteAccessPosture};
+
+        let saved = RemoteAccessConfig {
+            posture: RemoteAccessPosture::MyDevicesOnly,
+            ..off_remote_access_config()
+        };
+        let paused = resolve_stored_remote_access_config(saved.clone(), || None).unwrap();
+        let address = "192.168.20.4".parse().unwrap();
+        let sample = || resolve_stored_remote_access_config(saved.clone(), || Some(address)).unwrap();
+        let current = sample();
+
+        // Exercise both a fresh address and a steady observation that disagrees
+        // with the still-running loopback listener.
+        for initial in [paused.clone(), current.clone()] {
+            let mut last_applied = Some(initial);
+            let mut running = Some(LanLaunchState::from_config(&paused));
+            let mut attempts = 0;
+            let previous = running.clone();
+            let failure = apply_remote_access_observation(
+                current.clone(),
+                &mut last_applied,
+                previous.as_ref(),
+                || {
+                    attempts += 1;
+                    // Like the real restart, teardown happens before startup.
+                    running = None;
+                    std::future::ready(Err("transient startup failure".to_string()))
+                },
+            )
+            .await;
+            assert_eq!(failure, Err("transient startup failure".to_string()));
+            assert!(running.is_none());
+
+            let next = sample();
+            assert_eq!(next, current, "the route did not change after the failure");
+            let previous = running.clone();
+            apply_remote_access_observation(next.clone(), &mut last_applied, previous.as_ref(), || {
+                attempts += 1;
+                running = Some(LanLaunchState::from_config(&next));
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap();
+            assert_eq!(attempts, 2, "the steady tick must retry");
+            assert_eq!(
+                running.as_ref().and_then(|state| state.bind_host.as_deref()),
+                Some("192.168.20.4"),
+            );
+            assert_eq!(running.as_ref().and_then(|state| state.pause_reason), None);
+            assert_eq!(last_applied.as_ref(), Some(&next));
+
+            apply_remote_access_observation(next, &mut last_applied, running.as_ref(), || {
+                std::future::ready(Err("steady stack should not restart again".to_string()))
+            })
+            .await
+            .unwrap();
+        }
     }
 
     /// A reading that proved the origin reaches this console, taken at
