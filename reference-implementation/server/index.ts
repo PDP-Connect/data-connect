@@ -8737,8 +8737,17 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
-    listConnectorDefinitionFacts: async (req: ReqLike) =>
-      listConnectorDefinitionFacts(isLiveAdmin(await createPeopleStore().findBySubject(getOwnerTokenSubjectId(req)))),
+    listConnectorDefinitionFacts: async (req: ReqLike) => {
+      // Templates remain available to members; only a checked admin bearer can see removal controls.
+      const checked = await resolveReadAuthority(
+        { people: createPeopleStore(), readSession: async () => null },
+        { purpose: "server_page_by_bearer", req: { headers: req.headers ?? {}, tokenInfo: req.tokenInfo ?? null }, source: "request" },
+      );
+      return listConnectorDefinitionFacts(
+        checked.ok && isMintedReadAuthority(checked.authority) && checked.authority.access === "server_pages_only" &&
+        checked.authority.reader.kind === "admin_owner_bearer"
+      );
+    },
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
