@@ -177,6 +177,19 @@ async function measure(page: Page, options: { reach: boolean; top: boolean }): P
 async function tickASource(page: Page) {
   await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
   await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/**
+ * Each tick changes the bar's line, and the page re-measures the bar after it resizes. Wait, frame by frame, until
+ * its pinned or flow state is the one the shared rule gives for its current height.
+ */
+async function barSettled(page: Page) {
+  await page.waitForFunction(`(() => {
+    const approvalBarPinned = ${approvalBarPinned.toString()};
+    const bar = document.querySelector(".hosted-ui-consent-pair");
+    return bar.dataset.approvalBar === (approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow");
+  })()`, undefined, { polling: "raf" });
 }
 
 for (const size of SIZES) {

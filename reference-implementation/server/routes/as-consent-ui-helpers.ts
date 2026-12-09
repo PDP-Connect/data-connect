@@ -3701,11 +3701,14 @@ export async function renderHostedMcpSourceSelection(
   const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
     (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
   ).join("")}.</noscript>`;
+  // The tick ends the scrolling part of the page, after every fact, directly above the bar. It stays out of the bar so
+  // the pinned bar keeps its size, and out of the form's grid so the bar still follows the scroller; while it is not
+  // ticked the bar's own line says to tick it.
+  const confirmTick = rows.length
+    ? `<label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>`
+    : "";
   const submit = rows.length
-    ? // The tick sits in the page just above the bar, so the pinned bar keeps its size; while it is not ticked the
-      // bar's own line says to tick it.
-      `<label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>
-        <div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
+    ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
           <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
@@ -4450,7 +4453,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
 
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
-              ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
+              ${rows.length ? `${requestDetails}${policyLinks}${confirmTick}</div>` : ""}
               ${submit}
             </form>
             ${rows.length ? "" : `${requestDetails}${policyLinks}`}
