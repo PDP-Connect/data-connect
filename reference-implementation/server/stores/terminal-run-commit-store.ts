@@ -398,11 +398,11 @@ export async function findTerminalRunReceipt(scope: PersonScope, input: Terminal
     ).rows[0];
   } else {
     const sqFilter = sqlitePersonConnectionFilter(scope, "connector_instance_id");
-    existing = getDb()
-      .prepare<unknown[], { data_json: string }>(
+    existing = (getDb()
+      .prepare(
         `SELECT data_json FROM spine_events WHERE event_id = ? AND connector_instance_id = ? AND ${sqFilter.sql} LIMIT 1`
       )
-      .get(eventId, input.connectorInstanceId, ...sqFilter.binds) ?? undefined;
+      .get(eventId, input.connectorInstanceId, ...sqFilter.binds) as { data_json: string } | undefined) ?? undefined;
   }
   if (!existing) {
     return null;
@@ -519,11 +519,11 @@ export async function commitLegacyTerminalCollection(
   db.exec("BEGIN IMMEDIATE");
   try {
     const sqFilter = sqlitePersonConnectionFilter(scope, "connector_instance_id");
-    const existing = db
-      .prepare<unknown[], { data_json: unknown }>(
+    const existing = (db
+      .prepare(
         `SELECT data_json FROM spine_events WHERE event_id = ? AND connector_instance_id = ? AND ${sqFilter.sql} LIMIT 1`
       )
-      .get(input.event.event_id, input.connectorInstanceId, ...sqFilter.binds) ?? undefined;
+      .get(input.event.event_id, input.connectorInstanceId, ...sqFilter.binds) as { data_json: unknown } | undefined) ?? undefined;
     if (replayed(existing)) {
       db.exec("COMMIT");
       return { replayed: true };

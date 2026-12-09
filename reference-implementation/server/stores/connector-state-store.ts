@@ -426,7 +426,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
                    updated_at = EXCLUDED.updated_at, manifest_generation = EXCLUDED.manifest_generation`,
               [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation, grantInsertFilter.param]
             );
-            if (grantResult.rowCount === 0) throw new Error(`grant_connector_state insert rejected for person`);
+            if ((grantResult as { rowCount?: number | null }).rowCount === 0) throw new Error(`grant_connector_state insert rejected for person`);
             continue;
           }
           const stateInsertFilter = postgresPersonConnectionFilter(personScope, 8, "$2");
@@ -449,7 +449,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
               stateInsertFilter.param,
             ]
           );
-          if (stateResult.rowCount === 0) throw new Error(`connector_state insert rejected for person`);
+          if ((stateResult as { rowCount?: number | null }).rowCount === 0) throw new Error(`connector_state insert rejected for person`);
         }
       });
       return getState(personScope, { connectorId, connectorInstanceId, grantId });

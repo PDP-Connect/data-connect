@@ -125,14 +125,6 @@ interface AdvancedRevision {
 // current storage epoch, else the newest issued sequence (with no run id). The
 // marker moves when that sequence is at least the highest observed one. The
 // caller's revision UPDATE already holds the connection row lock.
-const RUN_ORDER_OBSERVATION = `SELECT COALESCE(rs.run_sequence, ci.run_sequence_issued) AS seq,
-                rs.run_id AS run_id, rs.run_sequence AS run_sequence, ci.storage_epoch AS storage_epoch
-           FROM connector_instances ci
-           LEFT JOIN collection_run_sequences rs
-             ON rs.connector_instance_id = ci.connector_instance_id
-            AND rs.run_id = $RUN
-            AND rs.storage_epoch = ci.storage_epoch
-          WHERE ci.connector_instance_id = $CI`;
 
 function readEpoch(value: unknown): number {
   const epoch = readCollectionRevision(value);
@@ -225,10 +217,14 @@ export function advanceSqliteCollectionRevisionInTransaction(
     | undefined;
   const advanced = advancedRevision(
     row,
-    () =>
-      db
-        .prepare(`SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ? AND ${filter.sql}`)
-        .get(connectorInstanceId, ...filter.binds) !== undefined,
+    () => {
+      const existsFilter = sqlitePersonConnectionFilter(scope);
+      return (
+        db
+          .prepare(`SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ? AND ${existsFilter.sql}`)
+          .get(connectorInstanceId, ...existsFilter.binds) !== undefined
+      );
+    },
     connectorInstanceId,
     input.event
   );
@@ -237,8 +233,17 @@ export function advanceSqliteCollectionRevisionInTransaction(
   }
   const observation = runOrderObservation(
     db
-      .prepare(RUN_ORDER_OBSERVATION.replace("$RUN", "?").replace("$CI", "?"))
-      .get(input.runId ?? null, connectorInstanceId) as RunOrderObservationRow | undefined,
+      .prepare(
+        `SELECT COALESCE(rs.run_sequence, ci.run_sequence_issued) AS seq,
+                rs.run_id AS run_id, rs.run_sequence AS run_sequence, ci.storage_epoch AS storage_epoch
+           FROM connector_instances ci
+           LEFT JOIN collection_run_sequences rs
+             ON rs.connector_instance_id = ci.connector_instance_id
+            AND rs.run_id = ?
+            AND rs.storage_epoch = ci.storage_epoch
+          WHERE ci.connector_instance_id = ? AND ${filter.sql}`
+      )
+      .get(input.runId ?? null, connectorInstanceId, ...filter.binds) as RunOrderObservationRow | undefined,
     connectorInstanceId,
     input.event
   );
@@ -291,21 +296,29 @@ export async function advancePostgresCollectionRevisionInTransaction(
   if (!advanced) {
     return null;
   }
-  const observed = await client.query(RUN_ORDER_OBSERVATION.replace("$RUN", "$1").replace("$CI", "$2"), [
-    input.runId ?? null,
-    connectorInstanceId,
-  ]);
+  const runOrderFilter = postgresPersonConnectionFilter(scope, 3);
+  const observed = await client.query(
+    `SELECT COALESCE(rs.run_sequence, ci.run_sequence_issued) AS seq,
+            rs.run_id AS run_id, rs.run_sequence AS run_sequence, ci.storage_epoch AS storage_epoch
+       FROM connector_instances ci
+       LEFT JOIN collection_run_sequences rs
+         ON rs.connector_instance_id = ci.connector_instance_id
+        AND rs.run_id = $1
+        AND rs.storage_epoch = ci.storage_epoch
+      WHERE ci.connector_instance_id = $2 AND ${runOrderFilter.sql}`,
+    [input.runId ?? null, connectorInstanceId, runOrderFilter.param]
+  );
   const observation = runOrderObservation(
     observed.rows[0] as RunOrderObservationRow | undefined,
     connectorInstanceId,
     input.event
   );
-  const runOrderFilter = postgresPersonConnectionFilter(scope, 6);
+  const runOrderUpdateFilter = postgresPersonConnectionFilter(scope, 6);
   await client.query(
     `UPDATE connector_instances
         SET run_order_sequence = $1, run_order_event = $2, run_order_run_id = $3, run_order_revision = $4
-      WHERE connector_instance_id = $5 AND run_order_sequence <= $1 AND ${runOrderFilter.sql}`,
-    [observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId, runOrderFilter.param]
+      WHERE connector_instance_id = $5 AND run_order_sequence <= $1 AND ${runOrderUpdateFilter.sql}`,
+    [observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId, runOrderUpdateFilter.param]
   );
   return { ...advanced, runSequence: observation.runSequence, storageEpoch: observation.storageEpoch };
 }
@@ -714,8 +727,10 @@ export async function readLocalCoverageRevisionFences(
   // the proof is judged against come from one snapshot. The proof run is the
   // run the run-order marker names, and the manifest is read only when that
   // marker is a terminal run.
-  const select = (casts: { readonly json: string; readonly revision: string }, runTerminal: string) =>
-    `SELECT ci.connector_instance_id, ci.collection_revision${casts.revision} AS collection_revision,
+  const select = (casts: { readonly json: string; readonly revision: string }, runTerminal: string) => {
+    // Guard: ensure the caller's scope is valid before building SQL for a person-scoped table.
+    sqlitePersonConnectionFilter(scope, "ci.connector_instance_id");
+    return `SELECT ci.connector_instance_id, ci.collection_revision${casts.revision} AS collection_revision,
             ci.collection_revision_event, ci.collection_revision_run_id, ci.collection_revision_at,
             ci.run_order_sequence${casts.revision} AS run_order_sequence, ci.run_order_event,
             ci.run_order_run_id, ci.run_order_revision${casts.revision} AS run_order_revision,
@@ -733,6 +748,7 @@ export async function readLocalCoverageRevisionFences(
          ON rh.connector_instance_id = ci.connector_instance_id
         AND rh.run_id = ci.run_order_run_id
         AND ci.run_order_event = ${runTerminal}`;
+  };
   if (isPostgresStorageBackend()) {
     const pgFilter = postgresPersonConnectionFilter(scope, 3, "ci.connector_instance_id");
     const result = await postgresQuery<Row>(

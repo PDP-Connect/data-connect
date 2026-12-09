@@ -61,21 +61,21 @@ eachBackend("collector-state: issueCollectionRunSequence is confined to the call
 
   // Person A issues a sequence on their own connection — must succeed.
   const seqA = await issueCollectionRunSequence(PERSON_A, {
-    connectorId: "connector_x",
     connectorInstanceId: "conn_a",
+    deviceId: "device_a",
     runId: "run-a-1",
-    at: NOW,
+    sourceInstanceId: "src_a",
   });
-  assert.ok(seqA.runSequence !== null, "person A gets a run sequence on their own connection");
+  assert.ok(seqA.issued != null, "person A gets a run sequence on their own connection");
 
   // Person A must not issue a sequence on person B's connection — must throw.
   await assert.rejects(
     () =>
       issueCollectionRunSequence(PERSON_A, {
-        connectorId: "connector_x",
         connectorInstanceId: "conn_b",
+        deviceId: "device_b",
         runId: "run-b-via-a",
-        at: NOW,
+        sourceInstanceId: "src_b",
       }),
     "person A cannot issue a run sequence against person B's connection"
   );
@@ -122,7 +122,7 @@ eachBackend("collector-state: connector state reads are confined to the caller's
     connectorId: "connector_x",
     connectorInstanceId: "conn_a",
   });
-  assert.deepEqual(stateA.streams, {}, "person A sees no streams on their own connection");
+  assert.deepEqual(stateA.state, {}, "person A sees no streams on their own connection");
 
   // Person A must not read person B's state.
   await assert.rejects(
@@ -156,5 +156,5 @@ eachBackend("collector-state: connector state writes are confined to the caller'
     connectorId: "connector_x",
     connectorInstanceId: "conn_b",
   });
-  assert.deepEqual(stateB.streams, {}, "person B's state is not contaminated");
+  assert.deepEqual(stateB.state, {}, "person B's state is not contaminated");
 });
