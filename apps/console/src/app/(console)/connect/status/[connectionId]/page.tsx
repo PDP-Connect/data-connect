@@ -13,6 +13,7 @@ import {
   listAppAccess,
   listConnectorSummaries,
   RefNotFoundError,
+  type RefManualStartAdmission,
   RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
@@ -61,6 +62,16 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId, profile: "retained_count_summary" }));
   const row = read.available ? read.data.data.find((record) => record.connection_id === connectionId) : undefined;
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
+}
+
+/**
+ * The server's answer to "would a manual start be admitted now?" for this connection, from the same summary the source
+ * page and the list read. `undefined` when it could not be read (unknown, not refused); `null` when the server gave none.
+ */
+async function readManualStart(connectionId: string): Promise<RefManualStartAdmission | null | undefined> {
+  const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId }));
+  if (!read.available) return undefined;
+  return read.data.data.find((record) => record.connection_id === connectionId)?.manual_start ?? null;
 }
 
 /** The registrations, or null when the server could not give them. */
@@ -206,16 +217,21 @@ export default async function ConnectionSetupStatusPage({
   const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
-  const [nameRead, retained, noApp] = await Promise.all([
+  // Only an outcome that may offer a retry needs to know whether the server would admit one.
+  const mayOfferRetry = status.status === "active" && !status.running;
+  const [nameRead, retained, noApp, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length ? noAppConnected(readRegistrations) : false,
+    mayOfferRetry ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
+    manualStart,
+    now: new Date(),
     hasRetainedRecords: retained,
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],

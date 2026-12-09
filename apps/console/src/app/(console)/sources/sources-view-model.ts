@@ -70,7 +70,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartRefused, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -163,6 +163,8 @@ export interface SourceInstanceView {
    * `false`, never a guess.
    */
   connectorNotInstalled: boolean;
+  /** The server refused a manual start (`manual_start.admitted === false`); the one fact that hides the menu's "Sync now". */
+  manualStartRefused: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -382,7 +384,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere) {
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartRefused) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {
@@ -656,6 +658,8 @@ export function toSourceInstanceView(
     language?: string;
     now?: Date;
     offset?: number;
+    /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -718,7 +722,7 @@ export function toSourceInstanceView(
   const manifest = options.manifests
     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
     : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -787,6 +791,7 @@ export function toSourceInstanceView(
     connectorId,
     connectorInstanceId,
     connectorNotInstalled,
+    manualStartRefused: manualStartRefused(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
@@ -917,6 +922,7 @@ export function toSourcesView(
     language?: string;
     now?: Date;
     offset?: number;
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
