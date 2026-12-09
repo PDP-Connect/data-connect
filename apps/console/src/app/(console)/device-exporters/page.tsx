@@ -29,6 +29,9 @@ import { revokeUnusedDeviceExportersAction } from "./actions.ts"
 import { CollectorList } from "./collector-list.tsx"
 import { buildCollectorPractice } from "./collector-model.ts"
 
+// Both the server markup and the client read device ages against this request’s clock.
+const requestTime = () => Date.now()
+
 export const metadata = {
   title: "Collectors on your devices",
 }
@@ -52,7 +55,7 @@ export default async function DeviceExportersPage({
     return (
       <RecordroomShellWithPalette>
         <CollectorPage>
-          <CollectorList add={<CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />} devices={practice} practice />
+          <CollectorList add={<CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />} devices={practice} now={requestTime()} practice />
         </CollectorPage>
       </RecordroomShellWithPalette>
     )
@@ -138,6 +141,7 @@ export default async function DeviceExportersPage({
           }
           collectorConnectorIds={collectorConnectorIds}
           devices={devices}
+          now={requestTime()}
           referenceBaseUrl={referenceBaseUrl}
           removeUnusedAction={revokeUnusedDeviceExportersAction}
         />

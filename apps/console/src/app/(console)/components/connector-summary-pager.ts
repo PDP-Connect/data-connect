@@ -35,6 +35,9 @@
  * separation so the URL rules are unit-testable without rendering anything.
  */
 
+/** What a page says when its one read failed with no message of its own. */
+export const COULD_NOT_LOAD_PAGE = "Could not load this page.";
+
 /** A raw Next.js `searchParams` object: values may be `string`, `string[]`, or `undefined`. */
 export type RawSearchParams = Readonly<Record<string, readonly string[] | string | undefined>>;
 

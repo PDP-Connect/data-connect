@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import type { ReactNode } from "react";
 import type { RefConnectorSummary } from "../../lib/ref-client.ts";
 import { EmptyState } from "../empty-state.tsx";
@@ -38,7 +39,7 @@ export function SchedulesView({
       {needsHumanCount > 0 && (
         <div className="pdpp-caption mb-6 rounded border border-callout-warning-border bg-callout-warning-bg px-4 py-3 text-callout-warning-fg">
           <strong>
-            {needsHumanCount} connection{needsHumanCount === 1 ? "" : "s"} need human attention.
+            {countWords(needsHumanCount, { one: "connection", other: "connections" }, COUNT_LANGUAGE)} need human attention.
           </strong>{" "}
           Automatic runs are paused until you run them manually and provide the required input.
         </div>

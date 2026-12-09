@@ -8,6 +8,7 @@ import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } fro
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
+import { Row } from "../../components/row.tsx";
 import { addressReach } from "../../connect/remote-access.ts";
 import { SettingsDisclosure } from "../../components/page-kinds.tsx";
 import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
@@ -277,13 +278,7 @@ function TurnOff({
     >
       {left.length ? (
         <>
-          <ul>
-            {left.map((name) => (
-              <li key={name}>
-                {name} signs in only with {label}.
-              </li>
-            ))}
-          </ul>
+          <OnlyThroughService label={label} names={left} />
           <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
           <AddPasswordHint />
         </>
@@ -336,19 +331,24 @@ function ProviderFormActions({
   );
 }
 
+/** The people who would be left with no way in: one shared row each. */
+function OnlyThroughService({ label, names }: { label: string; names: readonly string[] }) {
+  return (
+    <div className="rr-g-group__body">
+      {names.map((name) => (
+        <Row key={name} name={<>{name} signs in only with {label}.</>} />
+      ))}
+    </div>
+  );
+}
+
 function RegistrationWarning({ activeLabel, people }: { activeLabel: string; people?: string[] }) {
   const dependentNames = [...new Set(people)];
   return (
     <div className="rr-g-stack">
       {dependentNames.length ? (
         <>
-          <ul>
-            {dependentNames.map((name) => (
-              <li key={name}>
-                {name} signs in only with {activeLabel}.
-              </li>
-            ))}
-          </ul>
+          <OnlyThroughService label={activeLabel} names={dependentNames} />
           <p>Before you change these settings, each of these people needs to add a password or be removed.</p>
           <AddPasswordHint />
         </>

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import type { JsonObject } from "./types.ts";
 
 /**
@@ -87,7 +88,7 @@ function checkString(value: string, s: JsonObject, path: string): string[] {
 	const problems: string[] = [];
 	if (typeof s.minLength === "number" && value.length < s.minLength) {
 		problems.push(
-			`${path} must be at least ${s.minLength} character${s.minLength === 1 ? "" : "s"} long`,
+			`${path} must be at least ${countWords(s.minLength, { one: "character", other: "characters" }, "en-US")} long`,
 		);
 	}
 	if (typeof s.maxLength === "number" && value.length > s.maxLength) {

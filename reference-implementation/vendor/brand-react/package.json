@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./button": "./src/button.tsx",
+    "./dialog": "./src/dialog.tsx",
     "./components.css": "./src/components.css",
     "./hex-color": "./src/hex-color.ts",
     "./product-identity": "./src/product-identity.ts",

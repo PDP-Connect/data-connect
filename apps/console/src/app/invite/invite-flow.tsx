@@ -3,6 +3,8 @@
 
 "use client";
 
+import { personDate } from "@pdpp/display/date-words";
+import { IcInput } from "@pdpp/brand-react";
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -91,9 +93,6 @@ export function suggestSignInName(name: string): string {
 /** How long the first page waits to learn whether a sign-in service is set up. */
 const PROVIDER_LOOKUP_MS = 5000;
 
-function expiryLine(expiresAt: number): string {
-  return `This invite expires on ${new Date(expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.`;
-}
 type PreviewScreen =
   | { kind: "unavailable" | "preview-failed" }
   | { kind: "signed-in"; name: string | null }
@@ -213,6 +212,11 @@ async function previewAndRemember(token: string, signal?: AbortSignal): Promise<
     else forgetToken(token);
   }
   return { screen, keepToken };
+}
+
+function inviteExpiryDate(expiresAt: number): string {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return personDate(expiresAt * 1000, timeZone, navigator.language, Date.now());
 }
 
 export function InviteFlow() {
@@ -445,7 +449,9 @@ export function InviteFlow() {
             )
           }
         >
-          {screen.invite.expiresAt === null ? null : <p>{expiryLine(screen.invite.expiresAt)}</p>}
+          {screen.invite.expiresAt === null ? null : (
+            <p>This invite expires on {inviteExpiryDate(screen.invite.expiresAt)}.</p>
+          )}
           <HouseholdPrivacy admin={screen.invite.invitedBy ?? undefined}>
             <Disclosure label="What that means">
               <HouseholdDetail admin={screen.invite.invitedBy ?? undefined} kit={screen.invite.kit} />
@@ -465,9 +471,9 @@ export function InviteFlow() {
                 <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
-                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                  <Button tone="filled" type="submit">
                     {continueWithService(provider.label)}
-                  </button>
+                  </Button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">
                   Set a password
@@ -518,10 +524,10 @@ function PasswordForm({
   return (
     <form className="rr-g-form" onSubmit={accept}>
       <Field id="invite-name" label="Name">
-        <input autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
+        <IcInput autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
       </Field>
       <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
-        <input
+        <IcInput
           autoCapitalize="none"
           autoComplete="username"
           defaultValue={suggestSignInName(invite.name)}
@@ -532,7 +538,7 @@ function PasswordForm({
         />
       </Field>
       <Field help={PASSWORD_RULE} id="invite-password" label="Password">
-        <input
+        <IcInput
           autoComplete="new-password"
           id="invite-password"
           name="password"

@@ -201,7 +201,7 @@ test("signed out: one card throughout, one click runs the chain and opens the br
     })
     await render(root, request, { pollTick: 0 })
     const text = () => container.textContent ?? ""
-    assert.match(text(), /Needs your action/)
+    assert.match(text(), /Needs you/)
     assert.match(text(), /Waiting for you to sign in at Tailscale\./)
     // RAISE rule 4: keep account setup fields clear of protocol terms.
     assert.ok(field("Email address"))
@@ -341,7 +341,7 @@ for (const [id, line, detail] of [
     try {
       await render(root, transport(() => view("blocked", admin, 9), calls))
       const text = container.textContent ?? ""
-      assert.match(text, /Needs your action/)
+      assert.match(text, /Needs you/)
       assert.ok(text.includes(line))
       const section = container.querySelector('[aria-label="Finish setting up Tailscale"]')
       assert.ok(section)
@@ -394,7 +394,7 @@ test("a pasted account token is in the submit body only: not in the page, the fi
       reservation: ngrokReservation,
     })
     const text = () => container.textContent ?? ""
-    assert.match(text(), /Needs your action/)
+    assert.match(text(), /Needs you/)
     assert.match(text(), /Add your ngrok token to finish\./)
     const input = field("ngrok token (from your ngrok dashboard)")!
     assert.equal(input.type, "password")

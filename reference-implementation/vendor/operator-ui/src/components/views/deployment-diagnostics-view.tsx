@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, countWords, formatCount } from "@pdpp/display/plain-words";
 import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
@@ -403,7 +404,7 @@ function BackfillProgress({
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
-              {progress.records_scanned.toLocaleString()} / {progress.records_total?.toLocaleString()} records scanned
+              {formatCount(progress.records_scanned, COUNT_LANGUAGE)} / {progress.records_total == null ? undefined : formatCount(progress.records_total, COUNT_LANGUAGE)} records scanned
               {rate ? ` · ${rate} records/s` : ""}
             </span>
             <span>{percent}%</span>
@@ -411,8 +412,8 @@ function BackfillProgress({
         </div>
       )}
       <p className="mt-1 text-muted-foreground text-xs">
-        {indexedCount.toLocaleString()} {indexedLabel} · updated <Timestamp value={progress.updated_at} />
-        {progress.active_jobs > 1 ? ` · ${progress.active_jobs} active jobs` : ""}
+        {formatCount(indexedCount, COUNT_LANGUAGE)} {indexedLabel} · updated <Timestamp value={progress.updated_at} />
+        {progress.active_jobs > 1 && <> · {formatCount(progress.active_jobs, COUNT_LANGUAGE)} active jobs</>}
       </p>
     </div>
   );
@@ -425,7 +426,7 @@ function ParticipationSection({
 }) {
   const summary =
     participation.field_count > 0
-      ? `${participation.field_count} field${participation.field_count === 1 ? "" : "s"} across ${participation.connector_count} connector${participation.connector_count === 1 ? "" : "s"}`
+      ? `${countWords(participation.field_count, { one: "field", other: "fields" }, COUNT_LANGUAGE)} across ${countWords(participation.connector_count, { one: "connector", other: "connectors" }, COUNT_LANGUAGE)}`
       : "No participating fields";
   return (
     <Section

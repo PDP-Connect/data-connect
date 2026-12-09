@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Input } from "@pdpp/operator-ui/ui/input";
+import { Button } from "../../app/(console)/components/button.tsx";
+import { formatCount } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../../app/(console)/history/person-date-context.tsx";
 import { useState, useSyncExternalStore } from "react";
 import type {
 	EngineModelProvider,
@@ -38,6 +42,7 @@ export function AskModelSettings({
 	provider,
 	toolTokenCounts,
 }: AskModelSettingsProps) {
+	const { language } = usePersonDate();
 	const snap = useSyncExternalStore(
 		provider.subscribe,
 		provider.getSnapshot,
@@ -105,13 +110,13 @@ export function AskModelSettings({
 					{snap.device.report.reason}
 				</p>
 			) : (
-				<button
+				<Button tone="outlined"
 					className={buttonClass}
 					onClick={() => void provider.refresh()}
 					type="button"
 				>
 					Check this device
-				</button>
+				</Button>
 			)}
 
 			<div className="space-y-3">
@@ -185,7 +190,7 @@ export function AskModelSettings({
 								{toolTokenCounts ? (
 									<span className="text-muted-foreground">
 										{" "}
-										(about {toolTokenCounts[mode].toLocaleString()} tokens)
+										(about {formatCount(toolTokenCounts[mode], language)} tokens)
 									</span>
 								) : null}
 								<span className="block text-muted-foreground text-xs">
@@ -311,7 +316,7 @@ function StatusBlock({
 		case "paused":
 			return (
 				<div className="space-y-1">
-					<button
+					<Button tone="outlined"
 						className={buttonClass}
 						onClick={() => void provider.download(entryId)}
 						type="button"
@@ -319,7 +324,7 @@ function StatusBlock({
 						{status.kind === "paused"
 							? "Resume download"
 							: `Download (${gb(size)})`}
-					</button>
+					</Button>
 					<p className="text-muted-foreground text-xs">
 						Stored in this browser on this device. Nothing downloads until you
 						tap.
@@ -358,13 +363,13 @@ function StatusBlock({
 					{checkingStorage ? null : (
 						<ProgressBar label={label} percent={checkedDownload ? 100 : pct} />
 					)}
-					<button
+					<Button tone="outlined"
 						className={buttonClass}
 						onClick={() => provider.cancel()}
 						type="button"
 					>
 						Cancel
-					</button>
+					</Button>
 				</div>
 			);
 		}
@@ -381,42 +386,42 @@ function StatusBlock({
 							: "On this device. Not checked against a published checksum."}
 					</span>
 					{status.kind === "on-device" ? (
-						<button
+						<Button tone="outlined"
 							className={buttonClass}
 							onClick={() => void provider.load()}
 							type="button"
 						>
 							Load
-						</button>
+						</Button>
 					) : (
-						<button
+						<Button tone="outlined"
 							className={buttonClass}
 							onClick={() => void provider.release()}
 							type="button"
 						>
 							Free memory
-						</button>
+						</Button>
 					)}
-					<button
+					<Button tone="outlined"
 						className={buttonClass}
 						onClick={() => void provider.remove(entryId)}
 						type="button"
 					>
 						Remove from this device
-					</button>
+					</Button>
 				</div>
 			);
 		case "error":
 			return (
 				<div className="space-y-2">
 					<p role="alert">{status.message}</p>
-					<button
+					<Button tone="outlined"
 						className={buttonClass}
 						onClick={() => void provider.download(entryId)}
 						type="button"
 					>
 						Try again
-					</button>
+					</Button>
 				</div>
 			);
 	}
@@ -438,7 +443,7 @@ function NumberField({
 	return (
 		<label className="space-y-1">
 			<span className="block text-xs">{label}</span>
-			<input
+			<Input
 				className="min-h-11 w-full rounded-md border border-border bg-background px-2"
 				min={min}
 				onChange={(e) => {
@@ -487,7 +492,7 @@ function CustomModelForm({ provider }: { provider: EngineModelProvider }) {
 						files in the same folder as the .gguf file. Other kinds of model do
 						not load.
 					</span>
-					<input
+					<Input
 						className="min-h-11 w-full rounded-md border border-border bg-background px-2"
 						inputMode="url"
 						onChange={(e) => setUrl(e.target.value)}
@@ -500,16 +505,16 @@ function CustomModelForm({ provider }: { provider: EngineModelProvider }) {
 						SHA-256 checksum (optional; without it the model is shown as
 						unverified)
 					</span>
-					<input
+					<Input
 						className="min-h-11 w-full rounded-md border border-border bg-background px-2 font-mono"
 						onChange={(e) => setSha(e.target.value)}
 						value={sha}
 					/>
 				</label>
 				{error ? <p role="alert">{error}</p> : null}
-				<button className={buttonClass} disabled={!url.trim()} type="submit">
+				<Button tone="outlined" className={buttonClass} disabled={!url.trim()} type="submit">
 					Add
-				</button>
+				</Button>
 			</form>
 		</details>
 	);
