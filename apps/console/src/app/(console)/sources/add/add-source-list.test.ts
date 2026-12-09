@@ -2,27 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import test, { before, mock } from "node:test";
+import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
+import { KeyConnectBody } from "./connect-bodies.tsx";
 import { setDeveloperMode } from "../../lib/source-setup-development.ts";
 import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-
-// The removal button calls a server action; Next swaps that module for a reference in the
-// browser bundle, but a test imports it directly, so stand in for it before the components load.
-mock.module(new URL("./connector-definition-actions.ts", import.meta.url).href, {
-  namedExports: { removeConnectorDefinitionAction: async () => ({ ok: true }) },
-});
-let KeyConnectBody: typeof import("./connect-bodies.tsx").KeyConnectBody;
-let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
-before(async () => {
-  ({ KeyConnectBody } = await import("./connect-bodies.tsx"));
-  ({ AddSourceList } = await import("./add-source-list.tsx"));
-});
+import { AddSourceList } from "./add-source-list.tsx";
 
 Object.assign(globalThis, { React });
 
