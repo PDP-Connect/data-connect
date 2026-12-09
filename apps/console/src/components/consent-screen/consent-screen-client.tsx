@@ -490,6 +490,8 @@ function SourceRow({
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
   const rowLabel = grouped ? shownAccount || "Account" : source.name;
+  // A lone archived entry shows the archive sentence beside its service; its checkbox names both.
+  const archiveLine = !grouped && source.archived ? shownAccount : "";
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -511,7 +513,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={rowLabel}
+              aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
               checked={allSelected}
               disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
@@ -523,7 +525,7 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            {!grouped && source.archived && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            {archiveLine ? <span className={styles.sourceAccount}><bdi>{archiveLine}</bdi></span> : null}
             <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
