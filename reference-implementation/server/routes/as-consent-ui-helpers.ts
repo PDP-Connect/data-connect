@@ -1398,11 +1398,12 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
  * Each distinct purpose the app declared, worded as the console words it:
  * the description, else the purpose code. Provenance comes from the request,
  * not from whether its values happen to match the hosted picker default.
+ * The subject of "<app> says: …" is the vouched name, or "This app" when DataConnect does not vouch for the name.
  */
-export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declared: boolean; purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+export function renderPurposeLines(client: ConsentTrustFacts, requests: ReadonlyArray<{ declared: boolean; purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
   const lines = new Set(requests
     .filter(request => request.declared)
-    .map(request => approvalPurpose(app, request.purpose_description, request.purpose_code))
+    .map(request => approvalPurpose(consentSentenceName(client), request.purpose_description, request.purpose_code))
     .filter(Boolean));
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
@@ -2669,7 +2670,7 @@ function renderReviewedBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
       after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(sources, ui),
@@ -2822,7 +2823,7 @@ function renderBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration,
       after: renderAfterYouAllow(copies),
       read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
@@ -3026,7 +3027,7 @@ function renderReviewedSingleConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui),
@@ -3190,7 +3191,7 @@ export function renderPendingGrantConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)])),
       read: renderConsentKinds(groups, ui),

@@ -722,12 +722,12 @@ type ConsentScreenProps = {
  * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
  * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
  */
-function purposeLine(model: ConsentScreenModel): string | undefined {
+function purposeLine(model: ConsentScreenModel, vouchedName: string | null): string | undefined {
   const { purpose } = model;
   if (!purpose.declared) {
     return undefined;
   }
-  return approvalPurpose(model.client.name, purpose.description, purpose.code) || undefined;
+  return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -1278,7 +1278,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   // Identity stays outside the disabled form controls, including when a decision is pending.
   const [identity, ...controls] = approvalSections<ReactNode>({
-    identity: <WhoIsAsking key="identity" client={model.client} purpose={purposeLine(model)} unchecked={review && !review.facts.identityChecked ? { claimedName: review.facts.claimedName } : undefined} />,
+    identity: <WhoIsAsking key="identity" client={model.client} purpose={purposeLine(model, vouchedName)} unchecked={review && !review.facts.identityChecked ? { claimedName: review.facts.claimedName } : undefined} />,
     duration: model.sources.length ? <Fragment key="duration">{duration}</Fragment> : null,
     after: afterYouAllow ? <Fragment key="after">{afterYouAllow}</Fragment> : null,
     read: <Fragment key="read">{read}</Fragment>,

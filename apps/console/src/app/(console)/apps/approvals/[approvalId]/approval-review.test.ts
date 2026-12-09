@@ -353,6 +353,11 @@ test("the review headline names an app only when DataConnect verified its addres
   assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
   assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
   assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
+  // The purpose sentence has the same subject as the headline: the name only when it is vouched for.
+  assert.match(visibleMarkup(render(verified, false, named("Concert Finder", "concert.example"))), /Concert Finder says: “Train a concert-ranking model\.”/);
+  const unproven = visibleMarkup(render(verified, false, named("Concert Finder")));
+  assert.match(unproven, /This app says: “Train a concert-ranking model\.”/);
+  assert.doesNotMatch(unproven, /Concert Finder says/);
 });
 
 test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {

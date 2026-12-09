@@ -722,16 +722,29 @@ test("picker never shows its own default purpose, as a server sentence or as the
   assert.equal(html.includes("What this server sets and what the app said"), false, "no block exists to hold a default purpose");
 });
 
+// An app whose identity document address DataConnect verified: the one kind whose name a sentence may state.
+const VOUCHED_CHATGPT = { displayName: "ChatGPT", isUnverified: false, verifiedDomain: "chatgpt.com", nameNotice: null, setUpOnServer: false };
+const UNVOUCHED_CHATGPT = { ...VOUCHED_CHATGPT, isUnverified: true, verifiedDomain: null };
+
+// Risk: an app that proved nothing, calling itself "ChatGPT", was the subject of "ChatGPT says: …" under a headline that
+// says "An app". Oracle: the purpose line for the same words with and without a verified address.
+test("the purpose names the app as its subject only when DataConnect vouches for the name", () => {
+  const purposes = [{ declared: true, purpose_code: "assist.search", purpose_description: "Rank my client streams, then tokens!" }];
+  assert.equal(renderPurposeLines(UNVOUCHED_CHATGPT, purposes, ui), '<p class="pdpp-caption"><bdi>This app says: “Rank my client streams, then tokens!”</bdi></p>');
+  assert.match(renderPurposeLines({ ...UNVOUCHED_CHATGPT, nameNotice: "This app did not provide a name." }, purposes, ui), /This app says: /);
+  assert.match(renderPurposeLines(VOUCHED_CHATGPT, purposes, ui), /ChatGPT says: /);
+});
+
 test("the app's own purpose is quoted word for word, as the console quotes it", () => {
   // The console's consent-screen runtime test asserts this same sentence for the same words.
-  const lines = renderPurposeLines("ChatGPT", [
+  const lines = renderPurposeLines(VOUCHED_CHATGPT, [
     { declared: true, purpose_code: "assist.search", purpose_description: "Rank my client streams, then tokens!" },
   ], ui);
   assert.equal(lines, '<p class="pdpp-caption"><bdi>ChatGPT says: “Rank my client streams, then tokens!”</bdi></p>');
 });
 
 test("a purpose the app declared is shown as the app's claim, even when it matches the picker default", () => {
-  const lines = renderPurposeLines("ChatGPT", [
+  const lines = renderPurposeLines(VOUCHED_CHATGPT, [
     { declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: "assist.search", purpose_description: "Help me plan meals." },
@@ -740,7 +753,7 @@ test("a purpose the app declared is shown as the app's claim, even when it match
   assert.ok(lines.includes(HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION), "an app-declared purpose remains visible when its words match the picker default");
   assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
-    renderPurposeLines("ChatGPT", [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
+    renderPurposeLines(VOUCHED_CHATGPT, [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
     "",
     "a server-assigned default that the app did not declare stays hidden"
   );
