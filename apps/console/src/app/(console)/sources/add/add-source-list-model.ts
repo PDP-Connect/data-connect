@@ -7,7 +7,7 @@ import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
-import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
@@ -100,13 +100,13 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  if (lifecycle?.browserSetupUnavailable || (sourceSetupAction(entry) === null && !card.setupAwaitsPackage)) {
+  if (lifecycle?.browserSetupUnavailable || card.setupPath === "absent") {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {
     return false;
   }
-  return !card.unavailable;
+  return card.state !== "no_setup_path" && card.state !== "blocked";
 }
 
 export function canBeAdded(
@@ -132,14 +132,14 @@ export function addSourceOffer(
   if (entry.readiness?.reason === "catalog_loading") {
     return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
   }
-  if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
+  if (entry.deploymentReadiness.state === "unchecked" || card.state === "status_unknown") return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
   }
   if (lifecycle?.browserSetupUnavailable) {
     return block("browser-host");
   }
-  if (signInBlocked(entry, card.packageNeedsInstall)) {
+  if (signInBlocked(entry, card.state === "needs_install")) {
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
@@ -332,7 +332,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       way,
     };
     // Keep known services visible when the catalog couldn't confirm a package.
-    if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
+    if (block && !firstAccount && card.state !== "status_unknown") blocked.push(row);
     else rows.push(row);
   }
   // A saved service that left the catalog has no entry to judge: it keeps its own row, by saved name, with its accounts.
