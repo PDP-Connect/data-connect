@@ -107,10 +107,12 @@ export interface AttentionWriterOptions {
 /**
  * The id the writer gives an attention row for one request of one run of one
  * connection. Anything that addresses that row later (a push outcome, for
- * example) must call this, not rebuild the id.
+ * example) must call this, not rebuild the id. The request id is trimmed
+ * here, so a request sent with stray whitespace maps to the same row for
+ * every caller.
  */
 export function attentionIdFor(connectorInstanceId: string, runId: string, requestId: string): string {
-  return `att_${createHash("sha256").update(JSON.stringify([connectorInstanceId, runId, requestId])).digest("hex")}`;
+  return `att_${createHash("sha256").update(JSON.stringify([connectorInstanceId, runId, requestId.trim()])).digest("hex")}`;
 }
 
 export class AttentionConnectionRequiredError extends Error {

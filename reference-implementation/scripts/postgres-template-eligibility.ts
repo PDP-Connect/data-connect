@@ -79,6 +79,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/lifecycle-await-races.test.ts",
   // Opens two separately cloned databases; tests generation fencing, not schema bootstrap.
   "test/lifecycle-race-guards.test.ts",
+  // Uses Postgres as a fixture for the boot drift repair query, not schema bootstrap.
+  "test/boot-orphan-run-history-projection.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",

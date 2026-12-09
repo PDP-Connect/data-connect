@@ -805,6 +805,23 @@ test("attentionIdFor names the row the writer upserts, and differs per connectio
   assert.notEqual(attentionIdFor("cin_codex_b", "run_same", "int_same"), attentionId);
 });
 
+test("attentionIdFor gives a request id with stray whitespace the id the writer stored", async () => {
+  const store = createFakeStore();
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_codex_a",
+    runId: "run_pad",
+    store,
+  });
+  const attentionId = await writer.recordInteractionRequest({
+    kind: "manual_action",
+    request_id: "  int_pad ",
+    stream: "conversations",
+  });
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_pad", "  int_pad "));
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_pad", "int_pad"));
+});
+
 test(
   "real store path: a push outcome addressed with attentionIdFor lands on the writer's row",
   withTempDb(async () => {
