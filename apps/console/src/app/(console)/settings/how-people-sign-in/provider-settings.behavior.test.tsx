@@ -802,7 +802,7 @@ test("uses the provider's own words for its fields, and names the provider only 
       assert.ok(name);
       assert.equal(name.value, "", "the name is typed, not pre-filled");
       assert.equal(name.hasAttribute("placeholder"), false);
-      assert.match(text, /People see this on the sign-in page, as "Sign in with <name>"\./);
+      assert.match(text, /People see this on the sign-in page, as "Continue with <name>"\./, "the help quotes the sign-in page's button");
       assert.match(text, /Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect\./);
       assert.ok(button(container, "Turn on the sign-in service"));
     }

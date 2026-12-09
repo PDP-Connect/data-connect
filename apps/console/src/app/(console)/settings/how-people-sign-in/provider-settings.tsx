@@ -3,6 +3,7 @@
 
 "use client";
 
+import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
@@ -176,7 +177,7 @@ function SetupScreen({
             Use a client without a secret
           </label>
         ) : null}
-        <Field id="provider-label" label="Name on the button" help={'People see this on the sign-in page, as "Sign in with <name>".'}>
+        <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as "${continueWithService("<name>")}".`}>
           <input
             disabled={settings.busy}
             id="provider-label"
