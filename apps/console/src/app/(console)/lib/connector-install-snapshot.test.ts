@@ -23,6 +23,7 @@ let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
 let catalogFetch: ((path: string) => Promise<Response>) | undefined;
+let responseFixtures: Readonly<Record<string, unknown>> = {};
 
 /** Headers each request carried, newest last, as `path -> headers`. */
 const sentHeaders: Array<{ path: string; headers: Record<string, string> }> = [];
@@ -64,6 +65,8 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   if (failing) {
     return new Response(failureBody, { status: failing[1] });
   }
+  const fixture = Object.entries(responseFixtures).find(([suffix]) => path.split("?", 1)[0]?.endsWith(suffix))?.[1];
+  if (fixture !== undefined) return Response.json(fixture);
   const body = path.endsWith("/status")
     ? statusPayload
     : path.endsWith("/catalog")
@@ -414,3 +417,63 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
     } finally { catalogFetch = undefined; rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+test("Add data keeps independent sources when install status fails and never offers an unverified install", async () => {
+  const { default: Page } = await import("../data-sources/add/page.tsx");
+  const { default: ConnectPage } = await import("../data-sources/add/[connector]/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element)),
+  ));
+  const registeredTemplate = {
+    connector_id: "known-files",
+    connector_key: "known-files",
+    connector_modality: "api_network",
+    display_name: "Known Files",
+    public_listing: { tier: "supported" },
+    registration_status: "registered",
+    setup_plan: {
+      catalog_disposition: "manual_upload_connect",
+      deployment_readiness: { blockers: [], guidance: null, state: "ready" },
+      next_step_kind: "provide_import_file",
+      owner_actionable: true,
+      setup_modality: "manual_or_upload",
+      support_state: "supported",
+    },
+    supported_actions: [{ family: "initiate_connection", method: "POST", status: "supported", url: "/v1/owner/connectors/known-files/connections" }],
+  };
+  const packageOnly = {
+    ...CATALOG_ROWS[1],
+    bindings: { browser: { available: true } },
+    catalog_connector_id: "https://example.invalid/connectors/published-browser",
+    connector_id: "published-browser",
+    connector_key: "published-browser",
+    display_name: "Published Browser",
+    setup_modality: "browser_bound",
+  };
+  const priorCatalog = catalogPayload;
+  catalogPayload = { data: [packageOnly], fresh: true, object: "connector_install_catalog" };
+  responseFixtures = { "/v1/owner/connector-templates": { data: [registeredTemplate] } };
+  failingRoutes = { "/status": 503 };
+  sentHeaders.length = 0;
+  try {
+    const html = render(await Page({ searchParams: Promise.resolve({}) }));
+    assert.match(html, /data-testid="add-source-row-known-files"/);
+    assert.match(html, /href="\/data-sources\/add\/known-files"/);
+    assert.match(html, /data-testid="add-source-row-published-browser"/);
+    assert.match(html, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.doesNotMatch(html, /add-source-load-failed|Not installed|href="\/data-sources\/add\/published-browser"/);
+    const direct = render(await ConnectPage({ params: Promise.resolve({ connector: "published-browser" }) }));
+    assert.match(direct, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.match(direct, /Check again/);
+    assert.doesNotMatch(direct, /Not installed|Get Published Browser ready/);
+    assert.ok(sentHeaders.some(({ path }) => path.endsWith("/status")), "the real status read was attempted");
+    assert.ok(!sentHeaders.some(({ path }) => path.endsWith("/local-sources")), "Add data did not broaden the read");
+  } finally {
+    catalogPayload = priorCatalog;
+    failingRoutes = {};
+    responseFixtures = {};
+  }
+});
