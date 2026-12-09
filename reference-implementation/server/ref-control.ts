@@ -4973,7 +4973,7 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
+async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -4995,8 +4995,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     coverageHorizons,
     revisionFences,
   ] = await Promise.all([
-    listRetainedSizeConnectionsByInstanceIds(ids),
-    listRetainedSizeStreamsByInstanceIds(ids),
+    listRetainedSizeConnectionsByInstanceIds(scope, ids),
+    listRetainedSizeStreamsByInstanceIds(scope, ids),
     Promise.resolve(
       detailStore.listPendingGapsByConnectorInstanceIds?.(ids, { limit: DETAIL_GAP_PROJECTION_LIMIT, now: nowIso })
     ).catch(() => null),
@@ -9233,7 +9233,7 @@ async function projectConnectorSummaryIdentityPage(
 ): Promise<readonly ConnectorSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [pageEvidence, liveCounts, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(pageIds),
+    loadPageProductEvidence(scope, pageIds),
     readSummaryPageLiveCounts(pageIds),
     // The evidence is the owner's own: this page is already that owner's.
     loadConnectorSummaryProjectionDeps(controller, scope, {
