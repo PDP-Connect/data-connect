@@ -9,9 +9,9 @@ import { loadOwnerPasswordState } from "../owner-password-data.ts";
 import { settingsTrail } from "../settings-trail.ts";
 import { ProviderSettings } from "./provider-settings.tsx";
 import { TurnOnSignInLink } from "../turn-on-server-sign-in.tsx";
+import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "./provider-settings-words.ts";
 
-const title = "How people sign in";
-export const metadata: Metadata = { title };
+export const metadata: Metadata = { title: PEOPLE_SIGN_IN_TITLE };
 
 export default async function ProviderSettingsPage({
   searchParams,
@@ -24,7 +24,7 @@ export default async function ProviderSettingsPage({
 
   return (
     <RecordroomShellWithPalette>
-      <TaskPage intro="If you already run a sign-in service, people can use it to sign in to DataConnect. Passwords keep working." title={title} trail={settingsTrail(title)}>
+      <TaskPage intro={PEOPLE_SIGN_IN_INTRO} title={PEOPLE_SIGN_IN_TITLE} trail={settingsTrail(PEOPLE_SIGN_IN_TITLE)}>
         {enabled
           // A person who signs in only through the service has no password of their own ("provider").
           ? <ProviderSettings hasPassword={password?.source != null && password.source !== "provider"} testResult={typeof test === "string" ? test : undefined} />

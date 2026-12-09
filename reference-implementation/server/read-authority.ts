@@ -169,8 +169,8 @@ export type ReadAuthorityInput =
 
 export interface ReadAuthorityDeps {
 	readonly people: Pick<PeopleStore, "findBySubject">;
-	/** For open server pages, recheck the sole live administrator at the authority boundary. */
-	readonly recheckOpenAdministrator?: () => Promise<{ readonly sub: string } | null>;
+	/** For open server pages, recheck the sole live administrator for this request at the authority boundary. */
+	readonly recheckOpenAdministrator?: (req: ReadAuthorityRequest) => Promise<{ readonly sub: string } | null>;
 	/** The soft session reader: the live session of the request's cookie, or null. */
 	readonly readSession: (
 		req: ReadAuthorityRequest,
@@ -237,10 +237,13 @@ async function readersOf(
 async function activePerson(
 	subjectId: string,
 	deps: ReadAuthorityDeps,
-	recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
+	openAdministrator?: {
+		readonly recheck: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
+		readonly req: ReadAuthorityRequest;
+	},
 ): Promise<{ isAdmin: boolean } | ReadAuthorityAnswer> {
-	if (recheckOpenAdministrator) {
-		const administrator = await recheckOpenAdministrator();
+	if (openAdministrator) {
+		const administrator = await openAdministrator.recheck(openAdministrator.req);
 		return administrator?.sub === subjectId
 			? { isAdmin: true }
 			: refuse("no_credential", 401, "Sign in to read this.");
@@ -307,7 +310,9 @@ export async function resolveReadAuthority(
 	const person = await activePerson(
 		first.subjectId,
 		deps,
-		input.purpose === "server_page" ? deps.recheckOpenAdministrator : undefined,
+		input.purpose === "server_page" && deps.recheckOpenAdministrator
+			? { recheck: deps.recheckOpenAdministrator, req: input.req }
+			: undefined,
 	);
 	if (isRefusal(person)) return person;
 
@@ -347,17 +352,21 @@ export async function resolveReadAuthority(
 
 /**
  * The session of an install that runs with owner auth off. Nobody signs in
- * there, so the person is the install's only active one. With none, or with
- * two or more, nobody can be chosen and the answer is null, so the read is
- * refused; `onAmbiguous` lets the caller log that. This is not part of
- * `resolveReadAuthority`: the caller wires it as the session reader, and it
- * is the only place a person is chosen without a credential.
+ * there, so the person is the install's only active one, and only for a
+ * request from the device the server runs on (`fromThisDevice`, the server's
+ * `isProvenLocalRequest` verdict). A request from anywhere else is nobody.
+ * With no active person, or with two or more, nobody can be chosen and the
+ * answer is null, so the read is refused; `onAmbiguous` lets the caller log
+ * that. This is not part of `resolveReadAuthority`: the caller wires it as the
+ * session reader, and it is the only place a person is chosen without a
+ * credential.
  */
 export async function openInstanceSession(
 	people: Pick<PeopleStore, "list">,
+	fromThisDevice: boolean,
 	onAmbiguous: (activePeople: number) => void,
 ): Promise<{ readonly sub: string } | null> {
-	const person = await openInstancePerson(people, onAmbiguous);
+	const person = await openInstancePerson(people, fromThisDevice, onAmbiguous);
 	return person ? { sub: person.subjectId } : null;
 }
 
@@ -365,19 +374,24 @@ export async function openInstanceSession(
  * With owner auth off: the install's only active person, and whether they are
  * an administrator. Every open-server role answer (the account view, the
  * People reads, server pages) is composed here, so they cannot disagree.
+ * Nobody unless the request comes from this device (openInstancePerson).
  */
 export async function readOpenPersonRole(
 	people: Pick<PeopleStore, "list">,
+	fromThisDevice: boolean,
 	onAmbiguous: (activePeople: number) => void = () => {},
 ) {
-	const person = await openInstancePerson(people, onAmbiguous);
+	const person = await openInstancePerson(people, fromThisDevice, onAmbiguous);
 	return { person, isAdmin: isLiveAdmin(person) };
 }
 
+/** The person `openInstanceSession` chooses, as the full record. */
 export async function openInstancePerson(
 	people: Pick<PeopleStore, "list">,
+	fromThisDevice: boolean,
 	onAmbiguous: (activePeople: number) => void = () => {},
 ) {
+	if (!fromThisDevice) return null;
 	const active = (await people.list()).filter(
 		(person) => person.removedAt === null && person.pausedAt == null,
 	);

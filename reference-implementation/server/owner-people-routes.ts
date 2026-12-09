@@ -67,7 +67,7 @@ import {
 	useSignInHelpLink,
 } from "./people-sign-in-help.ts";
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPeopleRetainedBytes, listPersonRetainedBytes, readServerStoredBytes } from "./retained-size-read-model.ts";
 import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
@@ -148,7 +148,9 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	/** The household sign-in service's name, when it is on and this address may use it; undefined otherwise. */
 	readonly providerSignInLabel: (req: R) => Promise<string | undefined>;
 	/** Set only when sign-in is off and the install allows that: the install's only active person, or null. */
-	readonly readOpenPerson?: () => Promise<{ readonly sub: string } | null>;
+	readonly readOpenPerson?: (req: R) => Promise<{ readonly sub: string } | null>;
+	/** With no password: the owner gate's own decision, which refuses a request not proven to come from this computer. */
+	readonly requireOpenServerRequest?: (req: R, res: S, next: () => void) => Promise<void>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -487,7 +489,16 @@ ${elsewhere}
 		if (!deps.csrfAuthorized(req, res)) return;
 		let current: { readonly sub: string } | null;
 		if (deps.readOpenPerson) {
-			current = await deps.readOpenPerson();
+			// With no password, the owner gate's own decision runs first: a request not proven to come from this
+			// computer gets the shared refusal, and no open person is chosen for it.
+			if (deps.requireOpenServerRequest) {
+				let admitted = false;
+				await deps.requireOpenServerRequest(req, res, () => {
+					admitted = true;
+				});
+				if (!admitted) return;
+			}
+			current = await deps.readOpenPerson(req);
 			if (!current) {
 				error(res, 403, "person_unavailable", "Turn on sign-in to change your name.");
 				return;
@@ -575,6 +586,21 @@ ${elsewhere}
 	const requirePageAdmin = deps.readOpenAdministrator
 		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
 		: requireAdmin;
+	// With no password, the owner gate's own decision runs first, so a refused request gets the same words as on
+	// every other owner route. The wrapper still resolves the read authority, so it keeps that route marker.
+	const requireOpenServerRequest = deps.requireOpenServerRequest;
+	const pageAdmin = requireOpenServerRequest
+		? Object.assign(
+				async (req: R, res: S, next: () => void) => {
+					let admitted = false;
+					await requireOpenServerRequest(req, res, () => {
+						admitted = true;
+					});
+					if (admitted) await requirePageAdmin(req, res, next);
+				},
+				{ [READS_THROUGH_READ_AUTHORITY]: true as const },
+			)
+		: requirePageAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -582,7 +608,7 @@ ${elsewhere}
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requirePageAdmin, async (req, res) => {
+	get("/owner/people", pageAdmin, async (req, res) => {
 		const subjectId = adminSubject(req);
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
@@ -817,7 +843,7 @@ ${elsewhere}
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)

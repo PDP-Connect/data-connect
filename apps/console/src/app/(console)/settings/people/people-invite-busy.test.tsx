@@ -31,6 +31,7 @@ mock.module("../../lib/login-redirect.ts", { exports: { redirectToOwnerLogin: as
 mock.module("../../lib/owner-token.ts", { exports: { toReferencePublicUrl: (value: string) => value } });
 mock.module("./people-data.ts", {
   exports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     peopleInviteTarget: async () => ({ kind: "unavailable" }),
     requestPeople: async (path: string, body?: object) => {
       requested.push({ path, body });
