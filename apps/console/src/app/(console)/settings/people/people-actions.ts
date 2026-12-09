@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
-import { HELP_LINK_ADDRESS_GONE, HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
+import { HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
 import { helpLinkAddresses, peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
@@ -137,7 +137,7 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
   if (response.status === 409) {
     const body = (await response.clone().json().catch(() => null)) as { error?: { code?: unknown } } | null;
     if (body?.error?.code === "sign_in_help_address_gone") {
-      return { ok: false, message: HELP_LINK_ADDRESS_GONE };
+      return { ok: false, addressGone: true };
     }
     if (body?.error?.code === "sign_in_help_no_address") {
       return { ok: false, message: NO_SHAREABLE_ADDRESS };

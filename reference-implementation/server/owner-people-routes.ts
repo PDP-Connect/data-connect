@@ -1220,7 +1220,7 @@ ${elsewhere}
 		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target, answersAt));
 		if (issued === null) return;
 		if (issued.kind === "address_gone") {
-			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server is no longer set up to use, so a link would not work. They can find the ways back in on the Forgot password page.");
+			error(res, 409, "sign_in_help_address_gone", "This person turned on sign-in help at an address this server no longer uses, so a link would not work. They can find other ways back in on the Forgot password page.");
 			return;
 		}
 		if (issued.kind === "no_address") {
