@@ -128,8 +128,9 @@ test("each server management page opens for the admin and answers Page not found
         visit(props.children);
       };
       visit(await AddPage({ searchParams: Promise.resolve({}) }));
-      assert.equal(found.length, 1, "the page renders one list");
-      return found[0];
+      const [rows, ...more] = found;
+      assert.ok(rows && more.length === 0, "the page renders one list");
+      return rows;
     };
     const adminRows = await rowsFor(admin);
     const memberRows = await rowsFor(member);
