@@ -4225,9 +4225,21 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   // Each change starts a new digest. Until it is ready the field is empty, so a press in between waits for it (see
   // the submit handler) instead of sending the digest of a choice the person has since changed.
   let digestRun = 0;
+  // The tick confirms the choice it was given for. Any later change to that choice (a type, a field, a date, the
+  // length) unticks it, so a tick never stands for choices the person has not looked at since.
+  let tickedFor = "";
   const refreshDecision = async () => {
     const run = ++digestRun;
     const decision = readDecision();
+    if (confirmBox) {
+      const chosen = JSON.stringify(canonicalize(decision));
+      if (!confirmBox.checked) tickedFor = "";
+      else if (!tickedFor) tickedFor = chosen;
+      else if (tickedFor !== chosen) {
+        confirmBox.checked = false;
+        tickedFor = "";
+      }
+    }
     const hasSelection = decision.sources.some(source => source.streams.length > 0);
     const reason = blockedReason(decision);
     if (allow) allow.disabled = Boolean(reason);
