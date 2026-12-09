@@ -1,0 +1,90 @@
+{
+  "RS DELETE /v1/owner/connections/:connectionId/collection-scope": {
+    "kind": "existence",
+    "evidence": "DELETE /v1/owner/connections/:connectionId/collection-scope naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS DELETE /v1/owner/connections/:connectionId/schedule": {
+    "kind": "existence",
+    "evidence": "DELETE /v1/owner/connections/:connectionId/schedule naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS DELETE /v1/streams/:stream/records": {
+    "kind": "existence",
+    "evidence": "DELETE /v1/streams/:stream/records naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS DELETE /v1/streams/:stream/records/:id": {
+    "kind": "existence",
+    "evidence": "DELETE /v1/streams/:stream/records/:id naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS GET /v1/owner/connections/:connectionId/collection-scope": {
+    "kind": "existence",
+    "evidence": "GET /v1/owner/connections/:connectionId/collection-scope naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS GET /v1/owner/connections/:connectionId/config": {
+    "kind": "existence",
+    "evidence": "GET /v1/owner/connections/:connectionId/config naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS GET /v1/owner/connections/:connectionId/config/revisions": {
+    "kind": "existence",
+    "evidence": "GET /v1/owner/connections/:connectionId/config/revisions naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS GET /v1/state/:connectorId": {
+    "kind": "existence",
+    "evidence": "GET /v1/state/:connectorId naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/blobs": {
+    "kind": "existence",
+    "evidence": "POST /v1/blobs naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/ingest/:stream": {
+    "kind": "existence",
+    "evidence": "POST /v1/ingest/:stream naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/config/revisions": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/config/revisions naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/pause": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/pause naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/reactivate": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/reactivate naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/resume": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/resume naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/revoke": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/revoke naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/run": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/run naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/schedule/pause": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/schedule/pause naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS POST /v1/owner/connections/:connectionId/schedule/resume": {
+    "kind": "existence",
+    "evidence": "POST /v1/owner/connections/:connectionId/schedule/resume naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+    "kind": "existence",
+    "evidence": "PUT /v1/owner/connections/:connectionId/collection-scope naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  },
+  "RS PUT /v1/state/:connectorId": {
+    "kind": "existence",
+    "evidence": "PUT /v1/state/:connectorId naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
+  }
+}

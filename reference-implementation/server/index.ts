@@ -462,11 +462,7 @@ import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
 import { mountAsDeviceUi } from "./routes/as-device-ui.ts";
-import {
-  buildApplyGrantRevokeSideEffects,
-  type IntrospectInfo as GrantRevokeTokenInfo,
-  mountAsGrantRevoke,
-} from "./routes/as-grant-revoke.ts";
+import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "./routes/as-grant-revoke.ts";
 import { mountAsDeviceAuthorization, mountAsIntrospect, mountAsToken } from "./routes/as-oauth.ts";
 import { mountAsPar } from "./routes/as-par.ts";
 import { mountAsPolyfillConnectorDetail, mountAsPolyfillConnectorRegister } from "./routes/as-polyfill-connectors.ts";
@@ -7529,8 +7525,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getGrantSubjectId,
     handleError,
     introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
-    isLiveAdmin: async (token: GrantRevokeTokenInfo) =>
-      token.subject_id ? isLiveAdmin(await createPeopleStore().findBySubject(token.subject_id)) : false,
     logger: opts.logger,
     pdppError,
     revokeGrant,

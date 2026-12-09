@@ -3,7 +3,7 @@
 
 /**
  * Through the real server: every signed-in person holds an owner bearer, and `POST /grants/:grantId/revoke`
- * accepts it. A member's bearer ends that member's grants only; the admin's may end anyone's. The refusal is
+ * accepts it. A bearer ends its own person's grants only, the admin's included. The refusal is
  * the same for another person's grant and for one that does not exist.
  *
  * Person A is the admin of the world and person B a member. The tests share one world and run in order; each
@@ -13,9 +13,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { getDb } from "../server/db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
-import { forPostgres, sqlAll } from "../server/stores/people-store.ts";
+import { sqlAll } from "../server/stores/people-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
@@ -33,11 +31,6 @@ async function revoke(grantId: string, bearer: string): Promise<{ body: unknown;
 	});
 	const text = await response.text();
 	return { body: text ? JSON.parse(text) : null, status: response.status };
-}
-
-async function sqlWrite(sql: string, params: unknown[]): Promise<void> {
-	if (isPostgresStorageBackend()) await postgresQuery(forPostgres(sql), params);
-	else getDb().prepare(sql).run(...params);
 }
 
 async function statusOf(grantId: string): Promise<string | undefined> {
@@ -70,17 +63,12 @@ test("a member's owner bearer cannot end the admin's app access", async () => {
 	assert.deepEqual(shape(absent.body), shape(refused.body), "a grant that does not exist answers the same");
 });
 
-test("the admin's owner bearer ends a member's app access", async () => {
+test("the admin's owner bearer cannot end a member's app access", async () => {
 	const { A, B } = world.people;
-	const extra = "grant_of_b_for_the_admin_to_end";
-	await sqlWrite(
-		"INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at) VALUES (?, ?, 'extra-app', '{}', 'continuous', '2026-01-01')",
-		[extra, B.subject],
-	);
-	const ended = await revoke(extra, A.ownerToken);
-	assert.equal(ended.status, 200, JSON.stringify(ended.body));
-	assert.equal(await statusOf(extra), "revoked");
-	assert.equal(await statusOf(B.app.grantId), "active", "no other grant of B changed");
+	const refused = await revoke(B.app.grantId, A.ownerToken);
+	assert.equal(refused.status, 403, JSON.stringify(refused.body));
+	assert.equal(await statusOf(B.app.grantId), "active");
+	assert.equal(await appCanRead("B"), true, "B's app still reads");
 	assert.equal(await statusOf(A.app.grantId), "active");
 });
 

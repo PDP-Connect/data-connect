@@ -37,7 +37,7 @@ export async function runGrant(argv: string[]): Promise<void> {
     if (!token) {
       throw new PdppUsageError(
         "Missing required token. Use --token, PDPP_OWNER_TOKEN, or PDPP_CLIENT_TOKEN. " +
-          "Owner bearer revokes any grant; a client bearer only revokes the grant it is bound to."
+          "An owner bearer revokes only its own person's grants; a client bearer only revokes the grant it is bound to."
       );
     }
     const { body, headers } = await fetchJson(`${asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
