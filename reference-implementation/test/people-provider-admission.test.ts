@@ -855,7 +855,8 @@ eachBackend("a test of a draft keeps its groups apart; they count only for the a
 		assert.deepEqual(await seenGroupNames(REVISION, "groups"), []);
 
 		// Turned on, the tested account is the admin's link: what its test sent is theirs now.
-		assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 204);
+		const enabled = await post("/owner/provider/enable", { revision }, admin);
+		assert.equal(enabled.status, 204, await enabled.text());
 		assert.equal(await groupsSent(), "sent");
 		assert.deepEqual(await seenGroupNames(revision, "groups"), ["family"]);
 	});
