@@ -33,7 +33,7 @@ test("records poller uses the shared visible refresh for running and idle cadenc
 
 // ── Page wiring: always mount, pass running not enabled ───────────────────────
 
-const PAGE_MOUNTS_POLLER_WITH_RUNNING_RE = /<RecordsPagePoller readAt=\{Date\.now\(\)\} running=\{runningCount > 0\}>[\s\S]*<SourcesView/;
+const PAGE_MOUNTS_POLLER_WITH_RUNNING_RE = /<RecordsPagePoller readAt=\{requestTime\(\)\} running=\{runningCount > 0\}>[\s\S]*<SourcesView/;
 const PAGE_NO_ENABLED_PROP_RE = /RecordsPagePoller enabled=/;
 
 test("records page mounts the poller unconditionally and passes running, not enabled", async () => {

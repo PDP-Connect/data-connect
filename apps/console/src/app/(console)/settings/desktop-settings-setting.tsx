@@ -9,6 +9,7 @@ import { Button } from "../components/button.tsx"
 import { BoundedLoading } from "../components/bounded-loading.tsx"
 import { LiveReadAt, useLiveMutation, useLiveQuery } from "../components/live-provider.tsx"
 import type { AppConfig } from "../lib/app-config-client.ts"
+import { REPORTED_FAILURE_WORDS } from "./desktop-settings-words.ts"
 import type { AutostartState } from "../lib/autostart-client.ts"
 import {
   loadAppConfigAction,
@@ -132,7 +133,7 @@ export function DesktopSettingsSetting({
 
   const reportResult = {
     // A thrown error carries framework text, not words for the person.
-    onError: () => setError("The change could not be saved. Try again."),
+    onError: () => setError(REPORTED_FAILURE_WORDS),
     onSuccess: (result: { ok: true } | { ok: false; message: string }) => {
       if (!result.ok) setError(result.message)
     },
