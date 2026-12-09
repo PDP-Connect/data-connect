@@ -214,7 +214,7 @@ const waiting = (over: Record<string, unknown>) => ({
 
 test("an unverified pending request leads with review and offers setup steps", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({})], appId: "chatgpt" });
-  assert.match(html, /says it is ChatGPT · not verified/);
+  assert.match(html, /Says it is ChatGPT\. Approve only if you started this yourself a moment ago\./);
   assert.doesNotMatch(html, /aria-label="Server address"|Add DataConnect in ChatGPT/);
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
@@ -224,7 +224,7 @@ test("an unverified pending request leads with review and offers setup steps", (
 test("a verified pending request shows the verified address and offers setup steps", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ place: "chatgpt.com", verified: true })], appId: "chatgpt" });
   assert.match(html, /ChatGPT · verified at chatgpt\.com/);
-  assert.doesNotMatch(html, /says it is/);
+  assert.doesNotMatch(html, /Says it is/);
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.match(html, /Show setup steps/);
   assert.doesNotMatch(html, /data-state="done"/);
@@ -232,7 +232,7 @@ test("a verified pending request shows the verified address and offers setup ste
 
 test("a request is shown as it describes itself, not matched to the chosen assistant", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ name: "Claude" })], appId: "chatgpt" });
-  assert.match(html, /says it is Claude · not verified/);
+  assert.match(html, /Says it is Claude\./);
   assert.match(html, /href="\/apps\/approvals\/request-1"/);
 });
 

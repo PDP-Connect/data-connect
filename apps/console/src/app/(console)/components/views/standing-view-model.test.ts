@@ -698,8 +698,8 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
   assert.equal(byId("a9")?.href, "/apps/approvals/a9");
-  assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
-  assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
+  assert.equal(byId("a9")?.who, "After you approve, you go back to tools.example. Approve only if you started this yourself a moment ago.");
+  assert.equal(byId("a8")?.who, "Verified at claude.ai");
   assert.equal(byId("a7")?.name, "Acme Notes");
   assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
 });

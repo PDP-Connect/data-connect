@@ -302,7 +302,7 @@ function approvalRow(
     kind: "approval",
     name,
     syncNote: null,
-    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client, now.getTime()) : null,
+    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client) : null,
   };
 }
 

@@ -56,17 +56,17 @@ test("two grants from one app are one row on a data source's page", async () => 
 test("two verified documents at one address are two rows, each saying it is connected through that address", async () => {
   const html = await render([claude("claude-code-client-metadata", "Claude Code"), claude("mcp-oauth-client-metadata", "Claude")]);
   assert.equal(rows(html), 2);
-  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 2);
+  assert.equal(html.match(/Connected through claude\.ai · verified/g)?.length, 2);
   assert.match(html, />Claude Code</);
   assert.match(html, />Claude</);
   assert.doesNotMatch(html, /Another app also calls itself/);
 });
 
-test("fourteen registrations of one app nobody confirmed are one row with their count, and say the origin is not confirmed", async () => {
+test("fourteen registrations of one app nobody verified are one row with their count, and say where they go", async () => {
   const html = await render(unconfirmedClaude(14));
   assert.equal(rows(html), 1);
-  assert.match(html, /14 connections · Returns to claude\.ai · not confirmed/);
-  assert.doesNotMatch(html, /Another app also calls itself/);
+  assert.match(html, /Connected through claude\.ai · 14 connections/);
+  assert.doesNotMatch(html, /Another app also calls itself|not confirmed|Returns to/);
 });
 
 test("a same-name registration returning elsewhere gets its own row and the warning; a verified one is unchanged", async () => {
@@ -76,11 +76,11 @@ test("a same-name registration returning elsewhere gets its own row and the warn
     claude("mcp-oauth-client-metadata", "Claude"),
   ]);
   assert.equal(rows(html), 3);
-  assert.match(html, /3 connections · Returns to claude\.ai · not confirmed/);
+  assert.match(html, /Connected through claude\.ai · 3 connections/);
   // Only the one that returns somewhere other than the verified app's address is warned about.
   assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 1);
-  assert.match(html, /Returns to lookalike\.example · not confirmed/);
-  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
+  assert.match(html, /Connected through lookalike\.example/);
+  assert.equal(html.match(/Connected through claude\.ai · verified/g)?.length, 1);
 });
 
 test("the data source page previews the three most recent apps and links to the Apps page filtered to this data source, which lists all rows from the same inventory", async () => {
@@ -120,9 +120,9 @@ test("the data source page previews the three most recent apps and links to the 
   // The lookalike's lines appear only on the Apps page, because its row is
   // the one the preview leaves out.
   for (const [phrase, sourceCount, listCount] of [
-    [/Connected through claude\.ai/g, 2, 2],
-    [/14 connections · Returns to claude\.ai · not confirmed/g, 1, 1],
-    [/Returns to lookalike\.example · not confirmed/g, 0, 1],
+    [/Connected through claude\.ai · verified/g, 2, 2],
+    [/Connected through claude\.ai · 14 connections/g, 1, 1],
+    [/Connected through lookalike\.example/g, 0, 1],
     [/Another app also calls itself Claude\./g, 0, 1],
   ] as const) {
     assert.equal(source.body.textContent?.match(phrase)?.length ?? 0, sourceCount, String(phrase));

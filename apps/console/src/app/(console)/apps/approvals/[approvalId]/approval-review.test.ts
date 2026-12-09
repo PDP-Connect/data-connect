@@ -226,9 +226,9 @@ test("two owner-device requests render distinguishably, naming the app and its i
 });
 
 test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
-  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Desk Helper \(the app's own name, not checked\)/);
+  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Says it is Desk Helper\. Approve only if you started this yourself a moment ago\./);
   const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
-  assert.match(verified, /Desk Helper \(verified domain: desk\.example\)/);
+  assert.match(verified, /Desk Helper · verified at desk\.example/);
   assert.doesNotMatch(verified, /not checked/);
 });
 
@@ -303,10 +303,20 @@ test("a request from an app that gave no name says who it is on the review page 
       verified_domain: null,
     })
   );
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, />Registered 3 minutes ago</);
+  assert.match(html, /An app that gave no name\. After you approve, you go back to tools\.example\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html, /Registered|registered/, "when the app registered is in the technical details");
   assert.doesNotMatch(html, /not verified/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
+});
+
+test("the technical details say when the app registered", () => {
+  const nameless = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  const registered = { display_name: null, registered_at: "2026-11-24T11:58:00Z", return_host: "tools.example", verified_domain: null };
+  assert.match(visibleMarkup(render(nameless, false, registered, false, true)), /Registered/);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, { ...registered, registered_at: null }, false, true)), /Registered/);
 });
 
 test("when who is asking cannot be read, the review page says so instead of guessing", () => {
@@ -325,7 +335,7 @@ test("the review page does not label the app website as a return destination", (
     }),
   });
   const visible = visibleMarkup(render(detail));
-  assert.equal(visible.includes("Sends you back to website.example.test"), false);
+  assert.equal(visible.includes("website.example.test"), false);
 });
 
 test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
@@ -334,9 +344,9 @@ test("a verified domain the server sends is not shown when the request's own cli
   });
   const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
   const html = visibleMarkup(render(dynamic, false, claimed));
-  assert.doesNotMatch(html, /verified domain/);
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /could not confirm who runs this app/);
+  assert.doesNotMatch(html, /[Vv]erified at/);
+  assert.match(html, /After you approve, you go back to tools\.example\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {
@@ -345,7 +355,7 @@ test("an HTTPS display id without verification evidence retains the identity war
   for (const confirm of [false, true]) {
     const visible = visibleMarkup(render(detail, confirm));
     assert.doesNotMatch(visible, /not verified/);
-    assert.match(visible, /DataConnect could not confirm who runs this app/);
+    assert.match(visible, /Approve only if you started this yourself a moment ago\./);
   }
 });
 

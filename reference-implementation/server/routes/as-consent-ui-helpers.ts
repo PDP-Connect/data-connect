@@ -35,6 +35,8 @@ import {
   approvalPurpose,
   approvalRetention,
   approvalReturnTo,
+  approvalSaysName,
+  approvalVerifiedLine,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalSummaryLine,
@@ -1433,14 +1435,13 @@ export function renderSingleConsentIdentity(
   claims: string,
   returnTo = "",
 ): string {
-  const trust = client.isUnverified
-    ? [client.domainLabel]
-    : client.verifiedDomain
-      ? [client.verifiedDomain, "Verified domain"]
-      : ["Verified by this server"];
-  const facts = [returnTo, ...trust].filter(Boolean).join(" · ");
+  // R15: say what is known. A verified app says where it was verified; any other says only what it said
+  // about itself, then where approval leads.
+  const facts = client.isUnverified
+    ? [client.nameNotice ?? approvalSaysName(client.displayName), returnTo].filter(Boolean).join(" ")
+    : [client.nameNotice, [approvalVerifiedLine(client.verifiedDomain), returnTo].filter(Boolean).join(" · ")].filter(Boolean).join(" ");
   const factsLine = facts ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(facts)}</bdi></p>` : "";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p>${factsLine}${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p>${factsLine}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
@@ -1954,7 +1955,7 @@ export function buildConsentClientDisplay(
     trustConfig
   );
   const operatorNameIsDisplayed = client.registration_mode !== "client_id_metadata_document" && Boolean(trust.operatorDisplayName);
-  const nameNotice = providedName || operatorNameIsDisplayed ? null : "This app did not provide a name.";
+  const nameNotice = providedName || operatorNameIsDisplayed ? null : approvalSaysName("", false);
   if (client.registration_mode !== "client_id_metadata_document") {
     // Pre-registered/public client: the "Requesting app" name is whatever the
     // client supplied at registration — a client-authored claim, not a fact.
@@ -3306,16 +3307,16 @@ function renderHostedMcpClientIdentityBlock(
   // published the metadata; it says nothing about whether the application is
   // honest or safe. "Verified app" would be the more flattering phrasing and
   // the more dangerous one, because an owner would act on it.
-  const unverifiedDomain = clientDisplay.domainLabel || "Website";
+  // R15: "verified" only when true. Any other app is not labelled; the page says what it said about itself.
   const trustLine = clientDisplay.isUnverified
-    ? `<p class="hosted-ui-client-trust" data-trust="unverified" role="status"><bdi>${ui.escapeHtml(
-        unverifiedDomain === "Website" ? "Website not verified" : `${unverifiedDomain} (not verified)`
-      )}</bdi></p>`
+    ? (clientDisplay.nameNotice
+      ? ""
+      : `<p class="hosted-ui-client-trust" data-trust="unverified" role="status"><bdi>${ui.escapeHtml(approvalSaysName(clientDisplay.displayName))}</bdi></p>`)
     : clientDisplay.verifiedDomain
-      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified domain</span> · <bdi>${ui.escapeHtml(
+      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified</span> at <bdi>${ui.escapeHtml(
           clientDisplay.verifiedDomain
         )}</bdi></p>`
-      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">Verified by this server</span></p>`;
+      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">${approvalVerifiedLine(null)}</span></p>`;
   const domainLine = clientDisplay.domainLabel
     ? `<span class="hosted-ui-client-identity-domain"><bdi>${ui.escapeHtml(clientDisplay.domainLabel)}</bdi></span>`
     : "";

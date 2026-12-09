@@ -6,7 +6,7 @@ import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
-import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
+import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -32,18 +32,15 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
   return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
 }
 
-/** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
+/** The second line of an app's row, wherever apps are listed: only a name that passes for a verified app's gets the attention mark. */
 export function appSecondLine(
-  app: Pick<AppAccess, "connections" | "name" | "place" | "sharesName" | "state" | "verified">,
+  app: Pick<AppAccess, "name" | "sharesName" | "state" | "verified">,
   detail: string
 ): ReactNode {
   if (app.state !== "reading" || app.verified) return detail;
-  const joined = appActiveConnections(app).length;
-  // What is known, in quiet text; only a name that passes for a verified app's gets the attention mark.
-  const known = [joined > 1 ? appConnectionsLine(joined) : "", appOriginUnconfirmedLine(app), detail].filter(Boolean).join(" · ");
   return (
     <span>
-      {known}
+      {detail}
       {app.sharesName ? <> <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark></> : null}
     </span>
   );
@@ -60,7 +57,7 @@ export function appRowData(
     const count = appActiveConnections(app).length;
     return {
       id: app.hrefId, title: `${app.name} on this computer`,
-      second: `${count.toLocaleString("en-US")} sign-in${count === 1 ? "" : "s"} · not confirmed`,
+      ...(count > 1 ? { second: appConnectionsLine(count) } : {}),
       href, label: "app",
     };
   }

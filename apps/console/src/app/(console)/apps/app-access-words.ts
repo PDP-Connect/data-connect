@@ -1,13 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative } from "@pdpp/display";
+import { approvalReturnTo, approvalSaysName, approvalVerifiedLine, unverifiedAppWarning } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
-import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { appActiveConnections, appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
@@ -38,22 +38,43 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
     });
 }
 
-/** What DataConnect can say about who runs an app it checked: the address it fetched and validated. No badge, no "verified". */
-export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
-  return app.verifiedHost ? `Connected through ${app.verifiedHost}` : "";
+/**
+ * The address part of an app's row, first match: "Connected through <host> · verified" for an app DataConnect checked;
+ * "Connected through <host>" for one that gave a public address (with "· <n> connections" when several registrations
+ * are live); "<n> connections" alone for an app on this computer; "No address given" when it gave none.
+ */
+export function appOriginLine(app: Pick<AppAccess, "connections" | "place" | "state" | "verifiedHost">): string {
+  if (app.verifiedHost) return `Connected through ${app.verifiedHost} · verified`;
+  if (app.state !== "reading") return "";
+  const joined = appActiveConnections(app).length;
+  const address =
+    app.place === "this computer" ? "" : !app.place || app.place === "no address given" ? "No address given" : `Connected through ${app.place}`;
+  return [address, joined > 1 ? appConnectionsLine(joined) : ""].filter(Boolean).join(" · ");
 }
-
-/** Said only on a row or page whose app has nothing verifiable, never over a list. */
-export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
 
 /** A row that joins several registrations of one app says how many. */
 export function appConnectionsLine(count: number): string {
   return `${count.toLocaleString("en-US")} connections`;
 }
 
-/** What is known about an app nobody confirmed: where it says it returns to, and that this was not confirmed. */
-export function appOriginUnconfirmedLine(app: Pick<AppAccess, "place">): string {
-  return app.place && app.place !== "no address given" ? `Returns to ${app.place} · not confirmed` : "Origin not confirmed";
+/**
+ * The one sentence under an app's title: what is known about who runs it, and what to do if you do not recognize it.
+ * It says "checked" only for an app DataConnect checked, and never says what it could not find out.
+ */
+export function appIdentitySentence(
+  app: Pick<AppAccess, "localSignIns" | "place" | "returnsToVerifiedOrigin" | "verified" | "verifiedHost">
+): string {
+  if (app.verified && app.verifiedHost) return `DataConnect checked that ${app.verifiedHost} runs this app.`;
+  if (app.returnsToVerifiedOrigin) return `Its access goes to ${app.place}.`;
+  if (app.place === "this computer") {
+    return `A program on this computer connected under this name. ${
+      app.localSignIns ? "If you don’t recognize a connection, remove it below." : "If you don’t recognize it, remove its access."
+    }`;
+  }
+  if (!app.place || app.place === "no address given") {
+    return "This app gave its own name and no address. If you don’t recognize it, remove its access.";
+  }
+  return `This app gave its own name. Its access goes to ${app.place}. If you don’t recognize it, remove its access.`;
 }
 
 /** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */
@@ -61,28 +82,29 @@ export function appNameSharedLine(name: string): string {
   return `Another app also calls itself ${name}.`;
 }
 
-/** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
+/** Where a waiting request sends you after approval, in the approval page's words. */
+function waitingReturnSentence(place: string): string {
+  if (place === "this computer") return approvalReturnTo("localhost");
+  return !place || place === "no address given" ? "" : approvalReturnTo(place);
+}
+
+/** A waiting request as it describes itself: verified, or what the app says and where approval leads. */
 export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
   if (app.verified) {
     return `${app.name} · verified at ${app.place}`;
   }
-  return app.name === UNKNOWN_APP_NAME ? `${app.name} · not verified` : `says it is ${app.name} · not verified`;
+  const says = approvalSaysName(app.name, app.name !== UNKNOWN_APP_NAME);
+  return [says, waitingReturnSentence(app.place), unverifiedAppWarning].filter(Boolean).join(" ");
 }
 
 /**
  * Who a waiting request comes from, for an app that gave no name: the domain
- * DataConnect verified, else where the app sends you back to with "not verified",
- * then when it registered. The home notice and the approval page both say this.
+ * DataConnect verified, else where approval sends you, then the one line that asks for care.
+ * The home notice says this. When the app registered is in the approval's technical details.
  */
-export function pendingClientLine(client: PendingApprovalClient | null | undefined, now = Date.now()): string {
-  const who = client?.verified_domain
-    ? `${client.verified_domain} · verified domain`
-    : client?.return_host
-      ? `Sends you back to ${client.return_host} · not verified`
-      : "not verified";
-  const registered = client?.registered_at ? new Date(client.registered_at) : null;
-  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
-  return [who, when].filter(Boolean).join(" · ");
+export function pendingClientLine(client: PendingApprovalClient | null | undefined): string {
+  if (client?.verified_domain) return approvalVerifiedLine(client.verified_domain);
+  return [client?.return_host ? approvalReturnTo(client.return_host) : "", unverifiedAppWarning].filter(Boolean).join(" ");
 }
 
 export function appReadableSourceCount(count: number): string {

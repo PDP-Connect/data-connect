@@ -39,6 +39,8 @@ export {
   approvalPurpose,
   approvalRetention,
   approvalReturnTo,
+  approvalSaysName,
+  approvalVerifiedLine,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalDurationChoiceLength,

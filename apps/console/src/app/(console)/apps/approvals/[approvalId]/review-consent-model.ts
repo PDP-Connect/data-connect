@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSaysName, approvalSelectionLimits, humanizeFieldLabel } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -37,7 +37,6 @@ export interface ReviewedConsentInput {
   readonly connectorIcons: ConnectorIconMap;
   readonly detail: ConsentApprovalReview;
   readonly nameSource: AppSourceNamer;
-  readonly now?: number;
 }
 
 export interface ReviewedConsent {
@@ -52,11 +51,9 @@ export function singleArtifact(detail: ConsentApprovalReview): SingleConsentAppr
   return detail.approval_review.version === SINGLE_ARTIFACT_VERSION ? detail.approval_review : null;
 }
 
-/** Who a request that gave no name comes from, after the parts the screen already says elsewhere. */
-function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean, now: number): string {
-  const registered = client?.registered_at ? new Date(client.registered_at) : null;
-  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
-  return [when, unreadable && !client ? "Could not check who is asking." : ""].filter(Boolean).join(" · ");
+/** What the screen adds after the parts it already says elsewhere: only that who is asking could not be read. */
+function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean): string {
+  return unreadable && !client ? "Could not check who is asking." : "";
 }
 
 function streamModel(
@@ -89,11 +86,8 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     return null;
   }
   const display = detail.consent_display;
-  const now = input.now ?? Date.now();
-  const appName = pendingApprovalAppName(
-    input.client?.display_name ?? artifact.client.client_display?.name,
-    "This app"
-  );
+  const givenName = input.client?.display_name ?? artifact.client.client_display?.name;
+  const appName = pendingApprovalAppName(givenName, "This app");
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];
@@ -151,6 +145,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
+      nameNotice: pendingApprovalAppName(givenName, "") ? null : approvalSaysName("", false),
       policyLinks,
       returnTo: checked?.return_host ?? null,
       trust: "unverified",
@@ -170,7 +165,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: askingNote(checked, input.clientUnreadable ?? false, now),
+      askingNote: askingNote(checked, input.clientUnreadable ?? false),
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,

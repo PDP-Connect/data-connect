@@ -51,16 +51,16 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
     } as never, ui, { client });
     for (const html of [single, picker]) {
       if (verified) {
-        assert.match(html, /Verified domain/);
+        assert.match(html, /Verified(<\/span>)? at /);
       } else {
         assert.equal(html.split(unverifiedAppWarning).length, 2);
         assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
         const identity = single.match(/<section class="hosted-ui-surface hosted-ui-consent-identity">[\s\S]*?<\/section>/)?.[0];
         assert.ok(identity, "the approval contains an app identity section");
-        assert.match(identity, /Sends you back to client\.example/);
+        assert.match(identity, /Says it is [^<]*\. After you approve, you go back to client\.example\./);
         assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the identity keeps exactly one verification warning beside the return host");
       }
-      assert.doesNotMatch(html, /Verified by this server/);
+      assert.doesNotMatch(html, /Set up on this server/);
     }
   });
 }
@@ -70,7 +70,7 @@ test("a metadata-document app without its own name keeps the missing-name notice
   const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: client.client_id, client_name: "Operator-approved name" }] });
   const display = buildConsentClientDisplay(client, ui, config);
   assert.notEqual(display.displayName, "Operator-approved name");
-  assert.equal(display.nameNotice, "This app did not provide a name.");
+  assert.equal(display.nameNotice, "An app that gave no name.");
 });
 
 test("operator approval does not verify a client's displayed domain", () => {
@@ -80,14 +80,14 @@ test("operator approval does not verify a client's displayed domain", () => {
   assert.equal(client.domainLabel, "operator.example");
   assert.equal(client.verifiedDomain, null);
   const html = renderSingleConsentIdentity(client, ui, "");
-  assert.match(html, /Verified by this server/);
-  assert.doesNotMatch(html, /Verified domain/);
+  assert.match(html, /Set up on this server/);
+  assert.doesNotMatch(html, /Verified at /);
 });
 
-test("a URL client that has no domain verification still displays its domain", () => {
+test("a URL client that has no domain verification is not described as verified", () => {
   const client = { ...operatorClient, client_id: "https://unverified.example/client" };
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-  assert.match(html, /class="hosted-ui-client-trust"><bdi>unverified\.example<\/bdi>/);
-  assert.doesNotMatch(html, /Verified domain|Verified by this server/);
+  assert.match(html, /class="hosted-ui-client-trust"><bdi>(Says it is|An app that gave no name\.)/);
+  assert.doesNotMatch(html, /Verified at |Set up on this server/);
 });

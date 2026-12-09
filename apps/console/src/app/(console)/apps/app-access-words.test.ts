@@ -13,9 +13,19 @@ test("Connect's technical app list uses the same data-source names as Apps", asy
   assert.match(connect, TECHNICAL_APP_NAMES);
 });
 
-test("an app DataConnect checked says where it connected through; an unchecked one says nothing here", () => {
-  assert.equal(appOriginLine({ verifiedHost: "claude.ai" }), "Connected through claude.ai");
-  assert.equal(appOriginLine({ verifiedHost: null }), "");
+test("a row's address part: verified, public address, this computer, no address, several registrations, not reading", () => {
+  const live = { inForce: true } as never;
+  const row = { connections: [], place: "claude.ai", state: "reading" as const, verifiedHost: null };
+  assert.equal(appOriginLine({ ...row, verifiedHost: "claude.ai" }), "Connected through claude.ai · verified");
+  assert.equal(appOriginLine({ ...row, verifiedHost: "claude.ai", connections: [live, live] }), "Connected through claude.ai · verified");
+  assert.equal(appOriginLine(row), "Connected through claude.ai");
+  assert.equal(appOriginLine({ ...row, connections: [live, live, live] }), "Connected through claude.ai · 3 connections");
+  assert.equal(appOriginLine({ ...row, connections: [live, { inForce: false } as never] }), "Connected through claude.ai");
+  assert.equal(appOriginLine({ ...row, place: "this computer" }), "");
+  assert.equal(appOriginLine({ ...row, place: "this computer", connections: [live, live] }), "2 connections");
+  assert.equal(appOriginLine({ ...row, place: "no address given" }), "No address given");
+  assert.equal(appOriginLine({ ...row, place: "" }), "No address given");
+  assert.equal(appOriginLine({ ...row, state: "stopped" }), "");
 });
 
 test("the list says what the app's page says, not 'all your data sources'", async () => {
@@ -41,18 +51,20 @@ test("the app's page reads a row's kinds from the same function as the list", as
   assert.doesNotMatch(page, /isOwnerRecordKind/);
 });
 
-test("a request from an app with no name is never described by 'not verified' alone", () => {
-  const now = Date.parse("2026-11-29T12:00:00Z");
-  const registered_at = "2026-11-29T11:57:00Z";
+test("a request from an app with no name says where approval leads and asks for care, never 'not verified'", () => {
   assert.equal(
-    pendingClientLine({ display_name: null, registered_at, return_host: "tools.example", verified_domain: null }, now),
-    "Sends you back to tools.example · not verified · registered 3 minutes ago"
+    pendingClientLine({ display_name: null, registered_at: "2026-11-29T11:57:00Z", return_host: "tools.example", verified_domain: null }),
+    "After you approve, you go back to tools.example. Approve only if you started this yourself a moment ago."
   );
   assert.equal(
-    pendingClientLine({ display_name: null, registered_at, return_host: "claude.ai", verified_domain: "claude.ai" }, now),
-    "claude.ai · verified domain · registered 3 minutes ago"
+    pendingClientLine({ display_name: null, registered_at: null, return_host: "127.0.0.1:17912", verified_domain: null }),
+    "It runs on this computer. Approve only if you started this yourself a moment ago."
   );
-  assert.equal(pendingClientLine(null, now), "not verified");
+  assert.equal(
+    pendingClientLine({ display_name: null, registered_at: "2026-11-29T11:57:00Z", return_host: "claude.ai", verified_domain: "claude.ai" }),
+    "Verified at claude.ai"
+  );
+  assert.equal(pendingClientLine(null), "Approve only if you started this yourself a moment ago.");
 });
 
 test("permission expiry uses the viewer's zone at expiry across daylight saving", async () => {

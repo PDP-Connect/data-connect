@@ -121,7 +121,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   );
   assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name, ["Spotify"]) }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
-  assert.ok(view.getByText(/· Verified domain$/));
+  assert.ok(view.getByText(/^Verified at spotify\.example/));
   assert.equal(view.queryByText("Verified"), null);
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
@@ -130,7 +130,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   assertPlainCopy(view.container);
 });
 
-test("not verified state names the website without a trust chip", () => {
+test("an app that is not verified says what it said about itself, with no trust chip", () => {
   const unverifiedModel = structuredClone(model);
   unverifiedModel.client.trust = "unverified";
   unverifiedModel.client.domain = "spotify.example";
@@ -141,11 +141,10 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  // The domain stays visible so a name that does not match it stands out. "not verified" is not said twice:
-  // the orange sentence below already says DataConnect could not confirm the app.
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === "spotify.example"));
-  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
-  assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
+  // "Verified" is said only when true; the page says what is known, and the one line asks for care.
+  assert.ok(view.getByText(new RegExp(`^Says it is ${unverifiedModel.client.name}\\.`, "u")));
+  assert.doesNotMatch(view.container.textContent ?? "", /not verified/i);
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified at|Set up on this server/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
 });
@@ -911,9 +910,8 @@ test("operator registration names the server as the verifier", () => {
     })
   );
   assert.equal(view.queryByText("Verified"), null);
-  assert.ok(view.getByText("Verified by this server", { exact: true }));
-  assert.equal(view.queryByText(/return\.example · Verified by this server/), null);
-  assert.doesNotMatch(view.container.textContent ?? "", /could not confirm/);
+  assert.ok(view.getByText(/^Set up on this server/));
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Approve only if/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
   const missing = buildConsentDemoModel("normal");
@@ -1161,9 +1159,9 @@ test("an unknown client trust value stays unverified", () => {
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   assert.ok(view.getByText(unverifiedAppWarning));
-  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
-  assert.match(view.container.textContent ?? "", /could not confirm/);
-  assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
+  assert.doesNotMatch(view.container.textContent ?? "", /not verified/i);
+  assert.match(view.container.textContent ?? "", /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified at|Set up on this server/);
 });
 
 function pickerRegressionModel() {
@@ -1306,9 +1304,8 @@ test("every duration posts the displayed terms and custom dates enforce server b
 test("N1 verified domain never describes a different return host",()=>{
  const m=buildConsentDemoModel("one");m.client.domain="verified.example";m.client.returnTo="return.example";
  const v=pickerRegressionView(m);
- assert.match(v.getByText("verified.example").parentElement.textContent,/verified.example · Verified domain/);
- assert.ok(v.getByText("Sends you back to return.example"));
- assert.equal(v.queryByText(/return.example · Verified domain/),null);
+ assert.ok(v.getByText("Verified at verified.example · After you approve, you go back to return.example."));
+ assert.equal(v.queryByText(/return.example · Verified at/),null);
 });
 test("N2 a purpose shows only when the requester declared it",()=>{
  const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
@@ -1343,17 +1340,17 @@ test("record identifiers appear beside the controls that hide fields", () => {
 
 test("an unnamed app shows its missing-name notice beside its client ID", () => {
   const m = buildConsentDemoModel("one");
-  m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
+  m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "An app that gave no name." };
   const v = pickerRegressionView(m);
   assert.ok(v.getByRole("heading", { name: approvalHeadline("unnamed-client", ["Spotify"]) }));
-  assert.equal(v.getByText(m.client.nameNotice).closest("details"), null);
+  assert.equal(v.getByText(/^An app that gave no name\./).closest("details"), null);
 });
 
 test("a named app has no missing-name notice", () => {
   const m = buildConsentDemoModel("one");
   m.client = { ...m.client, nameNotice: null };
   const v = pickerRegressionView(m);
-  assert.equal(v.queryByText(/did not provide a name/), null);
+  assert.equal(v.queryByText(/gave no name/), null);
 });
 
 test("server approval uses the picker's deterministic monogram tint", async () => {
@@ -1535,11 +1532,11 @@ test("a review puts the terms above the sources, so a pinned Allow never comes b
   assert.ok(headings.indexOf(approvalLabels.after) < headings.indexOf(approvalLabels.read));
 });
 
-test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
+test("an unverified app's line says what it said and where approval leads, with no 'not verified' and no registration age", () => {
   const view = renderReview("review-unverified");
-  const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);
-  assert.ok(grey.some((line) => /Registered 2 days ago$/.test(line ?? "")), grey.join(" | "));
-  assert.ok(!grey.some((line) => /not verified/i.test(line ?? "")));
+  const text = view.container.textContent ?? "";
+  assert.match(text, /Says it is .+\. After you approve, you go back to chatgpt\.com\./);
+  assert.doesNotMatch(text, /not verified|[Rr]egistered \d/);
   assert.ok(view.getByText(unverifiedAppWarning));
 });
 
@@ -1577,7 +1574,7 @@ test("the editable and the fixed request draw the same who-is-asking block, with
     const block = within(view.container).getByText("Who is asking").closest("section");
     assert.ok(block, "the block");
     assert.doesNotMatch(block.textContent ?? "", /not verified/i);
-    assert.match(block.textContent ?? "", /could not confirm who runs this app/);
+    assert.match(block.textContent ?? "", /Approve only if you started this yourself a moment ago\./);
   }
 });
 

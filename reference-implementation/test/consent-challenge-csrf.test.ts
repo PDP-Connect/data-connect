@@ -129,13 +129,13 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       assert.equal(unnamedResponse.status, 200);
       const unnamedModel = await unnamedResponse.json() as HostedMcpConsentChallengeModel;
       assert.equal(unnamedModel.client.name, unnamedClient.client_id);
-      assert.match((unnamedModel.client as { nameNotice?: string | null }).nameNotice ?? "", /did not provide a name/);
+      assert.match((unnamedModel.client as { nameNotice?: string | null }).nameNotice ?? "", /gave no name/);
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
         body: JSON.stringify({ ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
       });
       assert.equal(fallback.status, 400);
-      assert.match(await fallback.text(), /did not provide a name/);
+      assert.match(await fallback.text(), /gave no name/);
     });
     const source = model.sources[0];
     assert.ok(source, "registered active source must appear in the real model");

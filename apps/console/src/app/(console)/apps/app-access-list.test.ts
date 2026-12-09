@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { JSDOM } from "jsdom";
 import { AppAccessList } from "./app-access-list.tsx";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { buildAppPractice } from "./app-practice.ts";
@@ -25,14 +26,14 @@ test("stopped rows do not promise present access", () => {
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
-test("a verified app says where it connected through, with no badge and no 'verified' word", () => {
+test("a verified app's row says where it connected through, and that it is verified", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
-  assert.match(html, /Connected through chatgpt\.com/);
-  assert.doesNotMatch(html, /verified|couldn.t confirm/i);
+  assert.match(html, /Connected through chatgpt\.com · verified/);
+  assert.doesNotMatch(html, /not verified|not confirmed|couldn.t confirm/i);
 });
 
-test("only a row with nothing verifiable carries the warning, never the whole list", () => {
+test("a row says what is known about where an app goes, and only a verified app says verified", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const apps = [
     { ...app, hrefId: "good", name: "ChatGPT", verified: true, verifiedHost: "chatgpt.com" },
@@ -41,11 +42,27 @@ test("only a row with nothing verifiable carries the warning, never the whole li
   const rows = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
   assert.equal(rows.length, 2);
   const [good, bad] = rows as [string, string];
-  assert.doesNotMatch(good, /not confirmed/);
-  assert.match(bad, /not confirmed/);
-  assert.doesNotMatch(bad, /Not verified|Connected through/);
+  assert.match(good, /Connected through chatgpt\.com · verified/);
+  assert.match(bad, /Connected through chatgpt\.com · Read/);
+  for (const row of [good, bad]) assert.doesNotMatch(row, /not confirmed|not verified|Origin not confirmed|Returns to/i);
   const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
-  assert.doesNotMatch(stopped, /not confirmed/);
+  assert.doesNotMatch(stopped, /Connected through|No address given/);
+});
+
+test("an app on this computer has no address line, an app with no address says so, and several registrations are counted", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const base = { ...app, verified: false, verifiedHost: null, localSignIns: false };
+  const connection = (clientId: string) => ({ clientId, inForce: true, lastRead: null, since: null, sources: [] }) as never;
+  const second = (patch: Record<string, unknown>) => {
+    const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...base, ...patch }] }));
+    return new JSDOM(html).window.document.querySelector(".rr-g-row__second")?.textContent ?? "";
+  };
+  assert.match(second({ place: "this computer" }), /^Read /);
+  assert.match(second({ place: "this computer", connections: [connection("a"), connection("b")] }), /^2 connections · Read /);
+  assert.match(second({ place: "no address given" }), /^No address given · Read /);
+  assert.match(second({ place: "notes.example", connections: [connection("a"), connection("b"), connection("c")] }), /^Connected through notes\.example · 3 connections · Read /);
+  assert.equal(second({ place: "this computer", localSignIns: true, connections: [connection("a"), connection("b")] }), "2 connections");
+  assert.equal(second({ place: "this computer", localSignIns: true, connections: [connection("a")] }), "");
 });
 
 test("apps that no longer have access show at most three", () => {

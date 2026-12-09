@@ -13,11 +13,20 @@ export const approvalLabels = {
   allow: "Allow",
   deny: "Don't allow",
   technical: "Technical details",
-  unverified: "not verified",
 };
 
-export const unverifiedAppWarning =
-  "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
+/** One line on every request whose app is not verified (R15). */
+export const unverifiedAppWarning = "Approve only if you started this yourself a moment ago.";
+
+/** What an app told us about itself, in words that do not vouch for it (R15). */
+export function approvalSaysName(name: string, nameGiven = true): string {
+  return nameGiven ? `Says it is ${name}.` : "An app that gave no name.";
+}
+
+/** What DataConnect knows when it can vouch for the app (R15). A domain it checked, else set up by the owner. */
+export function approvalVerifiedLine(domain: string | null | undefined): string {
+  return domain ? `Verified at ${domain}` : "Set up on this server";
+}
 
 /** Under "What it can read" when the person chooses what to share. */
 export const approvalPickerNote = "Anything you leave unticked stays private.";
@@ -189,7 +198,8 @@ export function approvalReturnTo(host: string | null | undefined, unreadable = f
   if (unreadable) {
     return "Could not check where the app sends you back.";
   }
-  return host ? `Sends you back to ${host}` : "";
+  if (!host) return "";
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iu.test(host) ? "It runs on this computer." : `After you approve, you go back to ${host}.`;
 }
 
 const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {

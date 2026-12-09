@@ -49,6 +49,8 @@ import {
   approvalDurationChoiceLabels,
   approvalPickerNote,
   approvalReturnTo,
+  approvalSaysName,
+  approvalVerifiedLine,
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
@@ -214,22 +216,19 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
-/** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
+/** Who is asking (GRAMMAR.md 7): the app, then what is known about it. "Verified" is said only when true (R15). */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
   const verified = client.trust === "domain" || client.trust === "verified";
-  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
-  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
-  // second time: only its website (so a name that does not match it stands out) and when it registered.
-  const standing = [
-    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
-    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
-  ].filter(Boolean);
+  const returnLine = client.returnTo ? approvalReturnTo(client.returnTo) : "";
+  // A verified app says where it was verified; any other says only what it said about itself, then where approval leads.
+  const known = verified
+    ? [client.nameNotice, [approvalVerifiedLine(client.trust === "domain" ? client.domain : null), returnLine].filter(Boolean).join(" · ")].filter(Boolean).join(" ")
+    : [client.nameNotice ?? approvalSaysName(client.name), returnLine].filter(Boolean).join(" ");
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
-        <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
-        {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
+        <Row name={client.name} second={known ? <bdi>{known}</bdi> : undefined} />
+        {note ? <p className="rr-g-second">{note.replace(/^./u, letter => letter.toUpperCase())}</p> : null}
         {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>

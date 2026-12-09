@@ -126,12 +126,37 @@ test("the sentence about what removing access does is in the confirm step, not s
   assert.match(open, /role="alertdialog"/);
 });
 
-test("an unverified app says so once in plain text, with no warning mark", async () => {
+const unverified = (app: NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>, over: Record<string, unknown>) =>
+  ({ ...app, verified: false, verifiedHost: null, returnsToVerifiedOrigin: false, localSignIns: false, ...over }) as typeof app;
+const identityOf = (html: string) => html.match(/<span class="rr-g-second">((?:DataConnect checked|This app gave|Its access goes|A program on this computer)[^<]*)<\/span>/)?.[1]?.replaceAll("&#x27;", "’");
+const OLD_WORDS = /couldn’t confirm who runs this app|Returns to|not confirmed|Origin not confirmed|sign-in/i;
+
+test("an app page says what is known about who runs it in one sentence, in each state, never what it could not find out", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
-  const html = await renderApp({ app: { ...app, verified: false } });
-  assert.equal(html.match(/couldn’t confirm who runs this app/g)?.length, 1);
-  assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
+  const cases: Array<[string, typeof app, string]> = [
+    ["verified", app, "DataConnect checked that chatgpt.com runs this app."],
+    ["a public address nobody verified", unverified(app, { place: "notes.example" }), "This app gave its own name. Its access goes to notes.example. If you don’t recognize it, remove its access."],
+    ["the address of a verified app of the same name", unverified(app, { place: "chatgpt.com", returnsToVerifiedOrigin: true }), "Its access goes to chatgpt.com."],
+    ["this computer", unverified(app, { place: "this computer" }), "A program on this computer connected under this name. If you don’t recognize it, remove its access."],
+    ["connections on this computer", unverified(app, { place: "this computer", localSignIns: true }), "A program on this computer connected under this name. If you don’t recognize a connection, remove it below."],
+    ["no address", unverified(app, { place: "no address given" }), "This app gave its own name and no address. If you don’t recognize it, remove its access."],
+  ];
+  for (const [state, item, sentence] of cases) {
+    const html = await renderApp({ app: item });
+    assert.equal(identityOf(html), sentence, state);
+    assert.equal(html.split(sentence).length - 1, 1, `${state}: said once`);
+    assert.doesNotMatch(html, OLD_WORDS, state);
+    assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/, state);
+  }
+});
+
+test("an app that is not reading says nothing about who runs it", async () => {
+  const stopped = buildAppPractice("app-removed").apps.find(item => item.state !== "reading");
+  assert.ok(stopped);
+  const html = await renderApp({ app: stopped });
+  assert.equal(identityOf(html), undefined);
+  assert.doesNotMatch(html, OLD_WORDS);
 });
 
 test("an unverified app puts Remove access right under the sentence that asks for it, and nowhere else", async () => {

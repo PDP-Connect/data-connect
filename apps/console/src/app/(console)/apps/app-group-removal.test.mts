@@ -90,15 +90,15 @@ test("the connections fold after three, and show all on request", async () => {
 test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
   render(React.createElement(AppPage, { app: nextToVerified }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /Returns to claude\.ai · not confirmed\./);
-  assert.doesNotMatch(text, /couldn’t confirm who runs this app|If you don’t recognize it/);
+  assert.match(text, /Its access goes to claude\.ai\./);
+  assert.doesNotMatch(text, /couldn’t confirm who runs this app|not confirmed|If you don’t recognize it/);
   assert.doesNotMatch(text, /Another app also calls itself/);
   const removeAll = screen.getByRole("button", { name: "Remove all" });
   const firstConnection = screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!;
   assert.ok(firstConnection.compareDocumentPosition(removeAll) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verified Codex; Remove affects one sign-in", async () => {
+test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verified Codex; Remove affects one connection", async () => {
   const manifest = JSON.parse(readFileSync(new URL(
     "../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/codex/manifest.json",
     import.meta.url,
@@ -151,20 +151,21 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   const { appRowData } = await import("./app-rows.tsx");
   const row = appRowData(local, { now: Date.parse(now) });
   assert.equal(row.title, "Codex on this computer");
-  assert.equal(row.second, "8 sign-ins · not confirmed");
+  assert.equal(row.second, "8 connections");
   render(React.createElement(AppPage, { app: local }));
-  assert.ok(screen.getByText("8 sign-ins"));
+  assert.ok(screen.getByText("8 connections"));
+  assert.doesNotMatch(document.body.textContent ?? "", /sign-in|Signed in/i);
   assert.match(document.body.textContent ?? "", /Last used/);
   assert.doesNotMatch(document.body.textContent ?? "", /Another app also calls itself/);
   assert.equal(screen.queryByRole("button", { name: "Remove all" }), null);
   fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
-  assert.equal(screen.getAllByRole("button", { name: /More actions for Signed in/ }).length, 8);
-  fireEvent.click(screen.getAllByRole("button", { name: /More actions for Signed in/ })[0]!);
-  fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Signed in/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove sign-in" }));
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Connected/ }).length, 8);
+  fireEvent.click(screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Connected/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
-  assert.equal(screen.getAllByRole("button", { name: /More actions for Signed in/ }).length, 7);
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Connected/ }).length, 7);
 });
 
 test("a Codex registration that mixes a loopback and a public callback keeps the lookalike warning, in either order, and never joins the local group", () => {

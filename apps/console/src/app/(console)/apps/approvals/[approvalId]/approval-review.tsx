@@ -3,9 +3,9 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, approvalReturnTo, approvalSaysName, humanizeFieldLabel, unverifiedAppWarning } from "@pdpp/display";
 import Link from "next/link";
-import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSourceNamer } from "../../app-access.ts";
+import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
@@ -296,6 +296,11 @@ export function ApprovalReview({
     if (technical) {
       return (
         <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
+          {client?.registered_at ? (
+            <RowGroup label="App">
+              <p>Registered <IcTimestamp value={client.registered_at} />.</p>
+            </RowGroup>
+          ) : null}
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
@@ -397,16 +402,16 @@ export function ApprovalReview({
       {detail.kind === "owner_device" ? (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
-          {pendingApprovalAppName(givenName, "") ? (
+          {pendingApprovalAppName(givenName, "") || client ? (
             <p>
-              App: {appName}{" "}
-              {client?.verified_domain ? `(verified domain: ${client.verified_domain})` : "(the app's own name, not checked)"}
+              {client?.verified_domain
+                ? `${appName} · verified at ${client.verified_domain}`
+                : [approvalSaysName(appName, Boolean(pendingApprovalAppName(givenName, ""))), client?.return_host ? approvalReturnTo(client.return_host) : ""].filter(Boolean).join(" ")}
             </p>
-          ) : client ? (
-            <p>App: {UNKNOWN_APP_NAME}</p>
           ) : (
             <p>App: its name couldn't be read</p>
           )}
+          {client?.verified_domain ? null : <p><StateMark tone="attention">{unverifiedAppWarning}</StateMark></p>}
           <p>App id: {detail.client_id}</p>
           <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>

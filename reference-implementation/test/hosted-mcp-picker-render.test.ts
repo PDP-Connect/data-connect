@@ -797,9 +797,9 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
   const identity = html.match(/<section class="[^"]*hosted-ui-consent-identity[^"]*">[\s\S]*?<\/section>/)?.[0];
   assert.ok(identity, "the app identity section is present");
-  assert.match(identity, /Sends you back to client\.example/, "the return host stays with the app identity");
+  assert.match(identity, /After you approve, you go back to client\.example\./, "the return host stays with the app identity");
   assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the app identity shows one verification warning");
-  assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
+  assert.doesNotMatch(html, /Verified(<\/span>)? at /, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
   // trust signal. The monogram is the safe stand-in.
   assert.match(html, /hosted-ui-client-monogram[^>]*><bdi>DA<\/bdi></, "a two-letter monogram stands in for the logo");
@@ -864,7 +864,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p class="hosted-ui-client-trust"><bdi>Sends you back to client\.example · chatgpt\.com · Verified domain<\/bdi><\/p>/,
+    /<p class="hosted-ui-client-trust"><bdi>Verified at chatgpt\.com · After you approve, you go back to client\.example\.<\/bdi><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -909,7 +909,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
-  const trustIndex = html.indexOf('chatgpt.com · Verified domain');
+  const trustIndex = html.indexOf('hosted-ui-trust-verified">Verified</span> at');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
@@ -1531,7 +1531,7 @@ test("isolating an app named like a CSS class never changes attributes",async()=
 
 test("missing names are explained without attributing fallback IDs to the app", () => {
   const missing = buildConsentClientDisplay({ client_id: "https://app.example/client.json", registration_mode: "client_id_metadata_document" }, ui);
-  assert.match(missing.nameNotice ?? "", /did not provide a name/);
+  assert.equal(missing.nameNotice, "An app that gave no name.");
   assert.equal(missing.displayName, "https://app.example/client.json");
   assert.equal(missing.selfDescribedName, null);
   assert.deepEqual(missing.clientFacts, []);
