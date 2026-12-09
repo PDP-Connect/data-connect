@@ -17,9 +17,10 @@ test("source: handwritten short and full relative phrases and a second formatter
   assert.equal(rule.exempt?.["reference-implementation/vendor/display/src/time/timestamp.ts"], undefined);
 });
 
-test("source: the approval instruction 'started this yourself a moment ago' is not a written time", () => {
-  const file = "apps/console/src/current.ts";
-  assert.deepEqual(rule.violations('"Approve only if you started this yourself a moment ago."', file), []);
-  assert.ok(rule.violations('"You started this yourself a moment ago, 5m ago"', file).length);
-  assert.ok(rule.violations('"Updated a moment ago"', file).length, "any other 'ago' is still flagged");
+test("source: fixed approval advice is allowed while elapsed-time copy is flagged", () => {
+  const file = "reference-implementation/vendor/display/src/identity/approval-words.ts";
+  const advice = "Approve only if you started this yourself a moment ago.";
+  assert.deepEqual(rule.violations(JSON.stringify(advice), file), []);
+  assert.equal(rule.violations('"Started a moment ago."', file).length, 1);
+  assert.equal(rule.violations(JSON.stringify(advice + " Requested just now."), file).length, 1);
 });

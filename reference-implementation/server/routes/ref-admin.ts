@@ -741,6 +741,8 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // When present, this request pages ONLY the future set (the main feed is not
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
+        // The first cursor of the Upcoming trail this page's Upcoming head is shown with: its ordering must match.
+        const upcomingTrailHead = parseQueryCursor(req.query, "upcoming_trail_head");
 
         const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
@@ -776,6 +778,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             rewindToFirstPage,
             streams,
             upcomingLimit,
+            upcomingTrailHead,
           },
           deps
         );

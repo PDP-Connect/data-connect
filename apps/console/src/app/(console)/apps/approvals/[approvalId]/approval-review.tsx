@@ -3,7 +3,7 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, approvalReturnTo, approvalSaysName, humanizeFieldLabel, unverifiedAppWarning } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -26,6 +26,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { pendingClientIdentity } from "../../app-access-words.ts";
 import { safeHref } from "../../safe-href.ts";
 
 
@@ -268,6 +269,7 @@ export function ApprovalReview({
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   nameSource = appSourceName,
+  now,
   canAllow = true,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -284,6 +286,7 @@ export function ApprovalReview({
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
+  now: number;
   /**
    * Owner-device requests only: false when the request the page was asked for and the one it found do not
    * agree (a different id or kind). The owner can then only say no.
@@ -296,12 +299,10 @@ export function ApprovalReview({
     if (technical) {
       return (
         <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
-          {client?.registered_at ? (
-            <RowGroup label="App">
-              <p>Registered <IcTimestamp value={client.registered_at} />.</p>
-            </RowGroup>
-          ) : null}
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
+            <p>Registered {formatRelative(new Date(client.registered_at), now)}</p>
+          ) : null}
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
       );
@@ -329,6 +330,7 @@ export function ApprovalReview({
   }
   const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
   const appName = pendingApprovalAppName(givenName, "This app");
+  const identity = pendingClientIdentity(givenName ?? null, client, detail.kind === "consent" && clientUnreadable && !client);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
@@ -399,25 +401,24 @@ export function ApprovalReview({
         </p>
       ) : null}
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-      {detail.kind === "owner_device" ? (
+      {detail.kind === "consent" ? (
+        <RowGroup label={approvalLabels.identity}>
+          <p><bdi>{identity.title}</bdi></p>
+          {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
+          {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
+        </RowGroup>
+      ) : (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
-          {pendingApprovalAppName(givenName, "") || client ? (
-            <p>
-              {client?.verified_domain
-                ? `${appName} · verified at ${client.verified_domain}`
-                : [approvalSaysName(appName, Boolean(pendingApprovalAppName(givenName, ""))), client?.return_host ? approvalReturnTo(client.return_host) : ""].filter(Boolean).join(" ")}
-            </p>
-          ) : (
-            <p>App: its name couldn't be read</p>
-          )}
-          {client?.verified_domain ? null : <p><StateMark tone="attention">{unverifiedAppWarning}</StateMark></p>}
+          <p><bdi>{identity.title}</bdi></p>
+          {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
+          {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
           <p>App id: {detail.client_id}</p>
           <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>
-      ) : null}
+      )}
     </TaskPage>
   );
 }

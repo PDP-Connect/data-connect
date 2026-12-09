@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, appConnectionsLine, appIdentitySentence, appNameSharedLine } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -11,7 +11,7 @@ import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
-import { approvalEnd } from "@pdpp/display";
+import { appConnectionsLine, appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
@@ -140,7 +140,6 @@ export function AppPage({
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
   const local = app.localSignIns === true;
-  const connectionsCount = connections.length === 1 ? "1 connection" : appConnectionsLine(connections.length);
   const removeAllLabel = joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
@@ -155,18 +154,22 @@ export function AppPage({
       {failure("all", () => void removal.remove("all"))}
     </>
   );
-  // An app DataConnect could not verify says "remove its access" in its sentence, so the action sits right under it.
-  // A verified app, and one that goes to a verified app's address, are not doubted: "Remove" keeps its place lower.
+  // A removal prompt in the identity sentence keeps the page-level action beside it.
   const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
-  const identity = reading ? appIdentitySentence(app) : "";
+  const identity = reading ? appIdentityDescription({
+    verifiedHost: app.verifiedHost,
+    place: knownAppPlace(app.place),
+    grouped: local && joined,
+    returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
+    nameGiven: app.nameGiven !== false,
+  }) : "";
   const approvals = appApprovals(app, offset);
   const approvalLabel = (day: string, count: number) =>
     `Allowed ${date(day)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
-      state={<>{state}{identity && !unrecognized ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
+      state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
-          <span className="rr-g-second">{identity}</span>
           {!local ? <>
             <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
               {removeAllLabel}
@@ -176,7 +179,7 @@ export function AppPage({
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-      title={local ? `${app.name} on this computer` : app.name}
+      title={!app.verifiedHost && app.place === "this computer" ? localAppName(app.name) : app.name}
       trail={navTrail("/apps", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
@@ -224,7 +227,7 @@ export function AppPage({
         </RowGroup>
       )}
       {joined || (local && connections.length > 0) ? (
-        <RowGroup label={connectionsCount}>
+        <RowGroup label={appConnectionsLine(connections.length)}>
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
             const name = connection.since

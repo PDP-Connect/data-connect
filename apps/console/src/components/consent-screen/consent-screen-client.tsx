@@ -48,14 +48,11 @@ import {
   approvalDurationChoiceLength,
   approvalDurationChoiceLabels,
   approvalPickerNote,
-  approvalReturnTo,
   approvalServerPlace,
-  approvalSaysName,
-  approvalVerifiedLine,
+  approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
-  unverifiedAppWarning,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
@@ -218,20 +215,20 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
-/** Who is asking (GRAMMAR.md 7): the app, then what is known about it. "Verified" is said only when true (R15). */
+/** The app identity and return address backed by this approval request. */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
-  const verified = client.trust === "domain" || client.trust === "verified";
-  const returnLine = client.returnTo ? approvalReturnTo(client.returnTo) : "";
-  // A verified app says where it was verified; any other says only what it said about itself, then where approval leads.
-  const known = verified
-    ? [client.nameNotice, [approvalVerifiedLine(client.trust === "domain" ? client.domain : null), returnLine].filter(Boolean).join(" · ")].filter(Boolean).join(" ")
-    : [client.nameNotice ?? approvalSaysName(client.name), returnLine].filter(Boolean).join(" ");
+  const identity = approvalIdentity({
+    name: client.nameNotice ? null : client.name,
+    verifiedHost: client.trust === "domain" ? client.domain : null,
+    setUpOnServer: client.trust === "verified",
+    returnHost: client.returnTo,
+  });
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
-        <Row name={client.name} second={known ? <bdi>{known}</bdi> : undefined} />
-        {note ? <p className="rr-g-second">{note.replace(/^./u, letter => letter.toUpperCase())}</p> : null}
-        {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
+        <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
+        {note ? <p className="rr-g-second">{note}</p> : null}
+        {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
     </RowGroup>

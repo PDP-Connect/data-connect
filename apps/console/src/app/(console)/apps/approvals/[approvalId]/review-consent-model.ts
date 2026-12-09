@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSaysName, approvalSelectionLimits, humanizeFieldLabel } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, couldNotCheckWhoIsAsking, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -37,6 +37,7 @@ export interface ReviewedConsentInput {
   readonly connectorIcons: ConnectorIconMap;
   readonly detail: ConsentApprovalReview;
   readonly nameSource: AppSourceNamer;
+  readonly now?: number;
 }
 
 export interface ReviewedConsent {
@@ -49,11 +50,6 @@ export const BATCH_ARTIFACT_VERSION = "reference.batch-approval-review.v1";
 
 export function singleArtifact(detail: ConsentApprovalReview): SingleConsentApprovalArtifact | null {
   return detail.approval_review.version === SINGLE_ARTIFACT_VERSION ? detail.approval_review : null;
-}
-
-/** What the screen adds after the parts it already says elsewhere: only that who is asking could not be read. */
-function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean): string {
-  return unreadable && !client ? "Could not check who is asking." : "";
 }
 
 function streamModel(
@@ -133,22 +129,26 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     { href: safeHref(clientDisplay?.policy_uri), label: "Privacy policy" },
     { href: safeHref(clientDisplay?.tos_uri), label: "Terms" },
   ].flatMap((link) => (link.href ? [{ href: link.href, label: link.label }] : []));
-  // A verified domain the approvals list claims is not shown as verified here: this view has no
-  // fetched-and-matched result for the app's client id, and a displayed URL cannot establish one.
-  const checked = input.client ? { ...input.client, verified_domain: null } : input.client;
+  // The list supplies proof. The reviewed request must identify the same metadata document host.
+  const clientUrl = URL.parse(artifact.client.client_id);
+  const registeredHost = artifact.client.registration_mode === "client_id_metadata_document" && clientUrl?.protocol === "https:"
+    ? clientUrl.hostname.replace(/^www\./u, "")
+    : null;
+  const verifiedHost = registeredHost && registeredHost === input.client?.verified_domain ? registeredHost : null;
+  const trust = verifiedHost ? (input.client?.set_up_on_server === true ? "verified" : "domain") : "unverified";
   const model: ConsentScreenModel = {
     accessMode: { supported: [artifact.access_mode], value: artifact.access_mode },
     challenge: detail.approval_id,
     client: {
-      domain: null,
+      domain: verifiedHost,
       id: artifact.client.client_id,
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
-      nameNotice: pendingApprovalAppName(givenName, "") ? null : approvalSaysName("", false),
+      nameNotice: givenName?.trim() ? null : unknownAppName,
       policyLinks,
-      returnTo: checked?.return_host ?? null,
-      trust: "unverified",
+      returnTo: input.client?.return_host ?? null,
+      trust,
     },
     grantExpiry: { defaultId: "fixed", options: [] },
     purpose: {
@@ -165,7 +165,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: askingNote(checked, input.clientUnreadable ?? false),
+      askingNote: input.clientUnreadable && !input.client ? couldNotCheckWhoIsAsking : "",
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,
