@@ -181,7 +181,7 @@ ORIGIN="https://$APP.fly.dev"
 curl -fsS "$ORIGIN/.well-known/oauth-authorization-server" | jq .
 curl -sv "$ORIGIN/dashboard" 2>&1 | grep -i location
 
-npm run railway:mcp-query-smoke -- \
+pnpm run railway:mcp-query-smoke \
   --origin "$ORIGIN" \
   --owner-password "$OWNER_PASSWORD"
 ```
@@ -193,7 +193,7 @@ Restart-survival proof:
 
 ```sh
 fly apps restart "$APP"
-npm run railway:mcp-query-smoke -- \
+pnpm run railway:mcp-query-smoke \
   --origin "$ORIGIN" \
   --owner-password "$OWNER_PASSWORD" \
   --no-seed
