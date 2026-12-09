@@ -22,7 +22,7 @@ test("a service with a blocked browser shows one reason and a way back to the pi
 test("an unchecked service gives one verdict with a real check action", () => {
   const html = renderToStaticMarkup(
     <AppRouterContext.Provider value={{ refresh() {} } as never}>
-      <CannotBeAddedHere block={addSourceBlockCopy("Example (browser session)", "unchecked")} connectorKey="example" name="Example (browser session)" />
+      <CannotBeAddedHere block={addSourceBlockCopy("Example", "unchecked")} connectorKey="example" name="Example" />
     </AppRouterContext.Provider>,
   );
   assert.match(html, /Couldn&#x27;t check whether Example can be added\./);

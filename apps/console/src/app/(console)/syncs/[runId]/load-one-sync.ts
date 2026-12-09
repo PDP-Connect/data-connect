@@ -21,7 +21,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     if(params.demo==="history-sync") {
       const history=syncDayPractice("history-day",offset,practiceNow(params.day,offset),params.connection_id,params.fixture);
       const row=history.mode==="syncs" ? history.data.find(row=>row.id===id) : null;
-      if(row){const sources=historyPracticeSources();Object.assign(model,{id,name:sourceName(sources,row.connection_id,row.connector_id),connector:row.connector_id,connection:row.connection_id,at:row.at,started:row.started_at,completed:row.completed_at,outcome:row.outcome,trigger:row.trigger,total:row.records,kinds:null,cause:row.cause,evidence:row.evidence,missing:row.missing?.map(gap=>({name:historyKindName(sources,row.connection_id,gap.stream),canRetry:gap.retryable})) ?? []});}
+      if(row){const sources=historyPracticeSources();Object.assign(model,{id,name:sourceName(sources,row.connection_id,row.connector_id),connector:row.connector_id,connection:row.connection_id,at:row.at,started:row.started_at,completed:row.completed_at,outcome:row.outcome,trigger:row.trigger,total:row.records,kinds:null,cause:row.cause,evidence:row.evidence,missing:row.missing?.map(gap=>({stream:gap.stream,name:historyKindName(sources,row.connection_id,gap.stream),canRetry:gap.retryable})) ?? []});}
     }
     return {model,offset,language};
   }
@@ -44,7 +44,8 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const outcome = interrupted ? "interrupted" : assistance && assistance.ownerAction !== "none" ? "needs_you" : active ? "syncing" : settledOutcome ?? (status?.status === "completed" || timeline?.terminal_status === "completed" ? "finished" : status?.status === "cancelled" ? "stopped" : status?.status === "abandoned" ? "interrupted" : ["deferred","surface_failed"].includes(status?.status ?? "") ? "could_not_start" : "failed");
   const terminal = getCollectionTerminalEvent(events);
   const kinds = getCollectedKinds(terminal);
-  const gaps = classifyKnownGaps(extractKnownGapsFromEventData({ known_gaps: status?.known_gaps ?? terminal?.data.known_gaps }).gaps).coverageGaps;
+  const knownGaps = extractKnownGapsFromEventData({ known_gaps: Array.isArray(status?.known_gaps) && status.known_gaps.length ? status.known_gaps : terminal?.data.known_gaps ?? status?.known_gaps }).gaps;
+  const gaps = classifyKnownGaps(knownGaps).coverageGaps;
   const setAside = setAsideGaps(gaps).map(gap => (gap.stream ? currentSource?.kinds?.find(kind => kind.name === gap.stream)?.display?.label ?? null : null));
   const viewerIsRunOwner = persisted?.viewer_is_run_owner ?? false;
   const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
@@ -53,16 +54,12 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,
     outcome, cause: status?.failure?.reason ?? status?.terminal_reason ?? persisted?.cause ?? null,
     evidence: persisted?.evidence ?? {reason:status?.failure?.reason ?? status?.terminal_reason, error:status?.failure?.connector_error_message ?? status?.failure?.message, connector_error:status?.failure?.connector_error_message},
-    kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {})]),
+    kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {}),...knownGaps.flatMap(gap => gap.stream ? [gap.stream] : [])]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
-    // The run's own gap evidence and the persisted list are two readings of the same gaps: show the
-    // union, so a present-but-empty persisted list never hides a gap the run recorded, and a gap
-    // with no stream still shows ("records").
-    missing: [...new Map([
-      ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })),
-      ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
-    ].map(row => [row.name, row])).values()], setAside, assistance,
+    knownGaps, retryArmed: currentSource?.lastRunId === id && currentSource.retryArmed === true,
+    // Old saved rows do not prove that a retry is armed. Prefer the richer evidence for the same raw stream.
+    missing: (persisted?.missing ?? []).map(gap => ({ stream: gap.stream, name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })), setAside, assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
     // Missing history owner context keeps the attribution neutral.
     viewerIsRunOwner,

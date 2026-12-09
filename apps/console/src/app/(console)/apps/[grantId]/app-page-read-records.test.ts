@@ -55,6 +55,17 @@ test("app detail shows latest records above the day rows only when records resol
 
 const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
 
+test("app detail uses the shared relative time for recently removed access", async () => {
+  const [app] = buildAppPractice("several").apps;
+  assert.ok(app);
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const html = await renderApp({
+    app: { ...app, state: "stopped", stoppedAt: new Date(now - 55_000).toISOString(), stoppedReason: "removed" },
+    recent: { language: "en-US", offset: 0, now, rows: [], sources: [] },
+  });
+  assert.match(html, /You removed it just now\./);
+});
+
 for (const [sourceId, expectedName] of [
   ["https://registry.pdpp.dev/sources/field_notes", "Field journal"],
   ["unknown-source", "A data source"],
@@ -103,16 +114,16 @@ test("app detail keeps day counts and links to Activity when record lookups fail
   const html = await renderApp({
     app,
     recent: {
-      language: "en-US",
+      language: "de-DE",
       offset: 0,
-      rows: [{ app, client_id: clientId, day: "2026-12-01", reads: 2, across_sources: 2, sources: [], last_at: null, permission_refusals: 0 }],
+      rows: [{ app, client_id: clientId, day: "2026-12-01", reads: 1234, across_sources: 2, sources: [], last_at: null, permission_refusals: 0 }],
       sources: [],
       recordsFailed: true,
     },
   });
   assert.ok(html.includes("What it has read lately"));
   assert.ok(!html.includes("Latest records it read"));
-  assert.match(html, /read your data 2 times.*role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/activity\?app=[^"]+">All activity</);
+  assert.match(html, /read your data 1\.234 times.*role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/activity\?app=[^"]+">All activity</);
 });
 
 test("the sentence about what removing access does is in the confirm step, not standing above the button", async () => {

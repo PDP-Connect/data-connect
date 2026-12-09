@@ -10,7 +10,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const VIEW_FILE = `${HERE}list-with-peek.tsx`;
 
 const PAGE_COUNT_BASIS =
-  /const pageCount = result\.data\.length;[\s\S]*const countBasis = result\.has_more[\s\S]*`\$\{pageCount\.toLocaleString\(\)\} on this page`[\s\S]*`\$\{pageCount\.toLocaleString\(\)\} shown`/;
+  /const pageCount = result\.data\.length;[\s\S]*const countBasis = result\.has_more[\s\S]*`\$\{formatCount\(pageCount, COUNT_LANGUAGE\)\} on this page`[\s\S]*`\$\{formatCount\(pageCount, COUNT_LANGUAGE\)\} shown`/;
 const HEADER_USES_COUNT_BASIS = /<PageHeader[\s\S]*count=\{countBasis\}[\s\S]*\/>/;
 const OLD_TOTAL_LOOKING_PLUS_COUNT = /count=\{?`\$\{result\.data\.length\}\$\{result\.has_more \? "\+" : ""\}`\}?/;
 const PAGER_FOR_INCOMPLETE_PAGE =

@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@pdpp/brand": "*",
+    "@pdpp/brand-react": "*",
     "@pdpp/display": "*",
     "@pdpp/list-envelope": "*",
     "class-variance-authority": "^0.7.1",
