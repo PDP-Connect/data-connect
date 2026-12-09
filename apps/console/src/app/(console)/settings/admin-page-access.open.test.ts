@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { startReference } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
@@ -14,6 +16,12 @@ mock.module("next/headers", {
     headers: async () => new Headers({ host: "localhost" }),
   },
 });
+
+function pageMarkup(page: React.ReactElement<{ children?: React.ReactNode }>) {
+  return renderToStaticMarkup(React.createElement(AppRouterContext.Provider, {
+    value: { refresh() {} } as never,
+  }, page.props.children));
+}
 
 test("the only owner with sign-in off can open People, Data source updates, and How people sign in", async (t) => {
   // Resolve the test database through the same guard the reference tests use.
@@ -58,7 +66,12 @@ test("the only owner with sign-in off can open People, Data source updates, and 
   const { default: People } = await import("./people/page.tsx");
   const { default: Updates } = await import("./data-source-updates/page.tsx");
   const { default: SignIn } = await import("./how-people-sign-in/page.tsx");
-  assert.ok(React.isValidElement(await People()));
+  const people = pageMarkup(await People());
+  assert.match(people, /Just you so far/);
+  assert.match(people, /Turn on sign-in to invite other people/);
+  assert.doesNotMatch(people, /Invite someone/);
   assert.ok(React.isValidElement(await Updates()));
-  assert.ok(React.isValidElement(await SignIn({ searchParams: Promise.resolve({}) })));
+  const signIn = pageMarkup(await SignIn({ searchParams: Promise.resolve({}) }));
+  assert.match(signIn, /Turn on sign-in to set up a sign-in service/);
+  assert.doesNotMatch(signIn, /Loading sign-in settings/);
 });

@@ -17,7 +17,7 @@ import { PeopleRoster } from "./people-roster.tsx";
 export const metadata: Metadata = { title: "People" };
 
 export default async function PeoplePage() {
-  await requireAdminConsolePage(PEOPLE_PATH);
+  const { enabled } = await requireAdminConsolePage(PEOPLE_PATH);
   const data = await loadPeople();
   if (!data) {
     return (
@@ -31,24 +31,26 @@ export default async function PeoplePage() {
     );
   }
 
-  const [passwordSet, inviteTarget] = await Promise.all([
-    data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
-    peopleInviteTarget(),
-  ]);
+  const [passwordSet, inviteTarget] = enabled
+    ? await Promise.all([
+        data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
+        peopleInviteTarget(),
+      ])
+    : [false, null] as const;
   return (
     <RecordroomShellWithPalette>
       <PeopleRoster
         cancelInvite={cancelInvite}
         changePerson={changePerson}
-        inviteAction={
-          <PeopleInvite
-            canInvite={inviteTarget.kind !== "unavailable"}
-            desktop={isManagedDesktopHost(null)}
-            outside={inviteTarget.kind !== "unavailable" && inviteTarget.outside}
-            passwordSet={passwordSet}
-            state={data.firstInvite}
-          />
-        }
+        inviteAction={inviteTarget
+          ? <PeopleInvite
+              canInvite={inviteTarget.kind !== "unavailable"}
+              desktop={isManagedDesktopHost(null)}
+              outside={inviteTarget.kind !== "unavailable" && inviteTarget.outside}
+              passwordSet={passwordSet}
+              state={data.firstInvite}
+            />
+          : <p>Turn on sign-in to invite other people.</p>}
         roster={data.roster}
       />
     </RecordroomShellWithPalette>
