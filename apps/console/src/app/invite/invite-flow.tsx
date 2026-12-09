@@ -3,6 +3,7 @@
 
 "use client";
 
+import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
@@ -465,7 +466,7 @@ export function InviteFlow() {
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
                   <button className={buttonClass({ tone: "filled" })} type="submit">
-                    Continue with {provider.label}
+                    {continueWithService(provider.label)}
                   </button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">

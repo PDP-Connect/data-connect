@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words"
 import { useState } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
@@ -114,7 +115,7 @@ export function ProviderPasswordSetting({
           </Field>
           {message ? <p role="alert">{message}</p> : null}
           <div className="rr-g-form__submit">
-            <Button tone="outlined" type="submit">Continue with {load.label}</Button>
+            <Button tone="outlined" type="submit">{continueWithService(load.label)}</Button>
             <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>
