@@ -108,6 +108,8 @@ export async function approveConsentRequest(requestUri: string) {
   const response = await fetchAs("/consent/approve", {
     body: JSON.stringify({
       approval_review_revision: review.revision,
+      // The owner asked for this grant from the console; the AS refuses an approval without this confirmation.
+      confirm_reviewed_decision: true,
       request_uri: review.requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -184,6 +186,8 @@ export async function approvePendingApproval(input: {
     const response = await fetchAs("/consent/approve", {
       body: JSON.stringify({
         approval_review_revision: input.approvalReviewRevision,
+        // The person pressed Allow on the reviewed request; the AS refuses an approval without this confirmation.
+        confirm_reviewed_decision: true,
         request_uri: input.requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },

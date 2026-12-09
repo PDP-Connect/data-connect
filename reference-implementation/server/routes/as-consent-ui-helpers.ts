@@ -23,6 +23,8 @@ import {
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
+  approvalCheckDates,
+  approvalConfirmFirst,
   approvalCopies,
   approvalDurationChoiceLength,
   approvalEnd,
@@ -78,13 +80,10 @@ import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
 export interface ConsentUiRenderer {
   escapeHtml: (input: unknown) => string;
   renderActionRow: (
-    actions: Array<{
-      label: string;
-      variant: string;
-      method: string;
-      action: string;
-      hidden: Array<{ name: string; value: string }>;
-    }>
+    actions: Array<{ label: string; variant: string } & (
+      | { href: string }
+      | { method: string; action: string; hidden: Array<{ name: string; value: string }> }
+    )>
   ) => string;
   renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean }) => string;
   renderKeyValueList: (items: Array<{ label: string; value?: unknown; html?: string }>) => string;
@@ -1382,6 +1381,8 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
         }),
         surface: "human",
       }),
+      // A way on from a request that can no longer be answered; the header's mark links to the same Home.
+      ui.renderActionRow([{ href: "/", label: approvalLabels.home, variant: "primary" }]),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -1533,8 +1534,33 @@ function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null)
   return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
+/**
+ * The tick that confirms a reviewed decision, then the reason a greyed Allow gives while it is not ticked,
+ * in plain words directly above the two buttons. The script greys Allow on the same fact the form's `required`
+ * already enforces; without scripts the browser's check stands, and the server still refuses an unconfirmed post.
+ */
 function renderReviewedConfirmation(): string {
-  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>`;
+  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>
+<script>
+(() => {
+  // The buttons come after this line in the page, so wire up once it has been read.
+  const wire = () => {
+    const box = document.querySelector('input[name="confirm_reviewed_decision"]');
+    const allow = document.querySelector('#hosted-ui-final-review button[type="submit"]');
+    const reason = document.querySelector("[data-approval-confirm-reason]");
+    if (!box || !allow) return;
+    const sync = () => {
+      allow.disabled = !box.checked;
+      if (reason) reason.hidden = box.checked;
+    };
+    box.addEventListener("change", sync);
+    sync();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+})();
+</script>
+<p data-approval-confirm-reason>${approvalConfirmFirst}</p>`;
 }
 
 interface PendingClientClaims {
@@ -2896,8 +2922,12 @@ export function renderHostedMcpDecisionReview(
 ): string {
   const { client, duration, hidden, keep, returnTo, sources } = input;
   const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
-  const actions = ui.renderActionRow([
-    { action: "/oauth/authorize/mcp-package/confirm", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
+  // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
+  const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
+${hiddenInputs(hidden, ui)}
+<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+</form>`;
+  const deny = ui.renderActionRow([
     { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
   ]);
   return ui.renderHostedDocument({
@@ -2909,7 +2939,7 @@ export function renderHostedMcpDecisionReview(
         after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
         read: renderConsentKinds(sources, ui),
       }),
-      renderConsentActionPair(actions),
+      renderConsentActionPair([allow, deny].join("\n"), renderReviewedConfirmation()),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -3243,7 +3273,6 @@ function renderStreamScopeControls(
   if (!(canNarrowFields || scope.timeField)) {
     return "";
   }
-  const totalFields = scope.requiredFields.length + scope.optionalFields.length;
   const label = humanizeStreamLabel(streamName).toLowerCase();
 
   const fieldControls = canNarrowFields
@@ -3287,7 +3316,8 @@ function renderStreamScopeControls(
       </fieldset>`
     : "";
 
-  const summary = canNarrowFields ? `All ${totalFields} fields · all dates` : "All dates";
+  // With every field included the line says so in one word; a count of fields appears only once some are left out.
+  const summary = canNarrowFields ? "Everything · all dates" : "All dates";
 
   const timeLabel = scope.timeField && stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField || "");
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
@@ -3639,6 +3669,7 @@ export async function renderHostedMcpSourceSelection(
               ? `<a class="hosted-ui-button" data-variant="primary" href="${ui.escapeHtml(opts.connectionsUrl)}">Connect a source</a>`
               : ""
           }
+          <a class="hosted-ui-button" data-variant="ghost" href="/">${approvalLabels.home}</a>
         </div>`;
 
   // ─── The approval artifact ────────────────────────────────────────────
@@ -3671,9 +3702,15 @@ export async function renderHostedMcpSourceSelection(
   const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
     (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
   ).join("")}.</noscript>`;
+  // The tick ends the scrolling part of the page, after every fact, directly above the bar. It stays out of the bar so
+  // the pinned bar keeps its size, and out of the form's grid so the bar still follows the scroller; while it is not
+  // ticked the bar's own line says to tick it.
+  const confirmTick = rows.length
+    ? `<label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>`
+    : "";
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3794,11 +3831,6 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
-}
-[data-hosted-mcp-picker-selection-note] a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
@@ -4049,10 +4081,19 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
+  // With scripts, Allow here approves at once, so it carries the person's tick. Without them the tick stays hidden
+  // and the review page that follows asks for it.
+  const confirmBox = form.querySelector("[data-hosted-mcp-picker-confirm] input");
+  if (confirmBox) {
+    confirmBox.closest("[data-hosted-mcp-picker-confirm]").hidden = false;
+    confirmBox.required = true;
+  }
+  const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+  const checkDates = ${JSON.stringify(approvalCheckDates)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
@@ -4068,29 +4109,10 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   };
 
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
-  let currentSelection = { count: 0, hasSelection: false };
+  // What the person has chosen, and the one reason Allow is greyed ("" when it is not). The button, the line above
+  // it and the submit check all read this one result; the server still decides what may be approved.
+  let currentSelection = { count: 0, reason: needsSource };
 
-  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
-  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
-  // Focus goes to the first source the person can tick, or to the list heading when there is none.
-  const jumpToSources = (event) => {
-    const list = document.getElementById("hosted-mcp-sources");
-    if (!list) return;
-    event.preventDefault();
-    list.scrollIntoView?.({ block: "start" });
-    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
-    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
-    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
-  };
-  const showNeedsSource = () => {
-    if (!summary) return;
-    const link = document.createElement("a");
-    link.href = "#hosted-mcp-sources";
-    link.setAttribute("data-hosted-mcp-jump", "");
-    link.textContent = needsSource;
-    link.addEventListener("click", jumpToSources);
-    summary.replaceChildren(link);
-  };
 
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
@@ -4114,11 +4136,10 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      if (currentSelection.hasSelection && sentence) {
-        summary.textContent = formatSourceCount(currentSelection.count, "en-US") + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
-      } else {
-        showNeedsSource();
-      }
+      // While Allow is greyed this line is its reason, as plain words directly above the two buttons;
+      // it follows the same selection that greys Allow.
+      summary.textContent = currentSelection.reason
+        || formatSourceCount(currentSelection.count, "en-US") + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
     }
   };
 
@@ -4201,12 +4222,33 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
   };
 
+  // A date limit the server would refuse: not a whole YYYY-MM-DD date, or a start after the end.
+  const hasInvalidRange = (decision) => decision.sources.some(source => source.streams.some(stream => {
+    const range = stream.timeRange;
+    if (!range) return false;
+    // readStreamDecision turns a whole date into a full timestamp and leaves anything else as typed.
+    const whole = /^\\d{4}-\\d{2}-\\d{2}T/;
+    if ((range.since && !whole.test(range.since)) || (range.until && !whole.test(range.until))) return true;
+    return Boolean(range.since && range.until && Date.parse(range.since) > Date.parse(range.until));
+  }));
+  const blockedReason = (decision) => {
+    if (!decision.sources.some(source => source.streams.length > 0)) return needsSource;
+    if (hasInvalidRange(decision)) return checkDates;
+    if (confirmBox && !confirmBox.checked) return confirmFirst;
+    return "";
+  };
+
+  // Each change starts a new digest. Until it is ready the field is empty, so a press in between waits for it (see
+  // the submit handler) instead of sending the digest of a choice the person has since changed.
+  let digestRun = 0;
   const refreshDecision = async () => {
+    const run = ++digestRun;
     const decision = readDecision();
-    const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
-    const hasSelection = total > 0;
-    if (allow) allow.disabled = !hasSelection;
-    currentSelection = { count: decision.sources.length, hasSelection };
+    const hasSelection = decision.sources.some(source => source.streams.length > 0);
+    const reason = blockedReason(decision);
+    if (allow) allow.disabled = Boolean(reason);
+    currentSelection = { count: decision.sources.length, reason };
+    if (decisionField) decisionField.value = "";
     refreshDurationPreview();
     if (reviewScope) {
       reviewScope.replaceChildren();
@@ -4251,9 +4293,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     try {
       const json = JSON.stringify(canonicalize(decision));
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
-      decisionField.value = "sha256:" + toBase64Url(digest);
+      if (run === digestRun) decisionField.value = "sha256:" + toBase64Url(digest);
     } catch {
-      decisionField.value = "";
+      if (run === digestRun) decisionField.value = "";
     }
   };
 
@@ -4312,6 +4354,12 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       event.preventDefault();
       incomplete.open = true;
       setError("Choose data from each selected source, or clear the source.");
+      return;
+    }
+    const reason = blockedReason(readDecision());
+    if (reason) {
+      event.preventDefault();
+      setError(reason);
       return;
     }
     // The digest is computed asynchronously (SubtleCrypto), so hold the
@@ -4407,7 +4455,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
 
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
-              ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
+              ${rows.length ? `${requestDetails}${policyLinks}${confirmTick}</div>` : ""}
               ${submit}
             </form>
             ${rows.length ? "" : `${requestDetails}${policyLinks}`}

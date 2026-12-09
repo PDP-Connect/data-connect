@@ -1099,8 +1099,8 @@ function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSumm
   return (
     <RowGroup label="Older records">
       <p>{countWords(count, {
-        one: "older record of a kind this source no longer provides is kept and is not shown.",
-        other: "older records of kinds this source no longer provides are kept and are not shown.",
+        one: "older record of a type this source no longer provides is kept and is not shown.",
+        other: "older records of types this source no longer provides are kept and are not shown.",
       }, language)}</p>
       {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
     </RowGroup>

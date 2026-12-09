@@ -173,8 +173,23 @@ async function measure(page: Page, options: { reach: boolean; top: boolean }): P
   return (await page.evaluate(`(${measureInPage})(${JSON.stringify(options)})`)) as Facts;
 }
 
+/** Ticks a source and "This is what I want to share.", as a person does before Allow can be pressed. */
 async function tickASource(page: Page) {
   await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/**
+ * Each tick changes the bar's line, and the page re-measures the bar after it resizes. Wait, frame by frame, until
+ * its pinned or flow state is the one the shared rule gives for its current height.
+ */
+async function barSettled(page: Page) {
+  await page.waitForFunction(`(() => {
+    const approvalBarPinned = ${approvalBarPinned.toString()};
+    const bar = document.querySelector(".hosted-ui-consent-pair");
+    return bar.dataset.approvalBar === (approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow");
+  })()`, undefined, { polling: "raf" });
 }
 
 for (const size of SIZES) {
@@ -343,7 +358,7 @@ for (const clock of CLOCKS) {
       const sentence = page.locator("[data-hosted-approval-duration]");
       assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
       const sources = page.locator("[data-hosted-mcp-source-checkbox]");
-      await sources.nth(0).check();
+      await tickASource(page);
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
         await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
         const end = ttl === null ? null : clock.now + ttl;
@@ -378,7 +393,7 @@ for (const clock of CLOCKS) {
 test("each case says what it should: a fixed end, no end, under two days, and the person's own day", async () => {
   const page = await open(SIZES[0], { now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" });
   try {
-    await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+    await tickASource(page);
     const summary = page.locator("[data-approval-summary]");
     const say = async (choice: string) => {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();

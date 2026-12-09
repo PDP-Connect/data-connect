@@ -179,7 +179,7 @@ async function reviewConsent(asUrl: string, requestUri: string): Promise<string>
 async function approveReviewedHtml(asUrl: string, requestUri: string): Promise<Response> {
   const revision = await reviewConsent(asUrl, requestUri);
   return fetch(`${asUrl}/consent/approve`, {
-    body: new URLSearchParams({ approval_review_revision: revision, request_uri: requestUri }).toString(),
+    body: new URLSearchParams({ approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
     headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -188,7 +188,7 @@ async function approveReviewedHtml(asUrl: string, requestUri: string): Promise<R
 async function approveReviewedJson(asUrl: string, requestUri: string): Promise<Response> {
   const revision = await reviewConsent(asUrl, requestUri);
   return fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: revision, request_uri: requestUri }),
+    body: JSON.stringify({ approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -288,7 +288,7 @@ test("security: harden consent token handoff", async (t) => {
       const jsonResp = await fetch(`${asUrl}/consent/approve`, {
         body: JSON.stringify({
           approval_review_revision: jsonReview.approval_review_revision,
-          request_uri: initiateForJson.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiateForJson.request_uri,
         }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
@@ -317,7 +317,7 @@ test("security: harden consent token handoff", async (t) => {
       const htmlResp = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: revisionMatch[1],
-          request_uri: initiateForHtml.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiateForHtml.request_uri,
         }).toString(),
         headers: {
           // Negotiate HTML explicitly; the route uses
@@ -399,7 +399,7 @@ test("security: harden consent token handoff", async (t) => {
       const htmlResp = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: revisionMatch[1],
-          request_uri: initiate.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
         }).toString(),
         headers: {
           Accept: "text/html",
@@ -605,7 +605,7 @@ test("security: harden consent token handoff", async (t) => {
       const resumed = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: pending.reviewRevision as string,
-          request_uri: initiate.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
         }).toString(),
         headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",

@@ -43,6 +43,7 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalLabels,
+  approvalCheckDates,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -78,7 +79,6 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
-import { jumpToSourceList } from "./consent-jump.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
@@ -376,7 +376,7 @@ function StreamRow({
                   /></div>
                 </div>
               ) : (
-                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this kind of data.</p>
+                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this type of data.</p>
               )}
               {range.since && range.until && range.until < range.since ? <p role="alert">To must be on or after From.</p> : null}
               {stream.fields.length > 0 ? (
@@ -524,11 +524,11 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
+            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} types{limited ? " · some limited" : ""}</span>
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
-          aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
+          aria-label={`${expanded ? "Hide" : "Show"} types of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
@@ -583,8 +583,8 @@ function ReviewSourceRow({
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = grouped ? shownAccount || "Account" : source.name;
-  // One kind needs no count: the ticked kind below it is the whole list.
-  const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} kinds${limited ? " · some limited" : ""}`;
+  // One type of data needs no count: the ticked one below it is the whole list.
+  const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
@@ -600,7 +600,7 @@ function ReviewSourceRow({
         </span>
         {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
-            aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
+            aria-label={`${expanded ? "Hide" : "Show"} types of data for ${label}`}
             disabled={Boolean(searchQuery)}
             aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => setIsOpen(open => !open)}>
             <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
@@ -707,13 +707,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (!purpose.declared) {
     return undefined;
   }
-  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
-}
-
-/** With nothing ticked, the hint beside Allow is the way to the list (`consent-jump.ts`). */
-const SOURCE_LIST_ID = "consent-sources";
-function jumpToSources(event: { preventDefault(): void }) {
-  jumpToSourceList(event, SOURCE_LIST_ID);
+  return approvalPurpose(model.client.name, purpose.description, purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -1017,6 +1011,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
+  // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
   let summary = "";
   if (model.sources.length) {
     const count = chosenSources.length;
@@ -1025,7 +1021,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (invalidExpiry) {
       summary = "Choose an end date first.";
     } else if (invalidRange) {
-      summary = "Check the dates you limited.";
+      summary = approvalCheckDates;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
@@ -1039,7 +1035,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const allow = (
     <PendingButton
       aria-label={review ? `Allow ${model.client.name}` : undefined}
-      disabled={busy || nothingChosen || invalidRange || invalidExpiry}
+      disabled={busy || allowBlocked}
       onClick={review ? undefined : () => submit("accept")}
       pendingLabel="Working…"
       size="large"
@@ -1051,7 +1047,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const decision = (
     <aside aria-label="Your choice" className={styles.decision}>
-      {summary ? <p>{nothingChosen && model.sources.length && !review ? <a className="underline underline-offset-4" href={`#${SOURCE_LIST_ID}`} onClick={jumpToSources}>{summary}</a> : summary}</p> : null}
+      {/* While Allow is greyed this line is its reason, as plain words directly above the two buttons. */}
+      {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
           <form action={review.approveAction}>
@@ -1148,13 +1145,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       label={model.sources.length ? approvalLabels.read : undefined}
       note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
     >
-      <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
+      <section aria-label="Data sources" className={styles.recordsSection}>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
             <p>You have no data sources yet, so there is nothing to share.</p>
-            <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
-              Add a data source
-            </a>
+            <div className="rr-g-buttons">
+              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+                Add a data source
+              </a>
+              <a className={buttonClass({ tone: "outlined" })} href="/">{approvalLabels.home}</a>
+            </div>
           </div>
         ) : review ? (
           <>

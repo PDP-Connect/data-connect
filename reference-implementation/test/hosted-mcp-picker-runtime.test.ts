@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -318,6 +318,13 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
   }
 }
 
+/** Ticks the picker's "This is what I want to share." as a person does; with scripts it gates Allow. */
+function tickConfirmation(p: { form: MinimalElement; fire: (element: MinimalElement, type: string) => void }) {
+  const box = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
+  box.checked = true;
+  p.fire(box, "change");
+}
+
 test("picker runtime: all sources render collapsed by default (no auto-expand)", async () => {
   const p = await openPickerDom();
   try {
@@ -325,50 +332,15 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
     assert.equal(p.form.querySelector('button[value="cancel"]')?.disabled, false);
     assert.equal(p.errorEl()?.hidden, true);
     assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
-    // With nothing ticked the hint is the way to the list, which can sit below the fold.
-    const hint = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note] a"), "the hint is a link");
-    assert.equal(hint.getAttribute("href"), "#hosted-mcp-sources");
-    assert.ok(p.document.getElementById("hosted-mcp-sources"), "the link points at the source list");
-    hint.click();
-    assert.equal(p.document.activeElement, p.form.querySelector("[data-hosted-mcp-source-checkbox]"), "following it lands on the first source");
-    assert.equal(p.form.querySelector("[data-hosted-mcp-source-checkbox]")?.checked, false, "nothing is ticked for the person");
+    // With nothing ticked the reason is plain words, not a link, directly above the two buttons.
+    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "the reason");
+    assert.equal(reason.querySelector("a"), null, "the reason is not a link");
+    assert.equal(reason.nextElementSibling, p.form.querySelector('button[value="allow"]'), "the reason sits directly above Allow");
     assert.ok(p.sources().length >= 2, "fixture should render at least two sources");
     assert.ok(
       p.sources().every((s) => !s.open),
       "no <details> source may start open"
     );
-  } finally {
-    await p.close();
-  }
-});
-
-test("picker runtime: the hint jumps to the first source that can be ticked, else the list heading, and never swallows the link", async () => {
-  const p = await openPickerDom();
-  try {
-    const window = p.dom.window as MinimalWindow;
-    const hint = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note] a"), "the hint is a link");
-    // `dispatchEvent` is false when the page cancelled the click: the browser then does not follow the link.
-    const click = () => hint.dispatchEvent(new window.Event("click", { bubbles: true, cancelable: true }));
-    const boxes = p.sourceBoxes();
-    assert.ok(boxes.length >= 2, "fixture should render at least two sources");
-    const disable = (box: MinimalElement) => { (box as unknown as { disabled: boolean }).disabled = true; };
-
-    // The first source cannot be ticked: focus goes to the next one that can.
-    disable(mustExist(boxes[0], "first source"));
-    assert.equal(click(), false, "the page handled the click");
-    assert.equal(p.document.activeElement, boxes[1], "the first source that can be ticked");
-
-    // None can be ticked: focus goes to the list heading, which can take it.
-    for (const box of boxes) disable(box);
-    assert.equal(click(), false);
-    const list = mustExist(p.document.getElementById("hosted-mcp-sources"), "the source list");
-    const heading = mustExist(list.querySelector("h2"), "the list heading");
-    assert.equal(heading.getAttribute("tabindex"), "-1");
-    assert.equal(p.document.activeElement, heading, "the list heading");
-
-    // No list on the page: the click is left alone, so the link keeps its ordinary jump.
-    (list as unknown as { remove: () => void }).remove();
-    assert.equal(click(), true, "the click is not cancelled when there is nowhere to go");
   } finally {
     await p.close();
   }
@@ -409,7 +381,14 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
     const confirmationText = confirmation.document.querySelector("body")?.textContent ?? "";
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+    const unticked = formBody(confirmation, confirm);
+    assert.equal(unticked.has("confirm_reviewed_decision"), false, "the review page's tick starts unticked");
+    const refused = await post(unticked, `${url}/confirm`);
+    assert.equal(refused.status, 400, "an unticked review approves nothing");
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+    mustExist(confirmation.document.querySelector('input[name="confirm_reviewed_decision"]'), "the review page's tick").checked = true;
     const confirmed = formBody(confirmation, confirm);
+    assert.equal(confirmed.get("confirm_reviewed_decision"), "1", "the tick belongs to the Allow form");
     assert.ok(confirmed.get("confirmation_nonce"));
     assert.equal(confirmed.has("selection"), false);
     assert.equal(confirmed.has("grant_expiry"), false);
@@ -451,7 +430,18 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
       p.fire(box, "change");
       const digest = mustExist(await p.awaitDecisionDigest(), "the page computes a digest for the choice");
       digests.add(digest);
+      // With scripts the picker's Allow approves at once, so it waits for the person's tick, with the reason above it.
+      const allowButton = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+      const tick = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
+      assert.equal(tick.closest("[data-hosted-mcp-picker-confirm]")?.hidden, false, "the script shows the tick");
+      assert.equal(allowButton.disabled, true, "Allow is greyed until the tick");
+      assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalConfirmFirst);
+      tick.checked = true;
+      p.fire(tick, "change");
+      await p.awaitDecisionDigest();
+      assert.equal(allowButton.disabled, false, "the tick enables Allow");
       const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+      assert.equal(body.get("confirm_reviewed_decision"), "1", "the tick is posted with the decision");
       body.set("decision", "allow");
       assert.deepEqual(body.getAll("grant_duration"), [choice], "one field carries the length");
       assert.equal(body.has("access_mode") || body.has("grant_expiry"), false, "the older two fields are not posted");
@@ -473,6 +463,7 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
         const sbox = mustExist(second.sourceBoxIn(mustExist(second.sources()[0], "source")), "source checkbox");
         mustExist(second.form.querySelector(`input[name="grant_duration"][value="${choice}"]`), "radio").checked = true;
         sbox.checked = true;
+        mustExist(second.form.querySelector('input[name="confirm_reviewed_decision"]'), "tick").checked = true;
         second.fire(sbox, "change");
         await second.awaitDecisionDigest();
         const stale = new URLSearchParams(Array.from(new (second.dom.window as MinimalWindow).FormData(second.form)));
@@ -496,6 +487,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
   let refreshClock: (() => void) | undefined;
   const p = await openPickerDom(1, true, undefined, { now: () => now, onInterval: (callback) => { refreshClock = callback; } });
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -533,6 +525,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
 test("the hosted picker falls back to the chosen length when the browser has no time zone", async () => {
   const p = await openPickerDom(1, true, undefined, { now: () => Date.parse("2026-12-03T12:34:00.000Z"), timeZone: null });
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the length.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -555,6 +548,7 @@ test("a challenge on the two-step path cannot be approved with a digest the clie
     const source = mustExist(p.sources()[0], "source");
     const box = mustExist(p.sourceBoxIn(source), "source checkbox");
     box.checked = true;
+    mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "tick").checked = true;
     p.fire(box, "change");
     await p.awaitDecisionDigest();
     const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
@@ -693,6 +687,7 @@ test("picker runtime: nothing is selected on load (no phantom all-streams-select
 test("picker runtime: a single stream can be selected without selecting the whole source", async () => {
   const p = await openPickerDom();
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "at least one source must render");
     const streams = p.streamsIn(source);
     assert.ok(streams.length >= 2, "need a multi-stream source for this assertion");
@@ -713,6 +708,13 @@ test("picker runtime: a single stream can be selected without selecting the whol
       "a partial stream selection leaves the parent indeterminate, not fully checked"
     );
     assert.equal(source.dataset.sourceSelected, "true", "the source must report selected once a stream is checked");
+    // The same selection that lets Allow be pressed replaces its reason.
+    assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, false, "one type of data ticked: Allow can be pressed");
+    assert.notEqual(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    firstStream.checked = false;
+    p.fire(firstStream, "change");
+    assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, true, "nothing ticked again: Allow is greyed again");
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
   } finally {
     await p.close();
   }
@@ -757,6 +759,7 @@ test("picker runtime: an empty submit is blocked in-browser with an inline error
 test("picker runtime: a valid single-stream selection submits (not prevented)", async () => {
   const p = await openPickerDom();
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const stream = mustExist(
       mustExist(p.sources()[0], "at least one source must render").querySelector("[data-hosted-mcp-stream-checkbox]"),
       "the source must render a stream checkbox"
@@ -839,6 +842,74 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
     assert.match(review.textContent ?? "", /3 of \d+ fields/);
     assert.match(review.textContent ?? "", /From 1 Jan 2025.*Through 31 Jan 2025/);
+  } finally {
+    await p.close();
+  }
+});
+
+/** The saved_tracks stream of the first source, with the scope controls beside it. */
+function savedTracks(p: Awaited<ReturnType<typeof openPickerDom>>) {
+  const stream = mustExist(
+    p.streamBoxes().find((candidate) => candidate.dataset.streamName === "saved_tracks"),
+    "the fixture must render the saved_tracks stream"
+  );
+  const scope = mustExist(stream.closest(".hosted-ui-stream-option")?.nextElementSibling, "the stream's scope controls");
+  return {
+    scope,
+    since: mustExist(scope.querySelector('input[name^="narrow_since_"]'), "a start date"),
+    stream,
+    until: mustExist(scope.querySelector('input[name^="narrow_until_"]'), "an end date"),
+  };
+}
+
+test("picker runtime: a start date after the end date greys Allow with its reason and holds the submit", async () => {
+  const p = await openPickerDom();
+  try {
+    tickConfirmation(p);
+    const { scope, since, stream, until } = savedTracks(p);
+    stream.checked = true;
+    p.fire(stream, "change");
+    since.value = "2025-02-01";
+    until.value = "2025-01-01";
+    p.fire(scope, "change");
+    const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "the line above the buttons");
+    assert.equal(allow.disabled, true, "Allow is greyed while the server would refuse these dates");
+    assert.equal(summary.textContent, "Check the dates you limited.", "the line above the buttons says why");
+    assert.equal(p.submit(), true, "the submit is held");
+    assert.equal(mustExist(p.errorEl(), "the error").textContent?.trim(), "Check the dates you limited.");
+
+    until.value = "2025-02-28";
+    p.fire(scope, "change");
+    assert.equal(allow.disabled, false, "Allow comes back once the range is real");
+    assert.notEqual(summary.textContent, "Check the dates you limited.");
+  } finally {
+    await p.close();
+  }
+});
+
+test("picker runtime: a choice changed while its digest is computed never sends the earlier choice's digest", async () => {
+  const p = await openPickerDom();
+  try {
+    tickConfirmation(p);
+    const { scope, stream } = savedTracks(p);
+    stream.checked = true;
+    p.fire(stream, "change");
+    const first = mustExist(await p.awaitDecisionDigest(), "the first choice's digest");
+
+    const field = mustExist(scope.querySelector('input[name^="narrow_fields_"][value="artist_names"]'), "an optional field");
+    field.checked = false;
+    p.fire(field, "change");
+    assert.equal(p.decisionDigestField()?.value, "", "the earlier digest is gone the moment the choice changes");
+    const second = mustExist(await p.awaitDecisionDigest(), "the changed choice's digest");
+    assert.notEqual(second, first);
+
+    // Two quick changes: only the last choice's digest may land.
+    field.checked = true;
+    p.fire(field, "change");
+    stream.checked = true;
+    p.fire(stream, "change");
+    assert.equal(await p.awaitDecisionDigest(), first, "the digest follows the latest choice");
   } finally {
     await p.close();
   }
@@ -944,6 +1015,7 @@ test("picker runtime: Enter in a field never answers the request", async () => {
 test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
   const p = await openPickerDom(8);
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
     assert.equal(accounts.length, 2);
     const names: string[] = [];

@@ -680,6 +680,7 @@ test("empty connector set renders a calm owner message with no form controls", a
   // still refuse, and is told what to do next.
   assert.match(html, /Connect one, then start this request again/i, "the empty state names the way out");
   assert.match(html, /value="cancel"/, "refusal is reachable even with nothing to grant");
+  assert.match(html, /<a class="hosted-ui-button" data-variant="ghost" href="\/">Go to Home<\/a>/, "Home is offered, as on the console's empty approval");
   assert.equal(inputsWith(html, "data-hosted-mcp-source-checkbox").length, 0, "no source checkboxes in empty state");
   assert.equal(html.includes("data-hosted-mcp-select-sources"), false, "no bulk toolbar in empty state");
 });
@@ -688,7 +689,7 @@ test("empty connector set renders a calm owner message with no form controls", a
 // The hosted-MCP authorize shortcut never receives `authorization_details`
 // from the client — this picker assigns its own fixed purpose to every grant it
 // issues. The app declared nothing, so the page shows no purpose at all: a purpose
-// shows only when the app declared it, worded "{App} says this is for: …" (as the
+// shows only when the app declared it, worded as the app's own quoted words (as the
 // console words it). Neither the server's default sentence, its description, nor its
 // registry code may reach the owner.
 
@@ -702,6 +703,8 @@ test("picker never shows its own default purpose, as a server sentence or as the
     "context for your AI assistant",
     HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
+    "says: “",
+    "says it wants your data",
     "Purpose description",
     "The app says",
   ]) {
@@ -715,15 +718,23 @@ test("picker never shows its own default purpose, as a server sentence or as the
   assert.equal(html.includes("What this server sets and what the app said"), false, "no block exists to hold a default purpose");
 });
 
+test("the app's own purpose is quoted word for word, as the console quotes it", () => {
+  // The console's consent-screen runtime test asserts this same sentence for the same words.
+  const lines = renderPurposeLines("ChatGPT", [
+    { declared: true, purpose_code: "assist.search", purpose_description: "Rank my client streams, then tokens!" },
+  ], ui);
+  assert.equal(lines, '<p class="pdpp-caption"><bdi>ChatGPT says: “Rank my client streams, then tokens!”</bdi></p>');
+});
+
 test("a purpose the app declared is shown as the app's claim, even when it matches the picker default", () => {
   const lines = renderPurposeLines("ChatGPT", [
     { declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: "assist.search", purpose_description: "Help me plan meals." },
   ], ui);
-  assert.match(lines, /ChatGPT says this is for: Help me plan meals\./);
+  assert.match(lines, /ChatGPT says: “Help me plan meals\.”/);
   assert.ok(lines.includes(HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION), "an app-declared purpose remains visible when its words match the picker default");
-  assert.equal(lines.split("ChatGPT says this is for:").length - 1, 2, "duplicate declared wording is shown once");
+  assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines("ChatGPT", [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
     "",
@@ -1123,7 +1134,11 @@ test("an owner with nothing connected gets a way out, with or without a console 
   // abandoning the tab and leaving it with no response at all.
   const bare = await renderPicker(emptyCaps);
   assert.match(bare, /value="cancel"/, "the empty picker always offers a refusal");
-  assert.equal(/<a\s[^>]*href/.test(bare), false, "no link is invented when the route resolved no URL");
+  assert.deepEqual(
+    [...bare.matchAll(/<a\s[^>]*href="([^"]*)"/gu)].map((match) => match[1]),
+    ["/"],
+    "no link is invented when the route resolved no URL: only Home, as the expired request page offers"
+  );
 
   // With one, it points somewhere the owner can actually act.
   const linked = await renderPicker(emptyCaps, { connectionsUrl: "https://console.example/connections" });
