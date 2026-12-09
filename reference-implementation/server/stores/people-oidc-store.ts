@@ -6,7 +6,7 @@ import type { OidcIdentity } from "../people-oidc.ts";
 import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type PeopleStore, sqlAll } from "./people-store.ts";
+import { activePersonWhere, type PeopleStore, sqlAll } from "./people-store.ts";
 
 type Slot = "active" | "draft";
 
@@ -58,7 +58,7 @@ export async function applyServiceProfile(identity: OidcIdentity): Promise<void>
 	}
 }
 
-const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
+const activeAdmin = `is_admin = 1 AND ${activePersonWhere()}`;
 const peopleDependingOnProvider = `FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
 	WHERE i.issuer = ? AND p.removed_at IS NULL AND p.verifier_json IS NULL AND p.subject_id <> ?`;
 
@@ -158,7 +158,7 @@ export async function findOidcPersonSubject(identity: Pick<OidcIdentity, "issuer
 		`SELECT p.subject_id FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND i.issuer = ? AND i.oidc_subject = ?
-			AND p.removed_at IS NULL AND p.paused_at IS NULL`,
+			AND ${activePersonWhere("p")}`,
 		[revision, identity.issuer, identity.subject],
 	);
 	return person?.subject_id ?? null;

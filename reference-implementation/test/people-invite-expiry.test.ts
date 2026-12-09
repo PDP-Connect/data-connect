@@ -11,7 +11,7 @@ import { eachBackend } from "./helpers/people/both-backends.ts";
 
 type Redemption = ReturnType<typeof redeemPeopleInvite>;
 
-function redeemAfterSqliteWait(expiresAt: number, redeem: () => Redemption): Redemption {
+async function redeemAfterSqliteWait(expiresAt: number, redeem: () => Redemption): Promise<Awaited<Redemption>> {
 	const db = getDb();
 	const transaction = db.transaction.bind(db);
 	const delay = mock.method(db, "transaction", <T>(body: () => T) => {
@@ -30,7 +30,8 @@ function redeemAfterSqliteWait(expiresAt: number, redeem: () => Redemption): Red
 		});
 	});
 	try {
-		return redeem();
+		// Awaited inside, so the delay covers the redemption's transaction wherever it opens it (it may await first).
+		return await redeem();
 	} finally {
 		delay.mock.restore();
 	}

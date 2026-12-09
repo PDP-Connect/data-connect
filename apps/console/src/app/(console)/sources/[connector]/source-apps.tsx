@@ -11,7 +11,7 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appIdentityLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -73,16 +73,20 @@ export function sourceRemovalAppNames(rows: readonly SourceAppRow[] | null): str
   return rows?.map(({ app }) => app.name) ?? null;
 }
 
-export async function SourceApps({ connectionId, rows, offset, language }: { connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
+export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
   const allowed = await rows;
-  return allowed === null ? COULD_NOT_CHECK : <SourceAppRows allowed={allowed} connectionId={connectionId} offset={offset} language={language} />;
+  return allowed === null ? COULD_NOT_CHECK : <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
-export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
-  return <SourceAppRows allowed={presentSourceApps(apps, connectionId, lastReads)} connectionId={connectionId} offset={offset} language={language} />;
+export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
+  return <SourceAppRows allowed={presentSourceApps(apps, connectionId, lastReads)} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
-function SourceAppRows({ allowed, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; connectionId: string; offset: number; language: string }) {
+/**
+ * Apps approved for an archived entry still read it. A new app cannot be connected to it,
+ * so an empty archived list offers no app.
+ */
+export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
   const renderApp = ({ app, hrefId, since }: SourceAppRow) => {
     return (
       <Row
@@ -103,6 +107,8 @@ function SourceAppRows({ allowed, connectionId, offset, language }: { allowed: r
             <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
+      ) : archived ? (
+        <EmptyRows note={NO_APP_CAN_READ} />
       ) : (
         <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}
