@@ -50,6 +50,8 @@ import {
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
 import { lockConnectorManifestPublication } from "./connector-manifest-write-fence.ts";
+import { readPolyfillManifests } from "./polyfill-connectors-runtime.ts";
+import { assertProviderSignInValues, type SignInDefinitionLike } from "./provider-auth/provider-sign-in-values.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   projectResolvedCoreGrantStreams as coreProjectResolvedGrantStreams,
@@ -6491,6 +6493,7 @@ export async function registerConnector(
 ): Promise<string> {
   manifest = await normalizeIncomingConnectorManifest(manifest);
   validateConnectorManifest(manifest, "invalid_request", { installedConnectorKeys: await listInstalledConnectorKeys() });
+  await assertProviderSignInValues(manifest as SignInDefinitionLike, providerSignInRegistry);
   // The retained identity is read here and re-checked under the publication lock in
   // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
   const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
@@ -7042,6 +7045,20 @@ export async function listRegisteredConnectorIds(): Promise<string[]> {
   const rows = await getConnectorCatalogStore().listIds();
   return rows.flatMap((row) => (isNonEmptyString(row.connector_id) ? [row.connector_id] : []));
 }
+
+/**
+ * What a connector's sign-in is judged against: every registered definition and
+ * the definitions that ship with the app. Adding, replacing and Connect share it.
+ */
+export const providerSignInRegistry = {
+  loadRegistered: async (): Promise<SignInDefinitionLike[]> => {
+    const manifests = await Promise.all(
+      (await listRegisteredConnectorIds()).map((id) => getConnectorManifest(id).catch(() => null))
+    );
+    return manifests.filter((manifest): manifest is DbRow => manifest !== null);
+  },
+  loadShipped: (): SignInDefinitionLike[] => readPolyfillManifests().map((entry) => entry.manifest),
+};
 
 /**
  * Canonical keys of every installed connector (vendored, signed-catalog and
