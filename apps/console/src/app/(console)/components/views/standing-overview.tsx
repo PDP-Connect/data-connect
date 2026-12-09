@@ -23,6 +23,7 @@ import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
@@ -290,13 +291,22 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
   const addSourceFirst = data.firstRun || data.noSources;
   // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
   const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
+  // The empty state's all-clear is a readiness claim, so it stands only when
+  // the server checks say everything is working. A check that needs attention,
+  // a blocked check, or a headline Home could not read uses the Server checks
+  // words for that state instead; adding a source is still offered either way.
+  const emptySummary = data.needsVisible
+    ? "No data sources yet"
+    : data.serverChecksHeadline === EVERYTHING_WORKING
+      ? `${needsYouOf("Nothing")} · No data sources yet`
+      : <>{data.serverChecksHeadline ?? CHECKING_DATACONNECT}{" "}<Link className="text-primary underline-offset-4 hover:underline" href={data.deploymentHref}>Check server status</Link></>;
 
   return (
     <ListPage
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
+      summary={addSourceFirst ? emptySummary : activitySlot ?? data.subtitle}
       title={productPageNames.today}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
