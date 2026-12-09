@@ -160,9 +160,16 @@ function ThreadBody({
 	useEffect(() => {
 		if (epoch > 0) {
 			aui.thread().reset();
-			setOpen(null);
 		}
 	}, [epoch, aui]);
+	// A reset closes the open sheet in the same render, so it never shows over the cleared thread.
+	const [sheetEpoch, setSheetEpoch] = useState(epoch);
+	if (sheetEpoch !== epoch) {
+		setSheetEpoch(epoch);
+		if (epoch > 0) {
+			setOpen(null);
+		}
+	}
 
 	// One stable component type: a new one per render would remount every message, and the row that opened the sheet with it.
 	const messageComponents = useMemo(

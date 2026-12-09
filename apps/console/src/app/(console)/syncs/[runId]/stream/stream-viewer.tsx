@@ -1865,6 +1865,8 @@ function StreamStage({
   // server-provided identity separately so a replacement session cannot reuse
   // the previous session's settled presentation geometry.
   const browserSessionIdRef = useRef<string | null>(null);
+  // The same identity as state, for what is drawn from it; the ref stays for callbacks that must read the latest.
+  const [browserSessionId, setBrowserSessionId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   // Hold the latest session passed in by the parent. The mount effect reads
   // from this ref so a re-render with a refreshed `initialSession` (rare —
@@ -2144,6 +2146,7 @@ function StreamStage({
           payload.browser_session_id
         );
         browserSessionIdRef.current = presentationSession.state.browserSessionId;
+        setBrowserSessionId(presentationSession.state.browserSessionId);
         if (presentationSession.reset) {
           resetPresentationForBrowserSession();
           logDebug("stream_session.presentation_reset", {
@@ -2563,6 +2566,7 @@ function StreamStage({
       cdpRemoteSurfaceTransportRef.current?.setPresentationAttachmentReady(false);
       cdpRemoteSurfaceTransportRef.current = null;
       browserSessionIdRef.current = null;
+      setBrowserSessionId(null);
       pendingCdpFrameRef.current = null;
       pendingCdpKeyboardFocusRef.current = null;
       viewerUrl = minted.viewer_url;
@@ -3511,7 +3515,7 @@ function StreamStage({
   );
 
   // Input closes on each picture change; the notice appears only after pictures go quiet.
-  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionIdRef.current);
+  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionId);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
@@ -5892,6 +5896,19 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
   const [live, setLive] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
+  // A new connection, session or stream state starts from not live, in the render that sees it, before anything is drawn.
+  const [startedFor, setStartedFor] = useState({ connectingOrLive, session, sessionId, streamSaysLive });
+  if (
+    startedFor.connectingOrLive !== connectingOrLive ||
+    startedFor.session !== session ||
+    startedFor.sessionId !== sessionId ||
+    startedFor.streamSaysLive !== streamSaysLive
+  ) {
+    setStartedFor({ connectingOrLive, session, sessionId, streamSaysLive });
+    setLive(false);
+    setQuiet(false);
+    setPictureUnsupported(false);
+  }
   useLayoutEffect(() => {
     if (sessionId && sessionId !== lastSessionId.current) {
       // The first id names the attempt already being waited on; only a
@@ -5904,9 +5921,6 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
       }
     }
     setNekoRemoteInputBlocked(true);
-    setLive(false);
-    setQuiet(false);
-    setPictureUnsupported(false);
     if (!connectingOrLive) {
       lastFrameAt.current = null;
       return;
@@ -6116,12 +6130,16 @@ function StreamInteractionDock({
   const [collapsed, setCollapsed] = useState(false);
   // The first tap in the remote page folds the card to one row so it stops
   // covering the form. `remoteTapped` only goes false -> true once per step,
-  // so the card never folds or unfolds again by itself.
-  useEffect(() => {
+  // so the card never folds or unfolds again by itself. Folded in the render
+  // that sees the tap, so the open card is never drawn after it; a person who
+  // opens it again keeps it open until the tap or the step changes.
+  const [seenTap, setSeenTap] = useState<{ interactionKind: typeof interactionKind; remoteTapped: boolean } | null>(null);
+  if (seenTap === null || seenTap.interactionKind !== interactionKind || seenTap.remoteTapped !== remoteTapped) {
+    setSeenTap({ interactionKind, remoteTapped });
     if (remoteTapped && interactionKind === "manual_action") {
       setCollapsed(true);
     }
-  }, [interactionKind, remoteTapped]);
+  }
   const [error, setError] = useState<string | null>(previewError ?? null);
   const [isPending, startTransition] = useTransition();
 
