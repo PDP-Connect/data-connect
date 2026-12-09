@@ -39,13 +39,19 @@ export interface FocusedProofInput {
 	privateNetworkFiles?: readonly string[];
 }
 
-/** Runs one test file in its own process and returns the titles of its top-level leaves that passed, none skipped. */
+const RUN_FOCUSED_PROOF = fileURLToPath(new URL("./run-focused-proof.ts", import.meta.url));
+
+/**
+ * Runs one test file in its own process and returns the titles of its top-level leaves that passed, none skipped.
+ * With PostgreSQL configured, the file gets its own empty database (the runner does the same for every file), because
+ * a people world leaves rows behind and the next file on the same database would be refused at admission.
+ */
 export function passedLeafTitles(file: URL): Set<string> {
 	// The guard itself runs inside `node --test`, which marks its environment as a test child. A child that inherits the
 	// mark runs as a nested file and reports in the parent's binary format, so no TAP line comes back.
 	const env = { ...process.env };
 	delete env.NODE_TEST_CONTEXT;
-	const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-reporter=tap", fileURLToPath(file)], {
+	const run = spawnSync(process.execPath, ["--import", "tsx", RUN_FOCUSED_PROOF, fileURLToPath(file)], {
 		encoding: "utf8",
 		env,
 		timeout: 600_000,
