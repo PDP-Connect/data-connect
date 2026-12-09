@@ -379,9 +379,9 @@ test("an expired link is refused, and a backup restore cancels an unused one", a
 test("with several people, the Forgot password page lists every way back in", async () => {
 	const page = await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } });
 	const html = await page.text();
+	// Nobody here was given a recovery code, so that way is not offered (#1404: only to someone who has one).
+	assert.ok(!html.includes("Use your recovery code"), "no recovery-code way without a code holder");
 	for (const words of [
-		"This signs you out on every device and ends access for your scripts and tools.",
-		"Enter your recovery code and choose a new password. You will need to sign in again on every device.",
 		"Ask the person who manages this DataConnect",
 		"If you turned on help, ask them for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",

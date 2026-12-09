@@ -100,6 +100,8 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   const lost = html.indexOf("If you can’t get back in");
   assert.ok(device > -1 && code > device && lost > code, "the ways come in that order");
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
+  // The ruled sentence for the recovery-code way, word for word.
+  assert.match(html, /Enter your recovery code and choose a new password\. You will need to sign in again on every device\./u);
   assert.match(html, /Enter the code you saved when you joined\./u);
   assert.match(html, /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u);
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
