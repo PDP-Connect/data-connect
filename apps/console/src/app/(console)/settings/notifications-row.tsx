@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Button } from "../components/button.tsx";
 import { useEffect, useState } from "react";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 import { Row } from "../components/row.tsx";
 
@@ -72,5 +73,10 @@ export function NotificationsRow({ practice = false }: { practice?: boolean }) {
   const retry = shown === "unknown" || shown === "failed"
     ? <Button className="rr-g-text-small text-primary hover:underline" tone="link" onClick={tryAgain} type="button">Try again</Button>
     : undefined;
-  return <Row action={retry} href="/notifications" name="Notifications" second={notificationsWords(shown, desktop)} />;
+  const words = notificationsWords(shown, desktop);
+  return (
+    <Row action={retry} href="/notifications" name="Notifications" second={shown === "checking" ? undefined : words}>
+      {shown === "checking" ? <BoundedLoading><p className="rr-g-second" role="status">{words}</p></BoundedLoading> : null}
+    </Row>
+  );
 }

@@ -5,6 +5,7 @@
 
 import { useState } from "react"
 import { cn } from "@/lib/utils.ts"
+import { BoundedLoading } from "../components/bounded-loading.tsx"
 import { LiveReadAt, useLiveMutation, useLiveQuery } from "../components/live-provider.tsx"
 import type { AppConfig } from "../lib/app-config-client.ts"
 import type { AutostartState } from "../lib/autostart-client.ts"
@@ -147,9 +148,11 @@ export function DesktopSettingsSetting({
   return (
     <div className="grid gap-3">
       {loadState === "loading" ? (
-        <p className="pdpp-caption text-muted-foreground">
-          Reading the current desktop settings…
-        </p>
+        <BoundedLoading>
+          <p className="pdpp-caption text-muted-foreground" role="status">
+            Reading the current desktop settings…
+          </p>
+        </BoundedLoading>
       ) : null}
       {loadState === "failed" ? (
         <p className="pdpp-caption text-muted-foreground">

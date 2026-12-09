@@ -71,6 +71,7 @@ import {
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
 import { Button } from "../components/button.tsx";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
@@ -1357,6 +1358,8 @@ export function RemoteAccessSetting({
     void checkEarlierAddresses();
   });
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
+  const checkingInventory = !inventory && !error && !stale;
+  const checkingComputer = <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p>;
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId && wayUsage !== null ? prep.result : null;
   const content = (
@@ -1467,9 +1470,11 @@ export function RemoteAccessSetting({
       {cleanupUnconfirmed && visibleRoutes.length === 0 ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
-      {inventory || error ? null : (
-        <p className="rr-g-text-body text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
-      )}
+      {checkingInventory ? (
+        <BoundedLoading>{checkingComputer}</BoundedLoading>
+      ) : !inventory && !error && stale ? (
+        <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start on this computer.</p>
+      ) : null}
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
@@ -1499,7 +1504,10 @@ export function RemoteAccessSetting({
                   </Button>
                 </section>
               ) : null}
-              {(readyToPrepare || !capabilitiesRead) && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
+              {!done && !prepError ? (
+                readyToPrepare ? checkingComputer
+                  : !checkingInventory && !capabilitiesRead ? <BoundedLoading>{checkingComputer}</BoundedLoading> : null
+              ) : null}
               <RecoveryContext.Provider value={recover}>
                 {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}
               </RecoveryContext.Provider>
