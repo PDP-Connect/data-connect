@@ -8,10 +8,13 @@ export interface ConnectorDefinition {
   readonly origin: ConnectorDefinitionOrigin;
   /** Only the server's admin projection may offer removal. */
   readonly removal?: "available" | "in_use";
+  readonly revision?: string;
 }
 
 export const connectorDefinitionWords = {
-  unchecked: "Added on this server. Not checked by DataConnect.",
+  addedOnServer: "Added on this server. Not checked by DataConnect.",
+  unknown: "Not checked by DataConnect.",
+  changed: "This definition changed. Reload this page before trying again.",
   remove: "Remove definition",
   removing: "Removing…",
   removed: "Definition removed.",
@@ -21,4 +24,9 @@ export const connectorDefinitionWords = {
 
 export function isUncheckedDefinition(origin: ConnectorDefinitionOrigin | undefined): boolean {
   return origin === "added_on_server" || origin === "unknown";
+}
+
+export function definitionOriginNote(origin: ConnectorDefinitionOrigin | undefined): string | null {
+  if (origin === "added_on_server") return connectorDefinitionWords.addedOnServer;
+  return origin === "unknown" ? connectorDefinitionWords.unknown : null;
 }

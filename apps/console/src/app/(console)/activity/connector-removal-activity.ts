@@ -6,10 +6,11 @@ import { personDay, visibleDays, type PersonZone } from "../history/day-cut.ts";
 export type ConnectorRemoval = { id: string; actor: string; source: string; at: string };
 export type ConnectorRemovalDay = ConnectorRemoval & { day: string };
 const PAGE_SIZE = 100;
+export type ConnectorRemovalFeed = { removals: ConnectorRemoval[]; truncated: boolean };
 
-export function parseConnectorRemovals(payload: unknown): ConnectorRemoval[] {
+export function parseConnectorRemovals(payload: unknown): ConnectorRemovalFeed {
   if (!payload || typeof payload !== "object" || !("object" in payload) || payload.object !== "connector_definition_removals"
-    || !("data" in payload) || !Array.isArray(payload.data)) return [];
+    || !("data" in payload) || !Array.isArray(payload.data)) return { removals: [], truncated: false };
   const seen = new Set<string>();
   const removals: ConnectorRemoval[] = [];
   for (const entry of payload.data.slice(0, PAGE_SIZE)) {
@@ -20,7 +21,7 @@ export function parseConnectorRemovals(payload: unknown): ConnectorRemoval[] {
     seen.add(id);
     removals.push({ id, actor, source, at });
   }
-  return removals;
+  return { removals, truncated: "truncated" in payload && payload.truncated === true };
 }
 
 export function connectorRemovalBefore(
@@ -46,9 +47,9 @@ export function connectorRemovalSentence(removal: ConnectorRemoval): string {
  * be skipped. Re-use the existing exclusive day cursor for both feeds.
  */
 export function connectorRemovalPage({
-  removals, appDays, appBefore, appFirst, last, before, zone, days,
+  removals, truncated = false, appDays, appBefore, appFirst, last, before, zone, days,
 }: {
-  removals: readonly ConnectorRemoval[]; appDays: readonly string[];
+  removals: readonly ConnectorRemoval[]; truncated?: boolean; appDays: readonly string[];
   appBefore?: string | null; appFirst?: string | null;
   last: string; before?: string; zone: PersonZone; days: number;
 }) {
@@ -63,7 +64,7 @@ export function connectorRemovalPage({
   const selected = visibleDays(candidates, days);
   const cutoff = selected.at(-1);
   if (!cutoff) return null;
-  const hasEarlier = Boolean(appBefore) || candidates.some(row => row.day < cutoff) || removals.length === PAGE_SIZE;
+  const hasEarlier = Boolean(appBefore) || candidates.some(row => row.day < cutoff) || truncated;
   const firstDay = [appFirst, ...dated.map(row => row.day)].filter((day): day is string => Boolean(day)).sort()[0] ?? null;
   return {
     cutoff,

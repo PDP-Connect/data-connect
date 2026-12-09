@@ -204,6 +204,7 @@ export interface OwnerConnectorTemplateLike {
   registration_status?: string | null;
   definition_origin?: ConnectorDefinitionOrigin | null;
   definition_removal?: ConnectorDefinition["removal"] | null;
+  definition_revision?: string | null;
   setup_plan?: {
     catalog_disposition?: string | null;
     deployment_readiness?: ConnectorSetupDeploymentReadiness | null;
@@ -631,17 +632,26 @@ export function connectorDefinitionKey(id: string): string {
 export function connectorDefinitionsByKey(templates: readonly OwnerConnectorTemplateLike[]): ReadonlyMap<string, ConnectorDefinition> {
   const definitions = new Map<string, ConnectorDefinition>();
   for (const template of templates) {
-    const id = cleanManifestText(template.connector_key) ?? cleanManifestText(template.connector_id);
-    if (!id || template.registration_status !== "registered") continue;
-    const origin = template.definition_origin === "shipped" || template.definition_origin === "added_on_server" ? template.definition_origin : "unknown";
-    const removal = template.definition_removal;
-    definitions.set(connectorDefinitionKey(id), {
-      connectorId: id,
-      origin,
-      ...(origin !== "shipped" && (removal === "available" || removal === "in_use") ? { removal } : {}),
-    });
+    const definition = definitionFromTemplate(template);
+    if (definition) definitions.set(connectorDefinitionKey(definition.connectorId), definition);
   }
   return definitions;
+}
+
+function definitionFromTemplate(template: OwnerConnectorTemplateLike): ConnectorDefinition | undefined {
+  const serverId = cleanManifestText(template.connector_id);
+  const key = cleanManifestText(template.connector_key) ?? serverId;
+  if (!key || template.registration_status !== "registered") return undefined;
+  const matchedId = serverId !== null && connectorDefinitionKey(key) === connectorDefinitionKey(serverId);
+  const projectedOrigin = template.definition_origin;
+  const origin = matchedId && (projectedOrigin === "shipped" || projectedOrigin === "added_on_server") ? projectedOrigin : "unknown";
+  const removal = template.definition_removal;
+  const revision = template.definition_revision;
+  // Legacy/inconsistent projections may still describe a registered row, but
+  // may not authorize an action against a different or unidentified definition.
+  const canRemove = matchedId && (projectedOrigin === "added_on_server" || projectedOrigin === "unknown")
+    && (removal === "available" || removal === "in_use") && typeof revision === "string" && /^sha256:[a-f0-9]{64}$/.test(revision);
+  return { connectorId: matchedId ? serverId : key, origin, ...(canRemove ? { removal, revision } : {}) };
 }
 
 /**
@@ -735,10 +745,12 @@ export function buildOwnerConnectorCatalog(
       supportState,
     });
     const setupCopy = setupCopyFromManifest(manifestForCopy);
+    const definition = definitionFromTemplate(template);
+    const exactKey = canonicalConnectorKey(connectorKey);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
       ...serviceDisplayFromManifest(manifestForCopy),
-      connectorKey: canonicalConnectorKey(connectorKey),
+      connectorKey: exactKey,
       deploymentReadiness,
       displayName: dataSourceServiceName(localManifest ?? { display_name: template.display_name }, connectorKey),
       disposition,
@@ -755,7 +767,8 @@ export function buildOwnerConnectorCatalog(
       readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
-      definition: definitions.get(connectorDefinitionKey(templateIdentity)),
+      definition: definition && connectorDefinitionKey(definition.connectorId) === exactKey
+        ? definition : { connectorId: exactKey, origin: "unknown" },
       ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
         ? { requiresCredentialStorage: true }
         : {}),

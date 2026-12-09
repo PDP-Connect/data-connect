@@ -137,8 +137,11 @@ export function activityDayGroups({rows,changes,apps,sources,removals,offset,zon
     }),
   }));
 }
-export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
-  return <RowGroups groups={activityDayGroups(props)} />;
+export function ActivityDays({ removalsTruncated = false, ...props }: Parameters<typeof activityDayGroups>[0] & { removalsTruncated?: boolean | undefined }) {
+  return <>
+    {removalsTruncated ? <p className="rr-g-second" role="status">Some data source removals aren’t shown. Activity shows up to 100 removals at a time.</p> : null}
+    <RowGroups groups={activityDayGroups(props)} />
+  </>;
 }
 /**
  * The apps the Activity filter offers: those that can read now and every app that once could. The
@@ -148,9 +151,9 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
 export function appFilterOptions(apps: AppAccess[]) {
   return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
-export function ActivityView({ rows, changes, apps, sources, removals, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function ActivityView({ rows, changes, apps, sources, removals, removalsTruncated, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
-  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; removals?: ConnectorRemovalDay[]; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
+  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; removals?: ConnectorRemovalDay[]; removalsTruncated?: boolean | undefined; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,removals,params}).length>0;
   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
@@ -170,6 +173,6 @@ export function ActivityView({ rows, changes, apps, sources, removals, offset, z
         />
       </RowGroup>
     )}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} removals={removals} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} removals={removals} removalsTruncated={removalsTruncated} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }

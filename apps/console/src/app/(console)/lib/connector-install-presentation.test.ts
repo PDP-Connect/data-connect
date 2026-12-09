@@ -231,7 +231,8 @@ test("a registered definition with no known origin is not included with the app"
   const none = { catalog: null, installed: null };
   const registered = connectorInstallRowModel({ ...entry("slack"), registrationStatus: "registered" }, none);
   assert.equal(registered.activationState, "not_listed");
-  assert.equal(registered.activationLabel, "Added on this server. Not checked by DataConnect.");
+  assert.equal(registered.activationLabel, "Not checked by DataConnect.");
+  assert.equal(connectorInstallRowModel({ ...entry("slack"), definition: { connectorId: "slack", origin: "added_on_server" } }, none).activationLabel, "Added on this server. Not checked by DataConnect.");
   assert.equal(registered.action, null);
   assert.notEqual(connectorInstallRowModel(entry("slack"), none).activationLabel, "Not packaged yet");
 });

@@ -8,7 +8,7 @@ import type {
 } from "../connector-install/index.ts";
 import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
-import type { DefinitionRemovalActivity, DefinitionRemovalRange, RemoveConnectorDefinitionResult } from "../connector-definition-store.ts";
+import type { DefinitionRemovalPage, DefinitionRemovalRange, RemoveConnectorDefinitionResult } from "../connector-definition-store.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -119,8 +119,8 @@ export function mountOwnerConnectorInstall(
     /** Uninstall, developer-local sources and the listing of them (it names server folders): an admin's own session. */
     readonly requireAdmin: MiddlewareHandler;
     readonly requireAdminBearer?: MiddlewareHandler;
-    readonly removeDefinition?: (connectorId: string, req: unknown) => Promise<RemoveConnectorDefinitionResult>;
-    readonly listDefinitionRemovals?: (range: DefinitionRemovalRange) => Promise<DefinitionRemovalActivity[]>;
+    readonly removeDefinition?: (connectorId: string, expectedRevision: string, req: unknown) => Promise<RemoveConnectorDefinitionResult>;
+    readonly listDefinitionRemovals?: (range: DefinitionRemovalRange) => Promise<DefinitionRemovalPage>;
     /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
     readonly requirePerson: MiddlewareHandler;
     /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
@@ -387,8 +387,13 @@ export function mountOwnerConnectorInstall(
       options.pdppError(res, 400, "invalid_request", "Choose a data source to remove.", "connector_id");
       return;
     }
+    const revision = bodyString(req, "definition_revision");
+    if (!revision || !DIGEST.test(revision)) {
+      options.pdppError(res, 400, "invalid_request", "Open the data source again before removing its definition.", "definition_revision");
+      return;
+    }
     try {
-      const result = await removeDefinition(connectorId, req);
+      const result = await removeDefinition(connectorId, revision, req);
       switch (result.kind) {
         case "not_admin":
           options.pdppError(res, 403, "not_admin", "Only an admin can remove a data source definition.");
@@ -398,6 +403,9 @@ export function mountOwnerConnectorInstall(
           return;
         case "included":
           options.pdppError(res, 409, "connector_definition_included", "This data source is included and cannot be removed.");
+          return;
+        case "changed":
+          options.pdppError(res, 409, "connector_definition_changed", "This definition changed. Open the data source again before removing it.");
           return;
         case "in_use":
           options.pdppError(res, 409, "connector_definition_in_use", "A data source uses this. Remove that data source first.");
@@ -421,9 +429,10 @@ export function mountOwnerConnectorInstall(
           options.pdppError(res, 400, "invalid_request", "Choose a valid Activity date.");
           return;
         }
-        res.json({ object: "connector_definition_removals", data: await listDefinitionRemovals({
+        const page = await listDefinitionRemovals({
           from: typeof from === "string" ? from : null, before: typeof before === "string" ? before : null,
-        }) });
+        });
+        res.json({ object: "connector_definition_removals", ...page });
       } catch (error) {
         options.handleError(res, error);
       }

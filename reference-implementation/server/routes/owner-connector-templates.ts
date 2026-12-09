@@ -22,7 +22,7 @@ import {
   type BrowserEnrollmentReadinessResolver,
   toReadinessWire,
 } from "../connector-readiness.ts";
-import type { ConnectorDefinitionFacts } from "../connector-definition-store.ts";
+import { type ConnectorDefinitionFacts, connectorDefinitionFactsForManifest } from "../connector-definition-store.ts";
 import type { OwnerAgentControlAction } from "../metadata.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
@@ -358,6 +358,7 @@ function projectTemplate(
   if (!connectorKey) {
     return null;
   }
+  const definitionForTemplate = connectorDefinitionFactsForManifest(definition, manifest);
   const browserRunnable = readiness?.action === "connect";
   const plan = buildConnectionSetupPlan({
     browserEnrollmentRunnable: browserRunnable,
@@ -396,8 +397,11 @@ function projectTemplate(
     // The server-owned browser-setup verdict (connector-readiness.ts). Null for
     // a template that is not browser-bound.
     connector_readiness: readiness ? toReadinessWire(readiness) : null,
-    definition_origin: definition?.origin ?? "unknown",
-    ...(definition?.removal ? { definition_removal: definition.removal } : {}),
+    definition_origin: definitionForTemplate?.origin ?? "unknown",
+    ...(definitionForTemplate?.removal ? {
+      definition_removal: definitionForTemplate.removal.state,
+      definition_revision: definitionForTemplate.removal.revision,
+    } : {}),
     display_name: displayNameForTemplate(connectorKey, manifest),
     icon: manifest.icon ?? null,
     object: "owner_connector_template",

@@ -22,8 +22,10 @@ const BACK_TO_SOURCES_LINK = /href="\/data-sources"[^>]*>Back to Data sources/;
 const practiceSource = "practice-archive";
 const practiceName = "Practice Archive";
 const reviewLine = "Added on this server. Not checked by DataConnect.";
+const unknownLine = "Not checked by DataConnect.";
+const revision = `sha256:${"a".repeat(64)}`;
 
-function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"], removal: OwnerConnectorTemplateLike["definition_removal"]) {
+function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"], removal: OwnerConnectorTemplateLike["definition_removal"], definitionRevision: string | null = revision) {
   const lifecycle = installed(practiceSource);
   assert.ok(lifecycle.catalog);
   const catalog = buildOwnerConnectorCatalog(
@@ -33,6 +35,7 @@ function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"
       connector_modality: "api_network",
       definition_origin: origin ?? null,
       definition_removal: removal ?? null,
+      definition_revision: definitionRevision,
       display_name: practiceName,
       public_listing: { tier: "supported" },
       registration_status: "registered",
@@ -89,7 +92,8 @@ test("a definition sharing a catalogue name is marked on its row and Connect for
 test("an unknown definition is marked without a remove control for an invited person", () => {
   const { rowHtml, setupHtml } = renderDefinition(undefined, undefined);
   for (const html of [rowHtml, setupHtml]) {
-    assert.ok(html.includes(reviewLine), html);
+    assert.ok(html.includes(unknownLine), html);
+    assert.ok(!html.includes(reviewLine), html);
     assert.doesNotMatch(html, /Remove definition|>Included</);
   }
 });
@@ -111,6 +115,16 @@ test("a shipped definition has neither the unchecked line nor the remove control
   for (const html of [rowHtml, setupHtml]) {
     assert.equal(html.includes(reviewLine), false);
     assert.doesNotMatch(html, /Remove definition/);
+  }
+});
+
+test("unknown, missing or malformed revision metadata never offers removal", () => {
+  for (const metadata of [null, "", "older-format"]) {
+    const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available", metadata);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(reviewLine), html);
+      assert.doesNotMatch(html, /Remove definition/);
+    }
   }
 });
 

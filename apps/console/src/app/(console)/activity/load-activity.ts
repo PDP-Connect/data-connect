@@ -24,7 +24,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
         history.changes = history.changes.filter(row=>row.connection_id===params.connection_id);
       }
     }
-    return { history, apps, sources: historyPracticeSources(), removals: [], offset, language, zone: offset, now };
+    return { history, apps, sources: historyPracticeSources(), removals: [], removalsTruncated: false, offset, language, zone: offset, now };
   }
   const range = historyRange(offset, now, zone);
   const last = params.date ?? range.last;
@@ -34,10 +34,10 @@ export async function loadActivity(params: Record<string,string | undefined>) {
   const [registrations,sources,history,definitionRemovals] = await Promise.all([
     listAppAccess(),loadHistorySources(),
     listAppHistory({ ...range,days,...(params.before?{before:params.before}:{}),...(params.date?{last:params.date}:{}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
-    removalBefore ? loadConnectorRemovalActivity(removalBefore) : [],
+    removalBefore ? loadConnectorRemovalActivity(removalBefore) : { removals: [], truncated: false },
   ]);
   const page = history.mode === "days" ? connectorRemovalPage({
-    removals: definitionRemovals,
+    removals: definitionRemovals.removals, truncated: definitionRemovals.truncated,
     appDays: [...history.data.map(row => row.day), ...history.changes.map(row => row.day)],
     appBefore: history.before_day, appFirst: history.first_day, before: params.before, last, zone, days,
   }) : null;
@@ -55,5 +55,5 @@ export async function loadActivity(params: Record<string,string | undefined>) {
     history.data=history.data.filter(row=>selected?.clientIds.includes(row.client_id));
     history.changes=history.changes.filter(row=>selected?.clientIds.includes(row.client_id));
   }
-  return { history, apps, sources, removals: page?.removals ?? [], offset, language, zone, now };
+  return { history, apps, sources, removals: page?.removals ?? [], removalsTruncated: definitionRemovals.truncated, offset, language, zone, now };
 }

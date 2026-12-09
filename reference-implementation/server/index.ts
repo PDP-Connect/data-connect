@@ -8673,11 +8673,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
-    removeDefinition: (value: string, req: unknown) => {
+    removeDefinition: (value: string, revision: string, req: unknown) => {
       const connectorId = canonicalConnectorKey(value);
       const subjectId = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
       return connectorId && isConnectorKey(connectorId) && subjectId
-        ? removeConnectorDefinition(connectorId, subjectId)
+        ? removeConnectorDefinition(connectorId, revision, subjectId)
         : Promise.resolve({ kind: subjectId ? "not_found" : "not_admin" } as const);
     },
     listDefinitionRemovals: listConnectorDefinitionRemovals,

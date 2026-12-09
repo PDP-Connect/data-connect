@@ -6889,6 +6889,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
+  // A fresh definition must not reuse the marker of an identical deleted row.
+  // The schema transaction holds the writer lock while legacy rows get a marker.
+  raw.exec(`
+    UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE definition_incarnation IS NULL;
+    CREATE TRIGGER IF NOT EXISTS connector_definition_incarnation_insert
+    AFTER INSERT ON connectors WHEN NEW.definition_incarnation IS NULL
+    BEGIN
+      UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE connector_id=NEW.connector_id;
+    END;
+  `);
   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");

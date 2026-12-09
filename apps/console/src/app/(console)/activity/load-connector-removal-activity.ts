@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { unstable_rethrow } from "next/navigation";
 import { getOwnerToken, getRsInternalUrl } from "../lib/owner-token.ts";
-import { parseConnectorRemovals, type ConnectorRemoval } from "./connector-removal-activity.ts";
+import { parseConnectorRemovals, type ConnectorRemovalFeed } from "./connector-removal-activity.ts";
 
 const PATH = "/v1/owner/connector-install/definitions/activity";
 
 /** The reference server, not a Console role guess, checks the request's bearer for administrator access. */
-export async function loadConnectorRemovalActivity(before: string): Promise<ConnectorRemoval[]> {
+export async function loadConnectorRemovalActivity(before: string): Promise<ConnectorRemovalFeed> {
   try {
     const token = await getOwnerToken();
     const query = new URLSearchParams({ before });
@@ -18,9 +18,9 @@ export async function loadConnectorRemovalActivity(before: string): Promise<Conn
     });
     // Admin/member distinction, old servers, and trouble with this optional
     // history source must not break Activity or surface a raw error.
-    return response.ok ? parseConnectorRemovals(await response.json()) : [];
+    return response.ok ? parseConnectorRemovals(await response.json()) : { removals: [], truncated: false };
   } catch (error) {
     unstable_rethrow(error);
-    return [];
+    return { removals: [], truncated: false };
   }
 }

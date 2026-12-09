@@ -10,7 +10,7 @@ import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from ".
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
-import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
+import { canBeAdded, isKeySetup, type KeyStorageReadiness, registeredDefinitionAliases, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
@@ -148,7 +148,15 @@ export function findCatalogEntry(
 ): ConnectorCatalogEntry | null {
   const wanted = connectorLookupKey(connectorKey);
   const aliases = read.catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === wanted);
-  const developmentEntry = aliases.find((entry) => entry.connectorKey === connectorKey && entry.publicTier === "development");
-  const publicAliases = aliases.filter((entry) => entry.publicTier !== "development");
-  return developmentEntry ?? selectCatalogAlias(publicAliases.length ? publicAliases : aliases, read);
+  const definitions = registeredDefinitionAliases(aliases);
+  const exact = definitions.filter((entry) => entry.connectorKey === connectorKey);
+  const split = new Set(definitions.map((entry) => entry.connectorKey)).size > 1;
+  // A legacy route spelling can still open one unambiguous alias. It cannot
+  // choose between two independently registered definitions.
+  const candidates = exact.length ? exact
+    : split ? aliases.filter((entry) => entry.connectorKey === connectorKey)
+    : definitions.length ? definitions : aliases;
+  const developmentEntry = candidates.find((entry) => entry.connectorKey === connectorKey && entry.publicTier === "development");
+  const publicAliases = candidates.filter((entry) => entry.publicTier !== "development");
+  return developmentEntry ?? selectCatalogAlias(publicAliases.length ? publicAliases : candidates, read);
 }

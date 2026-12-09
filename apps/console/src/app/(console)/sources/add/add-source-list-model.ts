@@ -3,7 +3,7 @@
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { isUncheckedDefinition, type ConnectorDefinition } from "../../lib/connector-definition.ts";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
@@ -260,13 +260,32 @@ export function selectCatalogAlias(
     ?? null;
 }
 
+/** Separator aliases are useful for package lookup, not for joining two registered definitions. */
+export function registeredDefinitionAliases(aliases: readonly ConnectorCatalogEntry[]): ConnectorCatalogEntry[] {
+  return aliases.filter((entry) => entry.definition !== undefined);
+}
+
+function exactIdentityBuckets(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
+  const firstKeys = new Map<string, string>();
+  const split = new Set<string>();
+  for (const entry of registeredDefinitionAliases(catalog)) {
+    const alias = connectorLookupKey(entry.connectorKey);
+    const firstKey = firstKeys.get(alias);
+    if (firstKey !== undefined && firstKey !== entry.connectorKey) split.add(alias);
+    else firstKeys.set(alias, entry.connectorKey);
+  }
+  return split;
+}
+
 export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {
   const rows: AddSourceRow[] = [];
   const blocked: AddSourceRow[] = [];
+  const exactBuckets = exactIdentityBuckets(input.catalog);
+  const lookup = (key: string) => exactBuckets.has(connectorLookupKey(key)) ? key : connectorLookupKey(key);
   const accounts = new Map<string, Map<string, string>>();
   for (const [key, ids] of Object.entries(input.existingConnectionIds)) {
     if (!ids.length) continue;
-    const identity = connectorLookupKey(key);
+    const identity = lookup(key);
     const group = accounts.get(identity) ?? new Map<string, string>();
     for (const id of ids) group.set(id, key);
     accounts.set(identity, group);
@@ -274,7 +293,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   const groups = new Map<string, ConnectorCatalogEntry[]>();
   const byVisibleName = new Map<string, Set<string>>();
   for (const entry of input.catalog) {
-    const identity = connectorLookupKey(entry.connectorKey);
+    const identity = lookup(entry.connectorKey);
     const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
     const visible = visibleNameKey(displayName);
     const identities = byVisibleName.get(visible) ?? new Set<string>();
@@ -285,24 +304,26 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     else groups.set(identity, [entry]);
   }
   for (const [identity, aliases] of groups) {
-    // Keep a development alias from displacing a public alias in ordinary mode.
-    const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
-    const visibleAliases = publicAliases.length ? publicAliases : aliases;
+    // Keep package-only aliases from displacing an exact server definition.
+    const definitions = registeredDefinitionAliases(aliases);
+    const candidates = definitions.length ? definitions : aliases;
+    const publicAliases = filterCatalogForDevelopmentVisibility(candidates, false);
+    const visibleAliases = publicAliases.length ? publicAliases : candidates;
     const entry = selectCatalogAlias(visibleAliases, input)!;
-    // If one source identity has several catalog faces, no face gets to imply that an unchecked definition shipped.
-    const definition = isUncheckedDefinition(entry.definition?.origin) ? entry.definition
-      : aliases.find((alias) => isUncheckedDefinition(alias.definition?.origin))?.definition ?? entry.definition;
-    // Setup readiness selects the actionable variant, not the service identity.
-    // A registry/bundled variant may omit metadata known by its catalog alias.
+    // Package-only variants of one service may fill in display metadata, but
+    // a registered row's name, link, and definition belong to the same entry.
     const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
-    const serviceId = entry.serviceId ?? (serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
-    const serviceName = entry.serviceName ?? visibleAliases.find(
+    const serviceId = entry.serviceId ?? (!definitions.length && serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
+    const serviceName = entry.serviceName ?? (!definitions.length ? visibleAliases.find(
       (alias) => serviceId && alias.serviceId === serviceId && alias.serviceName,
-    )?.serviceName;
+    )?.serviceName : undefined);
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
-    const firstAccount = serviceAccounts?.entries().next().value;
-    const accountCount = serviceAccounts?.size ?? 0;
+    const ownAccounts = definitions.length
+      ? [...serviceAccounts?.entries() ?? []].filter(([, key]) => key === entry.connectorKey)
+      : [...serviceAccounts?.entries() ?? []];
+    const firstAccount = ownAccounts[0];
+    const accountCount = ownAccounts.length;
     const method = setupMethod(entry);
     const group = setupGroup(entry);
     const way = describeWay(entry, group);
@@ -321,7 +342,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       block,
       catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
-      definition,
+      definition: entry.definition,
       displayName,
       ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
       group,

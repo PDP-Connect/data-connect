@@ -364,6 +364,31 @@ test("saved account keys normalize across catalog aliases", () => {
 
 mock.module("server-only", { namedExports: {} });
 
+test("colliding registered connector spellings keep exact names, origins, links and account ownership", async () => {
+  const { findCatalogEntry } = await import("./add-source-catalog-read.ts");
+  const shipped = { ...ynab, connectorKey: "practice-source", displayName: "Included Example",
+    definition: { connectorId: "practice-source", origin: "shipped" as const } };
+  const added = { ...ynab, connectorKey: "practice_source", displayName: "Locally Added Example",
+    definition: { connectorId: "practice_source", origin: "added_on_server" as const, removal: "available" as const, revision: `sha256:${"b".repeat(64)}` } };
+  for (const catalog of [[added, shipped], [shipped, added]]) {
+    const read = {
+      catalog, existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+      existingConnectionIds: { "practice-source": ["one"] }, lifecycleFor: (entry: ConnectorCatalogEntry) => installed(entry.connectorKey),
+    };
+    const picker = buildAddSourceList(read);
+    assert.equal(picker.rows.length, 2);
+    for (const entry of catalog) {
+      const row = picker.rows.find((candidate) => candidate.connectorKey === entry.connectorKey);
+      assert.ok(row);
+      assert.equal(row.displayName, entry.displayName);
+      assert.equal(row.action?.href, `/data-sources/add/${entry.connectorKey}`);
+      assert.deepEqual(row.definition, entry.definition);
+      assert.equal(row.accountCount, entry === shipped ? 1 : 0);
+      assert.equal(findCatalogEntry(read, row.connectorKey), entry);
+    }
+  }
+});
+
 test("list and route lookup choose the connectable alias in either input order", async () => {
   const { findCatalogEntry } = await import("./add-source-catalog-read.ts");
   const usable = { ...ynab, connectorKey: "my-service" };

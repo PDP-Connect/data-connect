@@ -2108,6 +2108,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
+      ALTER TABLE connectors ADD COLUMN IF NOT EXISTS definition_incarnation TEXT NOT NULL DEFAULT gen_random_uuid()::text;
+
       CREATE TABLE IF NOT EXISTS connector_definition_origins (
         connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
         origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))

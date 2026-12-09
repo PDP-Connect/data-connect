@@ -30,13 +30,14 @@ import {
 	createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
-import { registerConnector } from "../server/auth.ts";
+import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { getDb } from "../server/db.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
+import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
-import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { withFixtureSourceDeclaration, withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { type PeopleWorld, type PersonId, startPeopleWorld } from "./helpers/people/world.ts";
 
 /** An older signed version the catalog still lists, and the current approved one. */
@@ -298,7 +299,7 @@ test("the local sources listing is for an admin's session only", async () => {
 // signed-in test people. No provider traffic or real connector package is needed.
 const REMOVE_DEFINITION = "definitions/remove";
 const ORIGIN = "/v1/owner/connector-templates";
-type DefinitionTemplate = { connector_id: string; definition_origin?: string; definition_removal?: string };
+type DefinitionTemplate = { connector_id: string; definition_origin?: string; definition_removal?: string; definition_revision?: string; display_name?: string };
 
 function definitionManifest(id: string, group = id) {
   return withFixtureSourceDeclaration({
@@ -334,6 +335,12 @@ async function definitionTemplate(person: PersonId, id: string): Promise<Definit
   return data.find((item) => item.connector_id === id);
 }
 
+async function removalForm(id: string) {
+  const revision = (await definitionTemplate("A", id))?.definition_revision;
+  assert.match(revision ?? "", /^sha256:[0-9a-f]{64}$/u);
+  return { connector_id: id, definition_revision: revision };
+}
+
 async function population() {
   const sql = `SELECT (SELECT COUNT(*) FROM records) AS records,
     (SELECT COUNT(*) FROM connector_instances) AS connections,
@@ -359,8 +366,11 @@ test("an invited person cannot remove a data source definition or see its admin 
   assert.equal(member?.definition_origin, "added_on_server");
   assert.equal(admin?.definition_removal, "available");
   assert.equal(Object.hasOwn(member ?? {}, "definition_removal"), false);
-  assert.equal((await post("B", REMOVE_DEFINITION, true, { connector_id: id })).status, 403);
-  assert.equal((await post("A", REMOVE_DEFINITION, false, { connector_id: id })).status, 403);
+  assert.equal(Object.hasOwn(member ?? {}, "definition_revision"), false);
+  const form = await removalForm(id);
+  assert.equal((await post("B", REMOVE_DEFINITION, true, form)).status, 403);
+  assert.equal((await post("A", REMOVE_DEFINITION, false, form)).status, 403);
+  assert.equal((await post("A", REMOVE_DEFINITION, true, { connector_id: id })).status, 400);
   assert.ok(await definitionTemplate("A", id), "the refusals did not remove the definition");
 });
 
@@ -373,12 +383,12 @@ test("an admin can remove an unused data source definition without changing save
   await settingsFor(shared);
   await added("fixture-shared-b", shared);
   const before = await population();
-  const answer = await post("A", REMOVE_DEFINITION, true, { connector_id: id });
+  const answer = await post("A", REMOVE_DEFINITION, true, await removalForm(id));
   assert.equal(answer.status, 200, answer.text);
   assert.equal(await definitionTemplate("A", id), undefined);
   assert.deepEqual(await population(), before);
   assert.deepEqual(await providerSettings().listConfiguredKeys(id), [], "the removed definition's own settings are gone");
-  assert.equal((await post("A", REMOVE_DEFINITION, true, { connector_id: "fixture-shared-a" })).status, 200);
+  assert.equal((await post("A", REMOVE_DEFINITION, true, await removalForm("fixture-shared-a"))).status, 200);
   assert.deepEqual(await providerSettings().listConfiguredKeys(shared), ["fixture_client"], "a shared setting stays available");
   const activity = (person: PersonId) => fetch(world.rsUrl + "/v1/owner/connector-install/definitions/activity", {
     headers: { Authorization: `Bearer ${world.people[person].ownerToken}` },
@@ -387,7 +397,8 @@ test("an admin can remove an unused data source definition without changing save
   const activityResponse = await activity("A");
   assert.equal(activityResponse.status, 200);
   type Removal = { id: string; actor_name: string; display_name: string; occurred_at: string };
-  const { data } = await activityResponse.json() as { data: Removal[] };
+  const { data, truncated } = await activityResponse.json() as { data: Removal[]; truncated: boolean };
+  assert.equal(truncated, false);
   const item = data.find((event) => event.display_name === id);
   assert.ok(item?.actor_name && item.occurred_at, "the removal is recorded in Activity");
   const showsRemoval = async (dates: Record<string, string>) => {
@@ -416,7 +427,7 @@ test("a data source definition in use is not removed", async () => {
     sourceKind: "account", status: "active", updatedAt: now,
   });
   assert.equal((await definitionTemplate("A", id))?.definition_removal, "in_use");
-  const answer = await post("A", REMOVE_DEFINITION, true, { connector_id: id });
+  const answer = await post("A", REMOVE_DEFINITION, true, await removalForm(id));
   assert.equal(answer.status, 409, answer.text);
   assert.match(answer.text, /A data source uses this. Remove that data source first\./u);
   assert.ok(await definitionTemplate("A", id));
@@ -426,11 +437,13 @@ test("an exact installed definition is included and cannot be removed", async ()
   const id = "fixture-installed-definition";
   const manifest = await added(id);
   assert.equal((await definitionTemplate("A", id))?.definition_origin, "added_on_server");
+  const form = await removalForm(id);
   await installedConnectorManifestRegistration.registerManifest(manifest, undefined, { skipIfAlreadyRegistered: true });
   const shipped = await definitionTemplate("A", id);
   assert.equal(shipped?.definition_origin, "shipped");
   assert.equal(Object.hasOwn(shipped ?? {}, "definition_removal"), false);
-  const answer = await post("A", REMOVE_DEFINITION, true, { connector_id: id });
+  assert.equal(Object.hasOwn(shipped ?? {}, "definition_revision"), false);
+  const answer = await post("A", REMOVE_DEFINITION, true, form);
   assert.equal(answer.status, 409, answer.text);
   assert.match(answer.text, /connector_definition_included/u);
 });
@@ -446,4 +459,96 @@ test("a definition saved before origin tracking is not shown as included", async
   const row = await definitionTemplate("A", id);
   assert.equal(row?.definition_origin, "unknown");
   assert.equal(row?.definition_removal, "available");
+  await removalForm(id);
+});
+
+test("a stale removal cannot delete a changed definition or its settings", async () => {
+  const id = "fixture-added-changed";
+  const manifest = await added(id);
+  const old = await removalForm(id);
+  await registerConnector(withReauthoredFixtureDeclaration({ ...manifest, display_name: "Replacement definition", version: "1.0.1" }), { skipDerivedRepair: true });
+  await settingsFor(id);
+  const replacement = await removalForm(id);
+  assert.notEqual(replacement.definition_revision, old.definition_revision);
+  const refused = await post("A", REMOVE_DEFINITION, true, old);
+  assert.equal(refused.status, 409, refused.text);
+  assert.match(refused.text, /connector_definition_changed/u);
+  assert.equal((await definitionTemplate("A", id))?.display_name, "Replacement definition");
+  assert.deepEqual(await providerSettings().listConfiguredKeys(id), ["fixture_client"]);
+});
+
+test("an identical recreated definition rejects the previous incarnation's removal", async () => {
+  const id = "fixture-added-recreated";
+  const setSameClock = async () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    if (world.backend === "postgres") {
+      await postgresQuery("UPDATE connectors SET created_at=$1 WHERE connector_id=$2", [at, id]);
+    } else {
+      getDb().prepare("UPDATE connectors SET created_at=? WHERE connector_id=?").run(at, id);
+    }
+  };
+  await added(id);
+  await setSameClock();
+  const old = await removalForm(id);
+  assert.equal((await post("A", REMOVE_DEFINITION, true, old)).status, 200);
+  await added(id);
+  await setSameClock();
+  const replacement = await removalForm(id);
+  assert.notEqual(replacement.definition_revision, old.definition_revision);
+  const refused = await post("A", REMOVE_DEFINITION, true, old);
+  assert.equal(refused.status, 409, refused.text);
+  assert.match(refused.text, /connector_definition_changed/u);
+  assert.ok(await definitionTemplate("A", id));
+});
+
+test("an unchanged bundled definition from before the provenance upgrade becomes protected", async () => {
+  const id = "fixture-trusted-same-content";
+  await added(id);
+  const manifest = await getConnectorManifest(id);
+  assert.ok(manifest);
+  if (world.backend === "postgres") {
+    await postgresQuery("DELETE FROM connector_definition_origins WHERE connector_id=$1", [id]);
+  } else {
+    getDb().prepare("DELETE FROM connector_definition_origins WHERE connector_id=?").run(id);
+  }
+  assert.equal((await definitionTemplate("A", id))?.definition_origin, "unknown");
+  const form = await removalForm(id);
+  const before = await population();
+  const manifestsDir = mkdtempSync(join(dataDir, "shipped-definitions-"));
+  try {
+    writeFileSync(join(manifestsDir, `${id}.json`), JSON.stringify(manifest));
+    const result = await reconcilePolyfillManifests({ manifestsDir, referenceFixturesDir: join(manifestsDir, "none") });
+    assert.equal(result.unchanged, 1);
+    assert.equal(result.updated, 0);
+    assert.deepEqual(await population(), before);
+    assert.equal((await definitionTemplate("A", id))?.definition_origin, "shipped");
+    const refused = await post("A", REMOVE_DEFINITION, true, form);
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(refused.text, /connector_definition_included/u);
+  } finally {
+    rmSync(manifestsDir, { force: true, recursive: true });
+  }
+});
+
+test("removal history discloses overflow and orders tied timestamps by exact id", async () => {
+  const at = "2026-11-23T00:00:00.000Z";
+  const ids = Array.from({ length: 101 }, (_, i) => `fixture-overflow-${String(i).padStart(3, "0")}`);
+  if (world.backend === "postgres") {
+    await postgresQuery("INSERT INTO connector_definition_removals(id,display_name,occurred_at) SELECT id,id,$2 FROM unnest($1::text[]) AS entries(id)", [ids, at]);
+  } else {
+    const db = getDb();
+    const insert = db.prepare("INSERT INTO connector_definition_removals(id,display_name,occurred_at) VALUES(?,?,?)");
+    db.transaction(() => {
+      for (const id of ids) insert.run(id, id, at);
+    })();
+  }
+  const url = new URL("/v1/owner/connector-install/definitions/activity", world.rsUrl);
+  url.search = new URLSearchParams({ from: at, before: "2026-11-23T00:00:00.001Z" }).toString();
+  const headers = new Headers();
+  headers.set("Authorization", `Bearer ${world.people.A.ownerToken}`);
+  const response = await fetch(url, { headers });
+  assert.equal(response.status, 200);
+  const page = await response.json() as { data: { id: string }[]; truncated: boolean };
+  assert.equal(page.truncated, true);
+  assert.deepEqual(page.data.map(({ id }) => id), ids.slice(1).reverse());
 });
