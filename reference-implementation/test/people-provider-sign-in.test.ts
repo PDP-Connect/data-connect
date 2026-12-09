@@ -221,7 +221,14 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, secondAdminSession)).status, 409);
 		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin)).status, 204);
 		assert.equal(await people.count(), 1, "the no-email admin identity links to the existing person");
-		const adminMethods = await body<{ canConfirmWithProvider: boolean }>(await get("/owner/provider/config", admin));
+		const adminMethods = await body<{ active: { revision: string }; draft: null; canConfirmWithProvider: boolean }>(
+			await get("/owner/provider/config", admin),
+		);
+		assert.equal(adminMethods.active.revision, currentDraft.draft.revision, "another tab now reads the active settings");
+		assert.equal(adminMethods.draft, null, "the tested draft has moved out of setup");
+		const repeatEnable = await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin);
+		assert.equal(repeatEnable.status, 409);
+		assert.deepEqual(await repeatEnable.json(), { error: { code: "stale" } });
 		assert.equal(adminMethods.canConfirmWithProvider, true, "the currently linked provider can confirm this admin");
 
 		const login = await authorize(await post("/owner/provider/login", {}), "sam");

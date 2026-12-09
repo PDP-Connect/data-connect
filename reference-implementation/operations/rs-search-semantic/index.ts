@@ -73,6 +73,7 @@
 // ─── Errors ────────────────────────────────────────────────────────────────
 
 import { searchAuthorityKey } from "../search-authority-key.ts";
+import { resolveClientBindingConnectorId } from "../search-binding-connector-id.ts";
 
 export type SearchSemanticErrorCode =
   | "invalid_request"
@@ -955,15 +956,14 @@ export async function executeSearchSemantic(
         { connectionId: requestConnectionId }
       );
       for (const cb of clientBindings) {
-        const bindingManifest = cb.manifest as SearchSemanticManifest & {
-          connector_id?: string | null;
-          storage_binding?: { connector_id?: string | null } | null;
-        };
-        const bindingConnectorId =
-          cb.connectorId ??
-          bindingManifest.storage_binding?.connector_id ??
-          bindingManifest.connector_id ??
-          connectorId;
+        // One resolution of the binding's connector for planning and for the
+        // hits, shared with the lexical search. A binding that names no
+        // connector plans nothing.
+        const bindingConnectorId = resolveClientBindingConnectorId(cb);
+        if (bindingConnectorId === null) {
+          skippedSources.push({ connection_id: cb.connectorInstanceId, source: "" });
+          continue;
+        }
         const planEntries = dependencies.buildSearchPlanForGrant({
           connectorId: bindingConnectorId,
           filter: params.filter,
@@ -975,7 +975,7 @@ export async function executeSearchSemantic(
         if (planEntries.length === 0) {
           skippedSources.push({
             connection_id: cb.connectorInstanceId,
-            source: bindingConnectorId ?? "",
+            source: bindingConnectorId,
           });
           continue;
         }
