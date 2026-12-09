@@ -57,6 +57,12 @@ export interface ShootOptions {
   readonly dialsFor?: (scene: Scene) => Dials
   /** Open at most this many revealing controls per page (reveal.ts); 0 counts them only. */
   readonly reveal?: number
+  /** Screenshot pixel density at every size. Default: double on a phone, single on a desktop. */
+  readonly deviceScaleFactor?: number
+}
+
+export function shotScale(sizeName: SizeName, asked: number | undefined): number {
+  return asked ?? (sizeName === "phone" ? 2 : 1)
 }
 
 export interface ShotRecord {
@@ -529,7 +535,7 @@ async function capture(
   const storageState = await owner.storageState()
   const captureViewport = async (sizeName: SizeName, theme: Theme) => {
     const viewport = SIZES[sizeName]
-    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: shotScale(sizeName, options.deviceScaleFactor), hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
     const adminContext = await openContext(storageState)
     // A person who joined looks in a context of their own; each has its own public-origin forwarding report.
     const viewerContexts = new Map<string, { context: BrowserContext; forwarding: PublicOriginForwarding }>()
