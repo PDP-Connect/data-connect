@@ -1757,7 +1757,6 @@
 		"console page /": [
 			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/components/views/new-records.tsx#moreFromName)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)"
 		],
@@ -2579,7 +2578,6 @@
 		"console page /": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
-			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
