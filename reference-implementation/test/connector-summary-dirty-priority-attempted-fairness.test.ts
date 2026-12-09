@@ -76,6 +76,8 @@ import {
   runBoundedSummaryEvidenceSweep,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-18T00:00:00.000Z";
 const PRODUCTION_PAGE_SIZE = 25;
@@ -153,7 +155,7 @@ function isDirty(connectorInstanceId: string): boolean {
  * dirty.
  */
 async function seedDirtyBacklog(ids: readonly string[]): Promise<void> {
-  await reconcileDirtyConnectorSummaryEvidence(ids);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ids);
   for (const id of ids) {
     // biome-ignore lint/performance/noAwaitInLoops: Deterministic seeding order.
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "test" });
@@ -167,7 +169,7 @@ async function seedDirtyBacklog(ids: readonly string[]): Promise<void> {
  * targets seeded by these tests.
  */
 function runOneAccelerationRound(maxDurationMs: number) {
-  return runBoundedSummaryEvidenceSweep({
+  return runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
     afterId: null,
     firstTranche: "acceleration",
     maxDurationMs,

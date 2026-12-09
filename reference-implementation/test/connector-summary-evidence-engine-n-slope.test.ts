@@ -41,6 +41,8 @@ import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 /** Count REAL `Database.prototype.prepare` invocations during `fn`. */
 async function countRawPrepareCalls<T>(fn: () => Promise<T>): Promise<{ result: T; calls: number }> {
@@ -103,11 +105,11 @@ async function measureColdSteadyStatePrepareCalls(n: number) {
   const warmDir = mkdtempSync(join(tmpdir(), `pdpp-nslope-warm-${n}-`));
   initDb(join(warmDir, "pdpp.sqlite"));
   seedConnections(n);
-  await reconcileConnectorSummaryEvidence(null);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   closeDb();
 
   initDb(join(warmDir, "pdpp.sqlite"));
-  const { result, calls } = await countRawPrepareCalls(() => reconcileConnectorSummaryEvidence(null));
+  const { result, calls } = await countRawPrepareCalls(() => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
   closeDb();
   rmSync(warmDir, { force: true, recursive: true });
   return { calls, result };
@@ -136,7 +138,7 @@ test("repair work is proportional to K candidates, not N total connections", () 
   withTempDb(async () => {
     const n = 10;
     seedConnections(n);
-    const warm = await reconcileConnectorSummaryEvidence(null);
+    const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(warm.repaired, n, "first pass repairs every connection (all missing)");
 
     // Dirty exactly K=3 of the 10 rows.
@@ -147,7 +149,7 @@ test("repair work is proportional to K candidates, not N total connections", () 
         .run(`cin_${i}`);
     }
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.discovered, n, "discovery still reads the complete N-connection set");
     assert.equal(result.repaired, k, "repair touches exactly the K dirty candidates, not all N");
   }));

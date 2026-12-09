@@ -71,10 +71,7 @@
 		},
 		"server/ref-control.ts": {
 			"<top level> | REFERENCE_OWNER_SUBJECT_ID = \"owner_local\"": 1,
-			"fn connectorSummariesCacheKey | listedOwner = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn listAllConnectorSummariesByPaging | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn getConnectorDetail | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1
+			"fn scopeOrInstallOwner | return scope ?? personScopeFromCheckedSubject ( REFERENCE_OWNER_SUBJECT_ID , \"owner_token\" )": 1
 		},
 		"server/routes/owner-connection-collection-scope.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,

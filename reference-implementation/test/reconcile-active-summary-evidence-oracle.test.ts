@@ -45,6 +45,9 @@ import { rebuildRetainedSize as rebuildRetainedSizeTyped } from "../server/retai
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-16T12:00:00.000Z";
@@ -128,8 +131,8 @@ const __testOnlyUpdateStreamFactsCasWrite = __testOnlyUpdateStreamFactsCasWriteT
 const __testOnlySetFoldPauseHook = __testOnlySetFoldPauseHookTyped;
 const decideConnectorSummariesCacheRead = decideConnectorSummariesCacheReadTyped;
 
-async function getConnectorSummaryEvidence(connectorInstanceId: string) {
-  const evidence = await getConnectorSummaryEvidenceTyped(connectorInstanceId);
+async function getConnectorSummaryEvidence(system: typeof TEST_SYSTEM_SCOPE, connectorInstanceId: string) {
+  const evidence = await getConnectorSummaryEvidenceTyped(system, connectorInstanceId);
   if (evidence === null) {
     throw new TypeError(`Expected summary evidence for ${connectorInstanceId}`);
   }
@@ -332,8 +335,7 @@ async function withSqlite(fn: (context: { databasePath: string }) => Promise<any
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, {
-    concurrency: 1,
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1,
     includeRunSummaries: false,
   });
 }
@@ -359,10 +361,10 @@ test("a completed maintenance sweep observation creates missing evidence for an 
     // missing evidence inline — only `runConnectorMaintenanceSweep`'s
     // periodic/startup barrier does. Simulate "the maintenance sweep already
     // ran" explicitly before reading.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summaries = await listBypassCache();
     summaryFor(summaries);
-    const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
 
     assert.ok(evidence, "a completed maintenance sweep observation must create missing active evidence");
     assert.equal(evidence.state, "fresh");
@@ -374,7 +376,7 @@ test("lost dirty marker cannot hide changed canonical ingest from the next maint
     seedInstanceSqlite();
     seedCanonicalRecordSqlite({ recordKey: "record_1" });
     seedHealthyRetainedSnapshotSqlite({ streamCount: 1 });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // Terminal-gate revision (2026-07-29): an ordinary read no longer
     // recomputes `total_records` live — it reads the durably maintained
@@ -383,7 +385,7 @@ test("lost dirty marker cannot hide changed canonical ingest from the next maint
     // by the read itself, so the fixture explicitly simulates that next
     // sweep before asserting on the projected summary.
     seedCanonicalRecordSqlite({ emittedAt: "2026-07-16T12:01:00.000Z", recordKey: "record_2" });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summaries = await listBypassCache();
     const summary = summaryFor(summaries);
 
@@ -403,7 +405,7 @@ test("declared empty stream exposes known_zero only after a current canonical sn
     // Terminal-gate revision (2026-07-29): the summary-evidence barrier is no
     // longer implicit on read — simulate the maintenance sweep explicitly so
     // the canonical (empty) snapshot is observed before synthesis.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summary = summaryFor(await listBypassCache());
     const empty = streamEntry(summary, EMPTY_STREAM);
@@ -418,7 +420,7 @@ test("canonical and retained-only streams become dormant diagnostic evidence", (
     seedCanonicalRecordSqlite({ recordKey: "canonical_orphan", stream: UNEXPECTED_STREAM });
     seedHealthyRetainedSnapshotSqlite({ streamCount: 1 });
     seedRetainedStreamSqlite({ dirty: 0, recordCount: 2, stream: UNEXPECTED_STREAM });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summary = summaryFor(await listBypassCache());
     const dormant = streamEntry(summary, UNEXPECTED_STREAM);
@@ -436,7 +438,7 @@ test("only explicit current-generation undeclared-write provenance becomes unexp
     // Terminal-gate revision (2026-07-29): each observation below must be
     // driven by an explicit maintenance-sweep barrier call — ordinary reads
     // no longer reconcile evidence as a side effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(
       streamEntry(summaryFor(await listBypassCache()), UNEXPECTED_STREAM).declaration_state,
       "dormant",
@@ -447,7 +449,7 @@ test("only explicit current-generation undeclared-write provenance becomes unexp
       { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID },
       { provenance: "test_rejected_current_write", stream: UNEXPECTED_STREAM }
     );
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summary = summaryFor(await listBypassCache());
     assert.equal(streamEntry(summary, UNEXPECTED_STREAM).declaration_state, "unexpected");
     assert.equal(summary.connection_health.state, "unknown", "unexpected evidence fails ProjectionReliable closed");
@@ -461,10 +463,10 @@ test("unobserved manifest remove-readd advances twice and never replays terminal
     // Terminal-gate revision (2026-07-29): each phase below needs its own
     // explicit maintenance-sweep barrier before reading — ordinary reads no
     // longer reconcile evidence as a side effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_9,
       "the original declared generation has terminal evidence"
     );
@@ -472,9 +474,9 @@ test("unobserved manifest remove-readd advances twice and never replays terminal
     const withoutMessages = { ...MANIFEST, streams: [MANIFEST.streams[1]] };
     await registerConnector(withoutMessages, { backfillRetrievalIndexes: false });
     await registerConnector(MANIFEST, { backfillRetrievalIndexes: false });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const readded = summaryFor(await listBypassCache());
-    const readdedEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const readdedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     const readdedGeneration = requireRow(
       getDb()
         .prepare("SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = ?")
@@ -490,10 +492,10 @@ test("unobserved manifest remove-readd advances twice and never replays terminal
     );
 
     seedTerminalCollectionFactSqlite({ eventSeq: 2 });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_10,
       "only a later collection terminal event repopulates the new generation"
     );
@@ -506,7 +508,7 @@ test("SQLite rebuild refuses pre-generation terminal facts and accepts a post-mu
     seedTerminalCollectionFactSqlite({ eventId: "evt_generation_zero", eventSeq: 1 });
     // Terminal-gate revision (2026-07-29): every phase below needs its own
     // explicit maintenance-sweep barrier before reading.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
 
     await registerConnector({ ...MANIFEST, streams: [MANIFEST.streams[1]] }, { backfillRetrievalIndexes: false });
@@ -558,17 +560,17 @@ test("SQLite rebuild refuses pre-generation terminal facts and accepts a post-mu
     initDb(databasePath);
     invalidateConnectorSummariesCache();
 
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const rebuilt = summaryFor(await listBypassCache());
-    assert.equal((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts, null);
+    assert.equal((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts, null);
     assert.notEqual(rebuilt.connection_health.state, "healthy");
     assert.equal(rebuilt.terminal_facts.state, "stale", "legacy generationless facts remain historical, not current");
 
     seedTerminalCollectionFactSqlite({ eventId: "evt_generation_two", eventSeq: 3 });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_11
     );
   }));
@@ -587,9 +589,9 @@ test("SQLite: pre-provenance fact event straddled by later stamped recovery-only
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // explicitly — ordinary reads no longer fold terminal facts as a side
     // effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
-    const preProvenanceFacts = (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts;
+    const preProvenanceFacts = (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts;
     assert.match(
       JSON.stringify(preProvenanceFacts),
       TOP_LEVEL_REGEX_12,
@@ -629,7 +631,7 @@ test("SQLite: pre-provenance fact event straddled by later stamped recovery-only
     insertRecoveryOnlyEvent(2, "evt_straddle_recovery_only_1");
     insertRecoveryOnlyEvent(3, "evt_straddle_recovery_only_2");
 
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const afterRecoveryOnly = summaryFor(await listBypassCache());
     assert.equal(
       afterRecoveryOnly.terminal_facts.state,
@@ -638,7 +640,7 @@ test("SQLite: pre-provenance fact event straddled by later stamped recovery-only
     );
     assert.equal(afterRecoveryOnly.terminal_facts.reason_code, null);
     assert.deepEqual(
-      (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+      (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
       preProvenanceFacts,
       "the current fact map is still sourced from the pre-provenance run, unchanged by the fact-less recovery-only events"
     );
@@ -661,10 +663,10 @@ test("SQLite warm v3 terminal projection is invalidated and replayed, now accept
     // Terminal-gate revision (2026-07-29): the scoped route no longer
     // creates missing evidence as a side effect — simulate the maintenance
     // sweep explicitly to establish the pre-upgrade projection first.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await getConnectorSummaryForRoute(INSTANCE_ID);
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_1
     );
     getDb()
@@ -686,12 +688,12 @@ test("SQLite warm v3 terminal projection is invalidated and replayed, now accept
     // Terminal-gate revision (2026-07-29): the fold-version upgrade replay
     // is driven by the maintenance-sweep barrier, not by the scoped route
     // read itself — simulate that sweep explicitly before the route call.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const warmRead = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "warm route summary exists"
     );
-    const warmEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const warmEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(warmRead.terminal_facts.state, "current");
     assert.equal(warmRead.terminal_facts.reason_code, null);
     assert.match(JSON.stringify(warmEvidence.stream_latest_facts), TOP_LEVEL_REGEX_2);
@@ -715,14 +717,14 @@ test("SQLite warm v3 terminal projection is invalidated and replayed, now accept
     closeDb();
     initDb(databasePath);
     invalidateConnectorSummariesCache();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const repeatedRestart = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "summary exists after repeated restart"
     );
     assert.deepEqual(
       {
-        facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+        facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
         reason: repeatedRestart.terminal_facts.reason_code,
         state: repeatedRestart.terminal_facts.state,
       },
@@ -736,14 +738,14 @@ test("SQLite warm v3 terminal projection is invalidated and replayed, now accept
     closeDb();
     initDb(databasePath);
     invalidateConnectorSummariesCache();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const rebuilt = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "summary exists after delete and rebuild"
     );
     assert.deepEqual(
       {
-        facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+        facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
         reason: rebuilt.terminal_facts.reason_code,
         state: rebuilt.terminal_facts.state,
       },
@@ -760,9 +762,9 @@ test("SQLite route retries a lost v4 replay before trusting a mixed-version v2 t
     // Terminal-gate revision (2026-07-29): the scoped route no longer
     // creates missing evidence as a side effect — simulate the maintenance
     // sweep explicitly first.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await getConnectorSummaryForRoute(INSTANCE_ID);
-    const oldFacts = (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts;
+    const oldFacts = (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts;
     getDb()
       .prepare("UPDATE connector_summary_evidence SET stream_facts_fold_version = 2 WHERE connector_instance_id = ?")
       .run(INSTANCE_ID);
@@ -790,10 +792,10 @@ test("SQLite route retries a lost v4 replay before trusting a mixed-version v2 t
       // not from the scoped route read itself — race the barrier call
       // instead of the route call, then read the route's projection of the
       // resulting (converged) evidence afterward.
-      const barrierPromise = rebuildConnectorSummaryEvidence();
+      const barrierPromise = rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       await paused;
       seedTerminalCollectionFactSqlite({ eventId: "evt_mixed_v2_empty", eventSeq: 2, stream: EMPTY_STREAM });
-      const v2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+      const v2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
         baselineEventSeq: 1,
         baselineFoldVersion: 2,
         connectorInstanceId: INSTANCE_ID,
@@ -817,7 +819,7 @@ test("SQLite route retries a lost v4 replay before trusting a mixed-version v2 t
         await getConnectorSummaryForRoute(INSTANCE_ID),
         "first route summary exists after replay"
       );
-      const firstEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+      const firstEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
       assert.equal(firstRoute.terminal_facts.state, "current");
       assert.equal(
         Number(
@@ -843,21 +845,21 @@ test("SQLite route retries a lost v4 replay before trusting a mixed-version v2 t
         state: firstRoute.terminal_facts.state,
       };
       getDb().prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?").run(INSTANCE_ID);
-      await rebuildConnectorSummaryEvidence();
+      await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       const rebuiltRoute = requireConnectorSummary(
         await getConnectorSummaryForRoute(INSTANCE_ID),
         "rebuilt route summary exists after replay"
       );
       assert.deepEqual(
         {
-          facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+          facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
           reason: rebuiltRoute.terminal_facts.reason_code,
           state: rebuiltRoute.terminal_facts.state,
         },
         firstProjection,
         "the first route result equals delete/rebuild after the mixed-version race"
       );
-      const laterV2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+      const laterV2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
         baselineEventSeq: 2,
         baselineFoldVersion: 2,
         connectorInstanceId: INSTANCE_ID,
@@ -879,9 +881,9 @@ test("SQLite route fails terminal facts closed when bounded v3 replay contention
     // Terminal-gate revision (2026-07-29): the scoped route no longer
     // creates missing evidence as a side effect — simulate the maintenance
     // sweep explicitly first.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await getConnectorSummaryForRoute(INSTANCE_ID);
-    const oldFacts = (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts;
+    const oldFacts = (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts;
     getDb()
       .prepare("UPDATE connector_summary_evidence SET stream_facts_fold_version = 2 WHERE connector_instance_id = ?")
       .run(INSTANCE_ID);
@@ -900,7 +902,7 @@ test("SQLite route fails terminal facts closed when bounded v3 replay contention
       }
       const eventSeq = v2Wins === 0 ? 2 : 3;
       const baselineEventSeq = eventSeq - 1;
-      const accepted = await __testOnlyUpdateStreamFactsCasWrite({
+      const accepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
         baselineEventSeq,
         baselineFoldVersion: 2,
         connectorInstanceId: INSTANCE_ID,
@@ -923,7 +925,7 @@ test("SQLite route fails terminal facts closed when bounded v3 replay contention
       // Terminal-gate revision (2026-07-29): the bounded replay-contention
       // fold this race exercises now only runs from the explicit
       // maintenance-sweep barrier, not from the scoped route read itself.
-      await rebuildConnectorSummaryEvidence();
+      await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       const route = requireConnectorSummary(
         await getConnectorSummaryForRoute(INSTANCE_ID),
         "route summary exists after contention"
@@ -940,7 +942,7 @@ test("SQLite route fails terminal facts closed when bounded v3 replay contention
         "the raw durable v2 row may still contain history, but the same route cannot trust it"
       );
       assert.equal(
-        (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+        (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
         null,
         "a read credits no stream from the version-behind durable row"
       );
@@ -993,10 +995,10 @@ test("SQLite event after an unobserved mutation is current while pre-mutation hi
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // explicitly — no evidence row exists yet, and ordinary reads no longer
     // create/fold it as a side effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summary = summaryFor(await listBypassCache());
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_4
     );
     assert.equal(summary.terminal_facts.event_seq, 2, "only the post-mutation event is current evidence");
@@ -1010,7 +1012,7 @@ test("malformed manifest preserves connection and stream evidence as declaration
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // explicitly — no evidence row exists yet, and ordinary reads no longer
     // create/repair it as a side effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summary = summaryFor(await listBypassCache());
     assert.equal(summary.manifest_declaration.state, "unavailable");
@@ -1034,7 +1036,7 @@ test("retained-byte failure does not erase a current canonical count", () =>
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // explicitly — ordinary reads no longer reconcile evidence as a side
     // effect.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summary = summaryFor(await listBypassCache());
     assert.equal(summary.total_records, 1);
     assert.equal(streamEntry(summary, STREAM).count_state, "known");
@@ -1058,9 +1060,9 @@ test("retained bytes missing→clean convergence: a later clean retained row is 
     // First reconciliation pass: no retained_size_connection row exists yet
     // for this connection, so the repair correctly stamps `stale` (no data
     // observed) rather than a fabricated clean value.
-    const firstPass = await reconcileConnectorSummaryEvidence(null);
+    const firstPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(firstPass.repaired, 1, "first pass creates+repairs the missing row");
-    const afterFirstPass = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const afterFirstPass = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(afterFirstPass.retained_bytes_evidence.state, "stale");
     assert.equal(afterFirstPass.retained_bytes, null);
 
@@ -1072,14 +1074,14 @@ test("retained bytes missing→clean convergence: a later clean retained row is 
     // `stale`, not `current`.
     seedRetainedConnectionSqlite({ dirty: 0 });
 
-    const secondPass = await reconcileConnectorSummaryEvidence(null);
+    const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       secondPass.repaired,
       1,
       "the clean retained row appearing must classify as a repair candidate even though nothing marked it dirty"
     );
 
-    const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(evidence.retained_bytes_evidence.state, "current");
     assert.equal(evidence.retained_bytes_evidence.reason_code, null);
     assert.ok(evidence.retained_bytes, "the real byte values must now be visible");
@@ -1103,9 +1105,9 @@ test("retained bytes clean-value-changed convergence: new clean values are detec
     seedCanonicalRecordSqlite({ recordKey: "current_record" });
     seedRetainedConnectionSqlite({ dirty: 0 });
 
-    const firstPass = await reconcileConnectorSummaryEvidence(null);
+    const firstPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(firstPass.repaired, 1);
-    const before = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(before.retained_bytes_evidence.state, "current");
     assert.equal(requireRetainedBytes(before.retained_bytes, "initial retained bytes").total_bytes, 115);
 
@@ -1121,14 +1123,14 @@ test("retained bytes clean-value-changed convergence: new clean values are detec
       )
       .run(9000, 800, 700, INSTANCE_ID);
 
-    const secondPass = await reconcileConnectorSummaryEvidence(null);
+    const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       secondPass.repaired,
       1,
       "a changed clean value must classify as a candidate even though the dirty flag stayed 0"
     );
 
-    const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(evidence.retained_bytes_evidence.state, "current");
     const changedBytes = requireRetainedBytes(evidence.retained_bytes, "changed retained bytes");
     assert.equal(changedBytes.record_json_bytes, 9000);
@@ -1144,26 +1146,26 @@ test("retained bytes convergence is stable: two back-to-back passes after conver
     seedCanonicalRecordSqlite({ recordKey: "current_record" });
 
     // Pass 1: creates the row, no retained data yet -> stale.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // Clean retained data appears; pass 2 detects and repairs it (the
     // missing→clean convergence proven above).
     seedRetainedConnectionSqlite({ dirty: 0 });
-    const convergePass = await reconcileConnectorSummaryEvidence(null);
+    const convergePass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(convergePass.repaired, 1, "pass 2 converges the retained-bytes component to current");
 
-    const afterConverge = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const afterConverge = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(afterConverge.retained_bytes_evidence.state, "current");
 
     // Two further passes with NOTHING changed must both report zero repair
     // work for this connection: convergence must be stable, not an
     // unbounded "state isn't current forever" churn loop.
-    const stablePass1 = await reconcileConnectorSummaryEvidence(null);
+    const stablePass1 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(stablePass1.repaired, 0, "no repair work once genuinely converged (pass 3)");
-    const stablePass2 = await reconcileConnectorSummaryEvidence(null);
+    const stablePass2 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(stablePass2.repaired, 0, "no repair work once genuinely converged (pass 4)");
 
-    const finalEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(finalEvidence.retained_bytes_evidence.state, "current");
     assert.equal(requireRetainedBytes(finalEvidence.retained_bytes, "final retained bytes").total_bytes, 115);
   }));
@@ -1178,13 +1180,13 @@ test("retained bytes evidence component is exposed on the summary distinct from 
     // explicitly to create this connection's evidence row before the first
     // read — no retained_size_connection row exists yet, so the barrier
     // stamps retained_bytes_evidence "stale" (observed, but no data).
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summaryBefore = summaryFor(await listBypassCache());
     assert.equal(summaryBefore.retained_bytes_evidence.state, "stale");
     assert.equal(summaryBefore.retained_bytes ?? null, null);
 
     seedRetainedConnectionSqlite({ dirty: 0 });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summaryAfter = summaryFor(await listBypassCache());
     assert.equal(summaryAfter.retained_bytes_evidence.state, "current");
     assert.ok(summaryAfter.retained_bytes, "byte-value payload present once current");
@@ -1209,7 +1211,7 @@ test("terminal facts distinguish never-observed from checkpointed-empty history"
     // row in the same pass, so even a never-before-seen connection's
     // terminal history is genuinely checkpointed (empty) by the time this
     // call returns — never requiring a second call to reach `current`.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const converged = summaryFor(await listBypassCache());
     assert.equal(converged.terminal_facts.state, "current");
     assert.equal(converged.terminal_facts.event_seq, 0);
@@ -1222,7 +1224,7 @@ test("terminal facts distinguish never-observed from checkpointed-empty history"
     seedInstanceSqlite({ connectorInstanceId: "cin_never_observed" });
     getDb().exec("ALTER TABLE spine_events RENAME TO spine_events_hidden");
     try {
-      await rebuildConnectorSummaryEvidence();
+      await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       const failed = summaryFor(await listBypassCache(), "cin_never_observed");
       assert.equal(
         failed.terminal_facts.state,
@@ -1236,7 +1238,7 @@ test("terminal facts distinguish never-observed from checkpointed-empty history"
     // Once the fold can read again, the NEXT single barrier call fully
     // converges this connection too — proving `unobserved` was never a
     // permanent or call-order artifact.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const recovered = summaryFor(await listBypassCache(), "cin_never_observed");
     assert.equal(recovered.terminal_facts.state, "current");
   }));
@@ -1279,7 +1281,7 @@ test("a single maintenance-sweep observation fully converges every evidence comp
         })
       );
 
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const summary = summaryFor(await listBypassCache());
     assert.equal(summary.record_snapshot.state, "current", "one barrier call converges record_snapshot");
     assert.equal(summary.terminal_facts.state, "current", "one barrier call converges terminal_facts");
@@ -1297,7 +1299,7 @@ test("summary read failure never becomes an empty healthy result, and reads a re
     seedConnectorSqlite();
     seedInstanceSqlite();
     seedHealthyRetainedSnapshotSqlite({ streamCount: 1 });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     getDb().exec("ALTER TABLE connector_summary_evidence RENAME TO connector_summary_evidence_unavailable");
     try {
       const summary = summaryFor(await listBypassCache());
@@ -1334,7 +1336,7 @@ test("warm list and scoped consumers converge after canonical state changes", ()
     seedCanonicalRecordSqlite({ recordKey: "before_cache" });
     seedHealthyRetainedSnapshotSqlite({ streamCount: 1 });
     await rebuildRetainedSize();
-    const warm = summaryFor(await listConnectorSummaries());
+    const warm = summaryFor(await listConnectorSummaries(null, { scope: defaultOwnerScope }));
     assert.equal(warm.total_records, 1);
 
     getDb()
@@ -1345,7 +1347,7 @@ test("warm list and scoped consumers converge after canonical state changes", ()
       .run("2026-07-16T12:02:00.000Z", INSTANCE_ID);
     seedCanonicalRecordSqlite({ emittedAt: "2026-07-16T12:02:00.000Z", recordKey: "after_cache" });
 
-    const listResult = summaryFor(await listConnectorSummaries());
+    const listResult = summaryFor(await listConnectorSummaries(null, { scope: defaultOwnerScope }));
     const scopedResult = await getConnectorSummaryForRoute(INSTANCE_ID);
     assert.equal(listResult.total_records, 2, "the exact default list path must not return stale cached evidence");
     assert.equal(scopedResult?.total_records, 2, "scoped detail must use the same converged evidence");
@@ -1378,7 +1380,7 @@ test("dedicated PostgreSQL manifest generations fence historical facts and undec
       [CONNECTOR_ID, INSTANCE_ID, EMPTY_STREAM, STREAM]
     );
 
-    const summaries = await rebuildConnectorSummaryEvidence();
+    const summaries = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     if (!Array.isArray(summaries)) {
       throw new TypeError("summary rebuild result must be an array");
     }
@@ -1452,46 +1454,46 @@ test("dedicated PostgreSQL manifest generations fence historical facts and undec
     // explicit maintenance-sweep barrier before reading — ordinary reads no
     // longer reconcile evidence as a side effect (matches the SQLite
     // "unobserved manifest remove-readd..." test's established pattern).
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_5
     );
 
     const withoutMessages = { ...MANIFEST, streams: [MANIFEST.streams[1]] };
     await registerConnector(withoutMessages, { backfillRetrievalIndexes: false });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
-    const dormant = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const dormant = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(dormant.stream_latest_facts, null, "Postgres clears old terminal facts at the manifest boundary");
     assert.equal(dormant.stream_facts_event_seq, firstSeq);
     assert.equal(dormant.manifest_generation, 1, "the production manifest write advances the durable generation");
 
     await registerConnector(MANIFEST, { backfillRetrievalIndexes: false });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
-    const readded = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const readded = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(readded.stream_latest_facts, null, "Postgres re-add withholds historical proof");
     assert.equal(readded.manifest_generation, 2, "unobserved remove-readd advances twice at the mutation boundary");
 
     await postgresQuery("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [INSTANCE_ID]);
     await closePostgresStorage();
     await initPostgresStorage({ backend: "postgres", databaseUrl: requirePostgresUrl() });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const rebuilt = summaryFor(await listBypassCache());
     assert.equal(
-      (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+      (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
       null,
       "projection rebuild cannot replay generation-zero terminal facts"
     );
     assert.notEqual(rebuilt.connection_health.state, "healthy");
 
     await insertTerminal(firstSeq + 1);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await listBypassCache();
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_6
     );
 
@@ -1499,7 +1501,7 @@ test("dedicated PostgreSQL manifest generations fence historical facts and undec
       { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID },
       { provenance: "postgres_current_generation_rejected_write", stream: UNEXPECTED_STREAM }
     );
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const unexpected = summaryFor(await listBypassCache());
     assert.equal(streamEntry(unexpected, UNEXPECTED_STREAM).declaration_state, "unexpected");
 
@@ -1535,7 +1537,7 @@ test("dedicated PostgreSQL manifest generations fence historical facts and undec
       Number(firstRow(nextGenerationResult.rows, "next PostgreSQL connector generation exists").manifest_generation),
       3
     );
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const nextGeneration = summaryFor(await listBypassCache());
     assert.notEqual(
       nextGeneration.stream_records.find((entry: any) => entry.stream === UNEXPECTED_STREAM)?.declaration_state,
@@ -1601,10 +1603,10 @@ test("dedicated PostgreSQL warm v3 terminal projection is invalidated and replay
     // creates missing evidence as a side effect — simulate the maintenance
     // sweep explicitly to establish the pre-upgrade projection first (matches
     // the SQLite "warm v3 terminal projection..." test's established pattern).
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await getConnectorSummaryForRoute(INSTANCE_ID);
     assert.match(
-      JSON.stringify((await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts),
+      JSON.stringify((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts),
       TOP_LEVEL_REGEX_7
     );
     await postgresQuery(
@@ -1624,12 +1626,12 @@ test("dedicated PostgreSQL warm v3 terminal projection is invalidated and replay
     // Terminal-gate revision (2026-07-29): the fold-version upgrade replay is
     // driven by the maintenance-sweep barrier, not by the scoped route read
     // itself — simulate that sweep explicitly before the route call.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const warmRead = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "warm PostgreSQL route summary exists"
     );
-    const warmEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const warmEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.equal(warmRead.terminal_facts.state, "current");
     assert.equal(warmRead.terminal_facts.reason_code, null);
     assert.match(JSON.stringify(warmEvidence.stream_latest_facts), TOP_LEVEL_REGEX_8);
@@ -1650,14 +1652,14 @@ test("dedicated PostgreSQL warm v3 terminal projection is invalidated and replay
     await closePostgresStorage();
     await initPostgresStorage({ backend: "postgres", databaseUrl: requirePostgresUrl() });
     invalidateConnectorSummariesCache();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const repeatedRestart = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "PostgreSQL summary exists after repeated restart"
     );
     assert.deepEqual(
       {
-        facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+        facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
         reason: repeatedRestart.terminal_facts.reason_code,
         state: repeatedRestart.terminal_facts.state,
       },
@@ -1669,14 +1671,14 @@ test("dedicated PostgreSQL warm v3 terminal projection is invalidated and replay
     await closePostgresStorage();
     await initPostgresStorage({ backend: "postgres", databaseUrl: requirePostgresUrl() });
     invalidateConnectorSummariesCache();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const rebuilt = requireConnectorSummary(
       await getConnectorSummaryForRoute(INSTANCE_ID),
       "PostgreSQL summary exists after delete and rebuild"
     );
     assert.deepEqual(
       {
-        facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+        facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
         reason: rebuilt.terminal_facts.reason_code,
         state: rebuilt.terminal_facts.state,
       },
@@ -1745,9 +1747,9 @@ test("dedicated PostgreSQL route retries a lost v4 replay before trusting a mixe
     // creates missing evidence as a side effect — simulate the maintenance
     // sweep explicitly first (matches the SQLite "route retries a lost v4
     // replay..." test's established pattern).
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await getConnectorSummaryForRoute(INSTANCE_ID);
-    const oldFacts = (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts;
+    const oldFacts = (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts;
     await postgresQuery(
       "UPDATE connector_summary_evidence SET stream_facts_fold_version = 2 WHERE connector_instance_id = $1",
       [INSTANCE_ID]
@@ -1776,7 +1778,7 @@ test("dedicated PostgreSQL route retries a lost v4 replay before trusting a mixe
       // not from the scoped route read itself — race the barrier call
       // instead of the route call, then read the route's projection of the
       // resulting (converged) evidence afterward.
-      const barrierPromise = rebuildConnectorSummaryEvidence();
+      const barrierPromise = rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       await paused;
       await insertTerminal({
         collected: 1,
@@ -1784,7 +1786,7 @@ test("dedicated PostgreSQL route retries a lost v4 replay before trusting a mixe
         eventSeq: firstSeq + 1,
         stream: EMPTY_STREAM,
       });
-      const v2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+      const v2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
         baselineEventSeq: firstSeq,
         baselineFoldVersion: 2,
         connectorInstanceId: INSTANCE_ID,
@@ -1808,7 +1810,7 @@ test("dedicated PostgreSQL route retries a lost v4 replay before trusting a mixe
         await getConnectorSummaryForRoute(INSTANCE_ID),
         "first PostgreSQL route summary exists after replay"
       );
-      const firstEvidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+      const firstEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
       assert.equal(firstRoute.terminal_facts.state, "current");
       const firstRouteEvidenceVersion = await postgresQuery(
         "SELECT stream_facts_fold_version FROM connector_summary_evidence WHERE connector_instance_id = $1",
@@ -1833,21 +1835,21 @@ test("dedicated PostgreSQL route retries a lost v4 replay before trusting a mixe
         state: firstRoute.terminal_facts.state,
       };
       await postgresQuery("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [INSTANCE_ID]);
-      await rebuildConnectorSummaryEvidence();
+      await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       const rebuiltRoute = requireConnectorSummary(
         await getConnectorSummaryForRoute(INSTANCE_ID),
         "rebuilt PostgreSQL route summary exists after replay"
       );
       assert.deepEqual(
         {
-          facts: (await getConnectorSummaryEvidence(INSTANCE_ID)).stream_latest_facts,
+          facts: (await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID)).stream_latest_facts,
           reason: rebuiltRoute.terminal_facts.reason_code,
           state: rebuiltRoute.terminal_facts.state,
         },
         firstProjection,
         "the first PostgreSQL route result equals delete/rebuild after the mixed-version race"
       );
-      const laterV2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+      const laterV2WriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
         baselineEventSeq: firstSeq + 1,
         baselineFoldVersion: 2,
         connectorInstanceId: INSTANCE_ID,
