@@ -145,7 +145,7 @@ test("a start requested after shutdown began is refused and reaches no provider"
       candidate: {
         candidateToken: "tok",
         configuration: { revision: "r1", values: {} },
-        consent: { consentFactsDigest: "d", disclosures: {}, facts: [], scope: { kind: "route" } },
+        consent: { consentFactsDigest: "d", disclosures: {}, facts: [], scope: { kind: "route", operationalScope: "fixture-library-operational-route" } },
         consentFactsDigest: "d",
         disclosure: { revision: "1" },
         expiresAt: "2999-01-01T00:00:00.000Z",
@@ -303,7 +303,7 @@ async function lateAllocation(
     candidate: {
       candidateToken: "tok",
       configuration: { revision: "r1", values: {} },
-      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route" } },
+      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route", operationalScope: "fixture-library-operational-route" } },
       consentFactsDigest: "consent-v1:abc",
       disclosure: { revision: "1" },
       expiresAt: "2999-01-01T00:00:00.000Z",
@@ -419,7 +419,7 @@ async function supersededApply(close: (route: Route) => Promise<Route>) {
     candidate: {
       candidateToken: "tok",
       configuration: { revision: "r1", values: {} },
-      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route" } },
+      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route", operationalScope: "fixture-library-operational-route" } },
       consentFactsDigest: "consent-v1:abc",
       disclosure: { revision: "1" },
       expiresAt: "2999-01-01T00:00:00.000Z",

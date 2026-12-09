@@ -885,7 +885,7 @@ for (const step of ["review", "approval", "review refused as unsupported"] as co
     assert.equal((await start.recorded()).failureCode, null)
     const { service } = start
     const route = service.state().routes[0]!
-    const review = { approvalToken: "token-1", consentFactsDigest: "consent-v2:def" }
+    const review = { approvalToken: "token-1", consentFactsDigest: "consent-v2:def", scope: { kind: "route", operationalScope: "fixture-library-operational-route" } }
     const pending = heldAnswer<void>()
     let call: Promise<unknown>
     if (step === "approval") {

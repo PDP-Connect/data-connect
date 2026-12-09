@@ -72,7 +72,9 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
 
 // Disclosures are library-owned typed data. Keep every item visible without
 // flattening objects, truncating long strings or interpreting provider prose.
-export function ConsentDisclosures({ value, providerId }: { value: unknown; providerId?: string | null }) {
+export function ConsentDisclosures({ value, providerId, operational = false }: {
+  value: unknown; providerId?: string | null; operational?: boolean;
+}) {
   const dates = usePersonDate();
   if (isKnownFalseCondition(providerId, value)) return null;
   if (value === null) {
@@ -83,7 +85,7 @@ export function ConsentDisclosures({ value, providerId }: { value: unknown; prov
       <ol className="grid gap-3">
         {value.filter((item) => !isKnownFalseCondition(providerId, item)).map((item, index) => (
           <li key={index}>
-            <ConsentDisclosures value={item} providerId={providerId} />
+            <ConsentDisclosures value={item} providerId={providerId} operational={operational} />
           </li>
         ))}
       </ol>
@@ -92,11 +94,11 @@ export function ConsentDisclosures({ value, providerId }: { value: unknown; prov
   if (typeof value === "object") {
     return (
       <dl className="grid gap-3">
-        {Object.entries(value).filter(([key, item]) => !machineKey.test(key) && !isKnownFalseCondition(providerId, item)).map(([key, item]) => (
+        {Object.entries(value).filter(([key, item]) => (operational || !machineKey.test(key)) && !isKnownFalseCondition(providerId, item)).map(([key, item]) => (
           <div key={key}>
             <dt className="pdpp-label">{humanizeKey(key)}</dt>
             <dd>
-              <ConsentDisclosures value={item} providerId={providerId} />
+              <ConsentDisclosures value={item} providerId={providerId} operational={operational} />
             </dd>
           </div>
         ))}
@@ -195,6 +197,11 @@ export function PlainDisclosure({ value, except, providerId }: { value: unknown;
 }
 
 type ApprovalConsent = NonNullable<Action["consent"]>;
+const setupOperationalFields = ["command", "requires", "connect", "listen", "uses", "subject", "record", "valueRange"] as const;
+export function setupOperationalDetails(disclosures: unknown) {
+  const action = isRecord(disclosures) && isRecord(disclosures.action) ? disclosures.action : {};
+  return Object.fromEntries(setupOperationalFields.flatMap((key) => action[key] === undefined ? [] : [[key, action[key]]]));
+}
 
 /**
  * What an approval card shows before its approve or save control: every sentence the disclosure and the
@@ -216,10 +223,12 @@ export function ApprovalDisclosure({
 }) {
   const bound = { disclosure: actionDisclosure, disclosures: consent.disclosures };
   const readable = readDisclosure(bound, consent.scope.providerId);
+  const operational = setupOperationalDetails(consent.disclosures);
   const open = showStructured || readable.unreadable || readable.sentences.length === 0;
   return (
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />
+      {Object.keys(operational).length ? <ConsentDisclosures value={operational} providerId={consent.scope.providerId} operational /> : null}
       {consent.facts ? <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} /> : null}
       {consent.disclosures == null ? null : <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />}
     </>
@@ -255,13 +264,14 @@ export function SetupApprovalCard({
     consent.scope.actionDigest === action.digest &&
     consent.scope.disclosureRevision === action.disclosure.revision;
   const checked = approvedDigest === consent?.consentFactsDigest;
+  const title = action.person?.title ?? action.label;
   return (
     <section aria-label="Setup approval" className="grid gap-4 rounded-lg border p-4">
-      <h3 className="pdpp-label">{plain(action.label, dates)}</h3>
+      <h3 className="pdpp-label">{plain(title, dates)}</h3>
       {children}
       {complete ? (
         <>
-          <ApprovalDisclosure actionDisclosure={action.disclosure} consent={consent} shown={[action.label]} />
+          <ApprovalDisclosure actionDisclosure={action.disclosure} consent={consent} shown={[title]} />
           <label className="pdpp-caption flex items-start gap-2">
             <input
               checked={checked}

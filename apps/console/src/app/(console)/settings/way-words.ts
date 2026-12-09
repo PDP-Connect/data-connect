@@ -54,8 +54,30 @@ export const capitalized = (name: string): string => name.charAt(0).toUpperCase(
 export const serviceName = (words: WayWords | null): string => words?.sentenceName ?? "the service";
 /** The way's name where a capital starts it (a heading, the start of a sentence). */
 export const serviceHeading = (words: WayWords | null): string => capitalized(serviceName(words));
-/** Who may read what passes through, as the subject of a sentence. */
-export const readerName = (words: WayWords | null): string => words?.reader ?? serviceHeading(null);
+/** The question a way's reader answers. A reader that is a claim, not a name, is never shown without it. */
+export const READER_QUESTION = "Can read what passes through";
+
+/**
+ * The library's reader for a way whose traffic only this computer can read. It is a claim about the way, not a
+ * name, so it never stands alone or as the subject of a sentence: it is shown only as the answer to
+ * READER_QUESTION, and only where the way's own traffic facts back it (`readerAnswer`).
+ */
+export const ONLY_THIS_COMPUTER = "Only this computer";
+const readerIsClaim = (words: WayWords | null): boolean => words?.reader === ONLY_THIS_COMPUTER;
+
+/** Who may read what passes through, as the subject of a sentence. A reader that is a claim gives way to the way's own name. */
+export const readerName = (words: WayWords | null): string =>
+  words && !readerIsClaim(words) ? words.reader : serviceHeading(words);
+
+/**
+ * "Can read what passes through: only this computer", when the way says only this computer reads its traffic and its
+ * traffic facts back that: the secure connection ends on this computer and the service between can't read it. Null
+ * otherwise, and for every other reader.
+ */
+export function readerAnswer(words: WayWords | null, traffic: { tlsTermination?: unknown; providerCanReadPayload?: unknown }): string | null {
+  if (!readerIsClaim(words) || traffic.tlsTermination !== "endpoint" || traffic.providerCanReadPayload !== false) return null;
+  return `${READER_QUESTION}: ${ONLY_THIS_COMPUTER.charAt(0).toLowerCase()}${ONLY_THIS_COMPUTER.slice(1)}`;
+}
 
 /**
  * Said below the line of a way whose address can stop working, when the list is for an assistant on

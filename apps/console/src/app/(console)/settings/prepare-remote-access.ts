@@ -19,7 +19,7 @@ import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { readerName, type WayWords } from "./way-words.ts";
+import { readerAnswer, readerName, type WayWords } from "./way-words.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -404,6 +404,8 @@ export function formatDisclosures(candidate: Candidate, words: WayWords | null =
   }
   const service = readerName(words);
   let payloadReading = `${service} may be able to read what passes through. DataConnect can't check.`;
+  // Read before the section below takes the facts it words.
+  const answer = readerAnswer(words, isDisclosureRecord(rest.traffic) ? rest.traffic : {});
   section("traffic", (traffic) => {
     const reads = take(traffic, "providerCanReadPayload", (v): v is boolean | null => v === null || isBoolean(v));
     if (reads === true) payloadReading = `${service} can see what passes through.`;
@@ -423,6 +425,7 @@ export function formatDisclosures(candidate: Candidate, words: WayWords | null =
     take(traffic, "evidenceRef", (v): v is string | null => v === null || typeof v === "string");
   });
   lines.push({ kind: "traffic", text: payloadReading });
+  if (answer) lines.push({ kind: "traffic", text: answer });
 
   let price = "We can't tell what this costs.";
   section("cost", (cost) => {

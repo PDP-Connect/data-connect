@@ -920,7 +920,7 @@ test("an inventory without new facts renders the integration way list", async ()
     assert.deepEqual(rows, [
       ["Your own address", "Needs a web address you already use.", true, false],
       ["Cloudflare", "Needs a domain you own, set up with Cloudflare.", false, false],
-      ["ngrok", "Free. Needs an ngrok account. ngrok shows its own warning page before your sign-in page.", false, false],
+      ["ngrok", "Needs an ngrok account. Check your plan for cost. ngrok shows its own warning page before your sign-in page.", false, false],
       ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Example Assistant.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");

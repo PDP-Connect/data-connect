@@ -98,6 +98,13 @@ test("the inventory projection preserves declared way facts and omits absent fac
     portInAddress: { known: false, reason: "decided-at-start" },
     portNote: "Made-up note the way wrote about its port.",
     accountFree: { known: true, value: false },
+    offered: { known: true, value: false, reason: "Library availability words." },
+    person: {
+      title: { known: true, value: "Library title" },
+      line: { known: true, value: "Library line" },
+      sentenceName: { known: true, value: "Library name" },
+      reader: { known: false, reason: "not-declared" },
+    },
   } as const;
   const unobserved = { known: false, reason: "not-observed" } as const;
   const available = { state: "available", reason: "ready" } as const;
@@ -111,7 +118,7 @@ test("the inventory projection preserves declared way facts and omits absent fac
     idleTimeoutMs: unobserved,
     facts: [],
     prerequisites: [],
-  } satisfies Omit<Parameters<typeof projectInventory>[0]["providers"][number], "providerId">;
+  } satisfies Omit<Parameters<typeof projectInventory>[0]["providers"][number], "providerId" | keyof typeof fields>;
   const catalog = {
     schemaVersion: 1,
     catalogRevision: "catalog-1",
@@ -119,7 +126,7 @@ test("the inventory projection preserves declared way facts and omits absent fac
     providers: [{ ...provider, providerId: "declared", ...fields }, { ...provider, providerId: "absent" }],
   };
   const project = (providers: typeof catalog.providers) =>
-    projectInventory({ ...catalog, providers });
+    projectInventory({ ...catalog, providers } as unknown as Parameters<typeof projectInventory>[0]);
   const [declared] = project(catalog.providers.slice(0, 1)).providers;
   for (const [key, value] of Object.entries(fields)) {
     assert.deepEqual(Reflect.get(declared!, key), value, key);

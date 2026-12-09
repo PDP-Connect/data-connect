@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The recommended way and the Other ways list: a projection of the catalog.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
@@ -9,9 +12,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
 import { offRemoteAccessConfig, validateRemoteAccessConfig } from "pdpp-reference-implementation/remote-access-config";
-import { stableAddressNeeded } from "./way-words.ts";
+import { ONLY_THIS_COMPUTER, readerName, stableAddressNeeded, wayWords } from "./way-words.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
-import { pickUsage } from "./prepare-remote-access.ts";
+import { formatDisclosures, pickUsage, shortFactLines } from "./prepare-remote-access.ts";
 import { approvedWayWords, libraryWayFacts, projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
@@ -104,12 +107,12 @@ test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
 });
 
-// The two reasons the server refuses a saved "Same Wi-Fi only" setting name the way exactly as the picker does, and say
+// The two reasons the server refuses a saved local-network-only setting name the way exactly as the picker does, and say
 // nothing about a "LAN", a "private range" or an address "detected".
-test("the Same Wi-Fi only refusals use the way's title from the picker", () => {
-  // The title the picker shows for the library's same-Wi-Fi way, read through the picker row itself.
+test("the local-network-only refusals use the way's title from the picker", () => {
+  // The title the picker shows for the library's local-network way, read through the picker row itself.
   const name = wayRow(way("lan") as never, caps).title;
-  assert.equal(name, "Same Wi-Fi only");
+  assert.equal(name, approvedWayWords.lan.title);
   const attempt = (lanHost: string | null) =>
     validateRemoteAccessConfig({ ...offRemoteAccessConfig(), posture: "my_devices_only", my_devices_only: lanHost === null ? null : { lan_host: lanHost } });
   const missing = attempt(null);
@@ -124,10 +127,7 @@ test("the Same Wi-Fi only refusals use the way's title from the picker", () => {
 test("the private Tailscale way names its network and says who can connect, never \"my devices only\"", () => {
   const row = allRows(inv(tailscaleReady)).find((item) => item.providerId === "tailscale-private")!;
   assert.equal(row.title, "Tailscale · your Tailscale network");
-  assert.equal(
-    row.line,
-    "Free. Needs the Tailscale app on your phone and computer. Anyone your Tailscale network's access rules allow can connect. On a shared network, that can include other people."
-  );
+  assert.equal(row.line, "Anyone your Tailscale network's access rules allow can connect. On a shared network, that can include other people.");
   assert.doesNotMatch(`${row.title} ${row.line}`, /devices only/i);
 });
 
@@ -252,6 +252,80 @@ test("the page lists the ways the library offers, in its order, with the way's o
   assert.equal(more.length, 6);
 });
 
+// The table above is a copy for hand-built rows. Each way's words are read from the installed library's
+// own definition, so a library release that changes them fails here until the copy follows.
+test("the words table is the installed relay library's own words, way by way", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  for (const [providerId, words] of Object.entries(approvedWayWords)) {
+    const definition = JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8"));
+    assert.deepEqual(definition.adapter.person, words, providerId);
+  }
+});
+
+// "Only this computer" for the Tailscale public way rests on how the library starts Funnel: in its HTTPS mode,
+// this computer's Tailscale ends TLS with a key made and kept on this computer, and Tailscale's relay passes the
+// encrypted stream on without reading it (Tailscale's Funnel and HTTPS pages, cited in the PR that added this).
+// A release that passes the stream through to the app, or ends TLS anywhere else, fails here until the words change.
+test("the Tailscale public way names only this computer as its reader only while Funnel ends TLS on this computer", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  const recipe = JSON.parse(readFileSync(join(library, "adapters", "tailscale-funnel.definition.json"), "utf8")).definition;
+  assert.equal(approvedWayWords["tailscale-funnel"].reader, "Only this computer");
+  // The way started for a session: `tailscale funnel --https=<port>` ends TLS in this computer's Tailscale.
+  assert.equal(recipe.recipes.create.program, "tailscale");
+  assert.deepEqual(recipe.recipes.create.args.slice(0, 3), ["funnel", "--yes", "--https={port}"]);
+  assert.equal(recipe.recipes.create.args.some((arg: string) => /^--(tcp|tls-terminated-tcp)\b/.test(arg)), false);
+  // The way kept across restarts: the listener this computer's Tailscale serves is HTTPS, not a TCP pass-through.
+  assert.deepEqual(recipe.durableRecipe.listener.tcp, { HTTPS: true });
+  assert.equal(recipe.durableRecipe.listener.funnel, true);
+});
+
+// Design lead ruling on #1513: "Only this computer" is a claim, never a name. It is shown only as the answer to
+// "Can read what passes through", and only where the way's own traffic facts back it; elsewhere the way is named.
+test("only this computer is named as the reader only with its question, and only where the way's traffic facts back it", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  const traffic = (providerId: string) =>
+    JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8")).adapter.capabilities.traffic;
+  const review = (providerId: string, facts: Record<string, unknown>) => {
+    const words = wayWords(libraryWayFacts(providerId));
+    assert.ok(words, providerId);
+    const candidate = { consent: { disclosures: { traffic: facts } }, facts: [] } as never;
+    return formatDisclosures(candidate, words).lines;
+  };
+  const texts = (lines: ReturnType<typeof review>) => lines.map((line) => line.text);
+  const answer = "Can read what passes through: only this computer";
+
+  // The public way: the secure connection ends on this computer and the relay can't read it.
+  const funnelLines = review("tailscale-funnel", traffic("tailscale-funnel"));
+  const funnel = texts(funnelLines);
+  assert.ok(funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
+  assert.ok(funnel.includes(answer), funnel.join("\n"));
+  // The short list above the button names the way; the claim stays with its question below.
+  const short = shortFactLines(funnelLines);
+  assert.ok(short);
+  assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, "Tailscale can't read what passes through.");
+  assert.ok(short.rest.some((line) => line.text === answer));
+
+  // The private way says the same reader, but its facts do not say the service can't read: no claim, the way is named.
+  const tailnet = texts(review("tailscale-private", traffic("tailscale-private")));
+  assert.ok(tailnet.includes("Tailscale may be able to read what passes through. DataConnect can't check."), tailnet.join("\n"));
+  assert.ok(!tailnet.includes(answer), tailnet.join("\n"));
+
+  // Facts that do not back the claim never show it.
+  for (const facts of [
+    { tlsTermination: "provider", providerCanReadPayload: false },
+    { tlsTermination: "endpoint", providerCanReadPayload: true },
+    { tlsTermination: "unknown", providerCanReadPayload: null },
+    {},
+  ]) assert.ok(!texts(review("tailscale-funnel", facts)).includes(answer), JSON.stringify(facts));
+
+  // Anywhere, the claim never stands alone or starts a sentence.
+  for (const lines of [funnel, tailnet]) {
+    for (const text of lines) assert.ok(!text.startsWith(ONLY_THIS_COMPUTER), text);
+  }
+  assert.equal(readerName(wayWords(libraryWayFacts("tailscale-funnel"))), "Tailscale");
+  assert.equal(readerName(wayWords(libraryWayFacts("ngrok-https-edge"))), "ngrok");
+});
+
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {
   const unknown = { known: false as const, reason: "not-declared" };
   const field = (name: string) => ({ ...libraryWayFacts("lan").person, [name]: unknown });
@@ -285,7 +359,7 @@ test("the two ngrok passthrough ways have distinct plain names and facts", () =>
   assert.equal(tls.title, "ngrok encrypted web address");
   assert.equal(tls.line, "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.");
   assert.equal(tcp.title, "ngrok network address");
-  assert.equal(tcp.line, "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.");
+  assert.equal(tcp.line, "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. Whether the connection stays encrypted on the way is not known.");
 });
 
 test("a missing prerequisite the owner can supply during setup does not block the way", () => {
