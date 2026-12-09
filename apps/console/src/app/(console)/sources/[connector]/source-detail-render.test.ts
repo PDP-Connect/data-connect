@@ -28,10 +28,11 @@ function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: 
   return createElement("a", { ...props, href }, children);
 }
 
-function IcButton({ children, className, size: _size, variant = "default", ...props }: React.ComponentProps<"button"> & {
+function IcButton({ children, className, variant = "default", ...props }: React.ComponentProps<"button"> & {
   size?: string;
   variant?: string;
 }) {
+  delete props.size;
   return createElement("button", { ...props, className: [className, `variant-${variant}`].filter(Boolean).join(" "), "data-variant": variant, type: props.type ?? "button" }, children);
 }
 

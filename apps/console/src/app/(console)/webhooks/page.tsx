@@ -51,7 +51,6 @@ export default async function WebhooksPage({
   for (const key of ["peek", "client_id", "grant_id", "status"] as const) if (params[key]) retryParams.set(key, params[key]);
   const retryDetailHref = `/webhooks?${retryParams}`;
   let failed = false
-  let loadError = "Webhooks could not be loaded"
   if (practice) {
     rows = practice.map((row, index) => ({ ...row, scope: practiceWebhookScope(index) }))
     names = Object.fromEntries(
@@ -100,7 +99,6 @@ export default async function WebhooksPage({
       if (!(error instanceof Error && error.name === "ReferenceServerUnreachableError")) throw error;
       rows = []
       failed = true
-      loadError = error instanceof Error ? error.message : String(error)
     }
   }
   return (

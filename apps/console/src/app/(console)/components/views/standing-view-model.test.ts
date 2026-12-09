@@ -454,7 +454,8 @@ test("a damaged request still counts as a need and links to its page, which can 
 // A recorded gap reason is DataConnect's own retry: Home and the Data sources list must not move the source into Needs you.
 test("a source whose only issue is a retryable rate-limit gap with a recorded reason is not in Needs you, on Home or the list", () => {
   const gapSource = (withReason: boolean): RefConnectorSummary => {
-    const { schedule: _none, ...healthy } = statusSource(19, "Library");
+    const healthy: Omit<RefConnectorSummary, "schedule"> & Partial<Pick<RefConnectorSummary, "schedule">> = statusSource(19, "Library");
+    delete healthy.schedule;
     return {
       ...healthy,
       collection_report: [
