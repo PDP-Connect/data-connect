@@ -153,10 +153,9 @@ export function personalDatasetReads(
     const figures = await listPersonalStoredFigures(scope);
     const computedAt = latest(figures.connections.map((row) => text(row.computed_at)));
     const streams = mergeStreams(figures.streams, computedAt);
-    const behind =
-      figures.cold ||
-      figures.connections.some((row) => flagged(row.dirty)) ||
-      figures.streams.some((row) => flagged(row.dirty) || flagged(row.bounds_dirty));
+    // The same test the refresh pass uses to pick its rows, so whatever it would visit makes the page stale and
+    // starts the automatic refresh; the stored size stays on screen until the pass publishes a new one.
+    const behind = figures.cold || figures.pending;
     return { behind, computedAt, connections: figures.connections, streams };
   }
 

@@ -537,6 +537,15 @@ function getRetainedSizeStore() {
  * A person shows a size only when every one of their connections is past `unmeasured`.
  */
 
+/**
+ * A connection a refresh pass still has to visit: dirty, or seeded and either never measured or written since its
+ * measurement. A write that only adds or drops an attachment moves `generation` and sets no dirty flag, so the
+ * generation check is what brings it to a pass. The reconcile's selection, its pending-work probe and the page's
+ * "behind" (which starts the automatic refresh) all use this one predicate.
+ */
+const CONNECTION_NEEDS_PASS_SQL =
+  "(dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))";
+
 /** Bump the install's rebuild epoch; a rebuild runs this first, in its own transaction. */
 const BUMP_EPOCH_SQL =
   "INSERT INTO retained_size_epoch(id, epoch) VALUES(1, 1) ON CONFLICT (id) DO UPDATE SET epoch = retained_size_epoch.epoch + 1";
@@ -2533,7 +2542,7 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
 
   const connections = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id FROM retained_size_connection
-      WHERE (dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))
+      WHERE ${CONNECTION_NEEDS_PASS_SQL}
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner]
   );
@@ -2572,7 +2581,7 @@ async function hasPendingWork(owner: string | null, db: RefreshSql): Promise<boo
   }
   const [connection] = await db.all(
     `SELECT 1 AS found FROM retained_size_connection
-      WHERE (dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))
+      WHERE ${CONNECTION_NEEDS_PASS_SQL}
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
       LIMIT 1`,
     [owner, owner]
@@ -3051,14 +3060,19 @@ async function seedColdConnections(
 }
 
 /** One person's stored figures, as the dataset summary reads them: no record is read. */
+/**
+ * The person's stored figures, and whether a refresh still has work: a connection never counted (`cold`), or any
+ * stream or connection the next pass would visit (`pending`). Reads the size rows only, never records.
+ */
 export async function listPersonalStoredFigures(scope: PersonScope) {
   const { personId } = requirePersonScope(scope);
-  const [streams, connections, cold] = await Promise.all([
+  const [streams, connections, cold, pending] = await Promise.all([
     personalProjectionRows("retained_size_stream", personId),
     personalProjectionRows("retained_size_connection", personId),
     listColdConnectionIds(scope),
+    hasPendingWork(personId, refreshSql({})),
   ]);
-  return { cold: cold.length > 0, connections, streams };
+  return { cold: cold.length > 0, connections, pending, streams };
 }
 
 // ---------------------------------------------------------------------------
