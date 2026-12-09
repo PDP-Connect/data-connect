@@ -1026,7 +1026,7 @@
     "server/records.ts#buildSqliteChangeCandidatesSql": 2,
     "server/records.ts#createConnectionStreamStore.listInstanceStreams": 1,
     "server/records.ts#deleteConnectionRecordRowsPostgres": 6,
-    "server/records.ts#deleteUnreferencedBlobsPostgres": 2,
+    "server/records.ts#deleteUnreferencedBlobsPostgres": 1,
     "server/records.ts#fetchExpansionChildrenGroupedByForeignKey": 1,
     "server/records.ts#fetchExpansionChildrenGroupedByForeignKeyInMemory": 1,
     "server/records.ts#fetchVisibleRecordRowsInMemory": 1,
