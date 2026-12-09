@@ -886,6 +886,16 @@ test("a stop's preferred button is a suggestion: only the server's answer shows 
   }
 });
 
+test("no answer from the server hides the button, not the fact that a failed source needs the person", () => {
+  const base = failedAfterSource({ code: "some_new_source_code", retryable: false });
+  const summary = (manual_start: RefConnectorSummary["manual_start"]) => ({ ...base, last_run: { ...(base.last_run as object), trigger_kind: "manual" } as never, manual_start });
+  const unknown = sourceAnswer(summary(null), HINT_OPTIONS);
+  assert.notEqual(unknown.action?.kind, "sync_now", "no start is offered");
+  assert.equal(unknown.needsYou, true, "the next step is still the person's");
+  const admitted = sourceAnswer(summary({ admitted: true }), HINT_OPTIONS);
+  assert.equal(admitted.needsYou, true, "the same as when the server admits a start");
+});
+
 test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
   const slow = source({
     connector_display_name: "Steam",
