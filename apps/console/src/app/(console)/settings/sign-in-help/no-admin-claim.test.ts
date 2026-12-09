@@ -86,5 +86,5 @@ test("no Activity line or Home notice says who set the new password", () => {
     assert.equal(SAYS_WHO.test(line), false, line);
   }
   assert.equal(words.noticeSentence("Sam", "3 Dec 2026"),
-    "The sign-in help link Sam made was used to set a new password on 3 Dec 2026. If this wasn’t you, change your password and turn off admin help.");
+    "The sign-in help link Sam made was used to set a new password on 3 Dec 2026. If this wasn’t you, change your password and turn off sign-in help.");
 });

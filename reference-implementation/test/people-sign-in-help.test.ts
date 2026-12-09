@@ -253,7 +253,7 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	const sentences = (cookie: string) =>
 		call(cookie, "/owner/sign-in-help/activity").then((answer) => words.signInHelpActivity.parse(answer.body).events.map(words.activitySentence));
 	assert.ok((await sentences(b4)).includes("Admin made a link for you to choose a new password."));
-	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out everywhere."));
+	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out on every device."));
 	assert.ok((await sentences(a)).includes("You made a link for B to choose a new password."));
 	assert.ok((await sentences(a)).includes("The sign-in help link you made for B was used to set a new password."));
 	for (const [events, role, otherName] of [[forB, "person", "Admin"], [forA, "helper", "B"]] as const) {
