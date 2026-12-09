@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
 import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -336,7 +337,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
-        {params.remove_error ? <InlineNotice kind="error" message="Access could not be removed. Try again." /> : null}
+        {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
       </div>

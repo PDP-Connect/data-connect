@@ -10,6 +10,7 @@
  * string through a default case.
  */
 
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type {
   AssistanceOwnerAction,
   AssistanceProgressPosture,
@@ -37,7 +38,7 @@ export function describeAssistanceOwnerAction(action: AssistanceOwnerAction): st
     case "provide_value":
       return "Needs a value from you";
     case "operate_attachment":
-      return "Needs you to complete a step";
+      return `${NEEDS_YOU} to complete a step`;
     case "act_elsewhere":
       return "Approve outside this dashboard";
     case "none":

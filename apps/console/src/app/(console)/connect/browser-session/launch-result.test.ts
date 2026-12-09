@@ -80,7 +80,7 @@ test("browser-session launch fails closed when the controller returns no run id"
 
 test("a lost network connection asks for a check without claiming the browser failed to open", async () => {
   const panel = await readFile(LAUNCH_PANEL_FILE, "utf8");
-  assert.match(panel, /state\.networkLost \? "This page lost contact with DataConnect\."/);
+  assert.match(panel, /state\.networkLost \? PAGE_LOST_CONTACT/);
   assert.match(panel, /state\.networkLost \? "Check again" : "Try again"/);
   assert.match(panel, /networkLost: isLostTransportError\(err\)/);
 });

@@ -46,7 +46,7 @@ test("the proof line says how long ago it was checked and never shows an expiry 
   assert.equal(line, "Works from the internet · checked just now");
   assert.equal(proofLine(staleRoute, Date.parse("2026-11-18T07:13:20Z")), "Works from the internet · checked 5 min ago");
   assert.doesNotMatch(line, /expired|Check again|\d{4}-\d{2}-\d{2}T/);
-  assert.equal(routeHeadline(staleRoute, "stale", false), "Needs your action");
+  assert.equal(routeHeadline(staleRoute, "stale", false), "Needs you");
 });
 
 test("an unverified route is not called working; test data is labelled; no check time is not invented", () => {
@@ -81,10 +81,10 @@ const liveUnverified = (remedyId?: string, providerId: string | null = null): Ro
   ...(remedyId ? { binding: { remedy: { id: remedyId } } } : {}),
 });
 
-test("a live address that did not pass its check says Needs your action and then what to do", () => {
+test("a live address that did not pass its check says Needs you and then what to do", () => {
   const route = liveUnverified("verify-trial", temporaryWay);
   const headline = routeHeadline(route, "unknown", false);
-  assert.equal(headline, "Needs your action");
+  assert.equal(headline, "Needs you");
   assert.equal(needsActionSentence(route, { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
   assert.equal(needsActionSentence(liveUnverified("reconnect-trial", temporaryWay), { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
   assert.equal(TEMPORARY_STOPPED_SENTENCE, "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.");
@@ -101,7 +101,7 @@ test("a cause this console has no sentence for reads the plain one, never the li
 });
 
 test("a stopped temporary address reads the temporary-address sentence by its way, with any remedy id or none", () => {
-  const headline = "Needs your action";
+  const headline = "Needs you";
   for (const id of [undefined, "some-future-remedy"]) {
     const route = liveUnverified(id, temporaryWay);
     assert.equal(stoppedSentence(route), TEMPORARY_STOPPED_SENTENCE);
@@ -123,13 +123,13 @@ test("the temporary-address sentence also replaces the generic one when a re-che
   assert.match(attentionSentence("recheck-failed", liveUnverified("x"), "Tunnel service", utc), /^We can't confirm the address still works\./);
 });
 
-test("when nothing can be done the card does not say Needs your action", () => {
+test("when nothing can be done the card does not say Needs you", () => {
   const closed: RouteDisplayInput = { ...liveUnverified("verify-trial", temporaryWay), cleanup: { state: "confirmed" } };
   assert.equal(routeHeadline(closed, "unknown", false), "Off");
   const route = liveUnverified();
   assert.equal(needsActionSentence(route, { headline: "Off", attention: null, proofRefreshUnsupported: false }), null);
-  assert.equal(needsActionSentence(route, { headline: "Needs your action", attention: "lost", proofRefreshUnsupported: false }), null, "an attention already has its own sentence");
-  assert.equal(needsActionSentence(route, { headline: "Needs your action", attention: null, proofRefreshUnsupported: true }), null, "so does an unsupported re-check");
+  assert.equal(needsActionSentence(route, { headline: "Needs you", attention: "lost", proofRefreshUnsupported: false }), null, "an attention already has its own sentence");
+  assert.equal(needsActionSentence(route, { headline: "Needs you", attention: null, proofRefreshUnsupported: true }), null, "so does an unsupported re-check");
 });
 
 test("the first check after turning on reads Turning on, with its own line", () => {
@@ -149,12 +149,12 @@ test("the first check reads Turning on even though the server calls the route un
   for (const phase of ["applying", "detected", "checking"]) assert.equal(routeHeadline(fresh, phase, false), "Turning on", phase);
   // A check that finished and failed is not a resting "Not confirmed yet": it needs the person, with its sentence.
   const failed = { ...fresh, verification: { ...fresh.verification, observedAt: "2026-11-18T07:08:13.767Z" } };
-  assert.equal(routeHeadline(failed, "failed", false), "Needs your action");
-  assert.equal(routeHeadline(failed, "checking", false), "Needs your action", "a later re-check of a failed address does not flip back to Turning on");
-  assert.equal(needsActionSentence(failed, { headline: "Needs your action", attention: null, proofRefreshUnsupported: false }), STOPPED_SENTENCE);
+  assert.equal(routeHeadline(failed, "failed", false), "Needs you");
+  assert.equal(routeHeadline(failed, "checking", false), "Needs you", "a later re-check of a failed address does not flip back to Turning on");
+  assert.equal(needsActionSentence(failed, { headline: "Needs you", attention: null, proofRefreshUnsupported: false }), STOPPED_SENTENCE);
   // An attention or an unsupported re-check still outranks it.
-  assert.equal(routeHeadline(fresh, "checking", true), "Needs your action");
-  assert.equal(routeHeadline(fresh, "checking", false, "lost"), "Needs your action");
+  assert.equal(routeHeadline(fresh, "checking", true), "Needs you");
+  assert.equal(routeHeadline(fresh, "checking", false, "lost"), "Needs you");
 });
 
 test("the one lifetime is the server's expiry, formatted local; nothing is computed from a label", () => {
@@ -212,7 +212,7 @@ test("a lost route, a failed re-check and an unrenewed stale proof need the owne
   assert.equal(routeAttention(staleRoute, { ...base, lifecyclePhase: "stale", recheckUnderWay: true }), null, "a re-check under way is not a failure");
   assert.equal(routeAttention(staleRoute, base), null);
   assert.equal(routeAttention(staleRoute, { ...base, lifecycleReason: "agent-exited", acknowledged: true }), null);
-  assert.equal(routeHeadline(staleRoute, "verified", false, "lost"), "Needs your action");
+  assert.equal(routeHeadline(staleRoute, "verified", false, "lost"), "Needs you");
   assert.match(attentionSentence("lost", staleRoute, "Tunnel service", utc), /^Your address stopped working\. Tunnel service closed the connection\. Turn it on again/);
   assert.match(attentionSentence("recheck-failed", staleRoute, "Tunnel service", utc), /^We can't confirm the address still works\. Turn it on again/);
 });
@@ -222,7 +222,7 @@ test("a route the host could not confirm closed needs the owner and offers Turn 
   const stopping = { ...base, lifecyclePhase: "stopping" };
   assert.equal(routeHeadline(unconfirmed, "stopping", false), "Turning off", "without the host's report the phase alone reads as under way");
   assert.equal(routeAttention(unconfirmed, { ...stopping, cleanupUnconfirmed: true }), "cleanup-unconfirmed");
-  assert.equal(routeHeadline(unconfirmed, "stopping", false, "cleanup-unconfirmed"), "Needs your action");
+  assert.equal(routeHeadline(unconfirmed, "stopping", false, "cleanup-unconfirmed"), "Needs you");
   assert.equal(routeAttention(unconfirmed, stopping), null, "a stop still under way is not attention");
   assert.equal(routeAttention({ ...unconfirmed, cleanup: { state: "confirmed" } }, { ...stopping, cleanupUnconfirmed: true }), null);
   assert.equal(
@@ -262,7 +262,7 @@ test("unconfirmed cleanup on an ended route does not depend on a matching lifecy
       verification: { ...releasedRoute.verification, status: "verified" },
     };
     const headline = routeHeadline(route, null, false);
-    assert.equal(headline, "Needs your action");
+    assert.equal(headline, "Needs you");
     assert.equal(routeSentence(route, headline, utc), "We couldn't confirm your address closed. It may still work. Try again to close it.");
     assert.match(routeSentence(route, "Off", utc) ?? "", /couldn't confirm/);
   }
@@ -273,16 +273,16 @@ test("released without confirmed cleanup keeps the lifecycle meaning; nothing is
   assert.equal(routeHeadline(unconfirmed, "stopping", false), "Turning off");
   assert.equal(routeHeadline({ ...staleRoute, state: "usable" }, "verified", false), "On");
   assert.equal(routeHeadline(staleRoute, null, false), "On");
-  assert.equal(routeHeadline(staleRoute, "stale", true), "Needs your action");
-  assert.equal(routeHeadline(staleRoute, "no-such-phase", false), "Needs your action");
+  assert.equal(routeHeadline(staleRoute, "stale", true), "Needs you");
+  assert.equal(routeHeadline(staleRoute, "no-such-phase", false), "Needs you");
 });
 
 // Real shape: after the tunnel process was killed the host reported the route released and inactive
 // with cleanup confirmed, and no stop the owner asked for.
-test("a route whose tunnel died shows Needs your action with Turn on again, never Off", () => {
+test("a route whose tunnel died shows Needs you with Turn on again, never Off", () => {
   const attention = routeAttention(diedRoute, { ...base, lifecyclePhase: "inactive" });
   assert.equal(attention, "lost");
-  assert.equal(routeHeadline(diedRoute, "inactive", false, attention), "Needs your action");
+  assert.equal(routeHeadline(diedRoute, "inactive", false, attention), "Needs you");
   assert.match(attentionSentence("lost", diedRoute, "Temporary address", utc), /stopped working/);
 });
 
@@ -349,7 +349,7 @@ test("settled temporary route history shows one quiet session even without an ow
 
 test("server presentation controls On even when the raw route and lifecycle say verified", () => {
   const route: RouteDisplayInput = { ...staleRoute, presentation: { label: "Unpublished", actions: [], reason: null } };
-  assert.equal(routeHeadline(route, "verified", false), "Needs your action");
+  assert.equal(routeHeadline(route, "verified", false), "Needs you");
   assert.match(proofLine(route, Date.now()), /Not confirmed yet/);
   assert.equal(routeHeadline({ ...route, presentation: { label: "Verified", actions: [], reason: null } }, "verified", false), "On");
 });

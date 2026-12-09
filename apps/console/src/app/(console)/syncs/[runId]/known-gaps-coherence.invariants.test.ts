@@ -80,7 +80,7 @@ test("skips report the reason the connector recorded, and count records not stre
   assert.match(src, /skipped\.reasons\.map/, "recorded reasons must be rendered");
   // Unit: skip events count records, so the copy must not label them streams.
   assert.doesNotMatch(src, /\{skippedCount\} stream/, "an item count must never be labelled a stream count");
-  assert.match(src, /record\$\{skipped\.count === 1 \? "" : "s"\}/, "the skip count must be stated in records");
+  assert.match(src, /countWords\(skipped\.count, \{ one: "record", other: "records" \}/, "the skip count must be stated in records");
 });
 
 test("informational gaps keep their recorded meaning", async () => {

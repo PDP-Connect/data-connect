@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { type StreamCollectionFacts, streamOwnerActionCueNeeded } from "../../lib/collection-report.ts";
 
 /**
@@ -49,7 +50,7 @@ export function StreamCollectionFactsLine({
         >
           Next sync: {disposition.label}
           {streamOwnerActionCueNeeded(disposition, ownerActionAvailable) ? (
-            <span className="ml-1 text-muted-foreground">(needs you)</span>
+            <span className="ml-1 text-muted-foreground">({NEEDS_YOU})</span>
           ) : null}
         </span>
       ) : null}

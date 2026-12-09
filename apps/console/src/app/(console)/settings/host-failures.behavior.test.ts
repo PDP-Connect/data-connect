@@ -303,7 +303,7 @@ const unknownLive = {
 };
 const unconfirmed = { cleanup: { state: "unconfirmed" } };
 
-test("an address that may still be on offers Turn off, and stays Needs your action until cleanup is confirmed", async () => {
+test("an address that may still be on offers Turn off, and stays Needs you until cleanup is confirmed", async () => {
   const handler = host({ "/state": ok(unknownLive), "/operations/op-1/reconcile": ok(unconfirmed) });
   await withScreen(handler, async ({ calls, press, mainText, buttons }) => {
     assert.match(mainText(), /We lost track of the address\. It may still be on\./);
