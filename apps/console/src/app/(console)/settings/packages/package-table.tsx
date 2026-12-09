@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount as formatCountIn } from "@pdpp/display/plain-words";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type TransitionStartFunction, useEffect, useRef, useState, useTransition } from "react";
@@ -136,6 +137,7 @@ const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: 
     case "not_allowed": return { note: "Sign in again, then try this update.", retry: true, checks: false };
     case "server": return { note: `The connection dropped while updating ${name}.`, retry: true, checks: false };
     case "timeout": return { note: "The update took too long. Check the installed version before trying again.", retry: true, checks: true };
+    case "sync_running": return { note: `A sync of ${name} was running, so nothing was updated. Try again when it ends.`, retry: true, checks: false };
     case "busy": return { note: "This update waited for another operation to finish. Try again when that operation ends.", retry: true, checks: false };
     case "unknown": return { note: "Check the installed version before trying again. The server couldn't confirm that the update finished.", retry: true, checks: true };
     default: return updateFailureDetails[reason];
@@ -258,17 +260,17 @@ export function PackageTable({
   const updated = batch?.rows.filter((row) => row.status === "done").length ?? 0;
   const failed = batch?.rows.filter((row) => row.status === "failed").length ?? 0;
   const remaining = (batch?.rows.length ?? 0) - updated - failed;
-  const formatCount = new Intl.NumberFormat("en-US");
+  const formatCount = (count: number) => formatCountIn(count, "en-US");
   const summary = batch && !running && updated + failed > 0
     ? failed === 0
-      ? `All ${formatCount.format(updated)} data sources are up to date.`
-      : `${formatCount.format(updated)} updated. ${formatCount.format(failed)} couldn't update.`
+      ? `All ${formatCount(updated)} data sources are up to date.`
+      : `${formatCount(updated)} updated. ${formatCount(failed)} couldn't update.`
     : null;
   return (
     <RowGroup action={running || targets.length > 1 ? (
       <Button tone="outlined" disabled={pending || running || needsRead} onClick={updateAll} type="button">{running ? "Updating…" : "Update all"}</Button>
     ) : undefined}>
-      {running ? <p role="status">Updates are running on the server. You can leave this page. {formatCount.format(remaining)} left.</p>
+      {running ? <p role="status">Updates are running on the server. You can leave this page. {formatCount(remaining)} left.</p>
         : pending ? <p role="status">Working…</p> : null}
       {summary ? <p role="status">{summary}</p> : null}
       {startMessage && !running ? <p role="status">{startMessage}</p> : null}

@@ -2496,9 +2496,10 @@
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
 		},
 		"job interval server/connector-auto-update-runtime.ts#every": {
 			"class": "public",
@@ -3408,15 +3409,17 @@
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
 			"class": "person",

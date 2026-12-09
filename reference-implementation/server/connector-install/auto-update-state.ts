@@ -402,99 +402,14 @@ export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateState
   });
 }
 
-type SqlRow = { json: string; key: string; version: number };
-const DDL =
-  "CREATE TABLE IF NOT EXISTS connector_auto_update_state (state_key TEXT PRIMARY KEY, state_json TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL)";
-
-/** The database store: SQLite or Postgres, whichever backs the install records. */
+/** The database store: SQLite or Postgres, whichever backs the install records. Its SQL lives in server/stores. */
 export function createDbAutoUpdateStateStore(): AutoUpdateStateStore {
-  const sqlite = async () => {
-    const db = await import("../../lib/db.ts");
-    db.execDynamicSqlAcknowledged(DDL);
-    return db;
-  };
-  const postgres = () => import("../postgres-storage.ts");
+  // Loaded on first use, so the file store (and the tests that use it) never loads a database.
+  const rows = async () => (await import("../stores/connector-auto-update-store.ts")).createAutoUpdateStateRows();
   return createStore({
-    async get(key) {
-      const pg = await postgres();
-      if (pg.isPostgresStorageBackend()) {
-        const result = await pg.postgresQuery<SqlRow>(
-          "SELECT state_json AS json, version FROM connector_auto_update_state WHERE state_key = $1",
-          [key]
-        );
-        return result.rows[0] ? { json: result.rows[0].json, version: Number(result.rows[0].version) } : null;
-      }
-      const db = await sqlite();
-      const row = [
-        ...db.iterateDynamicSqlAcknowledged<SqlRow>(
-          "SELECT state_json AS json, version FROM connector_auto_update_state WHERE state_key = ?",
-          [key]
-        ),
-      ].at(0);
-      return row ? { json: row.json, version: Number(row.version) } : null;
-    },
-    async list() {
-      const pg = await postgres();
-      if (pg.isPostgresStorageBackend()) {
-        const result = await pg.postgresQuery<SqlRow>(
-          "SELECT state_key AS key, state_json AS json, version FROM connector_auto_update_state"
-        );
-        return result.rows.map((row) => ({ json: row.json, key: row.key, version: Number(row.version) }));
-      }
-      const db = await sqlite();
-      return [
-        ...db.iterateDynamicSqlAcknowledged<SqlRow>(
-          "SELECT state_key AS key, state_json AS json, version FROM connector_auto_update_state"
-        ),
-      ].map((row) => ({ json: row.json, key: row.key, version: Number(row.version) }));
-    },
-    async put(key, json, expectedVersion) {
-      const pg = await postgres();
-      if (pg.isPostgresStorageBackend()) {
-        if (json === null) {
-          const result = await pg.postgresQuery(
-            "DELETE FROM connector_auto_update_state WHERE state_key = $1 AND version = $2",
-            [key, expectedVersion]
-          );
-          return (result.rowCount ?? 0) > 0 || expectedVersion === 0;
-        }
-        const result =
-          expectedVersion === 0
-            ? await pg.postgresQuery(
-                "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES ($1, $2, 1, clock_timestamp()::text) ON CONFLICT(state_key) DO NOTHING",
-                [key, json]
-              )
-            : await pg.postgresQuery(
-                "UPDATE connector_auto_update_state SET state_json = $2, version = version + 1, updated_at = clock_timestamp()::text WHERE state_key = $1 AND version = $3",
-                [key, json, expectedVersion]
-              );
-        return (result.rowCount ?? 0) > 0;
-      }
-      const db = await sqlite();
-      return db.writeTransaction(() => {
-        const row = [
-          ...db.iterateDynamicSqlAcknowledged<{ version: number }>(
-            "SELECT version FROM connector_auto_update_state WHERE state_key = ?",
-            [key]
-          ),
-        ].at(0);
-        if ((row ? Number(row.version) : 0) !== expectedVersion) return false;
-        if (json === null) {
-          db.execDynamicSqlAcknowledged("DELETE FROM connector_auto_update_state WHERE state_key = ?", [key]);
-        } else if (row) {
-          db.execDynamicSqlAcknowledged(
-            "UPDATE connector_auto_update_state SET state_json = ?, version = version + 1, updated_at = datetime('now') WHERE state_key = ?",
-            [json, key]
-          );
-        } else {
-          db.execDynamicSqlAcknowledged(
-            "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES (?, ?, 1, datetime('now'))",
-            [key, json]
-          );
-        }
-        return true;
-      });
-    },
+    get: async (key) => (await rows()).get(key),
+    list: async () => (await rows()).list(),
+    put: async (key, json, expectedVersion) => (await rows()).put(key, json, expectedVersion),
   });
 }
 

@@ -5,6 +5,8 @@
  * Every sentence of automatic connector updates, once. Each one the design lead worded is an exported constant or
  * a function of the source's name, a date or a kind; the components only render these.
  */
+import { joinList } from "@pdpp/display/plain-words";
+import { needsYouOf, recordsKept } from "@pdpp/display/standing-words";
 import { midSentenceKind } from "./source-record-label.ts";
 import type { HeldUpdateView } from "./connector-auto-update-contract.ts";
 
@@ -30,17 +32,16 @@ export const couldntInstallUpdate = (date: string): string => `Couldn't install 
 
 /** Technical details: the update stopped the sync, DataConnect went back, and the older version syncs. */
 export const rolledBackDetails = (source: string, date: string): string =>
-  `An update to ${source} on ${date} stopped its sync, so DataConnect went back to the version that worked. Your records are kept.`;
+  `An update to ${source} on ${date} stopped its sync, so DataConnect went back to the version that worked. ${recordsKept(WORDS_LANGUAGE)}`;
 
 /** Technical details: the sync failed after an update and DataConnect could not go back. */
 export const mayBeCauseDetails = (source: string, date: string): string =>
   `An update to ${source} on ${date} may be the cause.`;
 
+const WORDS_LANGUAGE = "en";
+
 function joinKinds(kinds: readonly string[], source: string): string {
-  const names = kinds.map((kind) => midSentenceKind(kind, { displayName: source }) ?? kind);
-  if (names.length < 2) return names[0] ?? "";
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+  return joinList(kinds.map((kind) => midSentenceKind(kind, { displayName: source }) ?? kind), WORDS_LANGUAGE);
 }
 
 /**
@@ -57,5 +58,5 @@ export function heldUpdateSentence(source: string, held: Pick<HeldUpdateView, "k
     sign_in: "asks you to sign in again",
     unknown: "changes how it copies your data, so DataConnect is asking first",
   }[held.reason];
-  return `An update for ${source} needs you: it ${ending}.`;
+  return `${needsYouOf(`An update for ${source}`)}: it ${ending}.`;
 }
