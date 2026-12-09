@@ -10,6 +10,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
+import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -92,6 +93,7 @@ export function ConnectView({
   const member = serverAddress.member === true;
   // The read that says whether this person runs the server did not come back: say so, and offer a retry.
   const unread = serverAddress.unread === true;
+  const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
@@ -120,9 +122,9 @@ export function ConnectView({
         <RowGroup label="Your assistant">
           <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
-        {unknownServer && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
+        {unknownServer && sameWifiPaused === undefined && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
         {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
-        {unknownServer && !member && !unread ? (
+        {unknownServer && sameWifiPaused === undefined && !member && !unread ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </RowGroup>
@@ -291,7 +293,13 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (blocked && unread) {
+  if (sameWifiPaused !== undefined) {
+    steps.push({
+      title: "Server address",
+      state: "current",
+      content: <SameWifiPausedNotice reason={sameWifiPaused} />,
+    });
+  } else if (blocked && unread) {
     steps.push({
       title: "Couldn’t check how this server is reached",
       state: "current",

@@ -133,6 +133,7 @@ export {
   deriveSourceVerdictStatus,
   freshnessNoteFromVerdict,
   isActiveSourceRunStatus,
+  countsAsConnectedSource,
   isArchivedSource,
   isPausedSource,
   isRevokedSource,

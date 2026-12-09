@@ -841,6 +841,23 @@ test("archived, disconnected, setup-failed and needs-you rows stay out of the da
   assert.equal(data.dataSources[0]?.href, HREFS.source((sources[4] as RefConnectorSummary).connection_id));
 });
 
+test("an archived entry is not a connected data source in Home's counts, but its records still count", () => {
+  const healthy = statusSource(20, "Healthy");
+  const archived = statusSource(1, "Removed data source");
+  const home = (sources: RefConnectorSummary[]) =>
+    buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
+  const live = home([healthy]);
+  const withArchive = home([healthy, archived]);
+
+  assert.equal(withArchive.dataSourceCount, live.dataSourceCount);
+  assert.equal(withArchive.sourcesSummary, live.sourcesSummary);
+  assert.equal(withArchive.sourcesSummary, "1 data source · 1 synced today");
+  assert.notEqual(withArchive.recordCount, live.recordCount);
+
+  // An archived entry alone is no connected data source: Home offers to add one.
+  assert.equal(home([archived]).noSources, true);
+});
+
 test("bounded or failed source and approval reads cannot prove an all-clear", () => {
   const currentSources = [statusSource(18, "Pocket"), statusSource(19, "Spotify")];
   const paged = buildHomeViewModel({ ...(base({

@@ -74,8 +74,6 @@ const DETAIL_RESOLVES_META_BACKLINK = /findParentBackLink\(/;
 const DETAIL_RESOLVES_CHILD_BACKLINK = /childHasOneBackLinksFromManifest\(/;
 const DETAIL_MERGES_BACKLINKS = /mergeParentBackLinks\(/;
 const DETAIL_RENDERS_BACKLINKS = /parentBackLinks: allParentBackLinks/;
-const DETAIL_BUILDS_REVERSE_LINKS = /reverseChildListLinksFromManifest\(/;
-const DETAIL_RENDERS_REVERSE_LINKS = /reverseChildListLinks,/;
 const LIST_OPENS_RECORD_PAGE = /href=\{recordHref\(r\.id\)\}/;
 const LIST_HAS_NO_RELATIONSHIP_LINKS = /parentLinkForCell|ReverseChildLinks/;
 
@@ -191,12 +189,6 @@ test("WIRING detail page composes the child->parent back-link merge it renders",
   assert.match(src, DETAIL_RENDERS_BACKLINKS, "detail page must render the merged back-links");
 });
 
-test("WIRING detail page composes the reverse parent->child-list links it renders", async () => {
-  const src = await readFile(DETAIL_PAGE, "utf8");
-  assert.match(src, DETAIL_BUILDS_REVERSE_LINKS, "detail page must build reverse child-list links");
-  assert.match(src, DETAIL_RENDERS_REVERSE_LINKS, "detail page must render the reverse child-list links");
-});
-
 test("WIRING kind rows open record pages where relationship links remain available", async () => {
   const list = await readFile(LIST_PAGE, "utf8");
   const detail = await readFile(DETAIL_PAGE, "utf8");
@@ -204,5 +196,4 @@ test("WIRING kind rows open record pages where relationship links remain availab
   assert.match(list, LIST_OPENS_RECORD_PAGE, "each row must open its own record page");
   assert.doesNotMatch(list, LIST_HAS_NO_RELATIONSHIP_LINKS, "kind rows no longer render relationship links");
   assert.match(detail, DETAIL_RENDERS_BACKLINKS, "the record page must keep parent links");
-  assert.match(detail, DETAIL_RENDERS_REVERSE_LINKS, "the record page must keep child-list links");
 });

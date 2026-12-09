@@ -50,7 +50,7 @@ describe("jobs that verify mcp-server check out full history", () => {
 
 	it("npm-release quality runs the mcp-server verify on a full clone", () => {
 		const steps = job("npm-release.yml", "quality");
-		expect(steps.some((s) => s.run?.includes("vendor/mcp-server verify"))).toBe(
+		expect(steps.some((s) => s.run?.includes("vendor/mcp-server run verify"))).toBe(
 			true,
 		);
 		expect(checkout(steps).with?.["fetch-depth"]).toBe(0);

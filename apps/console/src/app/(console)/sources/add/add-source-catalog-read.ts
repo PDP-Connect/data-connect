@@ -52,7 +52,7 @@ export async function readAddSourceCatalog({
   const [manifests, templates, installSnapshot] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ boundedCatalog, retryToken, preferKept }),
+    getConnectorInstallSnapshot({ allowUnknownStatus: true, boundedCatalog, retryToken, preferKept }),
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -68,9 +68,11 @@ export async function readAddSourceCatalog({
       return null;
     }
     const lifecycle = lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null };
-    return entry.modality === "browser_bound" && setupAvailability?.browser === false
-      ? { ...lifecycle, browserSetupUnavailable: true }
-      : lifecycle;
+    return {
+      ...lifecycle,
+      ...(entry.modality === "browser_bound" && setupAvailability?.browser === false ? { browserSetupUnavailable: true } : {}),
+      ...(installSnapshot?.statusUnavailable ? { installedStateUnknown: true } : {}),
+    };
   };
   const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined || installSnapshot?.catalogLoading === true;
   const candidates = connectorKey
@@ -98,7 +100,7 @@ export async function readAddSourceCatalog({
     catalog,
     manifests,
     catalogLoading: installSnapshot?.catalogLoading,
-    packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
+    packageInventoryIncomplete: installSnapshot === null || installSnapshot.statusUnavailable === true || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable,
     catalogUnavailableReason: installSnapshot?.catalogUnavailableReason,

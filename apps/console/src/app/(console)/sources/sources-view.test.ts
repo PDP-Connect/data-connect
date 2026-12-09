@@ -254,6 +254,26 @@ test("an archived and revoked data source appears only in the Archived group", (
   assert.doesNotMatch(html, /Disconnected · /);
 });
 
+// Design ruling 12-09, point 3: an archived entry comes after every data source, never among them.
+test("the archived group is the last thing on the list", () => {
+  const { instances } = seededViews("mixed");
+  const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
+  assert.ok(base);
+  const html = renderSourcesView([
+    { ...base, id: "live" },
+    { ...base, archived: true, id: "archived" },
+    { ...base, id: "disconnected", revoked: true },
+    { ...base, id: "unfinished", setupUnfinished: true },
+  ]);
+  const at = (label: string) => {
+    const index = html.indexOf(label);
+    assert.ok(index >= 0, `${label} is shown`);
+    return index;
+  };
+  assert.ok(at("Archived · 1") > at(">Disconnected<"), "Archived comes after Disconnected");
+  assert.ok(at("Archived · 1") > at("Setup unfinished · 1"), "Archived comes after Setup unfinished");
+});
+
 // DIRECTION.md, “Data sources /sources” decision 6 (brief): the note counts the rows the filter acts on.
 test("the paging filter note counts only the rows the filter searches", () => {
   const { instances } = seededViews("mixed");

@@ -83,5 +83,19 @@ check "root entry does not own sub/node_modules" "$([[ ! -e "$(find "$DC_DEP_POO
 "$link" "${work}/wt-b" >"${work}/out-p" 2>&1
 check "existing node_modules is kept" "$(grep -q 'left as is' "${work}/out-p"; echo $?)"
 
+# A folder with a pnpm-lock.yaml is installed by pnpm itself and never pooled.
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/pnpm-calls"\nmkdir -p node_modules\n' "$work" >"${work}/bin/pnpm"
+chmod +x "${work}/bin/pnpm"
+prepo="${work}/prepo"; mkdir "$prepo"
+(cd "$prepo" && git init -q -b main . && git config user.email t@example.com && git config user.name t \
+  && echo '{"name":"p","version":"1.0.0","private":true}' >package.json && echo "lockfileVersion: '9.0'" >pnpm-lock.yaml \
+  && printf 'node_modules\n' >.gitignore && git add . && git -c commit.gpgsign=false commit -q -m init)
+rm -rf "$DC_DEP_POOL"
+"$link" "$prepo" >"${work}/out-pnpm" 2>&1 || { cat "${work}/out-pnpm"; exit 1; }
+check "pnpm project: one frozen install" "$([[ "$(cat "${work}/pnpm-calls")" == "install --frozen-lockfile" ]]; echo $?)"
+check "pnpm project: nothing pooled" "$([[ -z "$(find "$DC_DEP_POOL" -maxdepth 1 -name 'lock-*' 2>/dev/null)" ]]; echo $?)"
+"$link" "$prepo" >"${work}/out-pnpm2" 2>&1
+check "pnpm project: existing node_modules is kept" "$(grep -q 'left as is' "${work}/out-pnpm2"; echo $?)"
+
 echo
 [[ "$fails" -eq 0 ]] && echo "link-dependencies tests passed" || { echo "${fails} link-dependencies test(s) failed"; exit 1; }
