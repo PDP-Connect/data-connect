@@ -68,6 +68,12 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   const { payload, scope } = await readDashboardOwnerAccount();
   assert.equal(scope?.kind, "open");
   assert.equal((payload as { name: unknown }).name, chosenName);
+  const { OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountHeader } = await import("../components/shell-account.tsx");
+  const account = renderToStaticMarkup(React.createElement(OwnerAccountScopeBoundary, { answer: payload, scope,
+    children: React.createElement(OwnerAccountProvider, { children: React.createElement(ShellAccountHeader) }),
+  }));
+  assert.match(account, /Maya Chen/);
+  assert.doesNotMatch(account, /<form|Sign out/);
   const invite = await fetch(`${reference.asUrl}/owner/people/invites`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },

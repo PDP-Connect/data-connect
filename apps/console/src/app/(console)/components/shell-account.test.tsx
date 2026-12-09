@@ -93,6 +93,8 @@ test("an admitted open person gets a preference scope without sign-out controls"
   }), undefined, { kind: "open", preferencesScope: "scope-local" });
   await flush();
   assert.equal(host?.querySelector("output")?.textContent, "open:scope-local");
+  assert.match(host?.textContent ?? "", /Maya/);
+  assert.equal(host?.querySelector("details"), null);
   assert.equal(host?.querySelector("form"), null);
 });
 

@@ -348,14 +348,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
 
 export function ShellAccountFooter() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} />;
 }
 
 export function ShellAccountHeader() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} header />;
 }
@@ -367,10 +367,14 @@ export function ShellAccountDrawerAction() {
   return <LogoutForm account={account} />;
 }
 
-function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
+function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
+  const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
+  if (account.csrfToken === null) {
+    return <div className={`${styles.account} ${styles.name}${header ? ` ${styles.headerName}` : ""}`}>{name}</div>;
+  }
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name ?? UNNAMED_ACCOUNT_LABEL}</span>
+      <span className={styles.name}>{name}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;
