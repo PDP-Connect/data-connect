@@ -3,7 +3,7 @@
 
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
-import type { PendingApprovalClient } from "../lib/ref-client.ts";
+import type { PendingApproval, PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -46,9 +46,18 @@ export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "
   return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined) {
+/**
+ * A consent request that names an app but has no facts about it could not be read just now, so nothing is said about
+ * it. A request that names no app is an app that gave no name; an owner-device request carries no app facts by design.
+ */
+export function requestIdentityUnreadable(approval: Pick<PendingApproval, "client" | "client_id" | "kind">): boolean {
+  return approval.kind === "consent" && Boolean(approval.client_id) && !approval.client;
+}
+
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
   return approvalIdentity({
     name,
+    checked: !unreadable,
     verifiedHost: client?.verified_domain ?? null,
     setUpOnServer: client?.set_up_on_server === true,
     returnHost: client?.return_host ?? null,

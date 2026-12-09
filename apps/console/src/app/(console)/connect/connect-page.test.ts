@@ -231,6 +231,20 @@ test("a verified pending request shows the verified address and offers setup ste
   assert.doesNotMatch(html, /data-state="done"/);
 });
 
+test("a pending request whose own details could not be read says so, and never says 'Says it is' about it", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ name: "notes.example", nameGiven: false, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
+  assert.match(html, /Could not check who is asking\./);
+  assert.doesNotMatch(html, /Says it is|verified at/);
+  assert.match(html, /href="\/apps\/approvals\/request-1"/);
+});
+
+test("a verified pending request names its return address apart from the address DataConnect checked", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ place: "elsewhere.example", verified: true, verifiedHost: "chatgpt.com" })], appId: "chatgpt" });
+  assert.match(html, /ChatGPT · verified at chatgpt\.com/);
+  assert.match(html, /After you approve, you go back to elsewhere\.example\./);
+  assert.doesNotMatch(html, /verified at elsewhere/);
+});
+
 test("a request is shown as it describes itself, not matched to the chosen assistant", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ name: "Claude" })], appId: "chatgpt" });
   assert.match(html, /Says it is Claude\./);
