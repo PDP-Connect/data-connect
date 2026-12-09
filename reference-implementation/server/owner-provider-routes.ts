@@ -8,9 +8,31 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH, type OwnerPasswordVerifier } from "./owner-password-verifier.ts";
 import type { PeopleRouteApp } from "./owner-people-routes.ts";
 import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
+import {
+	type AdmissionRule,
+	DEFAULT_GROUPS_CLAIM,
+	didYouMean,
+	MAX_RULE_GROUPS,
+	previewRule,
+	ruleGroupsFromInput,
+} from "./people-admission.ts";
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
+import { isoNow, storedGroups, UPSERT_LAST_GROUPS_SQL } from "./stores/people-admission-sql.ts";
+import {
+	adminSeesGroups,
+	allowAgain,
+	decideServiceArrival,
+	listNotLetBack,
+	listTurnedAway,
+	previewPeople,
+	readAdmission,
+	recordLastGroups,
+	recordTurnedAway,
+	saveAdmission,
+	seenGroupNames,
+} from "./stores/people-admission-store.ts";
 import { FirstPasswordFenceError, SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
 import {
 	applyServiceProfile,
@@ -30,11 +52,12 @@ import {
 } from "./stores/people-oidc-store.ts";
 import {
 	isLiveAdmin,
+	joinThroughService,
 	type PeopleStore,
 	type PersonRecord,
 	previewPeopleInvite,
-	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
+	sqlAll,
 } from "./stores/people-store.ts";
 
 const BASE = "/owner/provider";
@@ -129,11 +152,14 @@ const linkFailures: ReadonlySet<string> = new Set<LinkFailure>([
 ]);
 
 type InvitePurpose = Extract<Purpose, { kind: "invite" }>;
+type LoginPurpose = Extract<Purpose, { kind: "login" }>;
 
 type Attempt = BoundAttempt & (
 	| { stage: "authorization"; exchange: Awaited<ReturnType<typeof startOidc>>["exchange"] }
 	| { stage: "confirmation"; purpose: InvitePurpose; identity: OidcIdentity }
 	| { stage: "invite-retry"; purpose: InvitePurpose }
+	/** A newcomer the rule admits, waiting for their Join. Who they are is held here, never sent back by the browser. */
+	| { stage: "join"; purpose: LoginPurpose; identity: OidcIdentity }
 );
 
 interface Request {
@@ -243,6 +269,41 @@ function replyInviteUnavailable(req: Request, res: Response): void {
 		csrf: "",
 	});
 }
+
+/**
+ * The join page for a newcomer the rule admits (R26 item 8): never a silent new account. The Join button carries only
+ * the handle of this browser's attempt; who is joining comes from the service's signed answer the server holds.
+ */
+function renderJoinPage(
+	req: Request,
+	res: Response,
+	{ csrf, handle, identity, label, returnTo }: { csrf: string; handle: string; identity: OidcIdentity; label: string; returnTo: string },
+): void {
+	const title = identity.name ? `Join DataConnect as ${identity.name}?` : "Join DataConnect?";
+	const shownAs = identity.contact ?? identity.email;
+	const hiddenCsrf = { name: OWNER_CSRF_FIELD_NAME, value: csrf };
+	const passwordSignIn = `/owner/login?return_to=${encodeURIComponent(returnTo)}`;
+	res.setHeader("Content-Type", "text/html; charset=utf-8").send(renderHostedDocument({
+		title,
+		providerName: "DataConnect",
+		consoleStyle: true,
+		themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
+		body: [
+			renderPageIntro({ title, lede: shownAs ? `You’re signed in to ${label} as ${shownAs}.` : `You’re signed in to ${label}.` }),
+			renderActionRow([{ action: `${BASE}/join`, label: "Join", variant: "primary", hidden: [hiddenCsrf, { name: "join", value: handle }] }]),
+			`<p class="pdpp-body">Already have a DataConnect here? <a href="${escapeAttribute(passwordSignIn)}">Sign in with your password</a>, then add ${escapeText(label)} in Settings.</p>`,
+			renderActionRow([{
+				action: `${BASE}/login`, label: "Use a different account", variant: "secondary",
+				hidden: [hiddenCsrf, { name: "return_to", value: returnTo }, { name: "choose_account", value: "1" }],
+			}]),
+		].join("\n"),
+	}));
+}
+
+function escapeText(value: string): string {
+	return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;").replace(/'/gu, "&#39;");
+}
+const escapeAttribute = escapeText;
 
 function privateResponse(res: Response): void {
 	res.setHeader("Cache-Control", "no-store");
@@ -374,7 +435,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			// A first password, like an admin's change of provider, needs a sign-in made now, not one the provider remembers.
 			const signIn = purpose.kind === "reauth" || purpose.kind === "password" ? "reauthenticate"
 				: chooseAccount || purpose.kind === "link" ? "choose-account" : "default";
-			oidc = await startOidc(config, callback, state, signIn);
+			oidc = await startOidc(config, callback, state, signIn, (await readAdmission(config.issuer)).groupsClaim);
 		} catch {
 			if (purpose.kind === "invite" && returnsHtml(req)) {
 				res.status(502);
@@ -725,6 +786,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			})) {
 				return replyAttemptError(req, res, purpose, 409, "provider_test_conflict");
 			}
+			// What the test sign-in carried tells "Who can join" whether this service sends groups at all (R26 item 3).
+			if (identity.groups) {
+				await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [admin.personId, identity.issuer, storedGroups(identity.groups), isoNow()])
+					.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
+			}
 			browserCookie(res, "", 0);
 			if (returnsHtml(req)) returnToSettings(res, "success");
 			else res.json({ tested: true, revision, subject: identity.subject, email: identity.email });
@@ -733,6 +799,22 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (purpose.kind === "login") {
 			const subject = await findOidcPersonSubject(identity, revision);
 			const person = subject && await deps.people.findBySubject(subject);
+			if (!person) {
+				// Someone with no DataConnect here: the rule for who can join decides (R26).
+				const { decision, rule } = await decideServiceArrival(identity, revision);
+				if (decision.kind === "join") {
+					if (attempts.size >= MAX_ATTEMPTS) return error(res, 503, "provider_busy");
+					const handle = newOidcSecret();
+					attempts.set(handle, { stage: "join", browser: attempt.browser, expires: attempt.expires, purpose, revision, identity });
+					const csrf = deps.ensureCsrfToken(req, res);
+					if (returnsHtml(req)) return renderJoinPage(req, res, { csrf, handle, identity, label: config.label, returnTo: purpose.returnTo });
+					res.json({ join: handle, name: identity.name, contact: identity.contact ?? identity.email });
+					return;
+				}
+				if (decision.kind === "turned_away") {
+					await recordTurnedAway(identity, decision.reason, rule).catch(() => console.warn("[people] could not note a sign-in that was turned away"));
+				}
+			}
 			if (!person || !await deps.finishSignIn(req, res, person, { issuer: identity.issuer, subject: identity.subject, revision })) {
 				if (returnsHtml(req)) {
 					const needsInvitation = !subject && !(await isOidcIdentityLinked(identity))
@@ -744,8 +826,10 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				return error(res, 403, "provider_person_unavailable");
 			}
-			// A name from the service follows it on every sign-in. A failure here never blocks the sign-in.
+			// A name from the service follows it on every sign-in, and its groups are kept with the link. A failure here
+			// never blocks the sign-in.
 			await applyServiceProfile(identity).catch(() => console.warn("[people] could not update a person from their sign-in service"));
+			await recordLastGroups(identity).catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;
@@ -792,6 +876,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			});
 			browserCookie(res, "", 0);
 			if (outcome === "linked") {
+				await recordLastGroups(identity).catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 				if (returnsHtml(req)) returnToMySignIn(res, "success");
 				else res.json({ linked: true });
 				return;
@@ -833,8 +918,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const attempt = takeAttempt(req, field(req.body, "confirmation"), "confirmation");
 		if (!attempt || attempt.stage !== "confirmation" || attempt.purpose.kind !== "invite" ||
 			!(await bindingMatches(req, attempt.purpose))) return error(res, 400, "invalid_provider_attempt");
-		const result = await redeemPeopleInvite({
-			token: attempt.purpose.token,
+		const result = await joinThroughService({
+			proof: { kind: "invite", token: attempt.purpose.token },
 			provider: { ...attempt.identity, revision: attempt.revision },
 		});
 		if (result.kind === "identity_taken" && returnsHtml(req)) {
@@ -850,5 +935,111 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (result.kind !== "joined") return replyInviteUnavailable(req, res);
 		if (!await deps.finishSignIn(req, res, result.person)) return error(res, 409, "provider_person_unavailable");
 		res.status(303).setHeader("Location", "/").end();
+	});
+
+	// Join through the service by the rule (R26). The browser sends only its attempt's handle (and CSRF); who joins
+	// is the identity the service signed, held with the attempt, and the attempt is bound to the browser that began it.
+	app.post(`${BASE}/join`, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const attempt = takeAttempt(req, field(req.body, "join"), "join");
+		if (!attempt || attempt.stage !== "join" || !(await bindingMatches(req, attempt.purpose))) {
+			return error(res, 400, "invalid_provider_attempt");
+		}
+		const { identity, purpose, revision } = attempt;
+		const result = await joinThroughService({ proof: { kind: "rule" }, provider: { ...identity, revision } });
+		browserCookie(res, "", 0);
+		if (result.kind === "not_admitted") {
+			// The rule changed, or they were removed, between the sign-in and the Join: today's page, unchanged.
+			if (returnsHtml(req)) return deps.renderLoginFailure(req, res, { error: "provider_invite_required", returnTo: purpose.returnTo, status: 403 });
+			return error(res, 403, "provider_invite_required");
+		}
+		if (result.kind === "identity_taken") return error(res, 409, "provider_identity_already_linked");
+		if (result.kind === "stale_provider") return error(res, 409, "stale_provider_config");
+		if (result.kind !== "joined") return error(res, 409, "provider_person_unavailable");
+		if (!await deps.finishSignIn(req, res, result.person, { issuer: identity.issuer, subject: identity.subject, revision })) {
+			return error(res, 409, "provider_person_unavailable");
+		}
+		res.status(303).setHeader("Location", purpose.returnTo).end();
+	});
+
+	/** The rule an admin sent: its kind and, for groups, the names as typed. Null when it is not one of the three. */
+	function ruleFromBody(body: Record<string, unknown> | undefined): AdmissionRule | null {
+		const kind = field(body, "rule");
+		if (kind === "invite" || kind === "anyone") return { kind };
+		if (kind !== "groups") return null;
+		const typed = Array.isArray(body?.groups) ? body.groups : [];
+		if (typed.length > MAX_RULE_GROUPS * 4 || !typed.every((item) => typeof item === "string")) return null;
+		const groups = ruleGroupsFromInput(typed as string[]);
+		return groups?.length ? { kind: "groups", groups } : null;
+	}
+
+	function claimFromBody(body: Record<string, unknown> | undefined): string | null {
+		const claim = field(body, "groupsClaim").trim() || DEFAULT_GROUPS_CLAIM;
+		return claim.length <= 200 && !/[\u0000-\u001f\u007f]/u.test(claim) ? claim : null;
+	}
+
+	// "Who can join": the rule, whether the service sends groups, the names it has sent, who was turned away
+	// recently and who is not let back in.
+	app.get(`${BASE}/admission`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const active = await readOidcConfig("active");
+		if (!active) return error(res, 404, "provider_disabled");
+		const admin = req.readAuthority.reader.subjectId;
+		const [{ rule, groupsClaim }, groupsSent, seenGroups, turnedAway, notLetBack] = await Promise.all([
+			readAdmission(active.issuer), adminSeesGroups(active.revision, admin), seenGroupNames(active.revision),
+			listTurnedAway(), listNotLetBack(active.issuer),
+		]);
+		res.json({
+			revision: active.revision, label: active.label, rule, groupsClaim, groupsSent, seenGroups, turnedAway,
+			notLetBack: notLetBack.map(({ subject, name, removedAt }) => ({ id: subject, name, removedAt })),
+			csrfToken: deps.ensureCsrfToken(req, res),
+		});
+	});
+
+	// The preview before saving, from facts already held. It runs the decision a real sign-in runs.
+	app.post(`${BASE}/admission/preview`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const active = await readOidcConfig("active");
+		if (!active) return error(res, 404, "provider_disabled");
+		const rule = ruleFromBody(req.body);
+		if (!rule) return error(res, 400, "invalid_admission_rule");
+		const admin = req.readAuthority.reader.subjectId;
+		const [people, seen] = await Promise.all([previewPeople(active.revision, admin), seenGroupNames(active.revision)]);
+		res.json({ preview: previewRule(rule, people), suggestions: rule.kind === "groups" ? didYouMean(rule.groups, seen) : [] });
+	});
+
+	app.post(`${BASE}/admission`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const rule = ruleFromBody(req.body);
+		const groupsClaim = claimFromBody(req.body);
+		if (!rule || groupsClaim === null) return error(res, 400, "invalid_admission_rule");
+		// "Anyone {service} lets in" is saved only with the second press that says so.
+		if (rule.kind === "anyone" && req.body?.confirmAnyone !== true && field(req.body, "confirmAnyone") !== "1") {
+			return error(res, 409, "admission_confirm_required");
+		}
+		const active = await readOidcConfig("active");
+		const revision = field(req.body, "revision");
+		if (!active || active.revision !== revision) return error(res, 409, "stale_provider_config");
+		const admin = req.readAuthority.reader.subjectId;
+		// A group rule only where the admin's own sign-in showed the service sends groups (R26 item 3).
+		if (rule.kind === "groups" && (await adminSeesGroups(active.revision, admin)) !== "sent") {
+			return error(res, 409, "provider_sends_no_groups");
+		}
+		if (!(await saveAdmission(admin, { revision, rule, groupsClaim }))) return error(res, 409, "stale_provider_config");
+		res.status(204).end();
+	});
+
+	// "Allow again": the rule may admit this removed person's service identity once more.
+	app.post(`${BASE}/admission/allow-again`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const active = await readOidcConfig("active");
+		if (!active) return error(res, 404, "provider_disabled");
+		const allowed = await allowAgain(req.readAuthority.reader.subjectId, { issuer: active.issuer, subject: field(req.body, "id") });
+		if (!allowed) return error(res, 404, "not_found");
+		res.status(204).end();
 	});
 }

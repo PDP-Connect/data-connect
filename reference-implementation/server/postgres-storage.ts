@@ -3146,6 +3146,53 @@ async function bootstrapPostgresSchemaOnce({
       );
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
 
+      -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
+-- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
+      -- The rule belongs to the service at issuer: under another address it reads as invite-only.
+      CREATE TABLE IF NOT EXISTS people_oidc_admission (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        issuer TEXT NOT NULL,
+        rule TEXT NOT NULL CHECK (rule IN ('invite', 'groups', 'anyone')),
+        groups_json TEXT NOT NULL DEFAULT '[]',
+        groups_claim TEXT NOT NULL DEFAULT 'groups',
+        updated_at TEXT NOT NULL
+      );
+
+      -- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read).
+      CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
+        person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+        issuer TEXT NOT NULL,
+        groups_json TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+      );
+
+      -- People who joined through the rule rather than an invitation. noticed_at: when an admin first opened People after.
+      CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
+        person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+        joined_at TEXT NOT NULL,
+        noticed_at TEXT
+      );
+
+      -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
+      -- accept, clears the row.
+      CREATE TABLE IF NOT EXISTS people_oidc_not_let_back (
+        issuer TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        name TEXT NOT NULL,
+        removed_at TEXT NOT NULL,
+        PRIMARY KEY (issuer, oidc_subject)
+      );
+
+      -- Recent sign-ins through the service that were not let in: 7 days and 20 rows at most. who is a hash of the
+      -- service's address and the person's ID there, so one person trying again is one row.
+      CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
+        who TEXT PRIMARY KEY,
+        name TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
+        rule_groups_json TEXT NOT NULL DEFAULT '[]',
+        at TEXT NOT NULL
+      );
+
       -- Existing names: the install owner's placeholder is the default (the person the install was adopted with,
       -- or before adoption its earliest person, while still called "Admin"). A person with no password of their
       -- own who signs in through a service was made by an invitation, whose name an admin typed ('invite').

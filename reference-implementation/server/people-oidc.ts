@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { DEFAULT_GROUPS_CLAIM, readServiceGroups, type ServiceGroups } from "./people-admission.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
@@ -75,6 +76,8 @@ export interface OidcIdentity {
 	name: string | null;
 	/** What shows under the name in People: the service's email, else its username. */
 	contact: string | null;
+	/** The groups the service sent for this person, read once at the exchange (see `readServiceGroups`). Absent: not read. */
+	groups?: ServiceGroups;
 }
 
 /** The longest name or contact kept from a service. Longer values are not used. */
@@ -155,6 +158,19 @@ async function json(url: URL, init?: RequestInit, deadline?: number): Promise<Re
 	return body as Record<string, unknown>;
 }
 
+/**
+ * The service's userinfo answer for the person the ID token named. Any failure, or an answer about someone else
+ * (OIDC Core 5.3.2: its `sub` must equal the ID token's), reads as no answer: groups then count as not sent.
+ */
+async function userinfoClaims(endpoint: URL, accessToken: string, subject: string, deadline?: number): Promise<Record<string, unknown> | undefined> {
+	try {
+		const claims = await json(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` } }, deadline);
+		return claims.sub === subject ? claims : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export const newOidcSecret = () => randomBytes(32).toString("base64url");
 
 function formEncode(value: string): string {
@@ -166,6 +182,8 @@ export async function startOidc(
 	callback: string,
 	state: string,
 	signIn: "default" | "reauthenticate" | "choose-account" = "default",
+	/** The claim that carries the person's groups at this service. */
+	groupsClaim: string = DEFAULT_GROUPS_CLAIM,
 ) {
 	const reauthenticate = signIn === "reauthenticate";
 	const metadata = await json(new URL(`${client.issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`));
@@ -178,6 +196,14 @@ export async function startOidc(
 		? SIGNATURE_ALGORITHMS.filter((algorithm) => advertised.includes(algorithm))
 		: [];
 	if (!algorithms.length) throw new Error("No supported ID-token signing algorithm");
+	// The userinfo answer is read only for groups the ID token does not carry, and only from a service that names one.
+	let userinfo: URL | null = null;
+	try {
+		userinfo = metadata.userinfo_endpoint === undefined ? null : httpsUrl(metadata.userinfo_endpoint);
+	} catch {
+		userinfo = null;
+	}
+	const scopes = Array.isArray(metadata.scopes_supported) ? metadata.scopes_supported : [];
 	const methods = metadata.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
 	const authMethod = !client.sealed_client_secret ? "none" : Array.isArray(methods) && !methods.includes("client_secret_basic")
 		? "client_secret_post" : "client_secret_basic";
@@ -194,7 +220,8 @@ export async function startOidc(
 		nonce,
 		redirect_uri: callback,
 		response_type: "code",
-		scope: "openid profile email",
+		// Groups are asked for only from a service whose discovery document lists the scope.
+		scope: scopes.includes("groups") ? "openid profile email groups" : "openid profile email",
 		state,
 	});
 	const requestedAt = Math.floor(Date.now() / 1000);
@@ -249,7 +276,12 @@ export async function startOidc(
 			}
 			// An email counts as who this is only when the service says it checked it; the contact shown under a name is display only.
 			const email = typeof payload.email === "string" && payload.email_verified === true ? payload.email : null;
-			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email };
+			const fromUserinfo = payload[groupsClaim] === undefined && userinfo && typeof result.access_token === "string"
+				? await userinfoClaims(userinfo, result.access_token, payload.sub, deadline) : undefined;
+			return {
+				issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email,
+				groups: readServiceGroups(groupsClaim, payload, fromUserinfo),
+			};
 		},
 	};
 }

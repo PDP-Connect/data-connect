@@ -39,6 +39,7 @@ import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
@@ -362,9 +363,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			listPeopleInvites(),
 			readOidcConfig("active"),
 		]);
-		const providerContacts = activeProvider
-			? await listActiveOidcSubjects(activeProvider.revision)
-			: new Map<string, string | null>();
+		const [providerContacts, joinedByRule] = activeProvider
+			? await Promise.all([
+				listActiveOidcSubjects(activeProvider.revision),
+				listJoinedByRule(activeProvider.revision, activeProvider.issuer),
+			])
+			: [new Map<string, string | null>(), [] as JoinedByRule[]];
+		const joins = new Map(joinedByRule.map((join) => [join.subjectId, join]));
 		const actor = people.find((person) => person.subjectId === adminSubject(req));
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
@@ -385,13 +390,22 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
 			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+			join: joins.get(person.subjectId) ?? null,
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
 			const management = req.query?.view === "management";
+			// Opening People is how an admin sees that someone joined through the service; Home stops saying so.
+			if (management) await markJoinsNoticed(adminSubject(req));
 			res.status(200).json({
 				people: entries.map((person) => ({
-					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
+					...(management ? {
+						id: person.id, current: person.current, canRestore: person.canRestore,
+						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
+						joinedThroughService: person.join ? person.join.joinedAt : null,
+						noLongerIn: person.join?.noLongerMatchingSince
+							? { groups: person.join.ruleGroups, since: person.join.noLongerMatchingSince } : null,
+					} : {}),
 					name: person.name,
 					signInName: person.signInName,
 					signInContact: person.signInContact,

@@ -4450,6 +4450,13 @@
 			"reason": "Shows only the enabled provider button label.",
 			"result": "not_applicable"
 		},
+		"AS GET /owner/provider/admission": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /owner/provider/callback": {
 			"class": "public",
 			"evidence": "test",
@@ -4457,6 +4464,27 @@
 			"result": "not_applicable"
 		},
 		"AS GET /owner/provider/config": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/admission": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/admission/allow-again": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/admission/preview": {
 			"class": "admin",
 			"evidence": "test",
 			"result": "refused",
@@ -4494,6 +4522,12 @@
 			"class": "public",
 			"evidence": "test",
 			"reason": "Starts a sign-in only for a live invitation in a signed-out browser.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/join": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Admits only the identity the sign-in service signed, held with this browser's attempt, and only while the rule for who can join still admits it.",
 			"result": "not_applicable"
 		},
 		"AS POST /owner/provider/link": {

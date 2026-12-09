@@ -17,11 +17,24 @@ import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
+import { decideArrival, type ServiceGroups } from "../people-admission.ts";
 import {
 	isPostgresStorageBackend,
 	postgresQuery,
 	withPostgresTransaction,
 } from "../postgres-storage.ts";
+import {
+	ADMISSION_SQL,
+	type AdmissionRow,
+	admissionFromRow,
+	ARRIVAL_LINK_SQL,
+	type ArrivalLinkRow,
+	arrivalFromRows,
+	isoNow,
+	NOT_LET_BACK_SQL,
+	storedGroups,
+	UPSERT_LAST_GROUPS_SQL,
+} from "./people-admission-sql.ts";
 
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
@@ -250,7 +263,7 @@ export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
 	/** Where the name came from. Default: the person chose it. */
-	readonly nameSource?: "invite" | "provider" | "typed";
+	readonly nameSource?: "default" | "invite" | "provider" | "typed";
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
@@ -362,6 +375,19 @@ async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Prom
 	return Boolean(other);
 }
 
+/**
+ * Remove means removed (R26 item 13): the removed person's identities at the sign-in service are kept, with their name
+ * and the date, so the rule for who can join never lets them back in. Bringing them back, "Allow again", or an
+ * invitation they accept through the service clears it.
+ */
+const KEEP_OUT_OF_RULE = `INSERT INTO people_oidc_not_let_back(issuer, oidc_subject, name, removed_at)
+	SELECT i.issuer, i.oidc_subject, p.name, ? FROM people_oidc_identities i JOIN people p ON p.person_id = i.person_id
+	WHERE i.person_id = ?
+	ON CONFLICT(issuer, oidc_subject) DO UPDATE SET name = excluded.name, removed_at = excluded.removed_at`;
+const LET_BACK_INTO_RULE = `DELETE FROM people_oidc_not_let_back WHERE EXISTS (
+	SELECT 1 FROM people_oidc_identities i WHERE i.person_id = ?
+		AND i.issuer = people_oidc_not_let_back.issuer AND i.oidc_subject = people_oidc_not_let_back.oidc_subject)`;
+
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
 	| { readonly kind: "changed"; readonly subjectId: string }
@@ -465,6 +491,7 @@ export async function changePersonAccess(input: {
 				}
 				endPersonAccessSqlite(tx, person, now);
 				tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
+				tx.exec(LET_BACK_INTO_RULE, [person.personId]);
 			} else {
 				if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 				if (active && person.isAdmin && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [person.personId]).length) return { kind: "last_admin" };
@@ -472,6 +499,7 @@ export async function changePersonAccess(input: {
 					"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 					[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
 				);
+				if (input.action === "remove") tx.exec(KEEP_OUT_OF_RULE, [isoNow(), person.personId]);
 				endPersonAccessSqlite(tx, person, now);
 			}
 			return { kind: "changed", subjectId: person.subjectId };
@@ -498,6 +526,7 @@ export async function changePersonAccess(input: {
 			}
 			await endPersonAccess(tx, person, now);
 			await tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
+			await tx.exec(LET_BACK_INTO_RULE, [person.personId]);
 		} else {
 			if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 			if (active && person.isAdmin && !(await hasOtherActiveAdmin(tx, person.personId))) return { kind: "last_admin" };
@@ -505,6 +534,7 @@ export async function changePersonAccess(input: {
 				"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 				[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
 			);
+			if (input.action === "remove") await tx.exec(KEEP_OUT_OF_RULE, [isoNow(), person.personId]);
 			await endPersonAccess(tx, person, now);
 		}
 		return { kind: "changed", subjectId: person.subjectId };
@@ -623,7 +653,7 @@ export async function previewPeopleInvite(token: string) {
 }
 
 type RedeemInviteResult =
-	| { readonly kind: "invalid" | "name_taken" | "identity_taken" | "stale_provider" }
+	| { readonly kind: "invalid" | "name_taken" | "identity_taken" | "stale_provider" | "not_admitted" }
 	| { readonly kind: "joined"; readonly person: PersonRecord };
 
 interface ProviderInviteIdentity {
@@ -634,12 +664,23 @@ interface ProviderInviteIdentity {
 	contact?: string | null;
 	/** The name the service gave (see `profileFromClaims`). It replaces the invitation's name; with none, the invitation's stays. */
 	name?: string | null;
+	/** The groups the service sent at this sign-in; stored with the link, and what the rule is checked against. */
+	groups?: ServiceGroups;
 }
+
+/**
+ * What lets a person with no DataConnect here join through the service: an invitation an admin made for them, or the
+ * rule the admin wrote for many people ("Who can join", R26). Everything after the proof is the same path.
+ */
+export type ServiceJoinProof = { readonly kind: "invite"; readonly token: string } | { readonly kind: "rule" };
+
+/** The name a person who joins by the rule starts with when the service gave none. It is replaced at their next sign-in. */
+const RULE_JOIN_PLACEHOLDER_NAME = "New person";
 
 // Throw inside the transaction so a conflict never spends the invitation.
 class InviteProviderConflict extends Error {
-	readonly kind: "identity_taken" | "stale_provider";
-	constructor(kind: "identity_taken" | "stale_provider") {
+	readonly kind: "identity_taken" | "stale_provider" | "not_admitted";
+	constructor(kind: "identity_taken" | "stale_provider" | "not_admitted") {
 		super(kind);
 		this.kind = kind;
 	}
@@ -654,21 +695,48 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	}
 	| { readonly provider: ProviderInviteIdentity }
 )): Promise<RedeemInviteResult> {
-	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
+	if ("provider" in input) return joinThroughService({ proof: { kind: "invite", token: input.token }, provider: input.provider });
+	return joinPerson({ ...input, proof: { kind: "invite", token: input.token }, provider: null });
+}
+
+/**
+ * THE join through the sign-in service, for both proofs. The proof is checked and spent, the person made and the
+ * service identity linked in one transaction; an invitation is never spent by a join that fails.
+ */
+export async function joinThroughService(input: {
+	readonly proof: ServiceJoinProof;
+	readonly provider: ProviderInviteIdentity;
+}): Promise<RedeemInviteResult> {
+	return joinPerson({ proof: input.proof, provider: input.provider });
+}
+
+async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly provider: ProviderInviteIdentity | null } & (
+	| {
+		readonly name: string;
+		readonly signInName: string;
+		readonly verifier: OwnerPasswordVerifier;
+		readonly recoveryCodeHash: string;
+	}
+	| Record<never, never>
+)): Promise<RedeemInviteResult> {
+	const { proof, provider } = input;
+	if (proof.kind === "invite" && !INVITE_TOKEN_PATTERN.test(proof.token)) return { kind: "invalid" };
+	if (proof.kind === "rule" && !provider) return { kind: "invalid" };
 	const personId = newPersonId();
 	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
-	const tokenHash = hashInviteToken(input.token);
+	const tokenHash = proof.kind === "invite" ? hashInviteToken(proof.token) : "";
 	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
-	const provider = "provider" in input ? input.provider : null;
 	// Where a new person's name comes from. The service's verified name replaces the admin's invitation name.
 	// A name typed on the join form is the person's own only when it differs from the invitation's: the form
-	// arrives filled with the invitation's name, and sending it back untouched is not a choice.
-	const nameFor = (invitedName: string): { name: string; nameSource: "invite" | "typed" | "provider" } => {
+	// arrives filled with the invitation's name, and sending it back untouched is not a choice. Someone who joins
+	// by the rule has no invitation name; with none from the service they start on a placeholder the service replaces.
+	const nameFor = (invitedName: string | null): { name: string; nameSource: "default" | "invite" | "typed" | "provider" } => {
 		if (provider?.name) return { name: provider.name, nameSource: "provider" };
+		if (invitedName === null) return { name: RULE_JOIN_PLACEHOLDER_NAME, nameSource: "default" };
 		if ("name" in input && input.name && input.name !== invitedName) return { name: input.name, nameSource: "typed" };
 		return { name: invitedName, nameSource: "invite" };
 	};
-	const values = (invitedName: string) =>
+	const values = (invitedName: string | null) =>
 		personValues(personId, {
 			isAdmin: false,
 			...nameFor(invitedName),
@@ -685,6 +753,21 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact, client_id)
 		SELECT ?, ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
+	// After the link: what the service sent is kept with it; a rule join is recorded as one; an invitation the
+	// person accepted through the service clears any "not let back in" mark on them.
+	const afterLink = (): Array<[string, unknown[]]> => {
+		if (!provider) return [];
+		const now = isoNow();
+		const steps: Array<[string, unknown[]]> = [];
+		if (provider.groups) steps.push([UPSERT_LAST_GROUPS_SQL, [personId, provider.issuer, storedGroups(provider.groups), now]]);
+		if (proof.kind === "rule") steps.push(["INSERT INTO people_oidc_rule_joins(person_id, joined_at) VALUES (?, ?)", [personId, now]]);
+		else steps.push(["DELETE FROM people_oidc_not_let_back WHERE issuer = ? AND oidc_subject = ?", [provider.issuer, provider.subject]]);
+		return steps;
+	};
+	// The rule is checked again here, on what the transaction reads: a rule changed, a removal or a link made since
+	// the sign-in decided wins over that decision.
+	const admitted = (rule: AdmissionRow | undefined, links: ArrivalLinkRow[], notLetBack: unknown[]) =>
+		decideArrival(admissionFromRow(rule).rule, arrivalFromRows(links, notLetBack, provider?.groups)).kind === "join";
 
 	try {
 		// Claim, insert and (for provider sign-in) link commit together.
@@ -696,23 +779,33 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 					const config = await client.query(forPostgres(`${providerCurrent} FOR SHARE`), [provider.revision, provider.issuer]);
 					if (!config.rowCount) throw new InviteProviderConflict("stale_provider");
 				}
-				// Evaluate the clock on the locked row. A DELETE predicate on
-				// the target row can run before a wait for its row lock.
-				const claimed = (await client.query<{ name: string }>(
-					`WITH locked AS MATERIALIZED (
-						SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
-					)
-					DELETE FROM people_invites AS invite USING locked
-					WHERE invite.invite_id = locked.invite_id
-						AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
-					RETURNING invite.name`,
-					[tokenHash],
-				)).rows[0];
-				if (!claimed) return undefined;
-				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				let invitedName: string | null = null;
+				if (proof.kind === "invite") {
+					// Evaluate the clock on the locked row. A DELETE predicate on
+					// the target row can run before a wait for its row lock.
+					const claimed = (await client.query<{ name: string }>(
+						`WITH locked AS MATERIALIZED (
+							SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
+						)
+						DELETE FROM people_invites AS invite USING locked
+						WHERE invite.invite_id = locked.invite_id
+							AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+						RETURNING invite.name`,
+						[tokenHash],
+					)).rows[0];
+					if (!claimed) return undefined;
+					invitedName = claimed.name;
+				} else if (provider) {
+					const rule = (await client.query<AdmissionRow>(forPostgres(`${ADMISSION_SQL} FOR SHARE`), [provider.issuer])).rows[0];
+					const links = (await client.query<ArrivalLinkRow>(forPostgres(ARRIVAL_LINK_SQL), [provider.revision, provider.issuer, provider.subject])).rows;
+					const notLetBack = (await client.query(forPostgres(NOT_LET_BACK_SQL), [provider.issuer, provider.subject])).rows;
+					if (!admitted(rule, links, notLetBack)) throw new InviteProviderConflict("not_admitted");
+				}
+				const person = (await client.query<PersonRow>(forPostgres(insert), values(invitedName))).rows[0];
 				if (provider) await client.query(forPostgres(dropStaleLink), [provider.issuer, provider.subject, provider.revision]);
 				if (provider && !(await client.query(forPostgres(linkIdentity),
 					[provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer])).rowCount) throw new InviteProviderConflict("identity_taken");
+				for (const [sql, params] of afterLink()) await client.query(forPostgres(sql), params);
 				return person;
 			})
 			: getDb().transaction(() => {
@@ -720,16 +813,26 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				if (provider && !db.prepare(providerCurrent).get(provider.revision, provider.issuer)) {
 					throw new InviteProviderConflict("stale_provider");
 				}
-				// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
-				const claimed = db.prepare(
-					"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
-				).get<{ name: string }>(tokenHash);
-				if (!claimed) return undefined;
-				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
+				let invitedName: string | null = null;
+				if (proof.kind === "invite") {
+					// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
+					const claimed = db.prepare(
+						"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
+					).get<{ name: string }>(tokenHash);
+					if (!claimed) return undefined;
+					invitedName = claimed.name;
+				} else if (provider) {
+					const rule = db.prepare(ADMISSION_SQL).get<AdmissionRow>(provider.issuer);
+					const links = db.prepare(ARRIVAL_LINK_SQL).all<ArrivalLinkRow>(provider.revision, provider.issuer, provider.subject);
+					const notLetBack = db.prepare(NOT_LET_BACK_SQL).all(provider.issuer, provider.subject);
+					if (!admitted(rule, links, notLetBack)) throw new InviteProviderConflict("not_admitted");
+				}
+				const person = db.prepare(insert).get<PersonRow>(...values(invitedName));
 				if (provider) db.prepare(dropStaleLink).run(provider.issuer, provider.subject, provider.revision);
 				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer).changes) {
 					throw new InviteProviderConflict("identity_taken");
 				}
+				for (const [sql, params] of afterLink()) db.prepare(sql).run(...params);
 				return person;
 			}).immediate();
 		return row ? { kind: "joined", person: toPerson(row) } : { kind: "invalid" };
