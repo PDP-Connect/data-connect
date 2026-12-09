@@ -648,6 +648,8 @@ export function toSourceInstanceView(
     offset?: number;
     /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
     updateReadyFor?: (connectorId: string) => boolean | undefined;
+    /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
+    viewerCanUpdateConnectors?: boolean;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -710,7 +712,7 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -911,6 +913,7 @@ export function toSourcesView(
     now?: Date;
     offset?: number;
     updateReadyFor?: (connectorId: string) => boolean | undefined;
+    viewerCanUpdateConnectors?: boolean;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();

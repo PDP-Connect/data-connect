@@ -120,7 +120,7 @@ export interface SourceStatusOptions {
    * a source whose newest stop needs one: see `stopNeedsUpdate`). Absent means the page did not read it, and the row says nothing about updates.
    */
   updateReady?: boolean;
-  /** The person reading may update connectors. integration has no role split yet, so absent means yes (the owner is the only signed-in person); feat/people passes admin here. */
+  /** The person reading may update connectors for everyone on the install (`personMayChangeInstall`). Absent means no: a page that does not say gets no Update. */
   viewerCanUpdateConnectors?: boolean;
   signInRepairAvailable?: boolean;
   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
@@ -610,8 +610,8 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
-/** Said when an update is ready and the person reading may not apply it. */
-export const ASK_TO_UPDATE = "Ask the person who runs this server to update it.";
+/** Said when an update is ready and the person reading may not apply it (the design lead's ruling 13). */
+export const ASK_TO_UPDATE = "Ask an admin to update it.";
 /** Said when the stop needs an update and none is ready: the row neither promises a retry nor asks anything of the person. */
 export const NO_UPDATE_READY = "No update is ready yet. Nothing for you to do.";
 export const UPDATE_LABEL = "Update";
@@ -622,7 +622,7 @@ export const UPDATE_LABEL = "Update";
  */
 function needsUpdateAnswer(source: RefConnectorSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
   const head = stop.head(name, false);
-  const canUpdate = options.viewerCanUpdateConnectors !== false;
+  const canUpdate = options.viewerCanUpdateConnectors === true;
   if (options.updateReady === true && canUpdate && canUpdateConnectorFromHere(source)) {
     return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, genericStart: true, sentence: { text: head, slot: null }, problem: true };
   }

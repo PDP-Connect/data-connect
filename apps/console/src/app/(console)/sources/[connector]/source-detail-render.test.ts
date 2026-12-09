@@ -399,7 +399,8 @@ async function renderStopPage(connector_error: unknown, { armed, updateReady, ma
   // A source DataConnect starts itself (an account, not a device that pushes), so a manual start is possible at all.
   const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule, manual_start } } as typeof base;
   const updateDemo = updateReady ? { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" } : null;
-  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo, updateReady }));
+  // The owner reads this page: they may update.
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo, updateReady, viewerCanUpdateConnectors: true }));
   const document = new JSDOM(html).window.document;
   const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again|Retry sync)\b/.test(node.textContent?.trim() ?? ""));
   return { document, manualStarts, text: document.body.textContent ?? "" };

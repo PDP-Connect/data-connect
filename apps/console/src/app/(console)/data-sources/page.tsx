@@ -182,9 +182,11 @@ export default async function RecordsIndexPage({
 
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
-  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false }));
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset(), updateReadyFor });
-  const updatesReady = !(await personMayChangeInstall()) ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
+  // Updating a data source changes it for everyone on the install: only a person who may do that is offered it, here and in each row.
+  const viewerCanUpdateConnectors = await personMayChangeInstall();
+  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
+  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset(), updateReadyFor, viewerCanUpdateConnectors });
+  const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
   // the records-poller mount invariant.

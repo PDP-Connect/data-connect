@@ -45,6 +45,7 @@ import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
+import { personMayChangeInstall } from "./settings/owner-sessions-data.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
@@ -204,7 +205,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       hrefs: HREFS,
       now,
       reloadHref: reloadHref(params),
-      updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false })),
+      updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })),
+      viewerCanUpdateConnectors: await personMayChangeInstall(),
     },
   };
 }

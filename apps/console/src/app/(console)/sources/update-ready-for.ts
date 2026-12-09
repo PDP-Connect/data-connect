@@ -15,12 +15,13 @@ interface PackageRead extends PackageRowsInput {
 }
 
 /**
- * The connectors with an update ready, by the Settings packages table's own rule (`PackageRow.canUpdate`). A catalog
- * that is not fresh or an inventory that is incomplete answers "unknown", not "none".
+ * The connectors with an update for the person to make: one the Settings packages table offers (`PackageRow.canUpdate`,
+ * never a skipped release) that waits for the person (`PackageRow.needsYou`: not one that installs on its own). The source
+ * page's own update reads the same rule. A catalog that is not fresh or an inventory that is incomplete answers "unknown", not "none".
  */
 export function updateReadyFromPackages(read: PackageRead): UpdateReadyFor | undefined {
   if (read.catalogNotFresh || read.catalogTransientlyUnavailable || read.packageInventoryIncomplete) return undefined;
-  const ready = new Set(buildPackageRows(read).filter((row) => row.canUpdate).flatMap((row) => [connectorLookupKey(row.connectorId), connectorLookupKey(row.connectorKey)]));
+  const ready = new Set(buildPackageRows(read).filter((row) => row.canUpdate && row.needsYou).flatMap((row) => [connectorLookupKey(row.connectorId), connectorLookupKey(row.connectorKey)]));
   return (connectorId) => ready.has(connectorLookupKey(connectorId));
 }
 

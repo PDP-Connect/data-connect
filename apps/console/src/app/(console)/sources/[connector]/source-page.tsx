@@ -117,6 +117,8 @@ import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
+import { readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
+import { readUpdateReadyFor } from "../update-ready-for.ts";
 import {
   pauseConnectionAction,
   resumeConnectionAction,
@@ -512,7 +514,8 @@ export default async function ConnectorPage({
     }
   }
   // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
-  const updates = practiceModel || !(await personMayChangeInstall())
+  const viewerCanUpdateConnectors = practiceModel ? true : await personMayChangeInstall();
+  const updates = practiceModel || !viewerCanUpdateConnectors
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
@@ -521,7 +524,10 @@ export default async function ConnectorPage({
       );
   // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
   const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
-  const updateReady = updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null;
+  // A person who may not update is still told when one is ready, by the same rule Home and the list read, so they can ask an admin.
+  const updateReady = updates
+    ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
+    : practiceModel ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
@@ -538,6 +544,7 @@ export default async function ConnectorPage({
       updateDemo={updateDemo}
       updates={updates}
       updateReady={updateReady}
+      viewerCanUpdateConnectors={viewerCanUpdateConnectors}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
@@ -772,6 +779,7 @@ export function ConnectorPageView({
   updateDemo,
   updates,
   updateReady,
+  viewerCanUpdateConnectors = false,
   practiceState,
   offset=0,
   zone=0,
@@ -791,6 +799,8 @@ export function ConnectorPageView({
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
   /** An update is ready for this source's connector, when its newest stop needs one. Absent when not read. */
   updateReady?: boolean;
+  /** Whether the person reading may update connectors for everyone (`personMayChangeInstall`). Absent means no. */
+  viewerCanUpdateConnectors?: boolean;
   practiceState?: string;
   offset?:number;
   /** The person's own zone (named when the browser reported one); dates on this page are on that day. */
@@ -889,7 +899,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   // The status words decide whether any manual start is offered; this page adds none of its own against them.
   const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
