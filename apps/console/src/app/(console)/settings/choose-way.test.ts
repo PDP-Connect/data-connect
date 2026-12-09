@@ -270,7 +270,7 @@ test("the two ngrok passthrough ways have distinct plain names and facts", () =>
   assert.equal(tls.title, "ngrok encrypted web address");
   assert.equal(tls.line, "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.");
   assert.equal(tcp.title, "ngrok network address");
-  assert.equal(tcp.line, "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.");
+  assert.equal(tcp.line, "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. Whether the connection stays encrypted on the way is not known.");
 });
 
 test("a missing prerequisite the owner can supply during setup does not block the way", () => {
