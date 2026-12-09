@@ -1,2 +1,0 @@
-# Files in home-components that still break "rel-time". Delete a line when its file is fixed; never add one.
-apps/console/src/app/design-system/page.tsx

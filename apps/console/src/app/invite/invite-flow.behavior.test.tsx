@@ -8,7 +8,12 @@ import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000, recoveryKit: "saved-sign-ins" };
+const preview = {
+  name: "Maya",
+  invitedBy: "Sam",
+  expiresAt: Date.parse("2000-01-20T12:00:00Z") / 1000,
+  recoveryKit: "saved-sign-ins",
+};
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy3 = /signed in as Sam/;
@@ -123,6 +128,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
+      assert.match(container.textContent ?? "", /This invite expires on Jan 2[01], 2000\./);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
       assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so they may be able to get at what it stores/);
@@ -735,15 +741,6 @@ test("a refused password or a taken name does not use up the invite, and only su
         assert.doesNotMatch(again.textContent ?? "", /SYNTHETIC-RECOVERY-CODE/);
       });
       assert.equal(calls.length, before);
-    }
-  );
-});
-
-test("the intro says when the invite expires", async () => {
-  await withInvite(
-    () => Response.json({ ...preview, expiresAt: Date.UTC(2026, 11, 11, 12) / 1000 }),
-    (container) => {
-      assert.match(container.textContent ?? "", /This invite expires on (December 11, 2026|11 December 2026)\./);
     }
   );
 });

@@ -396,7 +396,7 @@ test("the turn-on card shows unreadable route and step disclosures, open, above 
           /People can reach the sign-in page over the internet\./,
           /The secure connection ends at the service, not at your device\./,
           /These can read your traffic: route-service\./,
-          /These can see when and how much you connect: route-service, connection-operator\./,
+          /These can see when and how much you connect: route-service and connection-operator\./,
         ],
         // The cost summary is a leftover sentence: it lives in Details, one click away.
         cardWords: [/There is no charge/] },

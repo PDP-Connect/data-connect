@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { SpineEvent } from "../lib/ref-client.ts";
 import { approvalAppName, humanizeFieldLabel, traceRowLabel } from "@pdpp/display";
 import type { TraceSummary } from "../lib/ref-client.ts";
@@ -61,7 +63,7 @@ export function traceEntryTitle(
  * whole entry, so it needs every event (`complete`) and exactly one event
  * that served records; otherwise it returns null and the caller says less.
  */
-export function traceEntryReadFacts(events: readonly SpineEvent[], complete: boolean): string | null {
+export function traceEntryReadFacts(events: readonly SpineEvent[], complete: boolean, language = DEFAULT_LANGUAGE): string | null {
   if (!complete) {
     return null;
   }
@@ -99,7 +101,7 @@ export function traceEntryReadFacts(events: readonly SpineEvent[], complete: boo
   }
 
   if (!(source || stream)) {
-    return `${count.toLocaleString()} ${count === 1 ? "record" : "records"}`;
+    return countWords(count, { one: "record", other: "records" }, language);
   }
-  return [count.toLocaleString(), source, stream ?? "records"].filter(Boolean).join(" ");
+  return [formatCount(count, language), source, stream ?? "records"].filter(Boolean).join(" ");
 }

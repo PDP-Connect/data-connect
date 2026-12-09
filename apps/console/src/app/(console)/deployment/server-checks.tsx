@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
@@ -19,22 +20,24 @@ import {
   type ServerInputs,
   storageBackendRow,
 } from "../components/deployment-readiness-rows.ts";
-import { Button, buttonClass } from "../components/button.tsx";
+import { Button } from "../components/button.tsx";
 
 export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
   if (technical) return <TechnicalServerChecks inputs={inputs} />;
   return <PlainServerChecks inputs={inputs} practice={practice} desktop={desktop} />;
 }
 function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs; desktop: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
+  const { language } = usePersonDate();
   const address = useBrowserOrigin();
   const probe = useRefreshTokenProbe(Boolean(practice));
-  return <ServerChecksView rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop)} />;
+  return <ServerChecksView rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
 }
 export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
+  const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
   return (
     <>
-      <p className="rr-g-verdict" role="status">{checksHeadline(rows)}</p>
+      <p className="rr-g-verdict" role="status">{checksHeadline(rows, language)}</p>
       <RowGroup label="Checks">
         {rows.map((row) => {
           const needsYou = row.status === "error" || row.status === "warn";
@@ -129,9 +132,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
       <span className={`rr-g-text-small ${state.tone}`}>{state.label}</span>
       {row.action ? (
         <div className="sm:col-start-2">
-          <button className={buttonClass({ className: "w-fit", tone: "outlined" })} onClick={row.action.onClick} type="button">
+          <Button className="w-fit" tone="outlined" onClick={row.action.onClick} type="button">
             {row.action.label}
-          </button>
+          </Button>
         </div>
       ) : null}
       <details className="sm:col-start-2">
