@@ -33,7 +33,8 @@ export type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null 
 export interface ReviewedConsentInput {
   readonly client?: PendingApprovalClient | null;
   /** True when the approvals list could not be read, as opposed to the request not being on it. */
-  readonly clientUnreadable?: boolean;
+  /** The page could not check who is asking (see requestIdentityUnreadable). */
+  readonly identityUnreadable?: boolean;
   readonly connectorIcons: ConnectorIconMap;
   readonly detail: ConsentApprovalReview;
   readonly nameSource: AppSourceNamer;
@@ -82,7 +83,9 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     return null;
   }
   const display = detail.consent_display;
-  const givenName = input.client?.display_name ?? artifact.client.client_display?.name;
+  // The saved review still holds the name the request gave. That is not a successful check of who is asking, so
+  // nothing on the page presents it as one.
+  const givenName = input.identityUnreadable ? undefined : input.client?.display_name ?? artifact.client.client_display?.name;
   const appName = pendingApprovalAppName(givenName, "This app");
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
@@ -145,7 +148,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
-      nameNotice: givenName?.trim() ? null : unknownAppName,
+      nameNotice: input.identityUnreadable || givenName?.trim() ? null : unknownAppName,
       policyLinks,
       returnTo: input.client?.return_host ?? null,
       trust,
@@ -165,7 +168,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: input.clientUnreadable && !input.client ? couldNotCheckWhoIsAsking : "",
+      askingNote: input.identityUnreadable ? couldNotCheckWhoIsAsking : "",
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,

@@ -85,13 +85,13 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
-        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        name={need.heading ?? (need.kind === "approval" ? `${need.name} is asking to read your data` : need.name)}
         second={<>{second}
           {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
   );
 }

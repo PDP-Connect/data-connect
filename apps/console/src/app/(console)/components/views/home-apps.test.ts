@@ -76,6 +76,23 @@ for (const identity of [
   });
 }
 
+test("Home names no app above a request whose app could not be checked", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  // The request names an app, but the list carried no facts about it.
+  const data = buildHomeViewModel({
+    ...inputs,
+    approvals: [{ ...approval, client: null, client_id: "field-journal" }],
+    language: "en-US",
+  });
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  assert.ok(html.includes("Could not check who is asking."), html);
+  assert.ok(html.includes("An app is asking to read your data"), "the heading claims no name");
+  assert.ok(html.includes('aria-label="Review this request"'), "the Review link claims no name");
+  assert.doesNotMatch(html, /Field Journal|field-journal is asking|aria-label="Review (?!this request)/);
+});
+
 // First-answer brief Part C: name the group and show the sources an app can read.
 test("Home shows three app names and reading times, then links to the remaining apps", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });

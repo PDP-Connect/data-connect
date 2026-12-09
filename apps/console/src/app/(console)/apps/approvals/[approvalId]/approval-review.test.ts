@@ -9,6 +9,7 @@ import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implem
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
+import { requestIdentityUnreadable } from "../../request-identity.ts";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -88,8 +89,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, identityUnreadable = false, technical = false, canAllow = true): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, identityUnreadable, confirm, denyAction: noAction, detail, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -220,8 +221,9 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.notEqual(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), text(render(other, false, named("Desk Helper"))));
   // An app that gave no name is not given one.
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named(null))), /gave no name/);
-  // A name the page could not read says so, with the id from the exact request.
-  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, true));
+  // An owner-device request carries no app facts by design, so it is never "could not check", even when the list failed.
+  assert.equal(requestIdentityUnreadable({ client: null, client_id: OWNER_DEVICE_REQUEST.client_id, kind: OWNER_DEVICE_REQUEST.kind }, true), false);
+  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, false));
   assert.match(unread, /An app that gave no name\./);
   assert.match(unread, /client_dev/);
 });
@@ -324,6 +326,12 @@ test("a single-source review whose client could not be read names no app and no 
   const html = visibleMarkup(render(consent(), false, null, true));
   assert.match(html, /Could not check who is asking\./);
   assert.doesNotMatch(html, /Says it is|Concert Finder is asking|No address given|go back to|verified at/);
+  // Nothing else on the page presents the request's own name as if it had been checked.
+  assert.doesNotMatch(html, /Concert Finder/, "no place names the app: headline, purpose, copies, retention");
+  assert.match(html, /<h1[^>]*>This app wants to read /, "the headline names no app");
+  const withApp = render(consent(), false, null, false);
+  assert.match(withApp, /aria-label="Allow Concert Finder"/, "a checked request names the app on Allow");
+  assert.match(render(consent(), false, null, true), /aria-label="Allow this app"/, "an unchecked request does not");
   assert.doesNotMatch(html.replace(/Could not check who is asking\./g, ""), /Could not check who is asking/);
 });
 

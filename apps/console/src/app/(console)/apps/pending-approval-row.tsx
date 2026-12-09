@@ -11,7 +11,8 @@ import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
-import { pendingClientIdentity, requestIdentityUnreadable } from "./app-access-words.ts";
+import { pendingClientIdentity } from "./app-access-words.ts";
+import { requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
 /** Queue row only. It can route to review or deny; grant issuance is absent. */

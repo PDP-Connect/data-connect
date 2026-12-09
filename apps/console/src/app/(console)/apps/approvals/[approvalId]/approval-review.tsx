@@ -267,7 +267,7 @@ export function ApprovalReview({
   error,
   technical = false,
   client,
-  clientUnreadable = false,
+  identityUnreadable = false,
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   connectorManifests = [],
@@ -284,8 +284,8 @@ export function ApprovalReview({
   technical?: boolean;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
-  /** True when the approvals list could not be read, as opposed to the request not being on it. */
-  clientUnreadable?: boolean;
+  /** The page could not check who is asking (requestIdentityUnreadable): no name or address is presented as checked. */
+  identityUnreadable?: boolean;
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   connectorManifests?: readonly ConnectorManifest[];
@@ -313,7 +313,7 @@ export function ApprovalReview({
     }
     // One design for choosing and reviewing: a single-source request is the consent screen in review
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
-    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    const reviewed = reviewedConsent({ client, connectorIcons, detail, identityUnreadable, nameSource });
     if (reviewed) {
       return (
         <>
@@ -334,7 +334,7 @@ export function ApprovalReview({
   }
   const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
   const appName = pendingApprovalAppName(givenName, "This app");
-  const identity = pendingClientIdentity(givenName ?? null, client, detail.kind === "consent" && clientUnreadable && !client);
+  const identity = pendingClientIdentity(givenName ?? null, client, identityUnreadable);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
