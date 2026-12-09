@@ -893,7 +893,7 @@ test("both single-source pages show the five facts before Allow", async () => {
     const before = String(response.body).replace(/<details\b[\s\S]*?<\/details>/gu, "").split(/<button[^>]*>Allow<\/button>/u);
     assert.equal(before.length, 2);
     const visible = before[0]!.replace(/<[^>]*>/gu, " ");
-    for (const word of [approvalLabels.read, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("Listening Tools"), unverifiedAppWarning]) {
+    for (const word of [approvalLabels.read, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("This app"), unverifiedAppWarning]) {
       assert.ok(visible.includes(word), word);
     }
     for (const fact of [/Listening Tools/, /Spotify/, /Saved tracks/i, /may keep what it has already read/]) {
@@ -933,7 +933,7 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
     const visible = String(response.body).split(/<button[^>]*>Allow<\/button>/u)[0]!
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
     const expected = [client.client_display.name, approvalLabels.duration,
-      approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("Listening Tools"),
+      approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("This app"),
       approvalLabels.read, "Spotify", "Personal", "Saved tracks",
       "Fields: Artist", "1 specific record", "Jan 1, 2026", "Work", "Playlists"];
     let previous = -1;
@@ -994,7 +994,8 @@ test("the staged batch summary updates mixed durations and retention after exclu
 
 test("the server page states the app's purpose as the console does, falling back to its purpose code", async () => {
   const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
-  const app = "example-client";
+  // The client is not verified, so the purpose sentence says "This app", as the headline says "An app".
+  const app = "This app";
   const coded = structuredClone(PENDING);
   const described = structuredClone(PENDING);
   assert.ok(coded.review?.version === "reference.approval-review.v1" && described.review?.version === "reference.approval-review.v1");
@@ -1010,4 +1011,5 @@ test("the server page states the app's purpose as the console does, falling back
   assert.doesNotMatch(facts(PENDING), /says it wants your data|says: |data_access/);
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
+  assert.doesNotMatch(facts(described), /example-client says/, "the claimed name is not the subject of the purpose sentence");
 });

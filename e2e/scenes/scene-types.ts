@@ -256,7 +256,13 @@ export interface ScenePage {
    * sources, with a decision bar that pins only when it fits. `requireAllowEnabled` marks a scene that has
    * selected data and must exercise the enabled Allow button.
    */
-  readonly approvalOrder?: { readonly mode: "picker" | "review" | "pinned-review"; readonly sources: number; readonly requireAllowEnabled?: true }
+  readonly approvalOrder?: {
+    readonly mode: "picker" | "review" | "pinned-review"
+    readonly sources: number
+    readonly requireAllowEnabled?: true
+    /** The sources are one service's accounts named "<prefix> 1" to "<prefix> N": check order, counts, service head and search. */
+    readonly parity?: { readonly accountPrefix: string; readonly sources: number }
+  }
   /**
    * Chat questions to type, one after another, waiting for each answer. Runs only when `SCENES_ASK_E2E=1`
    * is set and the console was built with `NEXT_PUBLIC_ASK_E2E=1`: the answers then come from the scripted

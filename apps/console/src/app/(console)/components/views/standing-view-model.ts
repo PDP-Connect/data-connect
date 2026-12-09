@@ -7,7 +7,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity, requestIdentityUnreadable } from "../../apps/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -117,10 +118,14 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** The row's own heading when it must not name the app, because who is asking could not be checked. */
+  heading?: string;
   /** How this app identified itself, as sentences, separate from its name and the Review label. */
   identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
+  /** The Review link's name when it must not name the app. */
+  reviewLabel?: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
@@ -316,13 +321,17 @@ function approvalRow(
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
-  const identity = pendingClientIdentity(name, approval.client, requestIdentityUnreadable(approval));
+  const unreadable = requestIdentityUnreadable(approval);
+  const identity = pendingClientIdentity(name, approval.client, unreadable);
+  // A name the app gave about itself is a heading only when DataConnect vouches for the app (the same rule the approval pages use).
+  const unnamed = approval.kind === "consent" && pendingClientHeadlineName(name, approval.client, unreadable) === null;
   return {
     actionHref: review,
     actionLabel: "Review",
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
       : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
+    ...(unnamed ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
@@ -332,6 +341,10 @@ function approvalRow(
     syncNote: null,
   };
 }
+
+/** Where DataConnect does not vouch for the app (the name is only what it said, or could not be checked), these words name no app. */
+const UNCHECKED_ASKING_HEADING = "An app is asking to read your data";
+const UNCHECKED_REVIEW_LABEL = "Review this request";
 
 const HOME_NEEDS_LIMIT = 4;
 const HOME_SOURCE_LIMIT = 5;
