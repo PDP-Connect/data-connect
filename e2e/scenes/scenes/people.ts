@@ -190,25 +190,33 @@ export const peopleScenes = [
       },
       {
         // The check gave the removed data source back on its own: last, in the archived group, never offered a sync.
-        absent: ["Sync now"],
-        also: ["These data sources no longer sync."],
+        // It is named by its service alone, never by a date or a number, and gives no live Steam account a number. A live
+        // account may still show its own date, so only numbers are forbidden page-wide. Its line under the name says
+        // where it came from, then what it saved.
+        absent: ["Sync now", "Account 1", "Account 2"],
+        also: [
+          "These data sources no longer sync.",
+          { in: "Archived · 1", text: "Steam" },
+          { in: "Archived · 1", text: "Saved from a data source that was removed." },
+        ],
         expect: "Archived · 1",
         heading: "Data sources",
         name: "before-invite-unowned-removed-source",
         path: "/data-sources",
       },
       {
-        // Its own page: which apps can read it, and no app offered, since the approval chooser does not offer it yet.
-        absent: ["Sync now", "Connect an app"],
-        also: ["No app can read this."],
+        // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
+        absent: ["Sync now", "No app can read this yet."],
+        also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
         path: "/data-sources/{conn:removed}",
       },
       {
-        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's.
-        absent: ["Archived", "Saved from a data source that was removed."],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1"],
+        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
+        // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
+        absent: ["Archived", "Saved from a data source that was removed.", "Account 1", "Account 2"],
+        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",
