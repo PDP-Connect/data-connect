@@ -286,7 +286,9 @@ test("a single connected app shows its origin and verification line", () => {
   const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", place: "only.example", verified: false };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
-  assert.ok(html.includes("only.example · Identity not verified"));
+  // As on Apps: the row says where the app is, and no "not verified" label.
+  assert.ok(html.includes("only.example"));
+  assert.doesNotMatch(html, /Identity not verified|not verified/);
 });
 
 test("same-name grants do not prove the selected assistant is connected", () => {
@@ -297,7 +299,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   }));
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
-  assert.match(html, /Apps listed as ChatGPT/);
+  assert.match(html, /Apps that say they are ChatGPT/);
   assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/apps/${app.hrefId}`));
@@ -455,7 +457,7 @@ test("a local return address is omitted from the access row while its identity w
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   const row = html.match(new RegExp(`<a[^>]+href="/apps/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
   assert.ok(row);
-  assert.ok(row.includes("Identity not verified"));
+  assert.ok(!row.includes("not verified"));
   assert.ok(!row.includes("this computer"));
 });
 

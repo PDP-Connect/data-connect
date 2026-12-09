@@ -43,6 +43,11 @@ test("an approved outcome after a fresh load shows its questions and access row"
   assert.ok(html.includes("Which of my games have I never played?"), html);
   assert.ok(html.includes(">Copy<"), html);
   assert.ok(html.includes('href="/apps/grant-example"'), html);
+  // One name for the app that answered: the steps name it as the headline does, not the assistant chosen for the instructions.
+  assert.ok(html.includes("Add DataConnect in Example"), html);
+  assert.ok(html.includes("Choose what Example may read"), html);
+  assert.ok(html.includes("Example can read"), html);
+  assert.doesNotMatch(html, /(?:Add DataConnect in|Choose what) Claude Code/);
 });
 test("a waiting request keeps the existing setup page", () => {
   const props = { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" } as const, apps: [], appId: "claude-code" };

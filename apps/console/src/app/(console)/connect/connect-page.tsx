@@ -135,7 +135,8 @@ export function ConnectView({
       <Row
         key={app.hrefId}
         name={accessSummary(app) || "Review access"}
-        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        // As on Apps (R15): an app is named by what it said about itself, with no "not verified" label.
+        second={place}
         href={`/apps/${encodeURIComponent(app.hrefId)}`}
       />
     );
@@ -171,8 +172,9 @@ export function ConnectView({
   const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
+    // Once an app has answered, the page names it one way: by what it said about itself.
+    { title: `Add DataConnect in ${readApp.name}`, state: "done" },
+    { title: `Choose what ${readApp.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
@@ -376,7 +378,7 @@ export function ConnectView({
         </>
       ) : <Steps steps={steps} />}
       {namedApps.length ? (
-        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps that say they are ${assistant.name}`}>
           {namedApps.map(accessRow)}
         </RowGroup>
       ) : null}
