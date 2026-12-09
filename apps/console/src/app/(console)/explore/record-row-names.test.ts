@@ -284,10 +284,45 @@ test("every lens names a removed data source's records once, whole: the timeline
   }]));
   const removed = { home: "Steam (removed)", explore: "Steam (removed)" };
   const named = { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)" };
-  for (const [lens, params] of [["timeline", {}], ["date range", { since: "2026-12-01", until: "2026-12-10" }], ["search", { q: "game" }]] as const) {
-    const { feed } = await assembleExplorerData(params, data, "https://rs.test");
+  const hits = { data: sources.map(source => ({ connection_id: source.connection_id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${source.connection_id}`, retrieval_mode: "hybrid", stream: "owned_games" })), has_more: false, object: "list" };
+  const hybrid = new Proxy(data as object, { get: (target, name) => name === "isHybridRetrievalAdvertised" ? async () => true : name === "searchRecordsHybrid" ? async () => hits : (target as Record<string | symbol, unknown>)[name] }) as never;
+  for (const [lens, params, source] of [["timeline", {}, data], ["date range", { since: "2026-12-01", until: "2026-12-10" }, data], ["keyword search", { q: "game" }, data], ["hybrid search", { q: "game" }, hybrid]] as const) {
+    const { feed } = await assembleExplorerData(params, source, "https://rs.test");
     const named_ = lines(feed);
     assert.deepEqual({ removed: named_["steam-removed"], named: named_["steam-named"] }, { removed, named }, `${lens}: ${JSON.stringify(named_)}`);
     assert.deepEqual(named_["steam-live"], { home: "Steam · added Jan 1", explore: "Steam · added Jan 1" }, `${lens}: the live account once, by its own label`);
+  }
+});
+
+test("a row on a paged Explore view is named from its own connection, never a sibling of its service on the page", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"], ...extra });
+  const live = steam("steam-live", { connection_account_label: "added Jan 1" });
+  const archived = steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" });
+  const unreadable = "steam-unreadable";
+  const at = "2026-12-05T10:00:00Z";
+  const row = (id: string) => ({ ...record("steam", "owned_games", `game-${id}`, { appid: id, name: "A game" }, at), connector_instance_id: id });
+  const world = (page: typeof live, offPage: typeof live) => new Proxy({
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    // The rail reads one page of sources; an exact read by id reaches any of them.
+    listConnectorSummaries: async (options: { connectionRouteId?: string }) => options.connectionRouteId === undefined
+      ? { data: [page], has_more: true, next_cursor: "page-2", object: "list" }
+      : options.connectionRouteId === unreadable ? Promise.reject(new Error("unavailable"))
+      : { data: [page, offPage].filter(source => source.connection_id === options.connectionRouteId), has_more: false, object: "list" },
+    // The merged timeline is not limited to the rail's page; Upcoming carries the off-page source too.
+    listExploreTimeline: async () => ({ data: [row(page.connection_id), row(offPage.connection_id), row(unreadable)], has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at, upcoming: [row(offPage.connection_id)], upcoming_total: 1 }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ")]));
+  for (const [page, offPage] of [[archived, live], [live, archived]] as const) {
+    const result = await assembleExplorerData({}, world(page, offPage), "https://rs.test");
+    assert.deepEqual(named(result.feed), {
+      "steam-live": "Steam · added Jan 1",
+      "steam-named": "Steam · scene-account (removed)",
+      // Its facts could not be read: the service only, never a sibling's account or "(removed)".
+      [unreadable]: "Steam",
+    }, `rail page holds ${page.connection_id}`);
+    assert.deepEqual(named(result.upcoming), { [offPage.connection_id]: offPage === live ? "Steam · added Jan 1" : "Steam · scene-account (removed)" }, "Upcoming is named the same way");
   }
 });
