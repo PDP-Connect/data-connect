@@ -2634,6 +2634,10 @@ async function queryPostgresRecordPage({
   }
   const dir = order === "asc" ? "ASC" : "DESC";
   const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
+  // Person scope: the connection this read names is chosen by the route before the read runs.
+  // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
+  // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
+  // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
   async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number) {
     const rows: PgRow[] = [];
     const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");

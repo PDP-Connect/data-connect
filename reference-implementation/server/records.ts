@@ -4185,6 +4185,10 @@ function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effe
   return { whereBinds, whereParts };
 }
 
+// Person scope: the connection this read names is chosen by the route before the read runs.
+// `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
+// `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
+// placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
 function fetchSqlitePlacementPage({
   connectorInstanceId, stream, effective, manifestStream, manifestStreams,
   browseText, compiledFilters = [], cursorPosition, limit, order,
