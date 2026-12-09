@@ -1227,7 +1227,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-            {dataSourceCount ? <div className={styles.listHeading}><span className="pdpp-caption" data-approval-source-count="">{dataSourceCount}</span></div> : null}
+            {dataSourceCount ? <div className={styles.listHeading}><span className={styles.sourceCount} data-approval-source-count="">{dataSourceCount}</span></div> : null}
             {noMatch}
             {services.map(([service, accounts]) => (
               <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>

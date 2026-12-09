@@ -700,6 +700,7 @@
 .streamList { border-left: var(--scale-1) solid var(--border); margin-left: 38px; padding-left: var(--scale-16); }
 .streamList[hidden] { display: none; }
 .listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--scale-8); }
+.sourceCount { color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); }
 .limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }
 
 .page :global(button) { min-width: var(--scale-44); }
