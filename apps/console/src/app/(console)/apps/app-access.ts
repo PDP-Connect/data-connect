@@ -400,7 +400,7 @@ export function groupGrantAccessByApp(
   for (const registration of registrations) {
     // The console and the owner key are the person's own, not apps: no list of apps has them.
     if (isInternalOwnerClient(registration.client_id)) continue;
-    const suppliedName = registration.client_name.trim();
+    const suppliedName = registration.client_name?.trim() ?? "";
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
     const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
