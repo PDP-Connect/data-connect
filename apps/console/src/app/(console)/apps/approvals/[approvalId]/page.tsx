@@ -81,13 +81,19 @@ export default async function ApprovalReviewPage({
     detail.approval_id === approvalId && (listed === null || (listed.approval_id === detail.approval_id && listed.kind === detail.kind));
   const detailClientId = detail.kind === "consent" ? detail.approval_review.client.client_id : detail.client_id;
   const client = requestsAgree && listed?.client_id === detailClientId ? listed.client ?? null : null;
+  // Who is asking is read from the listed row's own facts: a row that names an app but carries none, or a list that
+  // could not be read at all, means the check could not be made.
+  const identityUnreadable = requestIdentityUnreadable(
+    listed ? { client: listed.client ?? null, client_id: listed.client_id, kind: listed.kind } : { client: null, client_id: null, kind: detail.kind },
+    clientListFailed,
+  );
   const now = currentTime();
   return (
     <RecordroomShellWithPalette>
       <ApprovalReview
         approveAction={approveReviewedPendingApprovalAction}
         client={client}
-        identityUnreadable={requestIdentityUnreadable({ client, client_id: detailClientId, kind: detail.kind }, clientListFailed)}
+        identityUnreadable={identityUnreadable}
         confirm={!query.approval_error && query.confirm === "1"}
         connectorDetailsUnavailable={connectorDetailsUnavailable}
         connectorIcons={connectorIcons}
