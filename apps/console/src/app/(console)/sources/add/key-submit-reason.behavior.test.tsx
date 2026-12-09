@@ -109,9 +109,64 @@ test("a capture where a blank submit is valid is never greyed", async () => {
   });
 });
 
-test("when no field is individually required there is nothing to name and the submit stays live", async () => {
-  await mounted([spec("user", "Username", false), spec("pass", "Password", false, { secret: true, type: "password" })], false, async (c) => {
+test("when no field is individually required, one secret box must still be filled, and the submit names them", async () => {
+  await mounted([spec("user", "Username", false), spec("pass", "Password", false, { secret: true, type: "password" }), spec("key", "API key", false, { secret: true, type: "password" })], false, async (c) => {
+    assert.equal(submit(c).disabled, true);
+    assert.equal(reasonOf(c), "Fill in Password or API key first.");
+    await type(c, "key", "synthetic-key");
     assert.equal(submit(c).disabled, false);
     assert.equal(reasonOf(c), null);
+  });
+});
+
+test("an optional capture is live while blank, then waits for its required boxes once one box is filled", async () => {
+  await mounted(MIXED, true, async (c) => {
+    await type(c, "note", "work");
+    assert.equal(reasonOf(c), "Fill in Server address first.");
+    await type(c, "note", "");
+    assert.equal(submit(c).disabled, false);
+  });
+});
+
+async function mountedOptionalSignIn(run: (c: HTMLElement) => Promise<void>) {
+  const { createRoot } = await import("react-dom/client");
+  const { OptionalSignIn } = await import("./credential-fields.tsx");
+  const { SubmitButton } = await import("./submit-button.tsx");
+  const fields = [spec("email", "Email", true), spec("password", "Password", true, { secret: true, type: "password" })];
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <form>
+          <SubmitButton gate={{ enforced: false, fields, whenChecked: "remember" }}>Connect</SubmitButton>
+          <OptionalSignIn checkboxName="remember" fields={fields} home="server" name="Example" />
+        </form>,
+      ),
+    );
+    await run(container);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+}
+
+test("the optional sign-in on Connect: live until one box is typed, then names the missing box, live again when unticked", async () => {
+  await mountedOptionalSignIn(async (c) => {
+    assert.equal(submit(c).disabled, false);
+    const tick = c.querySelector<HTMLInputElement>('input[name="remember"]')!;
+    await act(async () => tick.click());
+    assert.equal(submit(c).disabled, false, "ticked but nothing typed is a blank submission");
+    await type(c, "email", "someone@example.test");
+    assert.equal(submit(c).disabled, true);
+    assert.equal(reasonOf(c), "Fill in Password first.");
+    await act(async () => tick.click());
+    assert.equal(submit(c).disabled, false, "unticked: the boxes are not sent, so nothing is needed");
+    assert.equal(reasonOf(c), null);
+    await act(async () => tick.click());
+    await type(c, "email", "someone@example.test");
+    await type(c, "password", "synthetic-secret");
+    assert.equal(submit(c).disabled, false);
   });
 });

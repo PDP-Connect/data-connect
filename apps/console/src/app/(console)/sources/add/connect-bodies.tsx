@@ -22,7 +22,7 @@ import {
 import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
-import { SubmitButton } from "./submit-button.tsx";
+import { SubmitButton, type SubmitGate } from "./submit-button.tsx";
 import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
@@ -55,6 +55,12 @@ export interface SignInCapture {
   readonly checkboxName: string;
   readonly fields: readonly CredentialFieldSpec[];
   readonly required: boolean;
+}
+
+/** The boxes the sign-in form still waits for: a required capture always, an optional one only once the save box is ticked and one box filled. */
+function signInGate(capture: SignInCapture | null): SubmitGate | undefined {
+  if (!capture) return undefined;
+  return capture.required ? { enforced: true, fields: capture.fields } : { enforced: false, fields: capture.fields, whenChecked: capture.checkboxName };
 }
 
 /** Sign-in services (Amazon, Chase, ...). `repairConnectionId` reconnects an account that exists. */
@@ -121,7 +127,7 @@ export function SignInConnectBody({
                     {capture?.required ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                     <p className="rr-g-second">{signInCopy.lead(name)}</p>
                     <div>
-                      <SubmitButton>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
+                      <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
                     {capture && !capture.required ? (
                       <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} home={dataHome()} name={name} />

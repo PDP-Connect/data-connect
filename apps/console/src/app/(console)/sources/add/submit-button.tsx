@@ -20,9 +20,11 @@ export function SubmitButton({ children, gate }: { children: ReactNode; gate?: S
 
 /** The fields a form needs before it can be sent: the same ones the browser would refuse an empty submit for. */
 export interface SubmitGate {
-  /** False when a blank submission is valid, so no field is needed. */
+  /** False when a blank submission is valid; once any field has a value the form needs its required fields. */
   enforced: boolean;
   fields: readonly CredentialFieldSpec[];
+  /** The name of a checkbox in the same form that turns the fields on: while it is unchecked they are not sent, so they count as empty. */
+  whenChecked?: string;
 }
 
 // What the page first draws: only a non-secret field's saved default is a value.
@@ -31,20 +33,26 @@ const startingValue = (fields: readonly CredentialFieldSpec[]) => (name: string)
   return field && !field.secret ? (field.defaultValue ?? "") : "";
 };
 
+const checked = (form: HTMLFormElement, name: string) => {
+  const control = form.elements.namedItem(name);
+  return control instanceof HTMLInputElement && control.checked;
+};
+
 /** Greyed with one line saying which field it waits for; the form, its fields and what it sends are unchanged. */
 function GatedSubmit({ children, gate }: { children: ReactNode; gate: SubmitGate }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const reasonId = useId();
   const [waitingFor, setWaitingFor] = useState(() =>
-    firstEmptyRequiredField(gate.fields, startingValue(gate.fields), gate.enforced),
+    gate.whenChecked ? null : firstEmptyRequiredField(gate.fields, startingValue(gate.fields), gate.enforced),
   );
   useEffect(() => {
     const form = wrapper.current?.closest("form");
     if (!form) return;
     const read = () => {
+      const switchedOn = gate.whenChecked === undefined || checked(form, gate.whenChecked);
       const valueOf = (name: string) => {
         const control = form.elements.namedItem(name);
-        return control instanceof HTMLInputElement ? control.value : "";
+        return switchedOn && control instanceof HTMLInputElement ? control.value : "";
       };
       setWaitingFor(firstEmptyRequiredField(gate.fields, valueOf, gate.enforced));
     };
@@ -55,7 +63,7 @@ function GatedSubmit({ children, gate }: { children: ReactNode; gate: SubmitGate
       form.removeEventListener("input", read);
       form.removeEventListener("change", read);
     };
-  }, [gate.enforced, gate.fields]);
+  }, [gate.enforced, gate.fields, gate.whenChecked]);
   return (
     <div className="rr-g-stack" ref={wrapper}>
       <Submit reasonId={waitingFor ? reasonId : undefined}>{children}</Submit>
