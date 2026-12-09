@@ -13,6 +13,7 @@ import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionab
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
+import * as practice from "./source-page-practice.ts";
 
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -154,6 +155,28 @@ mock.module(new URL("./source-update-view-model.ts", import.meta.url).href, {
   namedExports: { buildSourceUpdateModel: () => null },
 });
 
+const longAccountName = "avery.long.account.for.workspace@engineering.example.test";
+mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
+  namedExports: {
+    ...practice,
+    buildSourcePracticeModel: (state: string) => {
+      if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
+      const model = practice.buildSourcePracticeModel("other-accounts");
+      const device = buildRecoveryDemoModel(1).sourceInstances[0];
+      assert.ok(model && device);
+      return {
+        ...model,
+        source: { ...model.source, display_name: longAccountName },
+        sourceInstances: [device, {
+          ...device,
+          connector_instance_id: "cin_heading_second",
+          source_instance_id: "src_heading_second",
+        }],
+      };
+    },
+  },
+});
+
 const renderedPage = (async () => {
   const { default: ConnectorPage } = await import("../../data-sources/[connector]/page.tsx");
   return ConnectorPage;
@@ -164,6 +187,18 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   const page = await ConnectorPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo }) });
   return new JSDOM(renderToStaticMarkup(page));
 }
+
+test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+  const { window } = await renderDemo("heading-account-wrap");
+  const header = window.document.querySelector("header.rr-g-page__head");
+  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
+  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
+  assert.ok(account, "the full account is visible under the service title");
+  assert.deepEqual(
+    [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
+    [".", ".", ".", ".", "@", ".", "."],
+  );
+});
 
 function visibleOutsideDetails(dom: JSDOM): string {
   const document = dom.window.document.cloneNode(true) as Document;
@@ -640,11 +675,11 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
 test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
   const one = (await renderDemo("long-account-name")).window.document;
   assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
-  assert.equal(one.querySelector(".rr-g-page__intro"), null, "one connection: nothing under the title");
+  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
   assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
   const two = (await renderDemo("two-accounts")).window.document;
   assert.equal(two.querySelector("h1")?.textContent, "Northwind");
-  assert.equal(two.querySelector(".rr-g-page__intro")?.textContent, "Work", "two connections: the account is the line under the title");
+  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");
   assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");

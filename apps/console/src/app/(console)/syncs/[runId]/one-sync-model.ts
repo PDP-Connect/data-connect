@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { humanizeFieldLabel } from "@pdpp/display";
+import { clockLabel, sentenceDayLabel, personDay, type PersonZone } from "../../history/day-cut.ts";
+import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
@@ -24,6 +26,17 @@ export interface OneSyncModel {
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
   viewerIsRunOwner?: boolean;
 }
+/** The sync's source and clock are separate; a missing source lookup never borrows a sibling's account. */
+export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" | "name" | "connector" | "connection">, zone: PersonZone, language: string, now = Date.now()) {
+  const source = model.currentSource?.presentation ?? sourcePresentationName({
+    id: model.connection ?? "", serviceId: model.connector, service: model.name,
+  });
+  const time = model.at && Number.isFinite(Date.parse(model.at))
+    ? `${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`
+    : null;
+  return { ...source, time };
+}
+
 export function durationWords(started: string | null, completed: string | null): string | null {
   if (!(started && completed)) { return null; }
   const minutes = Math.max(0,Math.round((Date.parse(completed)-Date.parse(started))/60_000));

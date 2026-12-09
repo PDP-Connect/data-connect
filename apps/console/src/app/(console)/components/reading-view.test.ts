@@ -21,7 +21,7 @@ const items: ReadingItem[] = [
   { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "Said by another" },
 ];
 const render = (props: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", sourceName: "ChatGPT", ...props } as never));
+  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", kindSingular: "message", sourceName: "ChatGPT", ...props } as never));
 const at = (html: string, needle: string) => {
   const index = html.indexOf(needle);
   assert.ok(index >= 0, `${needle} is on the page`);

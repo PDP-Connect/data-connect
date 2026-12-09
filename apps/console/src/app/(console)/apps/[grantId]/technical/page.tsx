@@ -26,6 +26,9 @@ export default async function AppTechnicalPage({
     : groupGrantAccessByApp((await listAppAccess()).data);
   const app = apps.find((item) => item.grantIds.includes(decodeURIComponent(grantId)));
   if (!app) notFound();
+  const related = app.presentationIdentity
+    ? apps.filter((candidate) => candidate.presentationIdentity === app.presentationIdentity) : [app];
+  const registrationIds = [...new Set(related.flatMap((candidate) => candidate.clientIds))];
   const selected = query.record && app.grantIds.includes(query.record) ? query.record : decodeURIComponent(grantId);
   const records = [
     {
@@ -38,6 +41,10 @@ export default async function AppTechnicalPage({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage intro="Ids, records and logs for whoever is helping you with a problem." title={`Technical details for ${app.name}`} trail={navTrail("/apps", { href: `/apps/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
+      {registrationIds.length > 0 ? <section aria-labelledby="app-registration-ids">
+        <h2 id="app-registration-ids">Registration IDs</h2>
+        <ul>{registrationIds.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
+      </section> : null}
             <ul className="mb-6 flex flex-wrap gap-3">
         {app.grantIds.map((id) => (
           <li key={id}>
