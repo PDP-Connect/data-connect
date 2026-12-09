@@ -1067,7 +1067,8 @@ test("server picker keeps the five visible facts after closing and filtering two
     select("grant_duration", "24h");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="24h"]')?.checked);
     assert.equal(Array.from(p.form.querySelectorAll('input[name="grant_duration"]:checked')).length, 1, "one list: one choice at a time");
-    assert.ok((p.form.textContent ?? "").includes(approvalCopies(app)));
+    // Nothing vouches for the app, so the sentence says "This app", as the headline says "An app".
+    assert.ok((p.form.textContent ?? "").includes(approvalCopies("This app")));
   } finally {
     await p.close();
   }
