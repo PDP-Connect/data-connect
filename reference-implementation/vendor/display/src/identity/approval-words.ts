@@ -209,13 +209,13 @@ const RECORDED_HOST_PORT = /^(?:\[[^\]]*\]|[^:/]*):(\d+)$/u;
  * may be an origin ("https://example.com:8443") or a host as a URL parser records it ("example.com:8443",
  * "[::1]"). An origin's scheme says which port is usual; a recorded host has already lost its usual port,
  * so any port it still names is said: "notes.example:80" came from https and "notes.example:443" from http.
- * Never a path or query: only the host and port are read.
+ * Never a path or query: only the host and port are read. An address that does not parse is not shown: null.
  */
-export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } {
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } | null {
   const text = address.trim();
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
   const url = URL.parse(hasScheme ? text : `http://${text}`);
-  if (!url || !url.hostname) return { thisComputer: false, host: text };
+  if (!url || !url.hostname) return null;
   if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
   // Parsed as http, a recorded host's own ":80" would be dropped, so its port is read from its text.
   const port = hasScheme ? url.port : RECORDED_HOST_PORT.exec(text)?.[1] ?? "";
@@ -225,6 +225,7 @@ export function approvalPlace(address: string): { thisComputer: true } | { thisC
 /** Where this DataConnect is, beside its name at the top of an approval page. */
 export function approvalServerPlace(address: string): string {
   const place = approvalPlace(address);
+  if (!place) return "";
   return place.thisComputer ? "on this computer" : place.host;
 }
 
@@ -232,6 +233,8 @@ export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
 /** What a request says when its own app details could not be read just now. */
 export const couldNotCheckWhoIsAsking = "Could not check who is asking.";
+/** A return address the request names but that cannot be read as an address; it is not shown as given. */
+export const unreadableAppAddress = "Its return address could not be read.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
@@ -259,7 +262,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   if (setUpOnServer) return identityWords(`${label} · set up on this server`);
   // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
   const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
-  const address = !place ? noAppAddressSentence
+  const address = !returnHost ? noAppAddressSentence : !place ? unreadableAppAddress
     : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.

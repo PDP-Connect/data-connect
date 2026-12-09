@@ -1325,13 +1325,15 @@ export function ConsentFinished({ appName, allowed, reopened }: {
 }
 
 function DataConnectMark({ address }: { address?: string }) {
+  // An address that cannot be read is left out, not shown as given.
+  const place = address ? approvalServerPlace(address) : "";
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
         <img alt="" height={20} src="/icon" width={20} />
         <span>DataConnect</span>
       </a>
-      {address ? <span className="pdpp-caption">{approvalServerPlace(address)}</span> : null}
+      {place ? <span className="pdpp-caption">{place}</span> : null}
     </header>
   );
 }

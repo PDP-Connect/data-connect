@@ -167,6 +167,8 @@ test("the header says where this DataConnect is in people's words, never a raw a
   assert.equal(header("http://[::1]:18702"), "DataConnecton this computer");
   assert.equal(header("https://data.example.com"), "DataConnectdata.example.com");
   assert.equal(header("https://data.example.com:8443"), "DataConnectdata.example.com:8443");
+  // An address that cannot be read is left out, never shown as given.
+  assert.equal(header("https://exa mple.com"), "DataConnect");
 });
 
 test("domain proof does not say the website is unverified", () => {

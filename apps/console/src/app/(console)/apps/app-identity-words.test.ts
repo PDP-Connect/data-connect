@@ -42,6 +42,12 @@ test("a return address is said as a place: this computer for any address on this
   }
 });
 
+test("a return address that cannot be read is said in neutral words, never as given", () => {
+  for (const host of ["exa mple.com", "[127.0.0.1]", "notes.example:99999"]) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "Its return address could not be read.", host);
+  }
+});
+
 test("a request whose own details could not be read says so and claims nothing", () => {
   const identity = pendingClientIdentity("Notes", null, true);
   assert.equal(identity.title, "Could not check who is asking.");
