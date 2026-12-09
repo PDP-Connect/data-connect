@@ -191,3 +191,43 @@ test("a replay never answers with a link that is not the invitation's: another l
 	assert.equal(replay.status, 409, "refused, not answered with a recomputed link that fails");
 	assert.equal((await replay.json() as { error: { code: string } }).error.code, "idempotency_key_reused");
 });
+
+test("a lost answer retried after the admin cancelled that invitation, or after it was used, makes no new invitation", async () => {
+	// Cancelled: the first answer was lost, the admin cancels the pending invitation, then the box sends its saved key again.
+	const cancelKey = "cancel-0123456789abcdef0123456789abcdef";
+	const made = await (await post("/owner/people/invites", { idempotencyKey: cancelKey, name: "Cleo" })).json() as { id: string; link: string };
+	assert.equal((await post(`/owner/people/invites/${made.id}/cancel`, {})).status, 204);
+	const afterCancel = await post("/owner/people/invites", { idempotencyKey: cancelKey, name: "Cleo" });
+	assert.equal(afterCancel.status, 409, "the cancelled invitation's key does not make a new one");
+	assert.equal((await afterCancel.json() as { error: { code: string } }).error.code, "invitation_closed");
+	assert.deepEqual((await list()).filter((invite) => invite.name === "Cleo"), [], "the cancelled invitation stays cancelled");
+	assert.equal(await preview(tokenOf(made.link)), 404, "and its link still does not work");
+
+	// Used: the invited person joined with the link, then the admin's stale retry arrives.
+	const usedKey = "used-0123456789abcdef0123456789abcdef01";
+	const used = await (await post("/owner/people/invites", { idempotencyKey: usedKey, name: "Uma" })).json() as { id: string; link: string };
+	const joined = await fetch(new URL("/owner/invite/accept", world.asUrl), {
+		body: JSON.stringify({ password: "a password specific to the invited person", signInName: "uma-joined", token: tokenOf(used.link) }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		method: "POST",
+	});
+	assert.ok(joined.status < 300, `the invited person joined (${joined.status})`);
+	const afterUse = await post("/owner/people/invites", { idempotencyKey: usedKey, name: "Uma" });
+	assert.equal(afterUse.status, 409, "a used invitation's key does not make a second one");
+	assert.equal((await afterUse.json() as { error: { code: string } }).error.code, "invitation_closed");
+	assert.deepEqual((await list()).filter((invite) => invite.name === "Uma"), []);
+	assert.equal(await preview(tokenOf(used.link)), 404, "the used link cannot be used again");
+
+	// The admin's next press is a new attempt with a new key: that makes a new invitation as asked.
+	const again = await post("/owner/people/invites", { idempotencyKey: "fresh-0123456789abcdef0123456789abcdef", name: "Cleo" });
+	assert.equal(again.status, 201);
+
+	// Kept no longer than a retry can need it: once past its expiry, the next create deletes a closed invitation.
+	const stored = async () => (await sqlAll<{ invite_id: string }>(
+		"SELECT invite_id FROM people_invites WHERE invite_id IN (?, ?)", [made.id, used.id],
+	)).length;
+	assert.equal(await stored(), 2, "both closed invitations are kept while a retry may still arrive");
+	await change(`UPDATE people_invites SET expires_at = 1 WHERE invite_id IN ('${made.id}', '${used.id}')`);
+	assert.equal((await post("/owner/people/invites", { name: "Nell" })).status, 201);
+	assert.equal(await stored(), 0, "closed invitations past their expiry are deleted");
+});
