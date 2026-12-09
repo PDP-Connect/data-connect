@@ -116,15 +116,18 @@ test("each server management page opens for the admin and answers Page not found
   await t.test("/data-sources/add", async () => {
     const { default: AddPage } = await import("../data-sources/add/page.tsx");
     const { AddSourceList } = await import("../sources/add/add-source-list.tsx");
-    // The rows the page hands its list: the page's own catalog read and role read, against the real server.
+    // The services the page hands its list, offered or not: the page's own catalog read and role read, against the
+    // real server. Offered and not offered together, because whether a service's package is confirmed can differ
+    // between two catalog reads (a bounded read that runs out of time keeps the service offered).
     const rowsFor = async (session: string) => {
       cookie = session;
       const found: { group: string; connectorKey: string }[][] = [];
       const visit = (node: unknown): void => {
         if (Array.isArray(node)) { node.forEach(visit); return; }
         if (!React.isValidElement(node)) return;
-        const props = node.props as { children?: unknown; model?: { rows: { group: string; connectorKey: string }[] } };
-        if (node.type === AddSourceList && props.model) found.push(props.model.rows);
+        type Row = { group: string; connectorKey: string };
+        const props = node.props as { children?: unknown; model?: { blocked: Row[]; rows: Row[] } };
+        if (node.type === AddSourceList && props.model) found.push([...props.model.rows, ...props.model.blocked]);
         visit(props.children);
       };
       visit(await AddPage({ searchParams: Promise.resolve({}) }));
@@ -138,8 +141,8 @@ test("each server management page opens for the admin and answers Page not found
     assert.ok(memberRows.length > 0, "the invited person is offered services");
     assert.deepEqual(memberRows.filter((row) => row.group === "computer"), [], "the invited person is offered none set up on this computer");
     assert.deepEqual(
-      memberRows.map((row) => row.connectorKey),
-      adminRows.filter((row) => row.group !== "computer").map((row) => row.connectorKey),
+      memberRows.map((row) => row.connectorKey).sort(),
+      adminRows.filter((row) => row.group !== "computer").map((row) => row.connectorKey).sort(),
       "and every other service the admin is offered",
     );
   });

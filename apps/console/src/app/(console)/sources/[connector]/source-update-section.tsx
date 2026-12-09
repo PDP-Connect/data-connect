@@ -100,9 +100,8 @@ function SourceUpdateSection({
       {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
         <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
-      {notAllowed ? <p className="mt-3" role="alert">{UPDATE_NOT_ALLOWED_COPY}</p> : null}
-      {model && !notAllowed ? <div className="mt-3 flex flex-col items-start gap-2">
-        <Button tone="outlined"
+      {model ? <div className="mt-3 flex flex-col items-start gap-2">
+        {notAllowed ? <p role="alert">{UPDATE_NOT_ALLOWED_COPY}</p> : <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending || awaitingCurrentOffer}
           onClick={() => {
@@ -131,7 +130,7 @@ function SourceUpdateSection({
           type="button"
         >
           {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
-        </Button>
+        </Button>}
         {updated ? <span>Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">
