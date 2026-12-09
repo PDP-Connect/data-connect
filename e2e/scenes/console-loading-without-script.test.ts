@@ -43,7 +43,7 @@ const routes = [
   },
 ] as const;
 
-test("a stalled console page replaces its pending line with Reload even when its script is blocked", { timeout: 20_000 }, async (t) => {
+test("a stalled console page replaces its pending line with Reload even when its script is blocked", { timeout: 30_000 }, async (t) => {
   const { css } = await postcss([tailwindPostcss({ base: fileURLToPath(consoleRoot) })]).process(
     await readFile(cssPath, "utf8"), { from: fileURLToPath(cssPath) },
   );
@@ -80,9 +80,13 @@ test("a stalled console page replaces its pending line with Reload even when its
     const progress = page.getByText(pending, { exact: true });
     const reload = page.getByRole("link", { name: "Reload", exact: true });
     assert.ok(await progress.isVisible(), `initial progress for ${path}`);
+    const region = progress.locator("xpath=ancestor::*[@data-loading-deadline][1]");
+    const deadline = Number(await region.getAttribute("data-loading-deadline"));
+    assert.equal(deadline, 15_000);
     assert.equal(await reload.count(), 0);
-    await page.getByText("This page didn’t finish loading.", { exact: true }).waitFor({ timeout: 9_000 });
+    await region.getByText("This page didn’t finish loading.", { exact: true }).waitFor({ timeout: deadline + 3_000 });
     assert.equal(await progress.isVisible(), false);
+    assert.equal(await reload.count(), 1);
 
     const [request] = await Promise.all([
       page.waitForRequest((request) => request.isNavigationRequest() && request.url() === requestUrl.href),
