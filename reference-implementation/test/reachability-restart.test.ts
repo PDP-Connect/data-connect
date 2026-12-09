@@ -93,7 +93,7 @@ async function crashedProcess(
           candidate: {
             candidateToken: "tok",
             configuration: { revision: "r1", values: {} },
-            consent: { consentFactsDigest: "d", disclosures: {}, facts: [], scope: { kind: "route" } },
+            consent: { consentFactsDigest: "d", disclosures: {}, facts: [], scope: { kind: "route", operationalScope: "fixture-library-operational-route" } },
             consentFactsDigest: "d",
             disclosure: { revision: "1" },
             expiresAt: "2999-01-01T00:00:00.000Z",
