@@ -21,6 +21,7 @@ import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
   ConnectorNotInstalledError,
+  ConnectorSyncRunningError,
   ConnectorUpdateReleaseChangedError,
   UnattendedSwapRefusedError,
 } from "../server/connector-install/index.ts";
@@ -1162,6 +1163,19 @@ test("Update all does not reinstall a data source that was removed after the bat
     assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
   }));
 
+test("Update all installs nothing while a sync of the data source is admitted or running", () =>
+  withWorld(async (w) => {
+    const { service } = await installedV1ThenPublish(w);
+    w.running = true;
+    const activations = w.activations.length;
+    await assert.rejects(service.update(ID, { bulk: true, expectDigest: digestOf(2) }), ConnectorSyncRunningError);
+    assert.equal(w.activations.length, activations, "nothing was activated under a running sync");
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    // Once the run has ended the same queued row installs.
+    w.running = false;
+    assert.equal((await service.update(ID, { bulk: true, expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
 test("an update that names no digest is classified too, and a named one is the person's own review", () =>
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w, (m) => { m.streams = []; });
@@ -1189,6 +1203,27 @@ test("a retry that waits for the restored version is released only by a sync on 
     sync(w, "succeeded");
     await updater.runOnce();
     assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, true, "still waiting for the restored digest");
+  }));
+
+test("a restored version that goes a day without a sync is not offered the same release again until a restored sync succeeds", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    sync(w, "failed");
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
+    const phase = (await state.connector(ID)).phase;
+    assert.equal(phase?.name, "verifying-rollback-sync");
+    // No sync of the restored version for a full day: the verification ends without evidence either way.
+    w.clock = Date.parse(phase?.since ?? "") + FIRST_SYNC_WINDOW_MS;
+    assert.deepEqual(whys(await updater.runOnce()), ["first sync window expired"]);
+    assert.equal((await state.connector(ID)).phase, undefined);
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, true, "the guard outlives the verification");
+    assert.deepEqual(whys(await updater.runOnce()), ["attempt limit"]);
+    assert.equal((await service.status())[0]?.digest, digestOf(1), "the bad release is not installed again");
+    // One good sync of the restored version releases it.
+    sync(w, "succeeded");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, false);
   }));
 
 test("the evidence that the old version worked is read inside the fence: a run that failed after the updater looked is counted", () =>

@@ -12,7 +12,7 @@ export const MAX_MANUAL_UPDATE_ROWS = 100;
 export type ManualUpdateFailure =
   | "busy" | "interrupted" | "no_target" | "not_installed" | "registry" | "release_changed"
   | "source_collision" | "source_identity" | "unknown" | "verification"
-  | "timeout" | "not_started" | "not_allowed";
+  | "timeout" | "not_started" | "not_allowed" | "sync_running";
 
 export interface ManualUpdateTarget {
   readonly connector_id: string;
@@ -49,6 +49,7 @@ function failureReason(error: unknown): ManualUpdateFailure {
   const { code } = error as Error & { code?: string };
   if (code === "connector_change_not_allowed") return "not_allowed";
   if (code === "connector_update_not_installed") return "not_installed";
+  if (code === "connector_update_sync_running") return "sync_running";
   if (code === "connector_install_timeout") return "timeout";
   if (code === SOURCE_IDENTITY_REFUSED) return "source_identity";
   if (code === SOURCE_IDENTITY_COLLISION) return "source_collision";

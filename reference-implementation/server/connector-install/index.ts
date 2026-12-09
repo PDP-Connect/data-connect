@@ -1078,6 +1078,8 @@ type InstallEntryOptions = ConnectorInstallOptions & {
   readonly reviewFirst?: boolean;
   /** An update replaces an install that exists: with none under the lock (it was removed), nothing is installed. */
   readonly requireInstalled?: boolean;
+  /** A queued Update all row: with a sync admitted or running for the connector, nothing is installed (as for an unattended swap). */
+  readonly fenceSync?: boolean;
   readonly unattended?: UnattendedSwap;
 };
 
@@ -1199,6 +1201,14 @@ export type UnattendedSwapRefusal =
   "attempt_limit" | "blocked" | "manifest_changed" | "pending" | "skipped" | "stale" | "switch_off" | "sync_running";
 
 /** An update names a data source that is not installed (removed after the offer or the batch was made). Update never installs from nothing; Add does. */
+export class ConnectorSyncRunningError extends Error {
+  readonly code = "connector_update_sync_running";
+  constructor() {
+    super("A sync of this data source is running. Nothing was updated; try again when it ends.");
+    this.name = "ConnectorSyncRunningError";
+  }
+}
+
 export class ConnectorNotInstalledError extends Error {
   readonly code = "connector_update_not_installed";
   constructor() {
@@ -1877,6 +1887,21 @@ export function createConnectorInstallService(options: {
     await autoUpdateState.mutate(restored.connectorId, (state) => ({
       ...state,
       ...(state.blocked?.reason === RECOVERY_BLOCK_REASON ? { blocked: undefined } : {}),
+      // The retry guard starts with the rollback, not with a failed restored sync: a restored version that goes a day
+      // without a sync leaves verification with no evidence, and the same release must still wait for one good sync of it.
+      attempts: intent.affectedSourceIds?.length
+        ? {
+          ...state.attempts,
+          [intent.fromDigest]: {
+            ...state.attempts?.[intent.fromDigest],
+            affectedSourceIds: intent.affectedSourceIds,
+            awaitingOldSuccess: true,
+            count: state.attempts?.[intent.fromDigest]?.count ?? 1,
+            restoredDigest: restored.digest,
+            since: at,
+          },
+        }
+        : state.attempts,
       intent: undefined,
       phase: {
         affectedSourceIds: intent.affectedSourceIds,
@@ -1999,6 +2024,9 @@ export function createConnectorInstallService(options: {
               return { record: null, changed: false };
             }
             if (installOptions.requireInstalled && !existing) throw new ConnectorNotInstalledError();
+            // The same fence as an unattended swap and a rollback: a sync that was admitted before this lock was taken is
+            // seen here, and one that comes later waits for the lock, so none overlaps the install.
+            if (installOptions.fenceSync && (await options.hasActiveRun?.(connectorId))) throw new ConnectorSyncRunningError();
             const entry = "addDigest" in target
               ? await addInstallEntry(connectorId, target.addDigest, signal)
               : target;
@@ -2386,6 +2414,7 @@ export function createConnectorInstallService(options: {
         ...updateOptions,
         ...(reviewFirst ? { reviewFirst } : {}),
         ...(requireInstalled ? { requireInstalled } : {}),
+        ...(requireInstalled ? { fenceSync: true } : {}),
       });
     },
   };
