@@ -16,7 +16,7 @@ import * as React from "react";
 import type { Root } from "react-dom/client";
 import type { PeopleRosterModel } from "./people-model.ts";
 
-type Answer = "save-then-lose-answer" | "address-unavailable" | "answer";
+type Answer = "save-then-lose-answer" | "address-unavailable" | "closed" | "answer";
 
 const saved = new Map<string, { id: string; name: string }>();
 const sends: { key: string; name: string }[] = [];
@@ -37,6 +37,10 @@ mock.module("./people-actions.ts", {
       if (answer === "address-unavailable") {
         // The action's own check before it asks the server: nothing is sent and nothing is saved.
         return { ok: false, message: "Set up an address another device can open in Remote access before making an invitation." };
+      }
+      if (answer === "closed") {
+        // The invitation this key made was cancelled or used since (people-invite-lost-answer.test.ts).
+        return { ok: false, closed: true, message: "That invitation was cancelled or has been used. Make a new one if you still want to invite them." };
       }
       const invite = saved.get(key) ?? { id: `inv_${saved.size + 1}`, name };
       saved.set(key, invite);
@@ -69,11 +73,22 @@ function rosterFromServer(): PeopleRosterModel {
   };
 }
 
-async function mountPage() {
-  saved.clear();
-  sends.length = 0;
+/**
+ * `reloadOf`: mount as a reload of that page in the same tab, which keeps its session storage and the server's
+ * invitations. `inviterId`: the admin signed in, by default the one in the roster.
+ */
+async function mountPage({ reloadOf, inviterId = admin.id }: { reloadOf?: JSDOM; inviterId?: string } = {}) {
+  if (!reloadOf) {
+    saved.clear();
+    sends.length = 0;
+  }
   answer = "answer";
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings/people" });
+  const before = reloadOf?.window.sessionStorage;
+  for (let index = 0; before && index < before.length; index += 1) {
+    const name = before.key(index)!;
+    dom.window.sessionStorage.setItem(name, before.getItem(name)!);
+  }
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   for (const name of [
     "Element",
@@ -108,7 +123,7 @@ async function mountPage() {
       cancelInvite={async () => ({ ok: true })}
       changePerson={async () => ({ ok: true })}
       inviteOffered
-      inviteAction={<PeopleInvite canInvite desktop={false} invitingAllowed inviterId={admin.id} outside startOpen={false} />}
+      inviteAction={<PeopleInvite canInvite desktop={false} invitingAllowed inviterId={inviterId} outside startOpen={false} />}
       roster={rosterFromServer()}
     />
   );
@@ -155,6 +170,14 @@ async function unmount({ dom, root }: { dom: JSDOM; root: Root }) {
   await React.act(async () => root.unmount());
   dom.window.close();
 }
+
+async function done() {
+  await React.act(async () => dialogButton("Done")!.click());
+  await settle();
+  assert.equal(dialog(), null, "the invite box closed");
+}
+
+const nameInBox = () => (dialog()!.querySelector("input") as HTMLInputElement).value;
 
 test("a saved invitation whose answer was lost is not made twice when closing moves the box from under the roster to the page header", async () => {
   const page = await mountPage();
@@ -215,7 +238,7 @@ test("a refusal of a fresh attempt settles it: nothing was sent before, so the n
     await openBox();
     answer = "address-unavailable";
     await press("Alex Rivera");
-    assert.equal(dialogButton("Try again"), undefined);
+    assert.equal(Boolean(dialogButton("Try again")), false);
     answer = "answer";
     await press("Alex Rivera");
     assert.notEqual(sends[1]?.key, sends[0]?.key);
@@ -226,14 +249,113 @@ test("a refusal of a fresh attempt settles it: nothing was sent before, so the n
 });
 
 test("a reload keeps the unconfirmed attempt for the same admin and never shows it to another", async () => {
+  const first = await mountPage();
+  await openBox();
+  answer = "save-then-lose-answer";
+  await press("Alex Rivera");
+  await unmount(first);
+  const reloaded = await mountPage({ reloadOf: first.dom });
+  try {
+    await openBox();
+    assert.equal(nameInBox(), "Alex Rivera", "after the reload the unconfirmed name is filled in");
+    assert.ok(dialogButton("Try again"));
+    await press("Alex Rivera");
+    assert.match(dialog()!.textContent ?? "", /Send it only to Alex\./);
+    assert.equal(sends[1]?.key, sends[0]?.key, "the press after the reload sends the first attempt's key");
+    assert.equal(saved.size, 1, "exactly one invitation");
+  } finally {
+    await unmount(reloaded);
+  }
+  const another = await mountPage({ reloadOf: first.dom, inviterId: "per_other_admin" });
+  try {
+    await openBox();
+    assert.equal(nameInBox(), "", "another admin on this tab is not shown it");
+    assert.ok(dialogButton("Make invite link"));
+    assert.doesNotMatch(dialog()!.textContent ?? "", /will not make a second invitation/);
+  } finally {
+    await unmount(another);
+  }
+});
+
+test("where session storage reads but refuses writes (for example when it is full), the page still keeps the attempt", async () => {
+  const page = await mountPage();
+  try {
+    page.dom.window.Storage.prototype.setItem = () => {
+      throw new page.dom.window.DOMException("The quota has been exceeded.", "QuotaExceededError");
+    };
+    await openBox();
+    answer = "save-then-lose-answer";
+    await press("Alex Rivera");
+    // Closing and reopening mounts the box again, which reads the attempt again.
+    await closeBox();
+    await openBox();
+    assert.equal(nameInBox(), "Alex Rivera");
+    assert.ok(dialogButton("Try again"), "the attempt is still unconfirmed");
+    answer = "answer";
+    await press("Alex Rivera");
+    assert.match(dialog()!.textContent ?? "", /Send it only to Alex\./);
+    assert.equal(sends[1]?.key, sends[0]?.key, "the retry sends the first attempt's key");
+    assert.equal(saved.size, 1, "exactly one invitation");
+  } finally {
+    await unmount(page);
+  }
+});
+
+test("starting another name keeps the first name's unconfirmed attempt: coming back to it sends its key", async () => {
   const page = await mountPage();
   try {
     await openBox();
     answer = "save-then-lose-answer";
     await press("Alex Rivera");
-    const { readInviteAttempt } = await import("./invite-attempt.ts");
-    assert.equal(readInviteAttempt(admin.id)?.key, sends[0]?.key, "kept in this tab's storage, so a reload finds it");
-    assert.equal(readInviteAttempt("per_other_admin"), null, "another admin on this tab has none");
+    // A refusal of Blake's fresh attempt settles Blake's, not Alex's.
+    answer = "address-unavailable";
+    await press("Blake Lee");
+    answer = "save-then-lose-answer";
+    await press("Blake Lee");
+    answer = "answer";
+    await press("Blake Lee");
+    assert.match(dialog()!.textContent ?? "", /Send it only to Blake\./);
+    await done();
+    await openBox();
+    assert.equal(nameInBox(), "Alex Rivera", "Alex's unconfirmed attempt is offered again");
+    assert.ok(dialogButton("Try again"));
+    await press("Alex Rivera");
+    assert.match(dialog()!.textContent ?? "", /Send it only to Alex\./);
+    const keys = (name: string) => new Set(sends.filter((send) => send.name === name).map((send) => send.key));
+    assert.equal(keys("Alex Rivera").size, 1, "every press for Alex sent one key");
+    assert.equal(saved.size, 2, "one invitation each for Alex and Blake");
+  } finally {
+    await unmount(page);
+  }
+});
+
+test("with two names unconfirmed, the box offers the latest and names the other", async () => {
+  const page = await mountPage();
+  try {
+    await openBox();
+    answer = "save-then-lose-answer";
+    await press("Alex Rivera");
+    await press("Blake Lee");
+    assert.match(dialog()!.textContent ?? "", /Also not confirmed: Alex Rivera\./);
+  } finally {
+    await unmount(page);
+  }
+});
+
+test("an attempt whose invitation was cancelled or used since is settled: the next press makes a new invitation", async () => {
+  const page = await mountPage();
+  try {
+    await openBox();
+    answer = "save-then-lose-answer";
+    await press("Alex Rivera");
+    answer = "closed";
+    await press("Alex Rivera");
+    assert.match(dialog()!.textContent ?? "", /cancelled or has been used/);
+    assert.equal(Boolean(dialogButton("Try again")), false, "nothing is left unconfirmed");
+    answer = "answer";
+    await press("Alex Rivera");
+    assert.notEqual(sends[2]?.key, sends[0]?.key, "a new attempt with a new key");
+    assert.equal(saved.size, 2, "the cancelled one and the new one");
   } finally {
     await unmount(page);
   }
