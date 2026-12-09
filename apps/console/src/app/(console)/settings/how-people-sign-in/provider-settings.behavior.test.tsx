@@ -26,6 +26,12 @@ const dependencyRefusal = /needs to add a password or be removed/;
 /** What is said when a change may or may not have been saved: no instruction to reload the page. */
 const unconfirmed = "Couldn’t confirm the change. It may have been saved.";
 const discoveryFailure = /address didn’t answer/;
+function whoCanJoinAnswer() {
+  return Response.json({
+    revision: "active", label: "Pocket ID", rule: { kind: "invite" }, groupsClaim: "groups", groupsSent: "unknown",
+    seenGroups: [], turnedAway: [], notLetBack: [],
+  });
+}
 /** A request that never answers: it ends only when the page gives up on it. */
 const stalled = Symbol("stalled");
 /** A request whose headers arrive (as a failure) but whose body never does, and which ignores being aborted. */
@@ -51,7 +57,8 @@ async function withSettings(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(init.credentials, "same-origin");
       assert.equal(init.cache, "no-store");
-      const answer = respond(path, init);
+      // "Who can join" reads its own route; it has its own tests (who-can-join.behavior.test.tsx).
+      const answer = path.startsWith("/owner/provider/admission") ? whoCanJoinAnswer() : respond(path, init);
       if (answer === stalledBody) {
         return Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 500 }));
       }
@@ -325,8 +332,7 @@ test("turns on a verified draft and shows who can join", async () => {
       await act(async () => button(container, "Turn on Pocket ID").click());
       assert.equal(enabled, true);
       assert.match(container.textContent ?? "", /Pocket ID is on\./);
-      assert.ok(container.querySelector('[aria-label="Who can join"]') ?? container.querySelector('[role="alert"]'),
-        "who can join is shown once the service is on");
+      assert.ok(container.querySelector('[aria-label="Who can join"]'), "who can join is shown once the service is on");
     }
   );
 });
