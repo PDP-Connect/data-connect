@@ -403,3 +403,22 @@ test("one chosen connection hides the source only where every row's connection i
   assert.equal(oneChosenSourceShown(older.selectedConnectionIds, [...older.feed, ...older.upcoming]), false, "it may be the other account's: rows keep their source");
   assert.equal(oneChosenSourceShown([], []), false, "no chosen connection is not one source");
 });
+
+test("the Newest search of one chosen connection keeps the same connection rule: another account's hit is dropped, an unnamed one is inferred and says so", async () => {
+  const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
+  const sources = [steam("steam-a"), steam("steam-b")];
+  const at = "2026-12-05T10:00:00Z";
+  const hit = (key: string, connection?: string) => ({ ...(connection ? { connection_id: connection } : {}), connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: key, stream: "owned_games" });
+  const world = new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string) => ({ data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    searchRecordsLexical: async () => ({ data: [hit("game-a", "steam-a"), hit("game-b", "steam-b"), hit("game-none")], has_more: false, object: "list" }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const result = await assembleExplorerData({ connection: "steam-a", q: "game", search_sort: "recent" }, world, "https://rs.test");
+  assert.deepEqual(result.feed.map(entry => [entry.recordId, entry.connectionId, entry.connectionInferred === true]), [["game-a", "steam-a", false], ["game-none", "steam-a", true]]);
+  assert.equal(oneChosenSourceShown(result.selectedConnectionIds, [...result.feed, ...result.upcoming]), false, "an unnamed hit may be the other account's: rows keep their source");
+});
