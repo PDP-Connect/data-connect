@@ -38,8 +38,12 @@ function parsedManifest(value: unknown): Record<string, unknown> | null {
   catch { return null; }
 }
 
-function revisionForIncarnation(incarnation: string | null, manifestRevision: string | null): string | null {
-  return incarnation && manifestRevision ? storedConnectorManifestRevision({ incarnation, manifestRevision }) : null;
+/** Only an affirmative add record authorizes removal, independent of startup reconciliation. */
+function removalRevision(facts: FactRow, manifestRevision: string | null): string | null {
+  const incarnation = facts.definition_incarnation;
+  return facts.origin === "added_on_server" && incarnation && manifestRevision
+    ? storedConnectorManifestRevision({ incarnation, manifestRevision })
+    : null;
 }
 
 /** A metadata/list race must not arm a form under a different displayed manifest. */
@@ -131,7 +135,7 @@ export async function listConnectorDefinitionFacts(admin: boolean): Promise<Read
     const origin = row.origin ?? "unknown";
     const manifest = parsedManifest(row.manifest);
     const manifestRevision = manifest ? storedConnectorManifestRevision(manifest) : null;
-    const revision = admin && origin !== "shipped" ? revisionForIncarnation(row.definition_incarnation, manifestRevision) : null;
+    const revision = admin ? removalRevision(row, manifestRevision) : null;
     return [row.connector_id, {
       origin,
       manifestRevision,
@@ -143,7 +147,7 @@ export async function listConnectorDefinitionFacts(admin: boolean): Promise<Read
 function removalRefusal(facts: FactRow, expectedRevision: string): RemoveConnectorDefinitionResult | null {
   if (facts.origin === "shipped") return { kind: "included" };
   const manifest = parsedManifest(facts.manifest);
-  if (!manifest || revisionForIncarnation(facts.definition_incarnation, storedConnectorManifestRevision(manifest)) !== expectedRevision) {
+  if (!manifest || removalRevision(facts, storedConnectorManifestRevision(manifest)) !== expectedRevision) {
     return { kind: "changed" };
   }
   if (facts.in_use) return { kind: "in_use" };

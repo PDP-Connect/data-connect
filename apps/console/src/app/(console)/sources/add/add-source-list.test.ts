@@ -99,6 +99,16 @@ test("an unknown definition is marked without a remove control for an invited pe
   }
 });
 
+test("an upgraded definition with unknown origin is never offered Remove, even with old admin metadata", () => {
+  for (const removal of ["available", "in_use"] as const) {
+    const { rowHtml, setupHtml } = renderDefinition("unknown", removal);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(unknownLine), html);
+      assert.doesNotMatch(html, /Remove definition|A data source uses this/);
+    }
+  }
+});
+
 test("an in-use definition keeps the reason beside its disabled remove control", () => {
   const { rowHtml, setupHtml } = renderDefinition("added_on_server", "in_use");
   for (const html of [rowHtml, setupHtml]) {

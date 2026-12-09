@@ -6,13 +6,13 @@ import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../li
 import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-icon-map.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
-import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { buildConnectorInstallLifecycleByConnector, connectorLifecycleLookupKey, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 import { isConfirmedAdmin } from "../../connect/server-address.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
-import { canBeAdded, isKeySetup, type KeyStorageReadiness, registeredDefinitionAliases, selectCatalogAlias } from "./add-source-list-model.ts";
+import { canBeAdded, exactRegisteredConnectorFamilies, isKeySetup, type KeyStorageReadiness, registeredDefinitionAliases, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
@@ -59,22 +59,24 @@ export async function readAddSourceCatalog({
     ...entry,
     icon: catalogEntryIcon(entry, connectorIcons),
   }));
+  const exactFamilies = exactRegisteredConnectorFamilies(catalog);
+  const lifecycleKey = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
   const lifecycleByConnector = installSnapshot
-    ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
+    ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status, exactFamilies)
     : null;
   const setupAvailability = installSnapshot?.setupAvailability;
   const lifecycleFor: AddSourceCatalogRead["lifecycleFor"] = (entry) => {
     if (lifecycleByConnector === null) {
       return null;
     }
-    const lifecycle = lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null };
+    const lifecycle = lifecycleByConnector[lifecycleKey(entry.connectorKey)] ?? { catalog: null, installed: null };
     return entry.modality === "browser_bound" && setupAvailability?.browser === false
       ? { ...lifecycle, browserSetupUnavailable: true }
       : lifecycle;
   };
   const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined || installSnapshot?.catalogLoading === true;
   const candidates = connectorKey
-    ? catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === connectorLookupKey(connectorKey))
+    ? catalog.filter((entry) => lifecycleKey(entry.connectorKey) === lifecycleKey(connectorKey))
     : catalog;
   const [existing, keyStorage] = await Promise.all([
     withAccounts
@@ -157,7 +159,7 @@ export function findCatalogEntry(
   const aliases = read.catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === wanted);
   const definitions = registeredDefinitionAliases(aliases);
   const exact = definitions.filter((entry) => entry.connectorKey === connectorKey);
-  const split = new Set(definitions.map((entry) => entry.connectorKey)).size > 1;
+  const split = exactRegisteredConnectorFamilies(aliases).has(wanted);
   // A legacy route spelling can still open one unambiguous alias. It cannot
   // choose between two independently registered definitions.
   const candidates = exact.length ? exact

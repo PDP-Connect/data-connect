@@ -654,7 +654,7 @@ function definitionFromTemplate(template: OwnerConnectorTemplateLike): Connector
   const revision = template.definition_revision;
   // Legacy/inconsistent projections may still describe a registered row, but
   // may not authorize an action against a different or unidentified definition.
-  const canRemove = matchedId && (projectedOrigin === "added_on_server" || projectedOrigin === "unknown")
+  const canRemove = matchedId && origin === "added_on_server"
     && (removal === "available" || removal === "in_use") && typeof revision === "string" && /^sha256:[a-f0-9]{64}$/.test(revision);
   return { connectorId: matchedId ? serverId : key, origin, ...(canRemove ? { removal, revision } : {}) };
 }

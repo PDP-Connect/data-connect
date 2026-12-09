@@ -139,7 +139,7 @@ export function activityDayGroups({rows,changes,apps,sources,removals,offset,zon
 }
 export function ActivityDays({ removalsTruncated = false, ...props }: Parameters<typeof activityDayGroups>[0] & { removalsTruncated?: boolean | undefined }) {
   return <>
-    {removalsTruncated ? <p className="rr-g-second" role="status">Some data source removals aren’t shown. Activity shows up to 100 removals at a time.</p> : null}
+    {removalsTruncated ? <p className="rr-g-second" role="status">Some data source removals aren’t shown because the list reached its limit.</p> : null}
     <RowGroups groups={activityDayGroups(props)} />
   </>;
 }

@@ -134,7 +134,15 @@ before(async () => {
 		registerManifest: () => Promise.resolve(),
 		store: createFileConnectorInstallStore(dataDir),
 	});
-	world = await startPeopleWorld({ connectorInstallService: recorder });
+	// Exercise the upgrade state while no optional startup reconcile can repair an origin.
+	const previousReconcile = process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS;
+	process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS = "0";
+	try {
+		world = await startPeopleWorld({ connectorInstallService: recorder });
+	} finally {
+		if (previousReconcile === undefined) delete process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS;
+		else process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS = previousReconcile;
+	}
 });
 after(async () => {
 	await world.close();
@@ -448,7 +456,7 @@ test("an exact installed definition is included and cannot be removed", async ()
   assert.match(answer.text, /connector_definition_included/u);
 });
 
-test("a definition saved before origin tracking is not shown as included", async () => {
+test("an upgraded definition with unknown origin is not offered for removal with reconciliation off", async () => {
   const id = "fixture-older-definition";
   const data = JSON.stringify(definitionManifest(id));
   if (world.backend === "postgres") {
@@ -458,8 +466,35 @@ test("a definition saved before origin tracking is not shown as included", async
   }
   const row = await definitionTemplate("A", id);
   assert.equal(row?.definition_origin, "unknown");
-  assert.equal(row?.definition_removal, "available");
-  await removalForm(id);
+  assert.equal(Object.hasOwn(row ?? {}, "definition_removal"), false);
+  assert.equal(Object.hasOwn(row ?? {}, "definition_revision"), false);
+});
+
+async function forgetDefinitionOrigin(id: string) {
+  if (world.backend === "postgres") {
+    await postgresQuery("DELETE FROM connector_definition_origins WHERE connector_id=$1", [id]);
+  } else {
+    getDb().prepare("DELETE FROM connector_definition_origins WHERE connector_id=?").run(id);
+  }
+}
+
+test("an unknown definition refuses a previously offered removal with reconciliation off", async () => {
+  const id = "fixture-unknown-removal";
+  await added(id);
+  await settingsFor(id);
+  const form = await removalForm(id);
+  const original = await getConnectorManifest(id);
+  assert.ok(original);
+  await forgetDefinitionOrigin(id);
+  const before = await population();
+
+  const refused = await post("A", REMOVE_DEFINITION, true, form);
+  assert.equal(refused.status, 409, refused.text);
+  assert.match(refused.text, /connector_definition_changed/u);
+  assert.equal((await definitionTemplate("A", id))?.definition_origin, "unknown");
+  assert.deepEqual(await getConnectorManifest(id), original);
+  assert.deepEqual(await providerSettings().listConfiguredKeys(id), ["fixture_client"]);
+  assert.deepEqual(await population(), before);
 });
 
 test("a stale removal cannot delete a changed definition or its settings", async () => {
@@ -506,13 +541,9 @@ test("an unchanged bundled definition from before the provenance upgrade becomes
   await added(id);
   const manifest = await getConnectorManifest(id);
   assert.ok(manifest);
-  if (world.backend === "postgres") {
-    await postgresQuery("DELETE FROM connector_definition_origins WHERE connector_id=$1", [id]);
-  } else {
-    getDb().prepare("DELETE FROM connector_definition_origins WHERE connector_id=?").run(id);
-  }
-  assert.equal((await definitionTemplate("A", id))?.definition_origin, "unknown");
   const form = await removalForm(id);
+  await forgetDefinitionOrigin(id);
+  assert.equal((await definitionTemplate("A", id))?.definition_origin, "unknown");
   const before = await population();
   const manifestsDir = mkdtempSync(join(dataDir, "shipped-definitions-"));
   try {

@@ -5,7 +5,7 @@
 
 import { useActionState, useId } from "react";
 import { Button } from "../../components/button.tsx";
-import { connectorDefinitionWords as words, definitionOriginNote, isUncheckedDefinition, type ConnectorDefinition, type ConnectorDefinitionOrigin } from "../../lib/connector-definition.ts";
+import { connectorDefinitionWords as words, definitionOriginNote, type ConnectorDefinition, type ConnectorDefinitionOrigin } from "../../lib/connector-definition.ts";
 import { removeConnectorDefinitionAction, type DefinitionRemovalResult } from "./connector-definition-actions.ts";
 
 export function DefinitionOriginNote({ origin }: { origin: ConnectorDefinitionOrigin | undefined }) {
@@ -14,7 +14,7 @@ export function DefinitionOriginNote({ origin }: { origin: ConnectorDefinitionOr
 }
 
 export function DefinitionRemoval({ definition, name }: { definition?: ConnectorDefinition | undefined; name: string }) {
-  if (!definition?.removal || !definition.revision || !isUncheckedDefinition(definition.origin)) return null;
+  if (!definition?.removal || !definition.revision || definition.origin !== "added_on_server") return null;
   return <DefinitionRemoveForm connectorId={definition.connectorId} key={`${definition.connectorId}:${definition.revision}`} revision={definition.revision} inUse={definition.removal === "in_use"} name={name} />;
 }
 

@@ -67,7 +67,7 @@ test("remove definition reports when a data source began using it", async (t) =>
   assert.deepEqual(await removeConnectorDefinitionAction("practice", revision), { ok: false, reason: "in_use" });
 });
 
-test("colliding definition rows post their own id and revision and show a stale choice honestly", async (t) => {
+test("colliding added definition rows post their own id and revision and show a stale choice honestly", async (t) => {
   const [{
     buildAddSourceList,
   }, { AddSourceList }, { installed: installedSource, ynab }, { createRoot }] = await Promise.all([
@@ -88,7 +88,7 @@ test("colliding definition rows post their own id and revision and show a stale 
     dom.window.close();
   });
   const fixtures = [
-    { id: "practice-source", name: "First Archive", origin: "unknown" as const, revision },
+    { id: "practice-source", name: "First Archive", origin: "added_on_server" as const, revision },
     { id: "practice_source", name: "Second Archive", origin: "added_on_server" as const, revision: `sha256:${"b".repeat(64)}` },
   ];
   const model = buildAddSourceList({
@@ -105,7 +105,7 @@ test("colliding definition rows post their own id and revision and show a stale 
     : Response.json({ object: "connector_definition_removal", data: {} }));
   await React.act(async () => root.render(React.createElement(AddSourceList, { model, query: "" })));
   const [first, second] = fixtures.map(({ id }) => container.querySelector(`[data-testid="add-source-row-${id}"]`)!);
-  assert.equal(first?.querySelector('[data-testid="definition-origin"]')?.textContent, "Not checked by DataConnect.");
+  assert.equal(first?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
   assert.equal(second?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
   for (const [index, row] of [first, second].entries()) {
     const fixture = fixtures[index]!;
@@ -120,7 +120,7 @@ test("colliding definition rows post their own id and revision and show a stale 
     });
   }
   assert.equal(request.mock.callCount(), 2);
-  assert.equal(first?.querySelector("[role=alert]")?.textContent, "This definition changed. Reload this page before trying again.");
+  assert.equal(first?.querySelector("[role=alert]")?.textContent, "This definition changed. Open this page again to see the current definition.");
   assert.equal(first?.querySelector("button")?.disabled, true);
   assert.equal(second?.querySelector("[role=status]")?.textContent, "Definition removed.");
 });

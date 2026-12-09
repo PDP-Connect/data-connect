@@ -56,6 +56,12 @@ export function connectorLookupKey(value: string): string {
   return canonicalConnectorKey(value.trim()).replaceAll("_", "-");
 }
 
+/** Separator folding for a package alias is not evidence that two registered definitions are the same. */
+export function connectorLifecycleLookupKey(value: string, exactFamilies?: ReadonlySet<string>): string {
+  const family = connectorLookupKey(value);
+  return exactFamilies?.has(family) ? canonicalConnectorKey(value.trim()) : family;
+}
+
 function displayBindingName(binding: string): string {
   return binding.replaceAll(/[_-]+/g, " ");
 }
@@ -147,17 +153,26 @@ function selectCatalogTarget(
 
 export function buildConnectorInstallLifecycleByConnector(
   catalog: readonly ConnectorInstallCatalogEntry[],
-  status: readonly ConnectorInstallStatus[]
+  status: readonly ConnectorInstallStatus[],
+  exactFamilies?: ReadonlySet<string>
 ): Readonly<Record<string, ConnectorInstallLifecycle>> {
   const keyByIdentity = new Map<string, string>();
   const rowsByConnector = new Map<string, ConnectorInstallCatalogEntry[]>();
   for (const catalogEntry of catalog) {
-    const connectorKey = connectorLookupKey(catalogEntry.connector_key);
+    const exact = exactFamilies?.has(connectorLookupKey(catalogEntry.connector_key));
+    // This ID is what the install action actually sends. A split family can
+    // offer only a target whose action names that same operational connector.
+    if ((exact || exactFamilies?.has(connectorLookupKey(catalogEntry.connector_id)))
+      && canonicalConnectorKey(catalogEntry.connector_key.trim()) !== canonicalConnectorKey(catalogEntry.connector_id.trim())) {
+      continue;
+    }
+    const connectorKey = connectorLifecycleLookupKey(catalogEntry.connector_key, exactFamilies);
     rowsByConnector.set(connectorKey, [...(rowsByConnector.get(connectorKey) ?? []), catalogEntry]);
+    if (exact) continue;
     for (const identity of [catalogEntry.connector_key, catalogEntry.connector_id, catalogEntry.catalog_connector_id]) {
-      if (identity) {
-        keyByIdentity.set(connectorLookupKey(identity), connectorKey);
-      }
+      if (!identity) continue;
+      const alias = connectorLookupKey(identity);
+      if (!exactFamilies?.has(alias)) keyByIdentity.set(alias, connectorKey);
     }
   }
 
@@ -166,7 +181,7 @@ export function buildConnectorInstallLifecycleByConnector(
     lifecycleByConnector.set(connectorKey, { catalog: selectCatalogTarget(connectorKey, rows), installed: null });
   }
   for (const installed of status) {
-    const installedIdentity = connectorLookupKey(installed.connector_id);
+    const installedIdentity = connectorLifecycleLookupKey(installed.connector_id, exactFamilies);
     const connectorKey = keyByIdentity.get(installedIdentity) ?? installedIdentity;
     const previous = lifecycleByConnector.get(connectorKey);
     // Two installed packages for one connector is a server inconsistency:

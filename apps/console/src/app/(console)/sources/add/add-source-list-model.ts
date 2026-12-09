@@ -7,7 +7,7 @@ import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
-import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
+import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
@@ -270,7 +270,7 @@ export function registeredDefinitionAliases(aliases: readonly ConnectorCatalogEn
   return aliases.filter((entry) => entry.definition !== undefined);
 }
 
-function exactIdentityBuckets(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
+export function exactRegisteredConnectorFamilies(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
   const firstKeys = new Map<string, string>();
   const split = new Set<string>();
   for (const entry of registeredDefinitionAliases(catalog)) {
@@ -285,8 +285,8 @@ function exactIdentityBuckets(catalog: readonly ConnectorCatalogEntry[]): Readon
 export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {
   const rows: AddSourceRow[] = [];
   const blocked: AddSourceRow[] = [];
-  const exactBuckets = exactIdentityBuckets(input.catalog);
-  const lookup = (key: string) => exactBuckets.has(connectorLookupKey(key)) ? key : connectorLookupKey(key);
+  const exactFamilies = exactRegisteredConnectorFamilies(input.catalog);
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
   const accounts = new Map<string, Map<string, string>>();
   for (const [key, ids] of Object.entries(input.existingConnectionIds)) {
     if (!ids.length) continue;

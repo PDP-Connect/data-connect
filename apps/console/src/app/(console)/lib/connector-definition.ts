@@ -14,7 +14,7 @@ export interface ConnectorDefinition {
 export const connectorDefinitionWords = {
   addedOnServer: "Added on this server. Not checked by DataConnect.",
   unknown: "Not checked by DataConnect.",
-  changed: "This definition changed. Reload this page before trying again.",
+  changed: "This definition changed. Open this page again to see the current definition.",
   remove: "Remove definition",
   removing: "Removing…",
   removed: "Definition removed.",
