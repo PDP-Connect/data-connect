@@ -178,7 +178,6 @@ import {
   exploreKindLabel,
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
-  exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
   groupDateFallbackRuns,
@@ -1396,8 +1395,6 @@ function FeedControls({
   connectionCounts,
   streamCounts,
   currentViewHref,
-  fullListHref,
-  fullListScopeNote,
   recordIdJumpFeedback,
   recordsBasePath,
   scopedConnection,
@@ -1903,6 +1900,8 @@ function BurstRow({
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
+  const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
+  const sourceName = rep ? exploreSourceName(rep) : "Data source";
   const visibleEntries = expanded ? burst.entries : burst.preview;
   const hiddenCount = entryCount - burst.preview.length;
   const hasMore = hiddenCount > 0;
@@ -2421,7 +2420,6 @@ function UpcomingSection({
 function FeedBody({
   connectorIcons,
   data,
-  dayOffset,
   dayZone,
   demoState,
   visibleFeed,

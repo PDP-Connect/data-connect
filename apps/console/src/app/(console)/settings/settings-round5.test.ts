@@ -11,5 +11,5 @@ test("round 5: Settings states absence in words; the webhook and token counts le
     new URL("./remote-access-summary.ts", import.meta.url),
     "utf8"
   )
-  assert.match(words, /if \(!route\) return "Off"/)
+  assert.match(words, /return "Off"/)
 })

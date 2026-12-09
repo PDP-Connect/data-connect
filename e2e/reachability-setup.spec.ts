@@ -1,133 +1,76 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 import {
+  expectNoRawCodes,
   offState,
   onCard,
+  openRemoteAccess,
   ownedReachabilityPlan,
-  remoteAccess,
-  signIn,
-  turnOnButton,
+  stepCard,
+  turnOnWay,
 } from "./reachability-fixture.ts"
 
-// The host settles setup state asynchronously; allow it time before failing.
-const eventually = expect.configure({ timeout: 30_000 })
+// Each step waits on the route engine and, at the end, on its proof of the address; the default 5 s
+// expect timeout is a scheduling guess that fails on a loaded machine.
+const ROUTE_ROUND_TRIP_MS = 30_000
 
-test("setup finishes, stays unturned-on until permitted, then turns on and off", async ({
+test("a way that needs a value asks for it, shows what Allow does, then turns on and off", async ({
   page,
 }) => {
   const { plan } = await ownedReachabilityPlan()
   expect(plan.mode).toBe("setup")
-  const control = (path: string, method = "GET") =>
-    fetch(`${plan.controlOrigin}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${plan.controlToken}` },
-    })
-  const reset = await control("/reset-setup", "POST")
-  expect([reset.status, await reset.text()]).toEqual([204, ""])
-  const world = async () => (await control("/setup-world")).json()
-  const { handoff } = await world()
-  await page.route(
-    url => url.href === handoff,
-    route => route.fulfill({ body: "Enrollment returned without verification" })
-  )
-  await signIn(page)
-  await page.goto("/settings")
-  const surface = remoteAccess(page)
-  const signInCard = surface.getByRole("region", {
-    name: `Sign in to ${plan.label}`,
-    exact: true,
-  })
-  await signInCard
-    .getByRole("button", { name: `Sign in to ${plan.label}`, exact: true })
-    .click()
-  await eventually(
-    page.getByText("Enrollment returned without verification")
-  ).toBeVisible()
-  await page.goBack()
-  // The enrollment came back without a verification: nothing was done on the host.
-  await eventually(signInCard).toBeVisible()
-  await eventually(signInCard).not.toContainText(handoff)
-  await eventually(signInCard).not.toContainText("Fixture inventory note")
-  expect((await world()).effects).toEqual([])
+  const surface = await openRemoteAccess(page)
+  await expect(offState(surface)).toBeVisible()
 
-  const writer = surface
-  // The owner finishes the sign-in on the provider's side.
-  expect((await control("/verify-setup", "POST")).ok).toBe(true)
-  const details = writer.getByRole("region", { name: /^Details for / })
-  await eventually(details.getByRole("combobox")).toBeVisible({
-    timeout: 30_000,
-  })
-  await eventually(details.getByRole("button", { name: "Save" })).toBeDisabled()
-  await details.getByRole("combobox").selectOption({ label: "Workshop" })
-  await details.getByRole("button", { name: "Save" }).click()
-  const secret = randomUUID()
-  await details.getByLabel("Enrollment secret").fill(secret)
-  await details.getByRole("button", { name: "Save token" }).click()
-  const setup = writer.getByRole("region", {
-    name: `Setup for ${plan.label}`,
-    exact: true,
-  })
-  await eventually(setup).toBeVisible()
-  await eventually(writer.getByLabel("Enrollment secret")).toHaveCount(0)
-  expect((await world()).effects).toEqual(["account", "key"])
+  await turnOnWay(surface, plan).click()
 
-  {
-    // An administrator has not confirmed the permission: the setup waits and nothing can be turned on.
-    expect((await control("/setup-permission", "POST")).ok).toBe(true)
-    await setup
-      .getByRole("button", { name: "Check setup status" })
-      .first()
-      .click()
-    await eventually(
-      setup
-        .getByText(
-          "An administrator must confirm the exact workshop permission."
-        )
-        .first()
-    ).toBeVisible()
-    await eventually(turnOnButton(writer)).toHaveCount(0)
-    expect((await control("/setup-permission", "POST")).ok).toBe(true)
-    await setup
-      .getByRole("button", { name: "Check setup status" })
-      .first()
-      .click()
-  }
-  const allocate = setup.getByRole("button", {
-    name: "Allocate the reviewed resource",
-    exact: true,
+  // The way needs one thing from the owner before it can be approved: it says what, and takes a value.
+  const value = stepCard(surface)
+  await expect(value.getByText("Fixture label", { exact: true })).toBeVisible({
+    timeout: ROUTE_ROUND_TRIP_MS,
   })
-  await eventually(allocate).toBeDisabled()
-  await setup.getByRole("checkbox").check()
-  await allocate.click()
-  await eventually(setup.getByRole("status")).toHaveText("Ready to turn on")
-  // This browser did not act: it reaches the same place from the host's state.
-  const observer = surface.getByRole("region", {
-    name: `Setup for ${plan.label}`,
-    exact: true,
-  })
-  await eventually(observer.getByRole("status")).toHaveText("Ready to turn on")
-  await eventually(
-    observer
-      .getByText("The completed setup is ready for a separate route review.")
-      .first()
+  await expect(
+    value.getByText("Store a non-secret label.", { exact: true })
   ).toBeVisible()
-  await page.reload()
-  await eventually(turnOnButton(surface)).toBeEnabled()
-  await turnOnButton(surface).click()
-  await eventually(onCard(surface)).toBeVisible()
-  const stored = await page.evaluate(() =>
-    JSON.stringify({ ...localStorage, ...sessionStorage })
-  )
-  expect(stored).not.toContain(secret)
-  expect(stored).not.toContain(handoff)
-  expect(await surface.textContent()).not.toContain(secret)
+  await expect(value.getByRole("button", { name: "Continue" })).toBeDisabled()
+  await value.getByLabel("Label", { exact: true }).fill("Workshop")
+  await value.getByRole("button", { name: "Continue", exact: true }).click()
+
+  // Then the approval: what it will do, before anything is opened. Nothing is on yet.
+  const approval = stepCard(surface)
+  await expect(
+    approval.getByText(
+      `Publish dataconnect at a public HTTPS address through ${plan.wayName}`,
+      { exact: true }
+    )
+  ).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
+  await expect(approval.getByRole("term").filter({ hasText: "Sends to:" })).toBeVisible()
+  await expect(approval.getByText(/^127\.0\.0\.1:\d+$/)).toBeVisible()
+  await expect(approval.getByText("Reachable from:")).toBeVisible()
+  await expect(approval.getByText("The internet", { exact: true })).toBeVisible()
+  await expect(approval.getByText("Checked from:")).toBeVisible()
+  await expect(approval.getByText("This computer", { exact: true })).toBeVisible()
+  await expect(
+    approval.getByRole("button", { name: "Don't allow", exact: true })
+  ).toBeVisible()
+  await expect(onCard(surface)).toHaveCount(0)
+  await approval.getByRole("button", { name: "Allow", exact: true }).click()
+
+  // On, with the address. The fixture checks it from this computer, and the page says so.
+  const on = onCard(surface)
+  await expect(on).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
+  await expect(
+    on.getByText(/^https:\/\/[a-z0-9]+\.stay-on-fixture\.invalid\/?$/)
+  ).toBeVisible()
+  await expect(
+    on.getByText(/Checked from this computer, not from the internet/)
+  ).toBeVisible()
+  await expectNoRawCodes(surface)
 
   // Turning off ends the route; the page shows it as off and not on.
-  await onCard(surface)
-    .getByRole("button", { name: "Turn off", exact: true })
-    .click()
-  await eventually(offState(surface)).toBeVisible()
-  await eventually(onCard(surface)).toHaveCount(0)
+  await on.getByRole("button", { name: "Turn off", exact: true }).click()
+  await expect(offState(surface)).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
+  await expect(onCard(surface)).toHaveCount(0)
+  await expect(turnOnWay(surface, plan)).toBeVisible()
 })

@@ -25,18 +25,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
 import test from "node:test";
-import type { RouteView } from "@tnunamak/gozar";
-import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { serverMayBeReachableFromOutside, startServer } from "../server/index.ts";
 import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
-import { type StartedReachability, unhostedRouteMayRemain } from "../server/reachability/host.ts";
-import { OPERATIONS_FOLDER, ReachabilityOperations } from "../server/reachability/operations.ts";
-import { ReachabilityService } from "../server/reachability/service.ts";
+import { OPERATIONS_FOLDER, type StartedReachability, unhostedRouteMayRemain } from "../server/reachability/host.ts";
+import { RemoteAccessRoute } from "../server/reachability/remote-access-route.ts";
 import { HOME_RECORD, REACHABILITY_HOME_ENV } from "../server/reachability/socket-home.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { onAt, scriptedRouteLibrary, snapshotOf } from "./helpers/scripted-route-library.ts";
 
 type Headers = Record<string, string>;
 type Answer = { body: string; status: number };
@@ -271,28 +269,40 @@ test("with no owner password, a request that does not come from this device gets
   });
 });
 
+/** A remote access route over a stand-in library whose status the test sets; nothing opens or closes. */
+function remoteAccessOver(settle: () => Promise<import("@tnunamak/gozar").RouteSnapshot>): RemoteAccessRoute {
+  const { library } = scriptedRouteLibrary({ settle });
+  return new RemoteAccessRoute(library, {
+    gate: {
+      currentTarget: async () => {
+        throw new Error("no route opens in this test");
+      },
+      prepare: async () => {
+        throw new Error("no route opens in this test");
+      },
+    },
+    owner: "fixture-owner",
+    wayFile: join(tmpdir(), "open-mode-no-way", "way.json"),
+  });
+}
+
 /**
- * A server that holds one published route, as the reachability service does once an address is on. The route's
+ * A server that holds one published route, as remote access does once an address is on. The route's
  * relay sits on this device: it connects from 127.0.0.1, replaces the client address with 127.0.0.1 and passes on
  * whatever Host its caller sent.
  */
-function serviceHoldingPublishedRoute(): { published: URL; service: ReachabilityService } {
-  const route = fakeRouteScenarios().find((candidate) => candidate.state === "usable" && candidate.published && candidate.cleanup.state === "none");
-  assert.ok(route?.published, "the route fixtures include a published route");
-  const service = new ReachabilityService(
-    {
-      closeRoute: async () => {
-        throw new Error("no route closes in this test");
-      },
-      expose: async () => {
-        throw new Error("no route opens in this test");
-      },
-      watchRoutes: async function* () {},
-    } as never,
-    { acknowledgeDisconnect: async () => undefined, identity: { bootId: "b", instanceId: "i" }, query: { home: "fixture-home" } } as never
-  );
-  (service as unknown as { routes: Map<string, RouteView> }).routes.set(route.handle.id, route);
-  return { published: new URL(route.published), service };
+async function serviceHoldingPublishedRoute(): Promise<{ published: URL; service: RemoteAccessRoute }> {
+  const published = new URL("https://screen.example.invalid");
+  // An earlier run left the route up; the library's record says so before anything else runs.
+  const service = remoteAccessOver(async () => ({ ...onAt(published.href), intent: "off", status: "off", address: null }));
+  await service.boot();
+  return { published, service };
+}
+
+/** What an earlier release left when it journaled a route start: one entry in its journal folder. */
+function journalRouteStart(dataDir: string): void {
+  mkdirSync(join(dataDir, OPERATIONS_FOLDER), { recursive: true });
+  writeFileSync(join(dataDir, OPERATIONS_FOLDER, "start.json"), "{}\n");
 }
 
 function relayed(host: string): Headers {
@@ -302,10 +312,10 @@ function relayed(host: string): Headers {
 test("with no owner password and a route still published, the relay's requests are refused whatever Host they carry", async (t) => {
   // An address is turned on only with a password; a server restarted without one can still hold the route it
   // published before. Nothing then proves a request came from this device.
-  const { published, service } = serviceHoldingPublishedRoute();
+  const { published, service } = await serviceHoldingPublishedRoute();
   assert.equal(service.mayCarryOutsideRequests(), true);
   await withServer(
-    { reachability: { passwordSet: async () => false, service, usage: () => ({ kind: "attached" }) } },
+    { reachability: { passwordSet: async () => false, service } },
     async ({ asPort }) => {
       const cases = [
         { headers: relayed(`127.0.0.1:${asPort}`), name: "a forged 127.0.0.1 Host" },
@@ -333,52 +343,23 @@ test("with no owner password and a route still published, the relay's requests a
   );
 });
 
-/** A reachability service with no routes in memory, whose library listing and journal the test controls. */
-function serviceWithUnknownInventory(listRoutes: () => Promise<unknown>): ReachabilityService {
-  return new ReachabilityService(
-    {
-      closeRoute: async () => {
-        throw new Error("no route closes in this test");
-      },
-      expose: async () => {
-        throw new Error("no route opens in this test");
-      },
-      listRoutes,
-      watchRoutes: async function* () {},
-    } as never,
-    {
-      acknowledgeDisconnect: async () => undefined,
-      identity: { bootId: "b", instanceId: "i" },
-      query: { home: "fixture-home", owner: "fixture-owner" },
-      recoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 30 },
-    } as never
-  );
-}
-
 test("with no owner password, a server that cannot tell what it published refuses the relay's requests as maybe reachable", async (t) => {
-  const timedOut = serviceWithUnknownInventory(() => new Promise(() => {}));
-  await assert.rejects(timedOut.recoverFromLibrary(), { code: "recovery_timed_out" });
-  const unavailable = serviceWithUnknownInventory(async () => {
+  // The library has not finished settling what an earlier run left.
+  const timedOut = remoteAccessOver(() => new Promise(() => {}));
+  void timedOut.boot();
+  const unavailable = remoteAccessOver(async () => {
     throw Object.assign(new Error("library unavailable"), { code: "provider_unavailable" });
   });
-  await assert.rejects(unavailable.recoverFromLibrary());
-  const unreadableJournal = serviceWithUnknownInventory(async () => ({ routes: [] }));
-  await unreadableJournal.reconcileAfterRestart(500, {
-    recordAbsent: async () => undefined,
-    recordCleanupUnconfirmed: async () => undefined,
-    recordRecovered: async () => undefined,
-    requestStop: async () => undefined,
-    scan: async () => {
-      throw new Error("journal unreadable");
-    },
-  } as never);
+  await assert.rejects(unavailable.boot());
+  const unreadableJournal = remoteAccessOver(async () => snapshotOf({ exposure: "unknown" }));
+  await unreadableJournal.boot();
   const cases = [
-    { name: "a library listing that timed out", reachability: { service: timedOut, usage: () => ({ kind: "attached" }) } },
-    { name: "a library that could not be listed", reachability: { service: unavailable, usage: () => ({ kind: "attached" }) } },
-    { name: "a journal that could not be read", reachability: { service: unreadableJournal, usage: () => ({ kind: "attached" }) } },
+    { name: "a library listing that timed out", reachability: { service: timedOut } },
+    { name: "a library that could not be listed", reachability: { service: unavailable } },
+    { name: "a journal that could not be read", reachability: { service: unreadableJournal } },
     {
       name: "a remote access host that reported itself unavailable",
-      reachability: { service: null, unavailable: Object.assign(new Error("home unusable"), { code: "host_home_unusable" }), usage: () => ({ kind: "attached" }) },
+      reachability: { service: null, unavailable: Object.assign(new Error("home unusable"), { code: "host_home_unusable" }) },
     },
   ];
   for (const { name, reachability } of cases) {
@@ -459,7 +440,7 @@ test("with no host selected, only data on which remote access was never set up r
   );
   await t.test("the journal names an operation", () =>
     withDataFolder({}, async (dataDir) => {
-      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      journalRouteStart(dataDir);
       assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
     })
   );
@@ -515,13 +496,13 @@ test("with no owner password and no host selected, the server refuses this devic
   };
   await t.test("an earlier run journaled a route start", () =>
     withDataFolder({}, async (dataDir) => {
-      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      journalRouteStart(dataDir);
       await withServer({}, ({ asPort }) => refused(asPort));
     })
   );
   await t.test("a desktop launch whose supervisor evidence does not match, on data with an earlier route start", () =>
     withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, async (dataDir) => {
-      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      journalRouteStart(dataDir);
       await withServer({}, ({ asPort }) => refused(asPort));
     })
   );
@@ -535,9 +516,9 @@ test("with no owner password and no host selected, the server refuses this devic
   );
   await t.test("a caller injects a context with no service and no reason, and an earlier run journaled a route start", () =>
     withDataFolder({}, async (dataDir) => {
-      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      journalRouteStart(dataDir);
       // The type refuses this shape (a context with no service must say why); a caller outside the checker may not.
-      const reachability = { service: null, usage: () => ({ kind: "attached" }) } as unknown as StartedReachability;
+      const reachability = { service: null } as unknown as StartedReachability;
       await withServer({ reachability }, ({ asPort }) => refused(asPort));
     })
   );

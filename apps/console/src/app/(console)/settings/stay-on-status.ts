@@ -36,8 +36,8 @@ const OFF_REASONS: Record<string, string> = {
   host_policy_denied: "Remote access is turned off in this computer's settings.",
   host_supervisor_unavailable: "DataConnect could not reach its own window to share.",
   invalid_input: "DataConnect could not reach its own window to share.",
-  requirements_unsatisfied: "The temporary way cannot run on this computer now.",
-  provider_unavailable: "The temporary way did not answer.",
+  requirements_unsatisfied: "The way you chose cannot run on this computer now.",
+  provider_unavailable: "The way you chose did not answer.",
   stopped_by_user: "It was turned off.",
 };
 const OFF_FALLBACK = "DataConnect could not turn it on again.";
@@ -68,8 +68,8 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
       return {
         headline: NEEDS_YOU,
         sentence: status.reason === "approval-changed"
-          ? "The temporary way changed what it tells you. Review it to turn the address on again."
-          : "The temporary way needs a step from you before it can turn on again.",
+          ? "The way you chose changed what it tells you. Review it to turn the address on again."
+          : "The way you chose needs a step from you before it can turn on again.",
         action: REVIEW_AND_TURN_ON,
         newAddress: null,
         oldAddress: null,

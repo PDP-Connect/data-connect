@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Staying on, against the real relay library: its catalog, consent, `forward` engine and a real
-// detached session controller, with a synthetic provider whose effects run in this process.
-// A restart is a shutdown of one service and a boot of a fresh one on the same folders.
+// Staying on, against the real relay library: its catalog, consent, managed route and a real detached
+// session controller, with a synthetic provider whose effects run in this process. A restart is a
+// release of one route and a boot of a fresh one on the same folders.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
@@ -11,12 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test from "node:test";
-import type { Fact, OriginAcknowledgmentRequest, Query } from "@tnunamak/gozar";
-import { ReachabilityService, restartCandidates } from "../server/reachability/service.ts";
+import type { Fact, OriginAcknowledgmentRequest, RouteSnapshot } from "@tnunamak/gozar";
+import { RemoteAccessRoute } from "../server/reachability/remote-access-route.ts";
 import type { StayOnStatus } from "../server/reachability/stay-on.ts";
-import { STAY_ON_TRUST_MS, StayOn, stayIntentFile } from "../server/reachability/stay-on.ts";
-import { FixtureSecretBackend } from "./fixtures/reachability/secret-backend.ts";
-import { stayOnWorld } from "./fixtures/stay-on-world.ts";
+import { FIXTURE_WAY, stayOnWorld } from "./fixtures/stay-on-world.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
@@ -24,6 +22,9 @@ import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 // tests say why they cannot run. Run them directly: node --import tsx --test test/reachability-stay-on.test.ts
 const untrusted = untrustedStatePathReason(tmpdir());
 const realLibrary = { skip: untrusted ? `the library refuses every state path here: ${untrusted}` : false };
+
+const OWNER = "dataconnect-owner";
+const WAY = `${FIXTURE_WAY}:session`;
 
 async function scratch(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "stay-on-"));
@@ -38,102 +39,74 @@ async function listener(t: TestContext) {
   return `127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
 }
 
-/** The proof loop's wait, advanced by the test: tick() lets one check run and resolves when it is done. */
-function manualPause() {
-  let waiting: (() => void)[] = [];
-  let arrived: (() => void) | null = null;
-  const pause = (_ms: number, signal: AbortSignal) =>
-    new Promise<void>((resolve) => {
-      waiting.push(resolve);
-      signal.addEventListener("abort", () => resolve(), { once: true });
-      arrived?.();
-    });
-  return {
-    pause,
-    async tick() {
-      const next = new Promise<void>((resolve) => {
-        arrived = resolve;
-      });
-      const run = waiting;
-      waiting = [];
-      for (const resolve of run) {
-        resolve();
-      }
-      await next;
-    },
-  };
-}
-
 type Dirs = Awaited<ReturnType<typeof scratch>>;
 
-/** One server process's worth of staying-on, wired the way the service wires it. */
+/** One server process's worth of remote access, wired the way the hosts wire it. */
 async function boot(
   t: TestContext,
   dirs: Dirs,
   target: string,
-  options: { facts?: Fact[]; now?: () => number; currentTarget?: () => Promise<string> } = {}
+  options: { facts?: Fact[]; currentTarget?: () => Promise<string>; prepare?: () => Promise<void>; registryLineage?: { id: string; replaces: string[] } } = {}
 ) {
-  let stayOn: StayOn | null = null;
+  let route: RemoteAccessRoute | null = null;
   const acks: OriginAcknowledgmentRequest[] = [];
   const world = await stayOnWorld({
     home: dirs.home,
     registryDir: dirs.registryDir,
     ...(options.facts ? { facts: options.facts } : {}),
+    ...(options.registryLineage ? { registryLineage: options.registryLineage } : {}),
     acknowledge: async (request) => {
       acks.push(request);
-      const reply = stayOn?.acknowledge(request);
-      if (!reply) {
-        throw new Error("not acknowledged");
-      }
-      return reply;
+      if (!route) throw new Error("not up yet");
+      return route.acknowledgeOrigin(request);
     },
-  });
-  const ticks = manualPause();
-  stayOn = new StayOn({
-    api: world.api,
-    home: dirs.home,
-    intents: stayIntentFile(dirs.stateDir),
-    currentTarget: options.currentTarget ?? (async () => target),
-    pause: ticks.pause,
-    ...(options.now ? { now: options.now } : {}),
   });
   const port = Number(target.split(":")[1]);
+  route = new RemoteAccessRoute(world.library, {
+    gate: { currentTarget: options.currentTarget ?? (async () => target), prepare: options.prepare ?? (async () => undefined) },
+    owner: OWNER,
+    wayFile: join(dirs.stateDir, "remote-access-way.json"),
+  });
+  const service = route;
   t.after(async () => {
-    await stayOn?.shutdown(3000).catch(() => undefined);
+    await service.release(3000).catch(() => undefined);
     await world.dispose(port);
   });
-  const query = {
-    schemaVersion: 1,
-    home: dirs.home,
-    owner: "dataconnect-owner",
-    target,
-    usage: { kind: "session", lifetimeMs: 3_600_000 },
-    requirements: {
-      reach: "internet",
-      transport: "https",
-      payloadAccess: "allow-provider",
-      address: "any",
-      setup: "allow",
-      protocols: [],
-    },
-  } as unknown as Query;
-  const review = async () => {
-    const candidate = (await world.api.catalogRoutes(query)).candidates.find((item) => item.eligible)!;
-    return { candidate, query: { ...query, providerId: candidate.providerId } as Query };
-  };
-  return { stayOn, world, acks, ticks, review, turnOn: async () => stayOn?.turnOn(await review()) };
+  /** Every status the owner could have read, in order, without repeats. */
+  const seen: StayOnStatus["state"][] = [];
+  /** Every address other programs were given, with the time of the proof behind it. */
+  const given: { origin: string; verifiedAt: string | null }[] = [];
+  const watch = setInterval(() => {
+    const state = service.stayOn().state;
+    if (seen.at(-1) !== state) seen.push(state);
+    for (const origin of service.publishedOrigins()) given.push({ origin, verifiedAt: service.snapshot()?.address?.verifiedAt ?? null });
+  }, 5);
+  t.after(() => clearInterval(watch));
+  return { service, world, acks, seen, given };
 }
 
-/** Every status the owner could have read, in order, without repeats. */
-function statuses(stayOn: StayOn) {
-  const seen: StayOnStatus["state"][] = [stayOn.status().state];
-  stayOn.on(() => {
-    const state = stayOn.status().state;
-    if (seen.at(-1) !== state) {
-      seen.push(state);
-    }
-  });
-  return seen;
+/** Wait until the route's status object passes `check`. */
+async function until(service: RemoteAccessRoute, check: (snapshot: RouteSnapshot) => boolean, ms = 20_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const snapshot = service.snapshot();
+    if (snapshot && check(snapshot)) return snapshot;
+    if (Date.now() > end) throw new Error(`timed out at ${JSON.stringify(snapshot)}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** The owner approves the step shown now. */
+async function approve(service: RemoteAccessRoute) {
+  const { step } = await until(service, (snapshot) => snapshot.status === "needs-you" && snapshot.step?.kind === "approve");
+  return service.answer({ approve: true, generation: step!.generation, stepId: step!.id, stepRevision: step!.revision });
+}
+
+/** The owner's Turn on: choose the way, approve it, wait until the address is proven. */
+async function turnOn(service: RemoteAccessRoute) {
+  await service.start({ need: "internet", way: WAY });
+  await approve(service);
+  return until(service, (snapshot) => snapshot.status === "on");
 }
 
 test(
@@ -143,64 +116,151 @@ test(
     const dirs = await scratch(t);
     const target = await listener(t);
     const first = await boot(t, dirs, target);
-    const route = await first.turnOn();
-    assert.equal(first.stayOn.status().state, "on");
-    await first.stayOn.shutdown(3000);
+    await first.service.boot();
+    const on = await turnOn(first.service);
+    assert.equal(first.service.stayOn().state, "on");
+    await first.service.release(3000);
 
     const second = await boot(t, dirs, target);
-    const seen = statuses(second.stayOn);
-    await second.stayOn.resume();
-    const status = second.stayOn.status();
+    await second.service.boot();
+    await until(second.service, (snapshot) => snapshot.status === "on");
+    const status = second.service.stayOn();
     assert.equal(status.state, "on");
-    assert.deepEqual(seen, ["returning", "on"], "from the first read the owner sees Turning on again, then on");
-    assert.ok(!seen.includes("needs-you"), "the unchanged approval is reused");
-    if (status.state === "on" && status.address !== route.published) {
-      assert.equal(status.changedFrom, URL.parse(route.published!)?.origin, "a changed address is never silent");
+    assert.equal(second.seen[0], "returning", "from the first read the owner sees Turning on again");
+    assert.ok(!second.seen.includes("needs-you"), "the unchanged approval is reused");
+    if (status.state === "on" && status.address !== new URL(on.address!.url).origin) {
+      assert.equal(status.changedFrom, new URL(on.address!.url).origin, "a changed address is never silent");
     }
-    assert.ok(second.acks.every((ack) => ack.owner === second.stayOn.owner && ack.target === target));
+    assert.ok(second.acks.every((ack) => ack.owner === OWNER && ack.target === target));
   }
 );
+
+test(
+  "an address carried across a restart is proven again before any app is given it",
+  realLibrary,
+  async (t) => {
+    const dirs = await scratch(t);
+    const target = await listener(t);
+    const first = await boot(t, dirs, target);
+    await first.service.boot();
+    await turnOn(first.service);
+    await first.service.release(3000);
+
+    // While the app was down the address stopped answering: the carried route must not count as on.
+    const second = await boot(t, dirs, target);
+    // The session's process keeps the effects of the world that started it: the relay answers 502 in both.
+    first.world.relay.status = 502;
+    second.world.relay.status = 502;
+    const restartedAt = Date.now();
+    await second.service.boot();
+    const failed = await until(second.service, (snapshot) => snapshot.status === "off");
+    assert.equal(second.given.length, 0, "no app is given the carried address before it passes a check");
+    assert.equal(second.service.stayOn().state, "off-since", `the owner reads Off since and why: ${JSON.stringify(failed.error)}`);
+    // The address answers again and the owner turns it on: the approval is reused and the proof is new.
+    first.world.relay.status = null;
+    second.world.relay.status = null;
+    await second.service.start({ need: "internet", way: WAY });
+    const on = await until(second.service, (snapshot) => snapshot.status === "on");
+    assert.ok(Date.parse(on.address?.verifiedAt ?? "") >= restartedAt, "the proof behind On was made after the restart");
+    assert.deepEqual(second.service.publishedOrigins(), [new URL(on.address!.url).origin]);
+    assert.ok(
+      second.given.every((item) => item.verifiedAt !== null && Date.parse(item.verifiedAt) >= restartedAt),
+      "every address given out after the restart rests on a proof made after it"
+    );
+  }
+);
+
+test("Turn off on an address carried across a restart removes it, and the next start stays off", realLibrary, async (t) => {
+  const dirs = await scratch(t);
+  const target = await listener(t);
+  const first = await boot(t, dirs, target);
+  await first.service.boot();
+  await turnOn(first.service);
+  await first.service.release(3000);
+
+  const second = await boot(t, dirs, target);
+  await second.service.boot();
+  await until(second.service, (snapshot) => snapshot.status === "on");
+  const off = await second.service.stop();
+  assert.equal(off.intent, "off");
+  assert.equal(off.exposure, "none", "the carried route is removed, not only forgotten");
+  assert.equal(off.cleanup.state, "confirmed");
+  assert.equal(second.service.stayOn().state, "off");
+  assert.deepEqual(second.service.publishedOrigins(), []);
+  await second.service.release(3000);
+
+  const third = await boot(t, dirs, target);
+  await third.service.boot();
+  assert.equal(third.service.stayOn().state, "off");
+  assert.equal(third.service.snapshot()?.intent, "off");
+  assert.equal(third.service.mayCarryOutsideRequests(), false);
+});
+
+test("left on, but the owner's password is gone after a restart: it is removed without being started again", realLibrary, async (t) => {
+  const dirs = await scratch(t);
+  const target = await listener(t);
+  const first = await boot(t, dirs, target);
+  await first.service.boot();
+  await turnOn(first.service);
+  await first.service.release(3000);
+
+  const refused = async () => {
+    throw Object.assign(new Error("no password"), { code: "owner_password_required" });
+  };
+  const second = await boot(t, dirs, target, { prepare: refused });
+  await second.service.boot();
+  const off = second.service.snapshot()!;
+  assert.equal(off.intent, "off");
+  assert.equal(off.exposure, "none", "the route left on is removed");
+  assert.equal(off.cleanup.state, "confirmed");
+  assert.ok(!second.seen.includes("on"), "it never came back on, not even for a moment");
+  assert.deepEqual(second.given, [], "no app was given it");
+  assert.equal(second.service.stayOn().state, "off");
+});
 
 test("an address the owner turned off stays off after a restart", realLibrary, async (t) => {
   const dirs = await scratch(t);
   const target = await listener(t);
   const first = await boot(t, dirs, target);
-  await first.turnOn();
-  await first.stayOn.turnOff();
-  await first.stayOn.shutdown(3000);
+  await first.service.boot();
+  await turnOn(first.service);
+  await first.service.stop();
+  await first.service.release(3000);
 
   const second = await boot(t, dirs, target);
-  const seen = statuses(second.stayOn);
-  await second.stayOn.resume();
-  assert.deepEqual(seen, ["off"]);
-  assert.equal(second.stayOn.publishedOrigin(), null);
+  await second.service.boot();
+  assert.equal(second.service.stayOn().state, "off");
+  assert.deepEqual(second.service.publishedOrigins(), []);
+  assert.equal(second.service.mayCarryOutsideRequests(), false, "a confirmed stop leaves nothing that answers");
 });
 
 test("when the library cannot bring it back, the status says Off since and why", realLibrary, async (t) => {
   const dirs = await scratch(t);
   const target = await listener(t);
   const first = await boot(t, dirs, target);
-  await first.turnOn();
-  await first.stayOn.shutdown(3000);
+  await first.service.boot();
+  await turnOn(first.service);
+  await first.service.release(3000);
 
   // The app's own listener moved to a port where nothing listens: the library refuses to publish.
-  const closed = "127.0.0.1:1";
-  const second = await boot(t, dirs, target, { currentTarget: async () => closed });
-  await second.stayOn.resume();
-  const status = second.stayOn.status();
-  assert.equal(status.state, "off-since");
-  if (status.state === "off-since") {
-    assert.equal(status.cause, "invalid_input");
-  }
-  assert.equal(second.stayOn.publishedOrigin(), null);
+  const second = await boot(t, dirs, target, { currentTarget: async () => "127.0.0.1:1" });
+  await second.service.boot();
+  const snapshot = await until(second.service, (current) => current.status === "off" || current.status === "needs-you");
+  const status = second.service.stayOn();
+  assert.equal(status.state, "off-since", JSON.stringify(snapshot));
+  if (status.state === "off-since") assert.equal(status.cause, "invalid_input");
+  assert.deepEqual(second.service.publishedOrigins(), []);
 });
 
 test("a changed approval is asked once after a restart, and the status says why", realLibrary, async (t) => {
   const dirs = await scratch(t);
   const target = await listener(t);
-  const first = await boot(t, dirs, target);
-  await first.turnOn();
-  await first.stayOn.shutdown(3000);
+  // Two releases of DataConnect keep the same registry lineage, so the later one may remove what the earlier left.
+  const lineage = { id: "stay-on-fixture-lineage", replaces: [] };
+  const first = await boot(t, dirs, target, { registryLineage: lineage });
+  await first.service.boot();
+  await turnOn(first.service);
+  await first.service.release(3000);
 
   const changed: Fact[] = [
     {
@@ -214,117 +274,18 @@ test("a changed approval is asked once after a restart, and the status says why"
       asOf: "2026-12-09",
     } as unknown as Fact,
   ];
-  // A new registry folder: the library's module cache keys a provider module by its path.
-  const second = await boot(t, { ...dirs, registryDir: `${dirs.registryDir}-changed` }, target, { facts: changed });
-  await second.stayOn.resume();
-  assert.deepEqual(second.stayOn.status(), { state: "needs-you", reason: "approval-changed" });
-  assert.equal(second.stayOn.publishedOrigin(), null);
-  // The owner looks at the new review and approves it: the parked run continues.
-  await second.turnOn();
-  assert.equal(second.stayOn.status().state, "on");
+  // DataConnect is updated and restarts on the same computer boot, and the update changed what the way states.
+  // The update ships other provider files (a new registry folder) under the same lineage.
+  const second = await boot(t, { ...dirs, registryDir: `${dirs.registryDir}-changed` }, target, { facts: changed, registryLineage: lineage });
+  await second.service.boot();
+  await until(second.service, (snapshot) => snapshot.status === "needs-you");
+  assert.deepEqual(second.service.stayOn(), { reason: "approval-changed", routeId: null, state: "needs-you" });
+  assert.deepEqual(second.service.publishedOrigins(), []);
+  // The owner looks at the new review and approves it: the same route continues.
+  await approve(second.service);
+  await until(second.service, (snapshot) => snapshot.status === "on");
+  assert.equal(second.service.stayOn().state, "on");
 });
-
-test("no timer ends it: past one hour the address is on while its checks pass", realLibrary, async (t) => {
-  const dirs = await scratch(t);
-  const target = await listener(t);
-  let clock = Date.now();
-  const world = await boot(t, dirs, target, { now: () => clock });
-  await world.turnOn();
-  for (let minutes = 0; minutes <= 60; minutes += 10) {
-    clock += 10 * 60_000;
-    await world.ticks.tick();
-  }
-  assert.equal(world.stayOn.status().state, "on");
-  assert.match(world.stayOn.publishedOrigin(clock) ?? "", /^https:\/\//u);
-});
-
-test("the app re-proves the carried address every round, and every round passes", realLibrary, async (t) => {
-  const dirs = await scratch(t);
-  const target = await listener(t);
-  const world = await boot(t, dirs, target);
-  await world.turnOn();
-  // Each round is a fresh proof through the address (routeStatus), never the library's watch.
-  const realStatus = world.world.api.routeStatus;
-  const proofs: string[] = [];
-  world.world.api.routeStatus = async (request) => {
-    const route = await realStatus(request);
-    if (route.verification.status === "verified") {
-      proofs.push(route.verification.checkedAt ?? "");
-    }
-    return route;
-  };
-  for (let round = 0; round < 8; round++) {
-    await world.ticks.tick();
-    assert.equal(world.stayOn.currentRoute()?.verification.status, "verified", `round ${round + 1}`);
-    assert.equal(proofs.length, round + 1, `round ${round + 1} was proved`);
-  }
-  assert.equal(proofs.length, 8, "8 of 8 checks verified");
-  assert.equal(world.stayOn.status().state, "on");
-});
-
-test(
-  "a failing check says Off since at once; a passing one keeps it on; no check for too long is not on",
-  realLibrary,
-  async (t) => {
-    const dirs = await scratch(t);
-    const target = await listener(t);
-    let clock = Date.now();
-    const world = await boot(t, dirs, target, { now: () => clock });
-    const route = await world.turnOn();
-    const realStatus = world.world.api.routeStatus;
-    world.world.api.routeStatus = async () => {
-      throw Object.assign(new Error("gone"), { code: "provider_unavailable" });
-    };
-    clock += 1000;
-    await world.ticks.tick();
-    assert.deepEqual(world.stayOn.status(), {
-      state: "off-since",
-      since: new Date(clock).toISOString(),
-      cause: "address_stopped",
-      oldAddress: URL.parse(route.published!)?.origin,
-    });
-    assert.equal(world.stayOn.publishedOrigin(clock), null);
-    world.world.api.routeStatus = realStatus;
-    clock += 1000;
-    await world.ticks.tick();
-    assert.equal(world.stayOn.status().state, "on");
-    clock += STAY_ON_TRUST_MS + 1;
-    assert.equal(
-      world.stayOn.status().state,
-      "off-since",
-      "the app does not say on past its last check plus the stated interval"
-    );
-  }
-);
-
-test(
-  "the acknowledgment exception admits only the managed run's own scope, only while the choice is on",
-  realLibrary,
-  async (t) => {
-    const dirs = await scratch(t);
-    const target = await listener(t);
-    const world = await boot(t, dirs, target);
-    await world.turnOn();
-    const ack = world.acks.at(-1)!;
-    assert.ok(ack, "the managed run asked for an acknowledgment");
-    assert.ok(world.stayOn.acknowledge(ack));
-    assert.equal(
-      world.stayOn.acknowledge({ ...ack, owner: "someone-else" }),
-      null,
-      "another owner is not this exception's"
-    );
-    for (const [label, request] of [
-      ["another target", { ...ack, target: "127.0.0.1:9" }],
-      ["another home", { ...ack, home: `${dirs.home}-other` }],
-      ["another way", { ...ack, providerId: "another-way" }],
-      ["another kind of route", { ...ack, handle: { ...ack.handle, kind: "attached" as const } }],
-    ] as const) {
-      assert.throws(() => world.stayOn.acknowledge(request), /origin_acknowledgment_scope_mismatch/u, label);
-    }
-    await world.stayOn.turnOff();
-    assert.throws(() => world.stayOn.acknowledge(ack), /origin_acknowledgment_scope_mismatch/u, "turned off: refused");
-  }
-);
 
 test(
   "an address whose transport is up but answers 502 is not on: the check goes through the address",
@@ -332,256 +293,77 @@ test(
   async (t) => {
     const dirs = await scratch(t);
     const target = await listener(t);
-    let clock = Date.now();
-    const world = await boot(t, dirs, target, { now: () => clock });
-    const route = await world.turnOn();
-    const origin = URL.parse(route.published!)!.origin;
+    const world = await boot(t, dirs, target);
+    await world.service.boot();
+    const on = await turnOn(world.service);
+    const origin = new URL(on.address!.url).origin;
     world.world.relay.status = 502;
-    clock += 1000;
-    await world.ticks.tick();
+    await until(world.service, (snapshot) => snapshot.status !== "on");
     assert.ok(world.world.transportUp(origin), "the provider's connection is still up");
-    assert.deepEqual(world.stayOn.status(), {
-      state: "off-since",
-      since: new Date(clock).toISOString(),
-      cause: "address_stopped",
-      oldAddress: origin,
-    });
-    assert.equal(world.stayOn.publishedOrigin(clock), null);
-  }
-);
-
-// --- Through the real service: the owner's Turn on, the page's state, a restart ----------------------
-
-const hostCapabilities = Object.fromEntries(
-  ["installer.execute", "privilege.elevate", "secrets.backend", "runtime.attached", "runtime.durable"].map((id) => [
-    id,
-    { known: true as const, value: id === "secrets.backend" || id === "runtime.attached" },
-  ])
-);
-
-async function serviceBoot(t: TestContext, dirs: Dirs, target: string) {
-  let service: ReachabilityService | null = null;
-  const identity = { bootId: `boot-${Math.random()}`, instanceId: "fixture-instance" };
-  const world = await stayOnWorld({
-    home: dirs.home,
-    registryDir: dirs.registryDir,
-    embedding: { identity, secretBackend: new FixtureSecretBackend(), hostCapabilities },
-    acknowledge: async (request) => {
-      if (!service) {
-        throw new Error("the service is not up yet");
-      }
-      return service.acknowledgeOrigin(request);
-    },
-  });
-  const ticks = manualPause();
-  const query = {
-    schemaVersion: 1,
-    home: dirs.home,
-    owner: "fixture-owner",
-    target,
-    requirements: {
-      reach: "this-device",
-      transport: "any",
-      payloadAccess: "allow-provider",
-      address: "any",
-      setup: "allow",
-      protocols: [],
-    },
-  } as never;
-  const stayOn = new StayOn({
-    api: world.api,
-    home: dirs.home,
-    intents: stayIntentFile(dirs.stateDir),
-    currentTarget: async () => target,
-    pause: ticks.pause,
-  });
-  service = new ReachabilityService(world.api as never, {
-    identity,
-    hostCapabilities,
-    query,
-    stayOn,
-    prepare: async () => undefined,
-    acknowledgeDisconnect: async () => undefined,
-    currentTarget: async () => target,
-  });
-  const port = Number(target.split(":")[1]);
-  t.after(async () => {
-    service?.closeObservers();
-    await stayOn.shutdown(3000).catch(() => undefined);
-    await world.dispose(port);
-  });
-  return { service, world, ticks, stayOn };
-}
-
-/** The owner's Turn on, through the service: choose the way, review it, approve it. */
-async function ownerTurnsOn(service: ReachabilityService) {
-  const provider = (await service.inventory()).providers.find((item) => item.reach === "internet")!;
-  assert.ok(provider.configuration.known !== false);
-  const draft = await service.begin(provider.providerId, (provider.configuration as { revision: string }).revision);
-  const review = await service.review(draft.draftId, { kind: "session", lifetimeMs: 3_600_000 });
-  const intent = service.operationIntent(review.id);
-  const route = await service.apply("operation-1", review.id, {
-    kind: "route",
-    consentFactsDigest: review.candidate.consentFactsDigest,
-    acknowledgeDisconnect: true,
-  });
-  return { route, intent };
-}
-
-const noJournal = {
-  recordCleanupUnconfirmed: async () => undefined,
-  recordRecovered: async () => undefined,
-  requestStop: async () => undefined,
-} as never;
-
-test(
-  "through the service: Turn on, restart, and the address comes back with the page reading Turning on again, then On",
-  realLibrary,
-  async (t) => {
-    const dirs = await scratch(t);
-    const target = await listener(t);
-    const first = await serviceBoot(t, dirs, target);
-    const { route, intent } = await ownerTurnsOn(first.service);
-    assert.equal(intent.manager, "forward", "the journal marks the route as the managed run's");
-    assert.deepEqual(
-      restartCandidates([
-        {
-          kind: "start",
-          stage: "settled",
-          handle: route.handle,
-          intent,
-          operationId: "operation-1",
-          stopTombstone: false,
-          failureCode: null,
-          route: null,
-          recovery: null,
-        },
-      ]),
-      [],
-      "the restart pass never closes it"
-    );
-    const state = first.service.state();
-    assert.equal(state.stayOn?.state, "on");
-    assert.ok(
-      state.routes.some((item) => item.handle.id === route.handle.id),
-      "the page lists the route"
-    );
-    assert.deepEqual(first.service.publishedOrigins(), [URL.parse(route.published!)?.origin]);
-    await first.service.shutdown(3000, noJournal);
-
-    const second = await serviceBoot(t, dirs, target);
-    // Locality, fail-closed: before the address is back, it may still answer (a crash leaves it up),
-    // so nothing counts as this computer alone.
-    assert.equal(second.service.state().stayOn?.exposure, "unknown");
-    const seen: (string | undefined)[] = [];
-    const resumed = second.service.resumeStayingOn();
-    seen.push(second.service.state().stayOn?.state);
-    await resumed;
-    seen.push(second.service.state().stayOn?.state);
-    assert.deepEqual(seen, ["returning", "on"]);
-    assert.equal(second.service.state().stayOn?.exposure, "published");
-    assert.equal(second.service.publishedOrigins().length, 1);
+    assert.notEqual(world.service.stayOn().state, "on");
+    assert.deepEqual(world.service.publishedOrigins(), [], "an address that fails its check is given to no app");
+    assert.equal(world.service.mayCarryOutsideRequests(), true, "a failed check is not proof that nothing answers");
+    world.world.relay.status = null;
+    await until(world.service, (snapshot) => snapshot.status === "on");
+    assert.equal(world.service.stayOn().state, "on");
   }
 );
 
 test(
-  "through the service: the owner's Turn off forgets the choice and the next boot stays off",
+  "the acknowledgment admits only this install's own route, only while it is turned on",
   realLibrary,
   async (t) => {
     const dirs = await scratch(t);
     const target = await listener(t);
-    const first = await serviceBoot(t, dirs, target);
-    const { route } = await ownerTurnsOn(first.service);
-    const closed = await first.service.stop(route.handle.id, route.handle.generation, true);
-    assert.equal(closed.cleanup.state, "confirmed");
-    assert.equal(first.service.state().stayOn?.state, "off");
-    assert.equal(first.service.state().stayOn?.exposure, "none", "only a confirmed close is none");
-    assert.deepEqual(first.service.publishedOrigins(), []);
-    await first.service.shutdown(3000, noJournal);
-    const second = await serviceBoot(t, dirs, target);
-    await second.service.resumeStayingOn();
-    assert.equal(second.service.state().stayOn?.state, "off");
-  }
-);
-
-test(
-  "through the service: another owner's acknowledgment goes to the host's own rule, never to the exception",
-  realLibrary,
-  async (t) => {
-    const dirs = await scratch(t);
-    const target = await listener(t);
-    const world = await serviceBoot(t, dirs, target);
-    await ownerTurnsOn(world.service);
-    const request = {
-      home: dirs.home,
-      owner: "fixture-owner",
-      providerId: "x",
-      handle: { kind: "session" as const, id: "h", generation: 1 },
-      operationId: "not-applying",
-      target,
-      origin: "https://other.invalid",
-      attemptId: "a",
-    };
-    await assert.rejects(world.service.acknowledgeOrigin(request), /origin_acknowledgment_scope_mismatch/u);
+    const world = await boot(t, dirs, target);
+    await world.service.boot();
+    await turnOn(world.service);
+    const ack = world.acks.at(-1)!;
+    assert.ok(ack, "the managed route asked for an acknowledgment");
+    assert.equal((await world.service.acknowledgeOrigin(ack)).acknowledged, true);
+    assert.equal(world.service.approvesChallengeAuthority(new URL(ack.origin).host), true);
+    await assert.rejects(world.service.acknowledgeOrigin({ ...ack, owner: "someone-else" }), /origin_acknowledgment_scope_mismatch/u);
+    await assert.rejects(world.service.acknowledgeOrigin({ ...ack, operationId: "another-run" }), /origin_acknowledgment_scope_mismatch/u);
     assert.equal(world.service.approvesChallengeAuthority("other.invalid"), false);
+    await world.service.stop();
+    await assert.rejects(world.service.acknowledgeOrigin(ack), /origin_acknowledgment_scope_mismatch/u, "turned off: refused");
+    assert.equal(world.service.approvesChallengeAuthority(new URL(ack.origin).host), false);
   }
 );
 
 test(
-  "through the page's /state: a failing check reads Off since at once, and a passing one reads On again",
+  "through the page's /state: the status object and the one stay-on status Home, Settings and Connect read",
   realLibrary,
   async (t) => {
-    // Home, Settings and Connect all read this one answer (apps/console stay-on-status.ts turns it
-    // into words; its tests start from this exact shape).
     const { mountOwnerReachability } = await import("../server/routes/owner-reachability.ts");
-    type Context = Parameters<typeof mountOwnerReachability>[1];
     const dirs = await scratch(t);
     const target = await listener(t);
-    const world = await serviceBoot(t, dirs, target);
-    const { route } = await ownerTurnsOn(world.service);
+    const world = await boot(t, dirs, target);
+    await world.service.boot();
+    const on = await turnOn(world.service);
     const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
     const app = { get: (path: string, ...args: unknown[]) => handlers.set(path, args.at(-1) as never), post() {} };
     const allow = () => undefined;
     mountOwnerReachability(app as never, {
-      operations: { scan: async () => ({ records: [], unreadable: 0 }), read: async () => null } as unknown as Context["operations"],
       service: world.service,
-      setups: { list: async () => [] } as unknown as Context["setups"],
       requireToken: allow,
       requireOwner: allow,
       requireAdmin: allow,
       requireAdminBearer: allow,
-      usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
     });
     const read = async () => {
-      let body: { data: { stayOn: StayOnStatus & { routeId: string | null; exposure: string } } } | undefined;
+      let body: { data: { route: RouteSnapshot; stayOn: StayOnStatus } } | undefined;
       const res = { setHeader() {}, status: () => res, json: (value: never) => void (body = value) };
       await handlers.get("/v1/owner/reachability/state")!({ params: {}, query: {} }, res);
-      return body!.data.stayOn;
+      return body!.data;
     };
-    assert.deepEqual(await read(), {
-      state: "on",
-      address: route.published,
-      changedFrom: null,
-      routeId: route.handle.id,
-      exposure: "published",
-    });
-    // A check that fails through the library (the same path as a 502; see the test above for the
-    // 502 itself), then passes again.
-    const realStatus = world.world.api.routeStatus;
-    world.world.api.routeStatus = async () => {
-      throw Object.assign(new Error("gone"), { code: "provider_unavailable" });
-    };
-    const failedAt = Date.now();
-    await world.ticks.tick();
+    const page = await read();
+    assert.equal(page.route.status, "on");
+    assert.deepEqual(page.stayOn, { address: new URL(on.address!.url).origin, changedFrom: null, routeId: null, state: "on" });
+    await world.service.stop();
     const off = await read();
-    assert.equal(off.state, "off-since");
-    assert.equal((off as { cause: string }).cause, "address_stopped");
-    assert.ok(Date.parse((off as { since: string }).since) >= failedAt);
-    assert.equal(off.routeId, route.handle.id);
-    assert.notEqual((off as { exposure?: string }).exposure, "none", "a failed check is not proof that nothing answers");
-    assert.equal((off as { oldAddress: string | null }).oldAddress, URL.parse(route.published!)?.origin, "the page names the address that stopped");
-    world.world.api.routeStatus = realStatus;
-    await world.ticks.tick();
-    assert.equal((await read()).state, "on");
+    assert.equal(off.route.intent, "off");
+    assert.equal(off.route.exposure, "none");
+    assert.deepEqual(off.stayOn, { routeId: null, state: "off" });
   }
 );

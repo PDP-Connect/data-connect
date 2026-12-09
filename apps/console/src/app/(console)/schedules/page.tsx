@@ -9,7 +9,6 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import Link from "next/link";
 import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";

@@ -843,7 +843,6 @@ export function ConnectorPageView({
 }) {
   const {
     activeRunId: scheduleActiveRunId,
-    collectionFactsByStream,
     configRevisions,
     configuration,
     connectionHealth,

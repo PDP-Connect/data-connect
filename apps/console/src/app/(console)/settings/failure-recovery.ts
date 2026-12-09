@@ -60,7 +60,6 @@ const TABLE: Readonly<Record<string, Row>> = {
   candidate_stale: staleTry,
   unsafe_state_path: { status: "needs-action", buttons: ["fix-permissions"] },
   // A longer-than-allowed folder path is not fixed by restarting, so this one only offers the details.
-  host_path_too_long: { status: "needs-action", buttons: ["copy-diagnostics"] },
   // Restarting does not fix a folder that is gone or cannot be used: the details name it and say what to do.
   host_home_unusable: { status: "needs-action", buttons: ["copy-diagnostics"] },
   host_supervisor_unavailable: serviceDown,
