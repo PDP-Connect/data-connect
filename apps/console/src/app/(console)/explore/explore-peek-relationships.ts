@@ -99,22 +99,20 @@ export async function buildPeekRelationships(
   // this goes through the `identity_inventory` profile like every other
   // Explore connector-summary read, not the full health/evidence projection.
   let connectorInstanceId: string | null = connectionId;
-  try {
+  {
     const summaries = await dataSource.listConnectorSummaries({
       connectionRouteId: connectionId,
       profile: "identity_inventory",
     });
     const match = summaries.data.find((s) => s.connection_id === connectionId);
     connectorInstanceId = match?.connector_instance_id ?? match?.connection_id ?? connectionId;
-  } catch (error) {
-    throw error;
   }
 
   let expandCapabilities: ExpandCapability[] = [];
   let connectorStreams: ManifestStream[] = [];
   let childManifestStream: ManifestStream | undefined;
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
-  try {
+  {
     const [metadata, manifests] = await Promise.all([
       optionalServerData(dataSource.getStreamMetadata(connectorId, stream, { connectorInstanceId })),
       dataSource.listConnectorManifests(),
@@ -133,8 +131,6 @@ export async function buildPeekRelationships(
       })
     );
     parentRelations = parentRelationsForChild(parentMetadata, stream);
-  } catch (error) {
-    throw error;
   }
 
   // Parent → child relations declared on THIS (parent) stream.

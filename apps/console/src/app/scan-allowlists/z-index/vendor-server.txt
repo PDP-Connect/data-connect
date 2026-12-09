@@ -1,0 +1,9 @@
+# Files in vendor-server that still break "z-index". Delete a line when its file is fixed; never add one.
+reference-implementation/vendor/brand-react/src/components.css
+reference-implementation/vendor/brand-react/src/shell.css
+reference-implementation/vendor/operator-ui/src/components/ui/popover.tsx
+reference-implementation/vendor/operator-ui/src/components/ui/tooltip.tsx
+reference-implementation/vendor/operator-ui/src/components/views/deployment-diagnostics-view.tsx
+reference-implementation/vendor/operator-ui/src/components/views/list-with-peek.tsx
+reference-implementation/vendor/operator-ui/src/components/views/search-view.tsx
+reference-implementation/vendor/operator-ui/src/ui/dialog.tsx

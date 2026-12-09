@@ -7,6 +7,7 @@ import { issueOwnerToken } from "../server/auth.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
   OWNER_PASSWORD,
   type SoloOwnerWorld,
@@ -64,6 +65,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   const settings = await request("/owner/people/first-invite", undefined, admin);
   assert.equal(settings.status, 200);
   assert.deepEqual(await settings.json(), {
+    displayName: null,
     hasOutsideAddress: false,
     invitingAllowed: false,
     object: "first_invite_check",
@@ -121,7 +123,7 @@ test("expired invites are absent from the list and their tokens are refused", as
 test("the restore step cancels invites present in the backup", async () => {
   const { token } = await issue("Before restore");
   assert.equal((await request(previewPath, { token })).status, 200);
-  await beginStorageEpochAfterRestore();
+  await beginStorageEpochAfterRestore(systemScope("test"));
   assert.equal((await request(previewPath, { token })).status, 404);
 });
 

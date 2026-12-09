@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
@@ -42,6 +43,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
@@ -120,6 +122,7 @@ import {
   type TrustSignal,
   type TrustSignalMethod,
 } from "./trust-signal.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Domain types ─────────────────────────────────────────────────────────────
 
@@ -933,10 +936,6 @@ function generateId(prefix = "id"): string {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
 function expiresInIso(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
 }
@@ -1550,10 +1549,7 @@ function normalizeUriArray(value: unknown, fieldName: string): string[] | undefi
 function isLoopbackRedirectHost(hostname: unknown): boolean {
   // URL.hostname keeps IPv6 literals bracketed (e.g. "[::1]"); strip the
   // brackets before comparing so IPv6 loopback is recognized (RFC 8252).
-  const normalized = String(hostname || "")
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+  return isThisDeviceHost(String(hostname || ""));
 }
 
 function isLoopbackHttpRedirectUri(redirectUri: string): boolean {
@@ -2444,6 +2440,12 @@ async function resolveEligibleInstanceIdsForApproval(
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
     explicitIds.map(async (connectorInstanceId) => {
+      // An archived entry the person chose by its own id: their recovered fragment of this service. It is paused for
+      // good, so the active-only resolver below would refuse it; nothing else paused is admitted.
+      const entry = await connectorInstanceStore.get(connectorInstanceId);
+      if (entry?.ownerSubjectId === subjectId && isGrantableArchivedEntry(entry, storageBinding.connector_id)) {
+        return [connectorInstanceId, connectorInstanceId] as const;
+      }
       try {
         const binding = await resolveOwnerConnectorInstanceNamespace({
           allowDefaultAccount: false,
@@ -3197,9 +3199,9 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
-           VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
-          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5, $6)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso()]
         );
         await input.faultHook?.("after_token_insert");
       }
@@ -3538,9 +3540,9 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
         getDb().prepare(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
-           VALUES(?, NULL, ?, ?, 'owner', ?, ?)`
-        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash);
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso());
         input.faultHook?.("after_token_insert");
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
@@ -3814,10 +3816,10 @@ const postgresConnectorCatalogStore: ConnectorCatalogStore = {
     ).rows,
   upsert: ({ connectorId, manifestJson }) =>
     pgExec(
-      `INSERT INTO connectors(connector_id, manifest)
-       VALUES($1, $2::jsonb)
+      `INSERT INTO connectors(connector_id, manifest, created_at)
+       VALUES($1, $2::jsonb, $3)
        ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest`,
-      [connectorId, manifestJson]
+      [connectorId, manifestJson, nowIso()]
     ),
 };
 
@@ -3835,7 +3837,7 @@ const sqliteConnectorCatalogStore: ConnectorCatalogStore = {
       .all<DbRow>(sourceId),
   // REVIEWED-BOUNDED: connectors table is O(registered providers); whole-table scan is acceptable.
   listIds: () => allowUnboundedReadAcknowledged(referenceQueries.authConnectorsListIds),
-  upsert: ({ connectorId, manifestJson }) => exec(referenceQueries.authConnectorsUpsert, [connectorId, manifestJson]),
+  upsert: ({ connectorId, manifestJson }) => exec(referenceQueries.authConnectorsUpsert, [connectorId, manifestJson, nowIso()]),
 };
 
 /**
@@ -4109,12 +4111,12 @@ async function persistManifestAndAdvanceGenerations(
         );
       }
       const changed = await client.query(
-        `INSERT INTO connectors(connector_id, manifest)
-         VALUES($1, $2::jsonb)
+        `INSERT INTO connectors(connector_id, manifest, created_at)
+         VALUES($1, $2::jsonb, $3)
          ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
            WHERE connectors.manifest IS DISTINCT FROM EXCLUDED.manifest
          RETURNING connector_id`,
-        [connectorId, persistedManifestJson]
+        [connectorId, persistedManifestJson, nowIso()]
       );
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
@@ -4266,9 +4268,9 @@ async function persistManifestAndAdvanceGenerations(
       return false;
     }
     execDynamicSqlAcknowledged(
-      `INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)
+      `INSERT INTO connectors(connector_id, manifest, created_at) VALUES(?, ?, ?)
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
-      [connectorId, persistedManifestJson]
+      [connectorId, persistedManifestJson, nowIso()]
     );
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
@@ -5950,7 +5952,7 @@ function projectOwnerClientTokenRow(row: DbRow): {
     throw bindingError("grant_invalid", "Stored owner token is missing token_id");
   }
   return {
-    created_at: row.created_at,
+    created_at: zoneStoredUtcTimestamp(row.created_at),
     expires_at: row.expires_at ?? null,
     object: "owner_client_token",
     token_id_public: deriveOwnerTokenPublicId(row.token_id),
@@ -8724,9 +8726,9 @@ async function persistApprovedBatchRowsAtomically(input: {
       await postgresEmitSpineEventInTransaction(client, input.consentApprovedEvent as SpineEventInput);
       const packageToken = generateToken();
       await client.query(
-        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId]
+        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
+        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await postgresEmitSpineEventInTransaction(client, input.grantPackageIssuedEvent(packageToken) as SpineEventInput);
       const finalApproval = await client.query(
@@ -8870,6 +8872,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       input.subjectId,
       input.clientId,
       null,
+      nowIso(),
     ]);
     emitRawSpineEvent(input.grantPackageIssuedEvent(packageToken) as SpineEventInput, db);
     const finalApproval = db
@@ -9695,9 +9698,9 @@ const postgresGrantPackageStore: GrantPackageStore = {
     ),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     pgExec(
-      `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-       VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5)`,
-      [tokenId, packageId, subjectId, clientId, expiresAt]
+      `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+       VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5, $6)`,
+      [tokenId, packageId, subjectId, clientId, expiresAt, nowIso()]
     ),
   listActiveMembers: async (packageId) =>
     (
@@ -9891,7 +9894,7 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       approvedAt,
     ]),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
-    exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt]),
+    exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt, nowIso()]),
   listActiveMembers: (packageId) =>
     readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, packageId),
   listAllMembers: (packageId) =>
@@ -10153,9 +10156,9 @@ const postgresTokenStore: TokenStore = {
     ),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
     pgExec(
-      `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-       VALUES($1, NULL, $2, $3, 'owner', $4)`,
-      [tokenId, subjectId, clientId, expiresAt]
+      `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
+       VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
+      [tokenId, subjectId, clientId, expiresAt, nowIso()]
     ),
   // REVIEWED-BOUNDED: live bearers per operator client are operator-scale
   // (small). The mirrored SQLite query's @max_rows=256 caps pathological growth.
@@ -10165,7 +10168,7 @@ const postgresTokenStore: TokenStore = {
         `SELECT token_id, token_kind, created_at, expires_at
        FROM tokens
        WHERE client_id = $1 AND subject_id = $2 AND revoked = FALSE
-       ORDER BY created_at DESC`,
+       ORDER BY created_at::timestamp DESC`,
         [clientId, subjectId]
       )
     ).rows,
@@ -10187,7 +10190,7 @@ const postgresTokenStore: TokenStore = {
 const sqliteTokenStore: TokenStore = {
   getIntrospection: (token) => getOne<TokenIntrospectionRow>(referenceQueries.authTokensGetIntrospection, [token]),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
-    exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt]),
+    exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt, nowIso()]),
   listActiveByClientId: (clientId, subjectId) =>
     allowUnboundedReadAcknowledged(referenceQueries.authTokensListActiveByClientId, [clientId, subjectId]),
   revokeByClientId: (clientId) => exec(referenceQueries.authTokensRevokeByClientId, [clientId]),
@@ -10623,9 +10626,9 @@ async function persistHostedPackageAtomically(input: {
       });
       const packageToken = generateToken();
       await client.query(
-        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId]
+        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
+        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await forEachSequential(input.packageEvents(packageToken), async (event) => {
         await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
@@ -10655,6 +10658,7 @@ async function persistHostedPackageAtomically(input: {
       input.subjectId,
       input.clientId,
       null,
+      nowIso(),
     ]);
     for (const event of input.packageEvents(packageToken)) {
       emitRawSpineEvent(event as SpineEventInput, db);
@@ -12292,9 +12296,9 @@ async function issuePostgresRefreshGrantAccessToken(
   const persistedGrant = requirePersistedGrantState(grantRow).grant;
   await client.query(
     `INSERT INTO tokens(
-       token_id, grant_id, refresh_family_id, subject_id, client_id, token_kind, expires_at
-     ) VALUES($1, $2, $3, $4, $5, 'client', $6)`,
-    [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt]
+       token_id, grant_id, refresh_family_id, subject_id, client_id, token_kind, expires_at, created_at
+     ) VALUES($1, $2, $3, $4, $5, 'client', $6, $7)`,
+    [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await postgresEmitSpineEventInTransaction(
     client,
@@ -12385,9 +12389,9 @@ async function issuePostgresRefreshPackageAccessToken(
   }
   await client.query(
     `INSERT INTO tokens(
-       token_id, grant_id, package_id, refresh_family_id, subject_id, client_id, token_kind, expires_at
-     ) VALUES($1, NULL, $2, $3, $4, $5, 'mcp_package', $6)`,
-    [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt]
+       token_id, grant_id, package_id, refresh_family_id, subject_id, client_id, token_kind, expires_at, created_at
+     ) VALUES($1, NULL, $2, $3, $4, $5, 'mcp_package', $6, $7)`,
+    [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await postgresEmitSpineEventInTransaction(
     client,
@@ -12439,6 +12443,7 @@ function issueSqliteRefreshGrantAccessToken(
     row.subject_id,
     row.client_id,
     accessTokenExpiresAt,
+    nowIso(),
   ]);
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
@@ -12481,6 +12486,7 @@ function issueSqliteRefreshPackageAccessToken(
     row.subject_id,
     row.client_id,
     accessTokenExpiresAt,
+    nowIso(),
   ]);
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
@@ -13889,9 +13895,9 @@ async function insertPostgresGrantToken(
   }
   const tokenId = generateToken();
   await client.query(
-    `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-     VALUES($1, $2, $3, $4, 'client', $5)`,
-    [tokenId, grantId, subjectId, clientId, expiresAt]
+    `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
+     VALUES($1, $2, $3, $4, 'client', $5, $6)`,
+    [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]
   );
   return {
     grantRow: row,
@@ -13934,7 +13940,7 @@ function insertSqliteGrantTokenInCurrentTransaction({
     exec(referenceQueries.authGrantsMarkConsumed, [grantId]);
   }
   const tokenId = generateToken();
-  exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt]);
+  exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]);
   return { grantRow, persistedGrant, tokenId };
 }
 

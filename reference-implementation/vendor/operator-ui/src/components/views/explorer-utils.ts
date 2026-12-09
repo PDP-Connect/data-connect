@@ -9,7 +9,9 @@
  * from here; call-sites do not need to change their import paths.
  */
 
-import type { RecordKind, RecordPreview } from "@pdpp/display";
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
+import type { RecordKind, RecordPlacement, RecordPreview } from "@pdpp/display";
+import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -27,6 +29,8 @@ export interface ExplorerConnectionFacet {
   connectorId: string;
   /** Display name; falls back to `connector_display_name` then `connector_id`. */
   displayName: string;
+  /** The manifest's own words for a kind, by stream name; a stream with none is absent. */
+  streamLabels?: Readonly<Record<string, string>> | undefined;
   /** Streams visible on this connection, used to build the stream facet line. */
   streams: string[];
 }
@@ -73,6 +77,7 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  placement?: RecordPlacement | null;
   /** The displayed event time when it is more precise than the timeline’s sort key. */
   eventAt?: string | undefined;
   emittedAt: string;
@@ -583,15 +588,6 @@ export interface ExplorerFeedDayGroup {
   label: string;
 }
 
-// Server-deterministic day label. Locale-pinned so SSR and client agree.
-const DAY_LABEL_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  weekday: "short",
-  year: "numeric",
-});
-
 function dayKeyFromDisplayAt(displayAt: string): string {
   if (typeof displayAt !== "string" || displayAt.length < 10) {
     return "";
@@ -611,7 +607,8 @@ function labelForDayKey(day: string): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  return DAY_LABEL_FMT.format(new Date(ms));
+  // Server-deterministic day label. Locale-pinned so SSR and client agree; no current year is passed, so the year always shows.
+  return personDayHeading(day, "en-US", "");
 }
 
 export function groupFeedByDay(entries: ExplorerFeedEntry[]): ExplorerFeedDayGroup[] {
@@ -770,6 +767,20 @@ export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } 
 }
 
 /**
+ * The field policy a stream's metadata carries, in the form `omitWithheldFields` takes: `null` when the metadata
+ * (or its `field_capabilities`) is missing, so a record read with it is never shown raw.
+ */
+export function fieldPolicyOf(metadata: { field_capabilities?: unknown } | null | undefined): ExplorerFieldCapability[] | null {
+  if (!hasFieldCapabilities(metadata)) {
+    return null;
+  }
+  return Object.entries(metadata?.field_capabilities as Record<string, { granted?: unknown } | null>).map(([name, capability]) => ({
+    granted: isFieldGranted(capability),
+    name,
+  }));
+}
+
+/**
  * The record body without any field the capabilities mark as not granted, or `null` when the capabilities are
  * unknown (`null`). Unknown policy never falls back to the raw body: callers show a no-body view instead. Run this
  * on the server before deriving any UI value (dates, titles, links) or serializing the body to a client
@@ -829,7 +840,7 @@ export function buildPeekFields(
 }
 
 export function exactWindowSummaryText(window: { earliestAt: string | null; latestAt: string | null; total: number }) {
-  const count = window.total.toLocaleString();
+  const count = formatCount(window.total, COUNT_LANGUAGE);
   if (window.earliestAt && window.latestAt) {
     return `exact for loaded streams: ${count} records from ${window.earliestAt.slice(0, 10)} to ${window.latestAt.slice(0, 10)}`;
   }
@@ -893,7 +904,7 @@ export function feedCountLabel(count: number, fromSearch: boolean, truncated: bo
     noun = singular ? "match" : "matches";
   }
   const suffix = truncated ? "+" : "";
-  return `${count.toLocaleString()}${suffix} ${noun}`;
+  return `${formatCount(count, COUNT_LANGUAGE)}${suffix} ${noun}`;
 }
 
 export function feedDescription(lens: ExplorerLens): string {

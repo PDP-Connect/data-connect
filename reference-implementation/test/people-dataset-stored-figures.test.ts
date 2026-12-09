@@ -19,7 +19,12 @@ import {
   applyRetainedSizeBlobDelta,
   applyRetainedSizeDeltaWithin,
   CONNECTION_STREAMS,
+  getPersonalRetainedSize,
+  listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeStreams,
+  listPersonalRetainedSizeTop,
+  listRetainedSizeConnectionsByInstanceIds,
+  listRetainedSizeStreamsByInstanceIds,
   reconcilePersonalRetainedSize,
   SeedDeferrals,
   SeedingTurns,
@@ -96,6 +101,44 @@ async function forget(): Promise<void> {
   await exec("DELETE FROM retained_size_stream");
   await exec("DELETE FROM retained_size_connection");
 }
+
+eachBackend("retained-size reads keep owned filters and historical connection rules", async () => {
+  const second = "cin_second";
+  const legacy = "cin_without_registration";
+  await addConnection();
+  await addConnection(second, "person_other");
+  for (const id of [CONNECTION, second, legacy]) {
+    await exec(
+      "INSERT INTO retained_size_connection(connector_instance_id, connector_id, record_count) VALUES(?, ?, 1)",
+      [id, CONNECTOR]
+    );
+    await exec(
+      "INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, record_count) VALUES(?, ?, ?, 1)",
+      [id, CONNECTOR, id === CONNECTION ? "messages" : "files"]
+    );
+  }
+  const scope = ownerScope(OWNER);
+  const ids = [CONNECTION, second, legacy];
+  assert.equal((await getPersonalRetainedSize(scope)).record_count, 1);
+  assert.deepEqual(
+    (await listPersonalRetainedSizeConnections(scope)).map((row) => row.connector_instance_id),
+    [CONNECTION]
+  );
+  assert.deepEqual(await listPersonalRetainedSizeConnections(scope, { connectorInstanceId: second }), []);
+  assert.deepEqual(
+    (await listPersonalRetainedSizeStreams(scope, { connectorId: CONNECTOR, stream: "messages" })).map((row) => row.stream),
+    ["messages"]
+  );
+  assert.deepEqual(await listPersonalRetainedSizeStreams(scope, { connectorId: CONNECTOR, stream: "files" }), []);
+  for (const grain of ["connection", "stream"] as const) {
+    const ranked = await listPersonalRetainedSizeTop(scope, { measure: "record_count", scope: grain });
+    assert.deepEqual(ranked.map((row) => row.connector_instance_id), [CONNECTION]);
+  }
+
+  // Page reads preserve historical rows selected by an exact ID. Dataset totals require a registered owner.
+  assert.deepEqual([...(await listRetainedSizeConnectionsByInstanceIds(scope, ids)).keys()], [CONNECTION, legacy]);
+  assert.deepEqual([...(await listRetainedSizeStreamsByInstanceIds(scope, ids)).keys()], [CONNECTION, legacy]);
+});
 
 eachBackend("the summary and its streams come from stored figures, without reading any record", async () => {
   await seedRecords();
@@ -248,7 +291,7 @@ eachBackend("a save that lands during a refresh is not written over by the older
   });
   assert.equal(calls, 1, "the save landed between the read and the write");
 
-  const [stored] = await listPersonalRetainedSizeStreams(OWNER, { stream: "messages" });
+  const [stored] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
   assert.ok(stored);
   assert.ok(
     stored.dirty || stored.record_count === 2,
@@ -256,7 +299,7 @@ eachBackend("a save that lands during a refresh is not written over by the older
   );
 
   await reconcilePersonalRetainedSize(ownerScope(OWNER));
-  const [settled] = await listPersonalRetainedSizeStreams(OWNER, { stream: "messages" });
+  const [settled] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
   assert.ok(settled);
   assert.equal(settled.record_count, 2);
   assert.equal(settled.dirty, false);
@@ -326,14 +369,14 @@ eachBackend("a save moves the stored figures in its own write, so a refresh neve
   const person = reads();
   await person.refreshStoredFigures();
   await save("m2", "messages", "two", "2026-01-02T00:00:00.000Z");
-  const [afterSave] = await listPersonalRetainedSizeStreams(OWNER, { stream: "messages" });
+  const [afterSave] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
   assert.equal(afterSave?.record_count, 2);
   assert.equal(afterSave?.dirty, false, "the delta did not need a refresh to be right");
 
   // A refresh run right after recomputes the same numbers: nothing was added twice.
   await exec("UPDATE retained_size_stream SET dirty = 1");
   await person.refreshStoredFigures();
-  const [settled] = await listPersonalRetainedSizeStreams(OWNER, { stream: "messages" });
+  const [settled] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
   assert.equal(settled?.record_count, 2);
   assert.equal(settled?.current_record_json_bytes, afterSave?.current_record_json_bytes);
 });

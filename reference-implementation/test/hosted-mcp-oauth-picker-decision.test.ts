@@ -727,6 +727,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
     });
     params.delete("decision_digest");
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -777,6 +778,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
       })
     );
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -815,6 +817,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     // Reviewed as single_use; submitted as continuous.
     params.set("access_mode", "continuous");
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -847,6 +850,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
     });
 
     await bindHostedMcpConsentChallenge(asUrl, params);
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -862,6 +866,35 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
       packageCountBefore + 1,
       "exactly one package is minted"
     );
+  } finally {
+    await closeServer(server);
+  }
+});
+
+// The server-drawn approval pages never show a name they could not check: an app DataConnect cannot resolve gets a
+// refusal, with no approval page, no Allow and no "wants to read" headline. The "not checked" wording exists only on
+// the console pages, which can show a saved request whose app lookup failed.
+test("an app that cannot be resolved gets a refusal, never a server-drawn approval page", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+
+  try {
+    const query = new URLSearchParams({
+      client_id: "https://not-registered.example/client.json",
+      code_challenge: "a".repeat(43),
+      code_challenge_method: "S256",
+      redirect_uri: "https://client.example/callback",
+      response_type: "code",
+      scope: "mcp",
+      state: "unknown-client",
+    }).toString();
+    for (const path of ["/oauth/authorize", "/oauth/authorize/mcp-package"]) {
+      const resp = await fetch(`${asUrl}${path}?${query}`, { headers: { accept: "text/html" }, redirect: "manual" });
+      const body = await resp.text();
+      assert.ok(resp.status >= 400, `${path}: an unresolvable app is refused, got ${resp.status}`);
+      assert.equal(resp.headers.get("location"), null, `${path}: no redirect for an app that cannot be resolved`);
+      assert.doesNotMatch(body, /wants to read|An app wants|Says it is|>Allow</, `${path}: no approval page is drawn`);
+    }
   } finally {
     await closeServer(server);
   }

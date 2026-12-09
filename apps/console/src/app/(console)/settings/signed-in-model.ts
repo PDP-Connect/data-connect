@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
 import type { OwnerSessionView } from "./owner-sessions-data.ts";
 
 export function publicSessionAddress(address: string | null): string | null {
@@ -24,9 +25,9 @@ export function publicSessionAddress(address: string | null): string | null {
  * How many sign-ins are active: one per session, so two browsers on one computer are two. Settings and
  * Password and sign-in both say it in these words. It never says "devices": the server counts sign-ins.
  */
-export function signInsActive(total: number): string {
+export function signInsActive(total: number, language = "en-US"): string {
   if (!total) return "No sign-ins active";
-  return `${total} ${total === 1 ? "sign-in" : "sign-ins"} active`;
+  return `${formatCount(total, language)} ${total === 1 ? "sign-in" : "sign-ins"} active`;
 }
 export function buildSignedInModel(sessions: readonly OwnerSessionView[], showAll = false) {
   const ordered = [...sessions].sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt);

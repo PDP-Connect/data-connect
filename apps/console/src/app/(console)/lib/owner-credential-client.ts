@@ -14,6 +14,7 @@ import {
   getAsInternalUrl,
   getOwnerSessionCookieHeader,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
@@ -58,12 +59,12 @@ export async function revealOwnerCredential(): Promise<string> {
   const session = await getOwnerSessionCookieHeader()
   let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
   if (session && !csrf) {
-    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
+    const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
   }
   let response: Response
   try {
-    response = await fetch(`${getRsInternalUrl()}/v1/owner/credential/reveal`, {
+    response = await referenceFetch(`${getRsInternalUrl()}/v1/owner/credential/reveal`, {
       cache: "no-store",
       headers: { ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}), ...(await localRevealHeaders()) },
     })

@@ -21,6 +21,8 @@ import { initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../server/postgres-storage.ts";
 import { type ConnectorSummary, listConnectorSummaries } from "../server/ref-control.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 function enabled(): boolean {
   return process.env.PDPP_LIVE_CONNECTOR_HEALTH_GATE === "1";
 }
@@ -81,7 +83,7 @@ test("live-shadow-comparison: production projection has no unexpected drift", { 
     await initPostgresStorage(undefined, {});
   }
   try {
-    const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
     assert.ok(summaries.length > 0, "live connection set is non-empty");
 
     const results = summaries.map((summary) => {

@@ -1,30 +1,41 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
+import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
-import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
+/** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
+export const NO_APP_CAN_READ = "No app can read this.";
+
+/**
+ * The question that asks before ending one connection. The connection's name ("Connected Dec 9") joins the
+ * sentence with only its first word lowered; a date or a name inside it keeps its capital.
+ */
+export function removeConnectionQuestion(appName: string, connectionName: string): string {
+  return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
+}
 
 export function appServiceLabel(name: string, accountCount: number): string {
-  return accountCount > 1 ? `${name} (${accountCount} accounts)` : name;
+  if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;
+  return name;
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
-  return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
+  return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));
 }
 
 /** A short description of the kinds a source allows, shared by Home and Apps. */
-export function appAccessKindLine(row: AppAccess["sourceAccess"][number]): string {
+export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
-  return kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+  return joinList(kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds, language);
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
@@ -46,39 +57,62 @@ export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "
   return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined) {
-  return approvalIdentity({
+/** What this server vouches for about a pending request's app. The headline and the identity both read this. */
+function pendingClientTrust(name: string | null, client: PendingApprovalClient | null | undefined, unreadable: boolean) {
+  return {
     name,
+    checked: !unreadable,
     verifiedHost: client?.verified_domain ?? null,
     setUpOnServer: client?.set_up_on_server === true,
-    returnHost: client?.return_host ?? null,
-  });
+  };
+}
+
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
+  return approvalIdentity({ ...pendingClientTrust(name, client, unreadable), returnHost: client?.return_host ?? null });
+}
+
+/** The name a headline may use for a pending request: none unless DataConnect vouches for the app. */
+export function pendingClientHeadlineName(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false): string | null {
+  return approvalHeadlineName(pendingClientTrust(name, client, unreadable));
 }
 
 export function appReadableSourceCount(count: number): string {
   if (!count) {
     return "Data source count unavailable";
   }
-  return `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+  return countWords(count, { one: "data source", other: "data sources" }, "en-US");
 }
 
 export function appHomeReadingLine(scope: string, lastRead: string | null): string {
   return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
 }
 
+/**
+ * When a stored end falls, in the person's own day and clock: "Ends Dec 10 at 8:59 AM" for an end saved as
+ * 2026-12-09T23:59:59.999Z, read in Tokyo in English (US). The day and the time are both the person's.
+ */
 export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, language: string, now = Date.now()): string {
   if (expiresAt === null) return "No scheduled end date";
   if (!Number.isFinite(Date.parse(expiresAt))) return "";
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
   const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
-  return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
+  return `Ends ${date} at ${personTime(expiresAt, clock.timeZone ?? endOffset, language)}`;
 }
 
-/** First live data-source permission that will stop within the coming week. */
+/** First live data-source permission that will stop, however far away: the Apps list says it on every reading app. */
+export function appAccessNextEnd(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string): string {
+  return appAccessEndWithin(app, clock, now, language, Number.POSITIVE_INFINITY);
+}
+
+/** First live data-source permission that will stop within the coming week (Home calls it out). */
 export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string): string {
+  return appAccessEndWithin(app, clock, now, language, 7 * 86_400_000);
+}
+
+function appAccessEndWithin(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string, withinMs: number): string {
   if (!clock || app.state !== "reading") return "";
-  const cutoff = now + 7 * 86_400_000;
+  const cutoff = now + withinMs;
   let nearest: string | null = null;
   let nearestTime = Infinity;
   for (const source of app.sourceAccess) {

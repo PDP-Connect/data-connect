@@ -9,6 +9,7 @@ import { formatRelative } from "@pdpp/display";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { Field } from "../components/field.tsx";
 import { useActionState, useState } from "react";
+import { type PersonDateSettings, usePersonDate } from "../history/person-date-context.tsx";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
 import { Button } from "../components/button.tsx";
@@ -16,9 +17,8 @@ import { Row } from "../components/row.tsx";
 import { collectorSetupRequirements, type CollectorRuntimeRequirements } from "../lib/collector-setup-requirements.ts";
 
 
-function relativeExpiry(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
+function relativeExpiry(value: string, person: PersonDateSettings): string {
+  return formatRelative(value, Date.now(), person);
 }
 
 export function EnrollmentForm({
@@ -47,6 +47,7 @@ export function EnrollmentForm({
   defaultConnectorId?: string;
   practice?: boolean;
 }) {
+  const person = usePersonDate();
   const [state, formAction, pending] = useActionState(createEnrollmentCodeAction, { ok: null });
   const [showOtherConnectors, setShowOtherConnectors] = useState(false);
 
@@ -101,7 +102,7 @@ export function EnrollmentForm({
               </code>
               <CopyButton ariaLabel="Copy setup code" value={state.code.enrollment_code} />
             </div>
-            <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at)}</p>
+            <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</p>
           </div>
 
           <div className="mt-3">
@@ -187,13 +188,13 @@ export function EnrollmentForm({
           </div>
 
           <div>
-            <button
+            <Button tone="link"
               className="pdpp-caption text-foreground underline underline-offset-2"
               onClick={() => setShowOtherConnectors((prev) => !prev)}
               type="button"
             >
               {showOtherConnectors ? "Hide" : "Show"} run commands for other data sources
-            </button>
+            </Button>
             {showOtherConnectors ? (
               <div className="mt-3 space-y-2">
                 {collectorConnectorIds.filter((connectorId) => connectorId !== state.code.connector_id).map(

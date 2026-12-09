@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
 import { StartFailed } from "./connect-parts.tsx";
 import { createProgramCommandAction, type ProgramCommandResult, readProgramProgressAction } from "./program-actions.ts";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { copyText, type CopyOutcome } from "../../settings/copy-text.ts";
 
@@ -48,7 +49,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
   if (view.kind === "waiting") instructions = view.reach === "this-computer" ? programCopy.localTerminal : programCopy.terminal;
   return (
     <div className="grid max-w-2xl gap-4" data-testid="program-connect">
-      {view.kind === "preparing" ? <p role="status">{programCopy.preparing}</p> : null}
+      {view.kind === "preparing" ? <BoundedLoading><p role="status">{programCopy.preparing}</p></BoundedLoading> : null}
       {view.kind === "local-only" || view.kind === "remote-required" ? (
         <p>{programCopy.remoteRequired} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
       ) : null}

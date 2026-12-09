@@ -54,6 +54,10 @@
  *     `getOne` (pure read) so the SQL semantics are pinned at the call
  *     site.
  *
+ *   execReturningMany(query, limit, params)
+ *     A bounded DELETE … RETURNING. The wrapper appends the LIMIT parameter
+ *     so the mutation itself and the buffered result share the same bound.
+ *
  *   allowUnboundedReadAcknowledged(query, params)
  *     Whole-table scan of a small enumeration table. The caller MUST be
  *     a `terminator: 'many'` query annotated `@bounded_by:
@@ -74,6 +78,7 @@ import { getDb } from "../server/db.ts";
 import type {
   IterateQuery,
   MutationQuery,
+  MutationReturningManyQuery,
   MutationReturningOneQuery,
   ReadManyQuery,
   ReadOneQuery,
@@ -90,6 +95,7 @@ import { referenceQueries as registeredReferenceQueries } from "../server/querie
 export type {
   IterateQuery,
   MutationQuery,
+  MutationReturningManyQuery,
   MutationReturningOneQuery,
   ReadManyQuery,
   ReadOneQuery,
@@ -413,6 +419,22 @@ export function execReturningOne<R>(query: MutationReturningOneQuery, params: Bi
     );
   }
   return row;
+}
+
+/** Run a registered bounded DELETE … RETURNING inside the caller's write transaction. */
+export function execReturningMany<R>(
+  query: MutationReturningManyQuery,
+  limit: number,
+  params: BindParams = []
+): readonly R[] {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
+    throw new RangeError(`[db] execReturningMany(${query.key}) requires a batch limit from 1 to ${MAX_PAGE_LIMIT}.`);
+  }
+  const rows = requireDb().prepare(query.sql).all(...params, limit) as R[];
+  if (rows.length > limit) {
+    throw new Error(`[db] execReturningMany(${query.key}) exceeded its batch limit.`);
+  }
+  return rows;
 }
 
 // ---------------------------------------------------------------------------

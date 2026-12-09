@@ -1,5 +1,8 @@
 "use client";
 import { labelOwnerSession } from "@pdpp/display";
+import { personDateTime, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { countWords } from "@pdpp/display/plain-words";
+import { needsYouOf } from "@pdpp/display/standing-words";
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -14,6 +17,7 @@ import {
   type WebPushUnavailableCause,
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
+import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button } from "./button.tsx";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -308,17 +312,17 @@ function browserSubscriptionRow(endpoint: string | null, matchesThisBrowser: boo
   };
 }
 
-function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined): DiagnosticRow {
+function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined, when: (at: string | null | undefined) => string): DiagnosticRow {
   const label = "Last delivery health";
   if (lastSubscription?.last_failure_reason) {
     return {
-      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${lastSubscription.last_failure_at ?? "unknown time"}). Use Turn on notifications on the affected device to re-subscribe.`,
+      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${when(lastSubscription.last_failure_at)}). Use Turn on notifications on the affected device to re-subscribe.`,
       label,
       state: "warn",
     };
   }
   if (lastSubscription?.last_success_at) {
-    return { detail: `Last success: ${lastSubscription.last_success_at}.`, label, state: "ok" };
+    return { detail: `Last success: ${when(lastSubscription.last_success_at)}.`, label, state: "ok" };
   }
   return { detail: "No delivery attempt recorded yet.", label, state: "unknown" };
 }
@@ -525,6 +529,7 @@ function buildDiagnostics({
   matchesThisBrowser,
   subscriptions,
   lastSubscription,
+  when,
 }: {
   unavailable: WebPushUnavailableCause | null;
   swState: "registered" | "absent" | "unknown" | "unsupported";
@@ -533,6 +538,8 @@ function buildDiagnostics({
   matchesThisBrowser: boolean;
   subscriptions: WebPushSubscriptionSummary[];
   lastSubscription: WebPushSubscriptionSummary | undefined;
+  /** A server time as the person's own date; the time is not available before the page knows the person's clock. */
+  when: (at: string | null | undefined) => string;
 }): DiagnosticRow[] {
   return [
     secureContextRow(),
@@ -566,7 +573,7 @@ function buildDiagnostics({
       label: "Notification devices the server has for you",
       state: subscriptions.length > 0 ? "ok" : "warn",
     },
-    deliveryHealthRow(lastSubscription),
+    deliveryHealthRow(lastSubscription, when),
   ];
 }
 
@@ -796,10 +803,11 @@ export function WebPushSettings({
         sent?: number;
         unavailable?: boolean;
       };
+      const sent = body.sent ?? 0;
       if (body.unavailable) {
         setTestStatus("Web Push is unavailable on the server.");
-      } else if ((body.sent ?? 0) > 0) {
-        setTestStatus(`Test notification sent to ${body.sent} subscription${body.sent === 1 ? "" : "s"}.`);
+      } else if (sent > 0) {
+        setTestStatus(`Test notification sent to ${countWords(sent, { one: "subscription", other: "subscriptions" }, language)}.`);
       } else if (body.failed) {
         setTestStatus("Push provider did not accept the test notification. Re-enable Web Push for this browser.");
       } else if ((body.attempted ?? 0) === 0) {
@@ -871,6 +879,7 @@ export function WebPushSettings({
     subscriptions: currentSubscriptions,
     swState,
     unavailable,
+    when: (at) => (now === undefined || !at ? TIME_NOT_AVAILABLE : personDateTime(at, deviceZone, language, now)),
   });
 
   const enabled = matchesThisBrowser && !unavailable;
@@ -912,14 +921,14 @@ export function WebPushSettings({
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
-      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
+      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <BoundedLoading><p role="status">Checking this device…</p></BoundedLoading> : on ? <>
         <div>
           <p>On for this browser.</p>
           {onAtEarlierAddress ? <p>Turned on at an earlier address</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">{onAtEarlierAddress ? enableAtCurrentAddress : null}<Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
-        <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
+        <p>Only when {needsYouOf("a data source")} to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>}
       {cleanupNotice}
@@ -952,7 +961,9 @@ export function WebPushSettings({
       {unavailable ? (
         <UnavailableNotice cause={unavailable} />
       ) : checking ? (
-        <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        <BoundedLoading>
+          <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        </BoundedLoading>
       ) : null}
 
       {!unavailable && !checking && !enabled ? (
@@ -1086,6 +1097,7 @@ function WebPushSetupDetails({
   showDetails: boolean;
   onToggleDetails: () => void;
 }) {
+  const { language } = usePersonDate();
   return (
     <div className="mt-4 border-border/60 border-t pt-4" id="web-push-setup">
       <p className="pdpp-caption max-w-3xl text-muted-foreground">{detail}</p>
@@ -1145,7 +1157,7 @@ function WebPushSetupDetails({
       </div>
       {subscriptionsCount > 0 ? (
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          {subscriptionsCount} saved browser subscription{subscriptionsCount === 1 ? "" : "s"}. Last status:{" "}
+          {countWords(subscriptionsCount, { one: "saved browser subscription", other: "saved browser subscriptions" }, language)}. Last status:{" "}
           {lastSubscription?.last_failure_reason || lastSubscription?.last_success_at || "not used yet"}.
         </p>
       ) : null}

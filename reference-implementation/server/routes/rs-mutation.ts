@@ -344,6 +344,7 @@ interface MutationContext {
   requestedEmitted: boolean;
   requestedRecordId: string | null;
   requestId: string;
+  runId?: string | null;
   scenarioId: string | undefined;
   sourceDescriptor: unknown;
   streamId: string | null;
@@ -383,6 +384,7 @@ export interface MountRsMutationContext {
       operation: string;
       streamId: string | null;
       requestedRecordId?: string | null;
+      runId?: string | null;
       submittedRecordCount?: number | null;
     }
   ) => MutationContext;
@@ -1179,6 +1181,9 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       connectorId,
       connectorInstanceId,
       operation: "ingest_records",
+      // Correlation describes the claimed request; the independent run/client
+      // admission fences still own whether the request can write records.
+      runId,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       streamId: req.params.stream ?? null,
       submittedRecordCount: lineCount,

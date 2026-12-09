@@ -1,10 +1,6 @@
 # Files in settings-deployment that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
 apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx 18
-apps/console/src/app/(console)/settings/choose-way.tsx 1
 apps/console/src/app/(console)/settings/desktop-settings-setting.tsx 8
 apps/console/src/app/(console)/settings/diagnostics.tsx 5
-apps/console/src/app/(console)/settings/on-card.tsx 2
-apps/console/src/app/(console)/settings/reachability-consent.tsx 8
-apps/console/src/app/(console)/settings/remote-access-setting.tsx 2
+apps/console/src/app/(console)/settings/remote-access-setting.tsx 1
 apps/console/src/app/(console)/settings/signed-in-sessions.tsx 1
-apps/console/src/app/(console)/settings/turn-on.tsx 5

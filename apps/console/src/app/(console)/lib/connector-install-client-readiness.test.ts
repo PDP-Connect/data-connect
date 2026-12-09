@@ -16,6 +16,7 @@ function load() {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       namedExports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getOwnerToken: async () => "token",
         getRsInternalUrl: () => "http://rs.invalid",
         ReferenceServerUnreachableError: class extends Error {},

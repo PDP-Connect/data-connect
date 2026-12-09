@@ -4,7 +4,7 @@
 import { parseArgs, requirePositional } from "../lib/args.ts";
 import { appendQuery, resolveOwnerToken, resolveRsUrl } from "../lib/common.ts";
 import { PdppUsageError } from "../lib/errors.ts";
-import { attachReferenceQueryMetadata, bearer, bodyDataArray, bodyNextCursor, fetchJson } from "../lib/fetch.ts";
+import { attachReferenceQueryMetadata, bearer, bodyDataArray, fetchJson, readRecordsPage } from "../lib/fetch.ts";
 import { resolveFormat, writeData } from "../lib/output.ts";
 
 export async function runOwner(argv: string[]): Promise<void> {
@@ -37,6 +37,7 @@ export async function runOwner(argv: string[]): Promise<void> {
       view: flags.view,
     });
     const { body, headers } = await fetchJson(url, { headers: bearer(token) });
+    readRecordsPage(body, flags.cursor);
     writeData(attachReferenceQueryMetadata(body, headers), resolveFormat(flags, "json", "json"));
     return;
   }
@@ -62,7 +63,11 @@ export async function runOwner(argv: string[]): Promise<void> {
 
     let cursor: string | null = typeof flags.cursor === "string" ? flags.cursor : null;
     const records: unknown[] = [];
+    const seen = new Set<string>();
     do {
+      if (cursor !== null) {
+        seen.add(cursor);
+      }
       const url = appendQuery(`${rsUrl}/v1/streams/${encodeURIComponent(stream)}/records`, {
         connector_id: connectorId,
         cursor,
@@ -73,8 +78,9 @@ export async function runOwner(argv: string[]): Promise<void> {
       // parallelizable.
       // biome-ignore lint/performance/noAwaitInLoops: see comment above
       const { body } = await fetchJson(url, { headers: bearer(token) });
-      records.push(...bodyDataArray(body));
-      cursor = bodyNextCursor(body);
+      const page = readRecordsPage(body, cursor, seen);
+      records.push(...page.data);
+      cursor = page.nextCursor;
       if (flags.limit) {
         break;
       }

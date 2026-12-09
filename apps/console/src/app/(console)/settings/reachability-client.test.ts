@@ -30,12 +30,12 @@ test("a read is a GET to the route handler and a write is a JSON POST; the answe
 
 test("a failure the server reports keeps its public code and message", async () => {
   const fetchMock = mock.method(globalThis, "fetch", async () =>
-    json({ ok: false, code: "host_path_too_long", message: "plain words", serverMessage: "server words" }, 409)
+    json({ ok: false, code: "host_home_unusable", message: "plain words", serverMessage: "server words" }, 409)
   );
   try {
     assert.deepEqual(await requestReachability("/state"), {
       ok: false,
-      code: "host_path_too_long",
+      code: "host_home_unusable",
       message: "plain words",
       serverMessage: "server words",
     });

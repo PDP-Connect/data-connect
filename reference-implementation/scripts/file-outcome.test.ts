@@ -60,7 +60,7 @@ async function readRawTail(dir: string, output: string) {
   };
 }
 
-function killedResult(output: string, rawTailDir?: string) {
+function killedResult(output: string, rawTailDir?: string, accountingOutput?: string) {
   return fileResultFromClose({
     code: null,
     durationMs: 1234,
@@ -68,6 +68,7 @@ function killedResult(output: string, rawTailDir?: string) {
     hardDeadlineMs: 20_000,
     idleBudgetMs: 400,
     output,
+    ...(accountingOutput === undefined ? {} : { accountingOutput }),
     rawTailDir,
     signal: "SIGKILL",
     timeoutReason: "idle",
@@ -152,7 +153,7 @@ test("the private file, not the result, names the last test the reporter announc
     .map((json) => `PDPP_TEST_ACCOUNTING_EVENT ${json}\n`)
     .join("");
   await withScratch(async (dir) => {
-    const outcome = await killedResult(events, dir);
+    const outcome = await killedResult("ordinary diagnostic text\n", dir, events);
     assert.doesNotMatch(outcome.output, /last test started|the one that hung/);
     const raw = await readRawTail(dir, outcome.output);
     assert.ok(raw.text.startsWith('last test started: "the one that hung"\n'), raw.text);

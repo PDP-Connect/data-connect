@@ -194,6 +194,9 @@
   font-variant-numeric: tabular-nums;
 }
 .searchEmpty {
+  display: grid;
+  justify-items: start;
+  gap: var(--scale-12);
   padding: var(--scale-12) 0;
   color: var(--muted-foreground);
   font-size: var(--text-body);

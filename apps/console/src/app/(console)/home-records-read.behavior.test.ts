@@ -34,7 +34,7 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => { if (blocked === "catalog") { await gate; } return { catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }; } } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
-mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
+mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: {
   buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
@@ -51,10 +51,11 @@ mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.met
 async function homeOverview(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
-  return fragment.props.children[1];
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return fragment.props.children.at(-1);
 }
 
-async function recordsHtml(result: any) {
+async function recordsHtml(result: Parameters<typeof homeOverview>[0]) {
   const overview = await homeOverview(result);
   const slot = overview.props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);

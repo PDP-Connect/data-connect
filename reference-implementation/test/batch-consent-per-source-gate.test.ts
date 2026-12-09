@@ -14,6 +14,7 @@ import {
   parsePendingConsentRequestUri,
   revokeGrantPackage,
 } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -30,7 +31,6 @@ const REGEXP_5 = /I confirm allowing all/;
 const REGEXP_6 = /Approve-all is not available/;
 const REGEXP_7 = /sensitive_no_time_bound/;
 const REGEXP_8 = /three_or_more_sensitive_sources/;
-const REGEXP_9 = /requires (?:a re-asserting )?confirmation/;
 const REGEXP_10 = /out-of-range/;
 const REGEXP_11 = /Broad setup/;
 const REGEXP_12 = /reference warning threshold/;
@@ -511,6 +511,23 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
   });
 });
 
+test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    const body = unwrapBody(
+      await par(asUrl, [
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      ])
+    );
+    const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
+    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
+    assert.ok(note, "the page says why one approve-all is withheld");
+    const words = note.replace(/<[^>]*>/g, " ");
+    assert.match(words, /continuous access to all types of data/);
+    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
+  });
+});
+
 test("batch consent gate: top-level client_claims render under the matching source cards", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
@@ -771,7 +788,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
       { confirmReviewedDecision: false }
     );
     assert.equal(missingConfirmation.status, 400);
-    assert.match(unwrapBody(missingConfirmation).error?.message ?? "", REGEXP_9);
+    // The same refusal every approval path gives without the person's confirmation.
+    assert.deepEqual([unwrapBody(missingConfirmation).error?.code, unwrapBody(missingConfirmation).error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
 
     const second = await par(asUrl, entries);
     const approved = await approve(asUrl, {

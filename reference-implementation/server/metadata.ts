@@ -14,6 +14,7 @@
 import { isIP } from "node:net";
 import { validateProviderNativeDiscoveryMetadata } from "@pdpp/reference-contract";
 import { getReachabilityRequestContext } from "./reachability-contract.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 // Lightweight Express-like accessors. We don't import express types
 // directly here because the helper is also called from Fastify and
@@ -63,9 +64,7 @@ function normalizeHostname(hostname: string): string {
 
 function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeHostname(hostname);
-  return (
-    normalized === "localhost" || normalized === "0.0.0.0" || normalized === "::1" || normalized.startsWith("127.")
-  );
+  return isThisDeviceHost(normalized) || normalized === "0.0.0.0";
 }
 
 export function isPrivateNetworkHost(hostname: string): boolean {
@@ -218,7 +217,15 @@ export function heldRoutePublicOrigin(
   req: ResolvePublicUrlRequest,
   configuredUrl?: string | null
 ): string | null {
-  const publishedOrigin = getReachabilityRequestContext(req)?.publishedOrigin ?? null;
+  return heldOriginOverConfigured(getReachabilityRequestContext(req)?.publishedOrigin ?? null, configuredUrl);
+}
+
+/**
+ * A held route's published origin outranks the configured address only when configuration names
+ * nothing or only loopback (a desktop install). Used per request (above) and, with no request, for
+ * the one address this server gives apps to paste (`/_ref/server-address`).
+ */
+export function heldOriginOverConfigured(publishedOrigin: string | null, configuredUrl?: string | null): string | null {
   if (!publishedOrigin || !configuredUrl) {
     return publishedOrigin;
   }

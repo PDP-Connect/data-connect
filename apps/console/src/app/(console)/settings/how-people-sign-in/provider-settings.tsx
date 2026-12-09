@@ -4,6 +4,7 @@
 "use client";
 
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -36,7 +37,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
     if (element && element.open !== fold.open) element.open = fold.open;
   }, [fold]);
   if (!load) {
-    return <p role="status">Loading sign-in settings…</p>;
+    return <BoundedLoading><p role="status">Loading sign-in settings…</p></BoundedLoading>;
   }
   if ("problem" in load) {
     return (
@@ -104,8 +105,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
               type="url"
               value={fields.issuer}
             />
-            <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-            <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
+            <p className="rr-g-prose">Use the address your sign-in service gives for apps that sign people in.</p>
           </Field>
           <Field id="provider-client-id" label="App ID">
             <input

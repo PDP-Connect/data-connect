@@ -12,7 +12,7 @@ import { getReferencePublicOrigin } from "../../lib/owner-token.ts";
 import { createDeviceEnrollmentCode, listConnectorSummaries, listDeviceExporterSourceInstances } from "../../lib/ref-client.ts";
 import { sourceHasSynced } from "../../lib/schedule-words.ts";
 import { forwardReachability } from "../../settings/reachability-forward.ts";
-import { hasCurrentRouteProof, routeHeadline, type RouteDisplayInput } from "../../settings/route-display.ts";
+import { provenAddress } from "../../settings/remote-access-view.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 
 const ENROLLMENT_LIFETIME_MINUTES = 15;
@@ -67,12 +67,10 @@ async function publishedCollectorOrigin(): Promise<string | null> {
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") return null;
   const { result } = await forwardReachability("/state");
   if (!result.ok) return null;
-  const state = result.data as { routes?: (RouteDisplayInput & { origin: string | null; published: string | null })[] };
-  for (const route of state.routes ?? []) {
-    if (!route.origin || !hasCurrentRouteProof(route) || route.cleanup.state === "confirmed" ||
-        routeHeadline(route, null, false) !== "On") continue;
-    const kind = addressReach(route.origin).kind;
-    if (kind === "public" || kind === "private-network") return route.origin;
+  const address = provenAddress(result.data);
+  if (address) {
+    const kind = addressReach(address.url).kind;
+    if (kind === "public" || kind === "private-network") return address.url;
   }
   return null;
 }

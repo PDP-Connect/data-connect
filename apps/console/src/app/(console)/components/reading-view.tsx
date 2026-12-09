@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
 import { declaredRecordDateTime } from "../explore/record-calendar-day.ts";
 import type { PersonZone } from "../history/day-cut.ts";
 import { type ReadingItem, readingAuthorLabel } from "../sources/lib/reading-view.ts";
@@ -15,13 +16,15 @@ import { Row, RowGroup } from "./row.tsx";
  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
  * name ("messages").
  */
-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kindSingular, fromStartHref, parentKind, sourceName, zone = 0 }: {
+export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kindSingular, fromStartHref, language, parentKind, sourceName, zone = 0 }: {
   items: readonly ReadingItem[];
   focusId?: string | undefined;
   earlierHref?: string | undefined;
   laterHref?: string | undefined;
   kind: string;
   kindSingular: string;
+  /** The person's language; the app default when omitted. */
+  language?: string | undefined;
   /** Set when the opened message is past what the page could reach: it is shown alone, and this reads from the start. */
   fromStartHref?: string | undefined;
   /** What the record read in order is called, in the singular ("conversation"). */
@@ -36,10 +39,10 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
       {earlierHref ? <RowGroup><Row href={earlierHref} name={`Earlier ${kind}`} /></RowGroup> : null}
       <ol className="rr-g-reading__list">
         {items.map((item) => {
-          const date = item.kind === "message" ? declaredRecordDateTime(item.eventAt, zone) : null;
+          const date = item.kind === "message" ? declaredRecordDateTime(item.eventAt, zone, language) : null;
           return item.kind === "steps" ? (
             <li key={item.id} className="rr-g-reading__steps">
-              <TechnicalDisclosure label={item.steps.length === 1 ? "1 step not shown" : `${item.steps.length} steps not shown`} open={item.steps.some((step) => step.id === focusId)}>
+              <TechnicalDisclosure label={`${countWords(item.steps.length, { one: "step", other: "steps" }, "en-US")} not shown`} open={item.steps.some((step) => step.id === focusId)}>
                 {item.steps.map((step) => (
                   <p key={step.id} id={`record-${step.id}`} className="rr-g-record-text rr-g-reading__step" data-focus={marked(step.id)}>{step.text}</p>
                 ))}

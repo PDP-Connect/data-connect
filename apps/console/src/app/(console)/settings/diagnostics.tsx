@@ -19,6 +19,7 @@ import {
   ReachabilityFailure,
 } from "./reachability-errors.ts";
 import { Button } from "../components/button.tsx";
+import { TRY_AGAIN_LABEL, TryAgain } from "../components/try-again.tsx";
 
 export { ReachabilityFailure };
 
@@ -239,10 +240,12 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
   const sentenceEnd = error.message.lastIndexOf(". ");
   const failure = sentenceEnd < 0 ? error.message : error.message.slice(0, sentenceEnd + 1);
   const nextStep = sentenceEnd < 0 ? null : error.message.slice(sentenceEnd + 2);
+  // A next step that only says "Try again." has nothing to press unless it is drawn as the button.
+  const retryOnly = !nextAction && !hasStatePathRecovery && nextStep === `${TRY_AGAIN_LABEL}.`;
   return (
     <div className="rr-g-stack" data-status={recovery.status} role="alert">
       <p className="rr-g-verdict">{failure}</p>
-      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="rr-g-second">{nextStep}</p> : null}
+      {!nextAction && !hasStatePathRecovery && nextStep && !retryOnly ? <p className="rr-g-second">{nextStep}</p> : null}
       {recover && recovery.buttons.some((button) => button.kind === "fix-permissions") ? <StatePathsFix recover={recover} /> : null}
       {/* Buttons are the width of their labels (GRAMMAR.md 5). */}
       <div className="rr-g-buttons">
@@ -251,6 +254,7 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
             {nextAction.label}
           </Button>
         ) : null}
+        {retryOnly ? <TryAgain /> : null}
         {/* A technical page already opens with its own Copy details for support. */}
         {technical ? null : <CopyButton label="Copy details for support" text={text} />}
       </div>

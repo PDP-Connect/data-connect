@@ -71,3 +71,33 @@ test("a declared subject stays visible beyond the generic preview field limit", 
   assert.match(html, /<h1[^>]*>Confirm the library pickup<\/h1>/);
   assert.equal(html.split(data.snippet).length - 1, 1);
 });
+
+test("the detail model keeps manifest roles only for visible fields", () => {
+  const model = detail.recordDetailModel(
+    { label: "Example library", additional: true, marker: true },
+    { label: { granted: true }, marker: { granted: false } },
+    { label: { x_pdpp_role: "primary-title" }, marker: { x_pdpp_role: "secondary" } },
+    "libraries",
+    "Library",
+    { displayAt: stamp, language: "en-US", sourceName: dataSource, zone: 0 },
+  );
+  assert.deepEqual(model.visible, { label: "Example library", additional: true });
+  assert.equal(model.declaredRoles.label, "primary-title");
+  assert.equal(model.declaredRoles.marker, undefined);
+  assert.equal(model.preview.title, "Example library");
+});
+
+test("the detail model has no record values when the field policy is unknown", () => {
+  const model = detail.recordDetailModel(
+    { label: "Example library" },
+    undefined,
+    { label: { x_pdpp_role: "primary-title" } },
+    "libraries",
+    "Library",
+    { displayAt: stamp, language: "en-US", sourceName: dataSource, zone: 0 },
+  );
+  assert.deepEqual(model.visible, {});
+  assert.deepEqual(model.declaredRoles, {});
+  assert.equal(model.body, undefined);
+  assert.equal(model.sender, undefined);
+});

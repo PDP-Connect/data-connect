@@ -24,7 +24,7 @@ test("the row menu is top-aligned on desktop and the phone layout adds no offset
   const desktop = css.match(/\n\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(desktop, "desktop menu rule");
   assert.match(desktop, /align-self:\s*start/);
-  const phone = css.match(/\n  \.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
+  const phone = css.match(/\n {2}\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(phone, "phone menu rule");
   assert.match(phone, /margin-top:\s*0/);
 });

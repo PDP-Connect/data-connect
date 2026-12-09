@@ -22,13 +22,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
-import { listActiveBindingsForGrant, resolveFanInBindings } from "../server/connection-identity.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { listActiveBindingsForGrant, listGrantedConnectionsForStream, resolveFanInBindings } from "../server/connection-identity.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const SOURCE_ID = "https://test.pdpp.dev/connectors/grant-fail-closed";
 const CONNECTOR_ID = "grant-fail-closed";
 const STREAM = "messages";
@@ -87,7 +89,7 @@ test(
 
     // Simulate the owner viewing the dashboard / catalog. This is the read
     // that previously materialized a phantom default-account connection.
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     assert.equal(summaries.length, 0, "owner with zero connections sees zero connections after the read");
     assert.equal(
       store.listByOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID).length,
@@ -115,5 +117,47 @@ test(
       0,
       "resolution does not synthesize or persist a replacement default connection"
     );
+  })
+);
+
+test(
+  "on a server that has had people, a grant read that names no person reads no connection",
+  withDb(async () => {
+    await registerConnector(listedManifest);
+    const now = new Date().toISOString();
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: "cin_owned_by_a",
+      createdAt: now,
+      displayName: "A's account",
+      ownerSubjectId: "person_fan_in_a",
+      sourceBinding: { fixture: "cin_owned_by_a" },
+      sourceBindingKey: "cin_owned_by_a",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: now,
+    });
+    const insert = getDb().prepare("INSERT INTO people (person_id, subject_id, name, created_at) VALUES (?, ?, ?, 0)");
+    insert.run("p_fan_in_a", "person_fan_in_a", "A");
+    insert.run("p_fan_in_b", "person_fan_in_b", "B");
+    const read = async (ownerSubjectId: string | null) =>
+      (await resolveFanInBindings({ authorizedInstanceIds: ["cin_owned_by_a"], connectorId: CONNECTOR_ID, ownerSubjectId })).bindings.map(
+        (binding) => binding.connectorInstanceId
+      );
+
+    assert.deepEqual(await read("person_fan_in_a"), ["cin_owned_by_a"], "control: its owner's grant reads it");
+    assert.deepEqual(await read("person_fan_in_b"), [], "another person's grant does not");
+    assert.deepEqual(await read(null), [], "a read that names no person does not");
+
+    // Schema discovery offers exactly what the read returns, by the same rule: never a connection it then refuses.
+    const offered = async (ownerSubjectId: string) =>
+      (await listGrantedConnectionsForStream({ authorizedInstanceIds: ["cin_owned_by_a"], connectorId: CONNECTOR_ID, ownerSubjectId })).map(
+        (connection) => connection.connection_id
+      );
+    assert.deepEqual(await offered("person_fan_in_a"), ["cin_owned_by_a"], "control: discovery offers its owner the connection");
+    assert.deepEqual(await offered("person_fan_in_b"), [], "discovery offers another person nothing the read would refuse");
+    getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_owned_by_a");
+    assert.deepEqual(await read("person_fan_in_a"), [], "once its row is gone, its owner's grant reads nothing");
+    assert.deepEqual(await offered("person_fan_in_a"), [], "and discovery offers nothing");
   })
 );

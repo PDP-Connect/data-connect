@@ -8,6 +8,7 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import type { requestReachability } from "./reachability-client.ts"
+import { way } from "./remote-access-snapshots.fixture.ts"
 
 const windowCalls: string[] = []
 let passwordWindowAvailable = true
@@ -32,22 +33,8 @@ async function mount(passwordSet: boolean | undefined, hash = "") {
   const request = (async (url: string) => ({
     ok: true,
     data:
-      url.startsWith("/catalog") ? {
-        catalogRevision: "c1",
-        observedAt: "2026-11-18T13:00:00.000Z",
-        schemaVersion: 1,
-        providers: [{
-          providerId: "localhost-run",
-          label: "Temporary address",
-          reach: "internet",
-          transport: "https_tunnel",
-          availability: { session: { reason: "admitted", state: "available" } },
-          configuration: { revision: "r1", actions: [], inputRequirements: [], values: {}, credentials: {} },
-          facts: [],
-          prerequisites: [],
-        }],
-      }
-      : url === "/state" ? { routes: [], reasons: {}, starting: false, ...(passwordSet === undefined ? {} : { passwordSet }) }
+      url.startsWith("/ways") ? { ways: [way("localhost-run:session", "Temporary address")], absent: [] }
+      : url === "/state" ? { route: null, stayOn: null, ...(passwordSet === undefined ? {} : { passwordSet }) }
       : url === "/host-settings" ? { known: false, reason: "unavailable" }
       : url === "/host-capabilities" ? { "host.platform": { known: true, value: "linux" } }
       : {},
@@ -133,7 +120,7 @@ test("the first render does not read the fragment, so the server and browser mar
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document })
   try {
     const { RemoteAccessSetting } = await import("./remote-access-setting.tsx")
-    const request = (async () => ({ ok: true, data: { routes: [], reasons: {}, starting: false, passwordSet: true } })) as unknown as typeof requestReachability
+    const request = (async () => ({ ok: true, data: { route: null, stayOn: null, passwordSet: true } })) as unknown as typeof requestReachability
     const html = renderToString(createElement(RemoteAccessSetting, { request }))
     assert.doesNotMatch(html, /Password saved/)
   } finally {

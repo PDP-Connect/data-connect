@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CREDENTIAL_STORAGE_NOT_READY } from "../../../../lib/connect-error-words.ts";
 import { NextResponse } from "next/server";
 import { loadBrowserConnectSupport } from "../../../../lib/load-browser-connect-support.ts";
 import { requireDashboardAccess } from "../../../../lib/dashboard-access.ts";
@@ -105,7 +106,7 @@ async function readCredentialSubmission(connectorId: string, formData: FormData)
   }
   if (setup.deployment_readiness.state !== "ready") {
     throw new BrowserCredentialFormError(
-      setup.deployment_readiness.guidance ?? "Credential storage is not ready.",
+      setup.deployment_readiness.guidance ?? CREDENTIAL_STORAGE_NOT_READY,
       result.ok ? result.submission.setupFields : result.setupFields,
     );
   }

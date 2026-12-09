@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
@@ -27,16 +28,32 @@ const HREFS = {
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
-
 Object.assign(globalThis, { React });
 
+test("Home puts the app's own words and the caution on separate lines under the request", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  for (const returnHost of [null, "callback.example", "localhost"]) {
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: { display_name: "Field Journal Assistant", registered_at: null, return_host: returnHost, verified_domain: null } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "After you approve, you come back to this computer." : "After you approve, you go back to callback.example.";
+    assert.ok(html.includes(`<span class="rr-g-need-note"><bdi>Says it is Field Journal Assistant. ${address}</bdi></span>`), html);
+    assert.ok(html.includes('<span class="rr-g-need-note">Approve only if you started this yourself a moment ago.</span>'), html);
+    assert.match(html, /Asks to read [^<]*·[^<]*<span class="rr-g-need-note"><bdi>Says it is/);
+  }
+});
+
 for (const identity of [
-  { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
-  { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
-  { name: "Local Journal", verified: null, local: true, shown: "Local Journal · set up on this server" },
+  { name: "Atlas Mortgage", verified: null, local: false, headlined: false, shown: "Says it is Atlas Mortgage." },
+  { name: "Acme Notes", verified: "acme.example", local: false, headlined: true, shown: "Acme Notes · verified at acme.example" },
+  { name: "Local Journal", verified: null, local: true, headlined: true, shown: "Local Journal · set up on this server" },
 ]) {
-  test(`Home names ${identity.name} in the request and Review link`, () => {
+  test(`Home ${identity.headlined ? "names" : "does not name"} ${identity.name} in the request heading and Review link`, () => {
     const inputs = buildDemoInputs("decide", HREFS);
     const [approval] = inputs.approvals;
     assert.ok(approval);
@@ -52,11 +69,31 @@ for (const identity of [
       language: "en-US",
     });
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-    assert.ok(html.includes(`${identity.name} is asking to read your data`));
-    assert.ok(html.includes(`aria-label="Review ${identity.name}"`));
+    // A name the app gave about itself is the heading only when DataConnect vouches for the app.
+    assert.ok(html.includes(identity.headlined ? `${identity.name} is asking to read your data` : "An app is asking to read your data"));
+    assert.ok(html.includes(identity.headlined ? `aria-label="Review ${identity.name}"` : 'aria-label="Review this request"'));
     assert.ok(html.includes(identity.shown));
   });
 }
+
+test("Home names no app above a request whose app could not be checked", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  // The request names an app, but the list carried no facts about it.
+  const data = buildHomeViewModel({
+    ...inputs,
+    approvals: [{ ...approval, client: null, client_id: "field-journal" }],
+    language: "en-US",
+  });
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  assert.ok(html.includes("An app is asking to read your data"), "the heading claims no name");
+  assert.ok(html.includes('aria-label="Review this request"'), "the Review link claims no name");
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(html, /Could not check who is asking|aria-label="Review (?!this request)/);
+  // The name the request gave appears only inside "Says it is <name>.", if the list knew one.
+  assert.doesNotMatch(html.replace(/Says it is [^<]*?\./g, ""), /Field Journal|field-journal/);
+});
 
 // First-answer brief Part C: name the group and show the sources an app can read.
 test("Home shows three app names and reading times, then links to the remaining apps", () => {
@@ -88,12 +125,23 @@ test("a grouped action row puts the oldest age below its source names", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;
   data.needs = [{
-    detail: "Library and Photos", items: [],
+    detail: "Library and Photos",
+    items: ["Library", "Photos"].map(name => ({
+      actionHref: `/sources/${name.toLowerCase()}`, actionLabel: "Set up again", detail: null,
+      href: `/sources/${name.toLowerCase()}`, iconId: name, id: name, kind: "source", name, syncNote: null,
+    })),
     id: "group:install", kind: "group", needKind: "install",
     name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
   }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-  assert.match(html, AGE_ON_OWN_LINE);
+  const { document } = new JSDOM(html).window;
+  const names = document.querySelector(".rr-g-need-names");
+  assert.deepEqual([...names?.querySelectorAll("a") ?? []].map(link => [link.textContent, link.getAttribute("href")]), [
+    ["Library", "/sources/library"],
+    ["Photos", "/sources/photos"],
+  ]);
+  assert.equal(names?.lastElementChild?.className, "rr-g-need-note");
+  assert.equal(names?.lastElementChild?.textContent, "Oldest: 100 days ago");
 });
 
 test("only the first row in Needs you has a filled button", () => {
@@ -170,4 +218,18 @@ test("Home after skipping setup has no Add a data source link in the Data source
   assert.ok(html.includes("No data sources yet."));
   const group = html.slice(html.indexOf(">Data sources<"));
   assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
+});
+
+test("a grouped Needs you row puts its button in the shared row so a phone stacks it under the words", () => {
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
+  data.needsVisible = true;
+  data.needs = [{
+    detail: "Travel laptop and Household", items: [],
+    id: "group:collector", kind: "group", needKind: "collector",
+    name: "3 data sources couldn’t copy records from your devices.", syncNote: null,
+  }];
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  assert.match(html, /<li class="rr-g-need-row"[^>]*data-need-kind="collector"[\s\S]*<button[^>]*class="[^"]*rr-g-need-action[^"]*"[^>]*>Check your devices<\/button>/);
+  // The words keep the full width: the button is no longer the row's trailing cell.
+  assert.doesNotMatch(html, /rr-g-row__action/);
 });

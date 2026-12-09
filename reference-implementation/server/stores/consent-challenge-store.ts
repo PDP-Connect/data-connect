@@ -4,6 +4,7 @@
 /** Durable, single-use storage for the console consent handoff. */
 
 import { getDb, runWithSqliteBusyRetry } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export type ConsentChallengeStatus = "accepted" | "expired" | "pending" | "rejected";
@@ -38,14 +39,14 @@ interface ConsentChallengeRow {
 
 export interface ConsentChallengeStore {
   consume: (
+    scope: PersonScope,
     id: string,
-    ownerSubjectId: string,
     status: "accepted" | "rejected",
     decisionDigest: string | null,
     now?: number,
     confirmationNonce?: string | null
   ) => Promise<ConsentChallengeRecord | null>;
-  create: (record: ConsentChallengeRecord) => Promise<void>;
+  create: (scope: PersonScope, record: Omit<ConsentChallengeRecord, "ownerSubjectId">) => Promise<void>;
   /**
    * Marks up to `limit` pending challenges whose window has closed as
    * `expired`, and returns how many it marked. An owner who never came back to
@@ -53,8 +54,8 @@ export interface ConsentChallengeStore {
    * `readPending`/`consume` never runs for it; this is the bounded sweep that does.
    */
   expireDue: (now: number, limit: number) => Promise<number>;
-  readPending: (id: string, ownerSubjectId: string, now?: number) => Promise<ConsentChallengeRecord | null>;
-  saveNativeReview: (id: string, ownerSubjectId: string, review: NativeConsentReview, now?: number) => Promise<boolean>;
+  readPending: (scope: PersonScope, id: string, now?: number) => Promise<ConsentChallengeRecord | null>;
+  saveNativeReview: (scope: PersonScope, id: string, review: NativeConsentReview, now?: number) => Promise<boolean>;
   /**
    * Returns a challenge this request consumed but could not issue against to
    * `pending`, clearing the decision it never actually authorized.
@@ -70,8 +71,8 @@ export interface ConsentChallengeStore {
    * Returns true when the row was released.
    */
   release: (
+    scope: PersonScope,
     id: string,
-    ownerSubjectId: string,
     decisionDigest: string | null,
     now?: number
   ) => Promise<boolean>;
@@ -102,12 +103,13 @@ function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
   };
 }
 
-async function expirePending(id: string, ownerSubjectId: string, now: string): Promise<void> {
+async function expirePending(scope: PersonScope, id: string, now: string): Promise<void> {
+  const { personId } = requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     await postgresQuery(
       `UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, $3)
       WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending' AND expires_at <= $3`,
-      [id, ownerSubjectId, now]
+      [id, personId, now]
     );
     return;
   }
@@ -115,22 +117,23 @@ async function expirePending(id: string, ownerSubjectId: string, now: string): P
     getDb()
       .prepare(`UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, ?)
     WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at <= ?`)
-      .run(now, id, ownerSubjectId, now)
+      .run(now, id, personId, now)
   );
 }
 
 export function createConsentChallengeStore(): ConsentChallengeStore {
   return {
-    async consume(id, ownerSubjectId, status, decisionDigest, now = Date.now(), confirmationNonce = null) {
+    async consume(scope: PersonScope, id, status, decisionDigest, now = Date.now(), confirmationNonce = null) {
+      const { personId } = requirePersonScope(scope);
       const nowIso = iso(now);
-      await expirePending(id, ownerSubjectId, nowIso);
+      await expirePending(scope, id, nowIso);
       if (isPostgresStorageBackend()) {
         const result = await postgresQuery<ConsentChallengeRow>(
           `UPDATE consent_challenges SET status = $3, decision_digest = $4, decided_at = $5
           WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending' AND expires_at > $5
             AND ($3 = 'rejected' OR render_model_inputs_json #>> '{nativeReview,nonce}' IS NOT DISTINCT FROM $6)
           RETURNING id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at`,
-          [id, ownerSubjectId, status, decisionDigest, nowIso, confirmationNonce]
+          [id, personId, status, decisionDigest, nowIso, confirmationNonce]
         );
         return result.rows[0] ? rowToRecord(result.rows[0]) : null;
       }
@@ -140,20 +143,21 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           .prepare(`UPDATE consent_challenges SET status = ?, decision_digest = ?, decided_at = ?
           WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at > ?
             AND (? = 'rejected' OR json_extract(render_model_inputs_json, '$.nativeReview.nonce') IS ?)`)
-          .run(status, decisionDigest, nowIso, id, ownerSubjectId, nowIso, status, confirmationNonce);
+          .run(status, decisionDigest, nowIso, id, personId, nowIso, status, confirmationNonce);
         return result.changes === 1
           ? (db
               .prepare(`SELECT id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at
-          FROM consent_challenges WHERE id = ?`)
-              .get(id) as ConsentChallengeRow | undefined)
+          FROM consent_challenges WHERE id = ? AND owner_subject_id = ?`)
+              .get(id, personId) as ConsentChallengeRow | undefined)
           : undefined;
       });
       return row ? rowToRecord(row) : null;
     },
-    async create(record) {
+    async create(scope: PersonScope, record) {
+      const { personId } = requirePersonScope(scope);
       const values = [
         record.id,
-        record.ownerSubjectId,
+        personId,
         json(record.authorizeParams),
         json(record.client),
         json(record.renderModelInputs),
@@ -195,14 +199,15 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
             .run(nowIso, nowIso, bound).changes
       );
     },
-    async readPending(id, ownerSubjectId, now = Date.now()) {
+    async readPending(scope: PersonScope, id, now = Date.now()) {
+      const { personId } = requirePersonScope(scope);
       const nowIso = iso(now);
-      await expirePending(id, ownerSubjectId, nowIso);
+      await expirePending(scope, id, nowIso);
       if (isPostgresStorageBackend()) {
         const result = await postgresQuery<ConsentChallengeRow>(
           `SELECT id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at
           FROM consent_challenges WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending'`,
-          [id, ownerSubjectId]
+          [id, personId]
         );
         return result.rows[0] ? rowToRecord(result.rows[0]) : null;
       }
@@ -211,11 +216,12 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           getDb()
             .prepare(`SELECT id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at
         FROM consent_challenges WHERE id = ? AND owner_subject_id = ? AND status = 'pending'`)
-            .get(id, ownerSubjectId) as ConsentChallengeRow | undefined
+            .get(id, personId) as ConsentChallengeRow | undefined
       );
       return row ? rowToRecord(row) : null;
     },
-    async saveNativeReview(id, ownerSubjectId, review, now = Date.now()) {
+    async saveNativeReview(scope: PersonScope, id, review, now = Date.now()) {
+      const { personId } = requirePersonScope(scope);
       const serialized = json(review);
       const nowIso = iso(now);
       if (isPostgresStorageBackend()) {
@@ -223,7 +229,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           `UPDATE consent_challenges
           SET render_model_inputs_json = jsonb_set(render_model_inputs_json, '{nativeReview}', $3::jsonb)
           WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending' AND expires_at > $4`,
-          [id, ownerSubjectId, serialized, nowIso]
+          [id, personId, serialized, nowIso]
         );
         return result.rowCount === 1;
       }
@@ -231,9 +237,10 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
         .prepare(`UPDATE consent_challenges
           SET render_model_inputs_json = json_set(render_model_inputs_json, '$.nativeReview', json(?))
           WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at > ?`)
-        .run(serialized, id, ownerSubjectId, nowIso).changes === 1);
+        .run(serialized, id, personId, nowIso).changes === 1);
     },
-    async release(id, ownerSubjectId, decisionDigest, now = Date.now()) {
+    async release(scope: PersonScope, id, decisionDigest, now = Date.now()) {
+      const { personId } = requirePersonScope(scope);
       const nowIso = iso(now);
       // Expiry still wins: a challenge whose window closed while this request
       // was minting stays terminal rather than becoming approvable again.
@@ -242,7 +249,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           `UPDATE consent_challenges SET status = 'pending', decision_digest = NULL, decided_at = NULL
           WHERE id = $1 AND owner_subject_id = $2 AND status = 'accepted'
             AND decision_digest IS NOT DISTINCT FROM $3 AND expires_at > $4`,
-          [id, ownerSubjectId, decisionDigest, nowIso]
+          [id, personId, decisionDigest, nowIso]
         );
         return (result.rowCount ?? 0) === 1;
       }
@@ -252,7 +259,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
             .prepare(`UPDATE consent_challenges SET status = 'pending', decision_digest = NULL, decided_at = NULL
           WHERE id = ? AND owner_subject_id = ? AND status = 'accepted'
             AND decision_digest IS ? AND expires_at > ?`)
-            .run(id, ownerSubjectId, decisionDigest, nowIso).changes
+            .run(id, personId, decisionDigest, nowIso).changes
       );
       return changes === 1;
     },

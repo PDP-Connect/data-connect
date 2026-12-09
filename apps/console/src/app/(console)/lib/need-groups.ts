@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * How data sources that need the person are grouped, for Home's "Needs you" and the Data
  * sources list: one line per kind of action, with a count and the first names. One place, so the
  * two pages cannot group the same data sources differently.
  */
 
-import { joinHuman } from "./join-human.ts";
 import type { RefConnectorSummary } from "./ref-client.ts";
 import type { SourceStatusWords } from "./source-status-words.ts";
 
@@ -26,16 +28,29 @@ const GROUP_SENTENCE: Record<NeedKind, string> = {
 
 export function needGroupLine(kind: NeedKind, count: number, knownStopped: boolean): string {
   const sentence = kind === "stopped" && !knownStopped ? "need a sync checked" : GROUP_SENTENCE[kind];
-  return `${count.toLocaleString("en-US")} data sources ${sentence}.`;
+  return `${formatCount(count, DEFAULT_LANGUAGE)} data sources ${sentence}.`;
+}
+
+/** The names a group shows, then "N more", as parts: a data source's name (so a page can link it) or the words between. */
+export type NeedGroupNamePart = { name: string } | { text: string };
+
+const NAME_MARK = "\u0001";
+
+export function needGroupNameSegments(names: readonly string[], limit = 3): NeedGroupNamePart[] {
+  const shown = names.slice(0, limit).map((_, index) => `${NAME_MARK}${index}${NAME_MARK}`);
+  if (names.length > limit) {
+    shown.push(`${formatCount(names.length - limit, DEFAULT_LANGUAGE)} more`);
+  }
+  // joinList places the commas and the "and"; the marks stand in for names until the line is split back into parts.
+  return joinList(shown, DEFAULT_LANGUAGE).split(NAME_MARK).flatMap((piece, index): NeedGroupNamePart[] => {
+    if (index % 2 === 1) return [{ name: names[Number(piece)] ?? "" }];
+    return piece ? [{ text: piece }] : [];
+  });
 }
 
 /** The first names that fit the summary, then "N more". */
 export function needGroupNames(names: readonly string[], limit = 3): string {
-  const shown = names.slice(0, limit);
-  if (names.length > limit) {
-    shown.push(`${(names.length - limit).toLocaleString("en-US")} more`);
-  }
-  return joinHuman(shown);
+  return needGroupNameSegments(names, limit).map((part) => ("name" in part ? part.name : part.text)).join("");
 }
 
 /** What the person must do is named by the owner step the server asks for, if any. */
