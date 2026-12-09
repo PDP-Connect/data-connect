@@ -18,6 +18,7 @@ test("server startup forwards the trusted reachability service to authenticated 
   let reads = 0
   const service = {
     publishedOrigins: () => [],
+    mayCarryOutsideRequests: () => false,
     reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
     capabilities: () => {
       reads++

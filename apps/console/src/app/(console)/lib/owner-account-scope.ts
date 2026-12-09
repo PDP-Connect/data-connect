@@ -3,7 +3,7 @@
 
 import "server-only";
 import { cookies } from "next/headers";
-import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "./owner-token.ts";
 
 export interface DashboardOwnerAccountScope {
   kind: "open" | "signed";
@@ -31,7 +31,7 @@ async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHold
     });
     const headers = new Headers(init.headers);
     if (csrf) headers.set("cookie", `${headers.get("cookie") ?? ""}; pdpp_owner_csrf=${csrf}`.replace(/^; /u, ""));
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
+    const response = await referenceFetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
     if (!response.ok) return { answer: null, browserHoldsToken: false };
     const answer = (await response.json()) as unknown;
     const token = (answer as { csrfToken?: unknown } | null)?.csrfToken;
