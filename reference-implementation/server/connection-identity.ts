@@ -20,7 +20,7 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
-import { createPeopleStore } from "./stores/people-store.ts";
+import { installHasSeveralPeople } from "./stores/people-store.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -326,15 +326,19 @@ export async function resolveFanInBindings({
   const store = isPostgresStorageBackend()
     ? createPostgresConnectorInstanceStore()
     : createSqliteConnectorInstanceStore();
-  // The same fact the person filter reads (server/person-scope.ts): two or more people rows, kept for removed people.
-  const hasHadPeople = (await createPeopleStore().count()) > 1;
+  // The shared rule (installHasSeveralPeople): two or more people rows, kept for removed people. Once true, a read
+  // must name the person it is for; one that names no person reads nothing.
+  const hasHadPeople = await installHasSeveralPeople();
+  if (hasHadPeople && ownerSubjectId == null) {
+    return { bindings: [], warnings };
+  }
   const owned = await Promise.all(
     [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
       const instance = await store.get(connectorInstanceId);
       if (!hasHadPeople && !instance) {
         return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
       }
-      if (!instance || (hasHadPeople && ownerSubjectId != null && instance.ownerSubjectId !== ownerSubjectId)) {
+      if (!instance || (hasHadPeople && instance.ownerSubjectId !== ownerSubjectId)) {
         return null;
       }
       return {
