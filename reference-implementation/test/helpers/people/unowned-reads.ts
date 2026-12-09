@@ -1,0 +1,127 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** The marker records and every read of record content, shared by the tests of records that belong to no one. */
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+import { getDb } from "../../../server/db.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../../../server/postgres-storage.ts";
+import { rpc } from "./mcp-calls.ts";
+import type { PeopleWorld, PersonId, SoloOwnerWorld } from "./world.ts";
+
+/** The word each search asks for. A server may repeat the question in its answer, so a leak is judged by SECRET. */
+export const MARK = {
+	gone: `zqgone${randomBytes(4).toString("hex")}`,
+	nobody: `zqnobody${randomBytes(4).toString("hex")}`,
+} as const;
+/** A second word in each marker record, never sent in any request: an answer that holds it returned the record. */
+export const SECRET = {
+	gone: `zqsecretgone${randomBytes(4).toString("hex")}`,
+	nobody: `zqsecretnobody${randomBytes(4).toString("hex")}`,
+} as const;
+/** Whose connection holds which marker before it stops belonging to anyone. */
+export const HOLDER: Record<keyof typeof MARK, PersonId> = { gone: "A", nobody: "B" };
+
+export const OWNER_PATHS = ["session: Explore records", "script token: search", "app: search", "assistant: search", "app: messages"];
+
+/** Change the database as a removed data source or an old owner id left it: past the routes, which never do this. */
+export async function change(sql: string): Promise<void> {
+	if (isPostgresStorageBackend()) {
+		await postgresQuery(`SET session_replication_role = replica; ${sql}; SET session_replication_role = origin`);
+		return;
+	}
+	const db = getDb();
+	db.pragma("foreign_keys = OFF");
+	try {
+		db.exec(sql);
+	} finally {
+		db.pragma("foreign_keys = ON");
+	}
+}
+
+interface Read {
+	readonly name: string;
+	readonly text: () => Promise<string>;
+}
+
+async function get(url: string, headers: Record<string, string>): Promise<string> {
+	const response = await fetch(url, { headers, redirect: "manual" });
+	return `${response.status} ${await response.text()}`;
+}
+
+/** The reads of one world: whose connection is whose, a marker write, and every read that returned a secret. */
+export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
+	function person(id: PersonId) {
+		const p = (world.people as Partial<Record<PersonId, PeopleWorld["people"]["A"]>>)[id];
+		assert.ok(p, `the world has ${id}`);
+		return p;
+	}
+
+	async function ingestMarker(id: PersonId, marker: string, secret: string): Promise<void> {
+		const p = person(id);
+		const query = new URLSearchParams({ connector_id: p.connectorId, connector_instance_id: p.connectionId });
+		const response = await fetch(`${world.rsUrl}/v1/ingest/messages?${query}`, {
+			body: `${JSON.stringify({
+				data: { id: `msg_${marker}`, received_at: "2026-04-02T00:00:00Z", subject: `${marker} ${secret}`, thread_id: `t_${marker}` },
+				emitted_at: "2026-04-02T00:00:00Z",
+				key: `msg_${marker}`,
+			})}\n`,
+			headers: { Authorization: `Bearer ${p.ownerToken}`, "Content-Type": "application/x-ndjson" },
+			method: "POST",
+		});
+		assert.equal(response.status, 200, await response.text());
+	}
+
+	/** Every read of record content each reader has, by the credential it uses. */
+	function reads(id: PersonId, holders: readonly PersonId[] = Object.values(HOLDER)): Read[] {
+		const p = person(id);
+		const session = { Cookie: p.sessionCookie };
+		const owner = { Authorization: `Bearer ${p.ownerToken}` };
+		const app = { Authorization: `Bearer ${p.app.accessToken}` };
+		const who = `${id}${p.admin ? " (administrator)" : ""}`;
+		const reads: Read[] = [
+			{ name: `${who} session: Explore records`, text: () => get(`${world.asUrl}/_ref/explore/records?limit=200`, session) },
+			{ name: `${who} session: records timeline`, text: () => get(`${world.asUrl}/_ref/records/timeline?limit=200`, session) },
+		];
+		for (const marker of Object.values(MARK)) {
+			reads.push(
+				{ name: `${who} script token: search ${marker}`, text: () => get(`${world.rsUrl}/v1/search?q=${marker}`, owner) },
+				{ name: `${who} app: search ${marker}`, text: () => get(`${world.rsUrl}/v1/search?q=${marker}`, app) },
+				{
+					name: `${who} app, assistant: search ${marker}`,
+					text: async () => (await rpc(world as PeopleWorld, p.app.accessToken, "tools/call", { arguments: { q: marker }, name: "search" })).text,
+				},
+			);
+		}
+		for (const holder of holders) {
+			const connectorId = person(holder).connectorId;
+			reads.push(
+				{
+					name: `${who} script token: messages of ${connectorId}`,
+					text: () => get(`${world.rsUrl}/v1/streams/messages/records?connector_id=${connectorId}&limit=200`, owner),
+				},
+			);
+		}
+		reads.push({ name: `${who} app: messages`, text: () => get(`${world.rsUrl}/v1/streams/messages/records?limit=200`, app) });
+		reads.push({
+			name: `${who} app, assistant: messages`,
+			text: async () =>
+				(await rpc(world as PeopleWorld, p.app.accessToken, "tools/call", { arguments: { stream: "messages" }, name: "query_records" })).text,
+		});
+		return reads;
+	}
+
+	/** Every read of `id` that returned one of the `secrets`, by name. */
+	async function found(id: PersonId, secrets: readonly string[], holders?: readonly PersonId[]): Promise<string[]> {
+		const names: string[] = [];
+		for (const read of reads(id, holders)) {
+			const text = await read.text();
+			if (secrets.some((secret) => text.includes(secret))) names.push(read.name);
+		}
+		return names;
+	}
+
+	return { found, ingestMarker, person };
+}
