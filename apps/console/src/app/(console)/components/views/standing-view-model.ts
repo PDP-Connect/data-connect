@@ -103,16 +103,14 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
-  /** How this app identified itself, separate from its name and the Review label. */
-  identityTitle?: string | null;
+  /** How this app identified itself, as sentences, separate from its name and the Review label. */
+  identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
   syncNote: string | null;
-  /** The approval destination and safety reminder. */
-  who?: string | null;
 }
 
 interface HomeNeedGroup {
@@ -304,11 +302,10 @@ function approvalRow(
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
-    identityTitle: damaged ? null : identity.title,
+    identity: damaged ? null : identity,
     kind: "approval",
     name,
     syncNote: null,
-    who: damaged ? null : [identity.address, identity.warning].filter(Boolean).join(" ") || null,
   };
 }
 
