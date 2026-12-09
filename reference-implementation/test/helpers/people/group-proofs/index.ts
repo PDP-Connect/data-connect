@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import type { ActorRequest, ActorResponse } from "../actors.ts";
 import type { PeopleWorld, Person, PersonId } from "../world.ts";
 
@@ -39,26 +38,23 @@ export interface GroupProofContext {
  */
 export type GroupProof = (context: GroupProofContext) => Promise<string | null>;
 
-let loaded: Promise<readonly GroupProof[]> | undefined;
-
-/** Every module beside this one (not `index.ts`, not a `_`-prefixed helper) default-exports one GroupProof. */
-function loadGroupProofs(): Promise<readonly GroupProof[]> {
-  loaded ??= (async () => {
-    const dir = new URL("./", import.meta.url);
-    const files = readdirSync(dir)
-      .filter((name) => name.endsWith(".ts") && name !== "index.ts" && !name.startsWith("_"))
-      .sort();
-    return Promise.all(files.map(async (name) => {
-      const module = (await import(pathToFileURL(new URL(name, dir).pathname).href)) as { default?: GroupProof };
-      if (typeof module.default !== "function") throw new Error(`${name}: default-export a GroupProof`);
-      return module.default;
-    }));
-  })();
-  return loaded;
+/** Every module in `dir` (not `index.ts`, not a `_`-prefixed helper) default-exports one GroupProof. */
+export async function loadGroupProofsFrom(dir: URL): Promise<readonly GroupProof[]> {
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(".ts") && name !== "index.ts" && !name.startsWith("_"))
+    .sort();
+  return Promise.all(files.map(async (name) => {
+    const module = (await import(new URL(name, dir).href)) as { default?: GroupProof };
+    if (typeof module.default !== "function") throw new Error(`${name}: default-export a GroupProof`);
+    return module.default;
+  }));
 }
 
+let loaded: Promise<readonly GroupProof[]> | undefined;
+
 export async function proveGroupControl(context: GroupProofContext): Promise<string | null> {
-  for (const proof of await loadGroupProofs()) {
+  loaded ??= loadGroupProofsFrom(new URL("./", import.meta.url));
+  for (const proof of await loaded) {
     // biome-ignore lint/performance/noAwaitInLoops: A proof can change state, so modules run one at a time and stop at the first that covers the route.
     const evidence = await proof(context);
     if (evidence) return evidence;
