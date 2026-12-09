@@ -124,9 +124,6 @@ function wantsHtml(req: Req): boolean {
 	);
 }
 
-/** What the install's first person is called until they choose a name (owner-password-verifier-store). */
-const PLACEHOLDER_ADMIN_NAME = "Admin";
-
 function field(req: Req, name: string): string {
 	const value = req.body?.[name];
 	return typeof value === "string" ? value : "";
@@ -555,7 +552,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				hasOutsideAddress: deps.hasOutsideAddress,
-				displayName: admin && admin.name !== PLACEHOLDER_ADMIN_NAME ? admin.name : null,
+				// Only the placeholder the first person starts with is withheld; a chosen name, even "Admin", is theirs.
+				displayName: admin && admin.nameSource !== "default" ? admin.name : null,
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
 				signInName: admin?.signInName ?? null,
@@ -628,15 +626,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	post("/owner/people/claim-unowned", requireAdmin, async (req, res: S) => {
 		if (!deps.csrfAuthorized(req, res)) return;
 		const subjectId = adminSubject(req);
-		const admin = await deps.people.findBySubject(subjectId);
-		if (!admin?.signInName) {
-			error(res, 409, "first_invite_check_required", "Run the ownership check first.");
-			return;
-		}
 		// The names the page last had checked, as the check route normalises them. Absent names match nothing the
 		// server holds, so a caller that sends none is told to check again.
 		const checked = { displayName: field(req, "name").trim(), signInName: field(req, "signInName").trim().toLowerCase() };
 		const claim = await claimUnassigned(deps.people, subjectId, checked);
+		if (claim.kind === "check_required") {
+			error(res, 409, "first_invite_check_required", "Run the ownership check first.");
+			return;
+		}
 		if (claim.kind === "forbidden") {
 			error(res, 403, "not_admin", "Only an admin can do this.");
 			return;
@@ -661,22 +658,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 409, "not_first_owner", "This is only possible on a server that has only ever had you.");
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId }, checked.signInName);
-		if (outcome.kind !== "ok") {
-			error(res, 409, "first_invite_check_required", "Run the ownership check again.");
-			return;
-		}
 		res
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimed: claim.claimed,
 				claimOffered: false,
-				displayName: outcome.displayName,
-				invitingAllowed: outcome.invitingAllowed,
+				displayName: claim.displayName,
+				invitingAllowed: claim.invitingAllowed,
 				object: "first_invite_check",
-				ownership: outcome.ownership as unknown as Record<string, unknown> | null,
-				signInName: outcome.signInName,
+				ownership: claim.ownership as unknown as Record<string, unknown> | null,
+				signInName: claim.signInName,
 			});
 	});
 

@@ -349,6 +349,10 @@ export interface FirstInviteOptions {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
+/** Record that inviting is allowed, once: the first pass's time is kept. Takes the time twice. */
+const MARK_INVITING_ALLOWED = `INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
+ ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`;
+
 /**
  * Run the first-invite check for `admin`, all in one fenced transaction: read
  * the mark, fix the name, check ownership, record "inviting allowed" only on
@@ -387,8 +391,7 @@ export async function runFirstInviteCheck(
 			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			if (ownership.passed) {
 				const now = nowSeconds();
-				tx.exec(`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
-				 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`, [now, now]);
+				tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 			}
 			return { displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
@@ -429,11 +432,8 @@ export async function runFirstInviteCheck(
 		const ownership = await checkOwnership(tx, admin.subjectId);
 		await checkpoint("checked");
 		if (ownership.passed) {
-			await tx.exec(
-				`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
-         ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`,
-				[nowSeconds(), nowSeconds()],
-			);
+			const now = nowSeconds();
+			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
 		return {
 			displayName: options.displayName || (stored?.name ?? ""),
@@ -452,7 +452,10 @@ export interface CheckedNames {
 }
 
 export type ClaimOutcome =
-	| { readonly kind: "claimed"; readonly claimed: number }
+	/** The rows were assigned and the check ran again; the names are the stored ones. */
+	| ({ readonly kind: "claimed"; readonly claimed: number } & FirstInviteResult)
+	/** The admin has no sign-in name yet: the check has never run, so nothing is offered. */
+	| { readonly kind: "check_required" }
 	/** The stored names are not the ones the caller last checked: another page changed them. Nothing was assigned. */
 	| { readonly kind: "names_changed"; readonly displayName: string; readonly signInName: string }
 	| { readonly kind: "forbidden" }
@@ -495,6 +498,7 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 			[adminSubject],
 		);
 		if (actor.length === 0) return { kind: "forbidden" };
+		if (!actor[0]?.sign_in_name) return { kind: "check_required" };
 		const everyone = await countRow(tx, "SELECT COUNT(*) AS n FROM people WHERE purged_at IS NULL", []);
 		if (everyone !== 1) return { kind: "several_people" };
 		// Exactly one person now is not enough: if another person ever joined and was removed or purged, the rows
@@ -513,6 +517,20 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 		for (const root of ROOTS) {
 			claimed += await tx.exec(claimStatement(root), [adminSubject]);
 		}
-		return { claimed, kind: "claimed" };
+		// The check runs again inside the same locked step, under the names just compared: no other page can
+		// change them, or pass the check, between the claim and its result. Nothing here writes a name.
+		const ownership = await checkOwnership(tx, adminSubject);
+		if (ownership.passed) {
+			const now = nowSeconds();
+			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
+		}
+		return {
+			claimed,
+			displayName: storedName,
+			invitingAllowed: ownership.passed,
+			kind: "claimed",
+			ownership,
+			signInName: storedSignIn,
+		};
 	});
 }
