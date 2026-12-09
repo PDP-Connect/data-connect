@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -2594,6 +2595,14 @@ CREATE TABLE IF NOT EXISTS retained_size_record_family (
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
   PRIMARY KEY(connector_instance_id, stream, record_family)
+);
+
+-- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does not.
+-- A refresh pass reads it before it reads anything and publishes only if it is unchanged, so a pass that began
+-- before a rebuild can never publish into the rows the rebuild wrote.
+CREATE TABLE IF NOT EXISTS retained_size_epoch (
+  id    INTEGER PRIMARY KEY CHECK (id = 1),
+  epoch INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS retained_size_top_rows (
@@ -7584,6 +7593,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
+      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The

@@ -4,7 +4,7 @@
 // already reports; it never creates publication, proof or cleanup claims.
 
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
-import { isQuickTest } from "./way-text.ts";
+import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -18,10 +18,13 @@ export type RouteDisplayInput = {
   handle?: { kind?: string };
   /** The way this address runs through, from the host's start record. Null when the host does not know it. */
   providerId?: string | null;
+  addressStability?: Known<AddressStability>;
   /** What the relay library says is wrong. Only its id is read here; its text never reaches a person. */
   binding?: { remedy?: { id?: string } | null };
   /** True when the owner asked for a stop that settled. False when the host holds no such stop. Absent when it was not asked. */
   stopRequested?: boolean;
+  /** What the way says about this route's address once it is on. Optional in older server responses. */
+  properties?: { address?: { portInAddress?: boolean | null; portNote?: string | null } };
 };
 
 /** A route can be offered only while published and verified. */
@@ -185,6 +188,15 @@ export function routeCardProofLine(
   return verified ? proofLine(route, now, options) : null;
 }
 
+/**
+ * The route's own data about a port in its address: the way's note when the address has a port, null when
+ * it has none or the way wrote no note, and undefined when the route says nothing.
+ */
+export function routePortNote(route: RouteDisplayInput): string | null | undefined {
+  const address = route.properties?.address;
+  return addressPortNote(address?.portInAddress ?? undefined, address?.portNote);
+}
+
 /** Under "Turning on" while the first check of a new address runs. */
 export const CHECKING_LINE = "Checking that the address works…";
 
@@ -193,16 +205,12 @@ export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
 
-/**
- * True when the address that stopped runs through a way whose address does not stay the same, whatever
- * the relay library said about the cause. The way's data as the console receives it does not say whether
- * its address stays the same, so this is the console's one test for it.
- */
+/** True when the stopped address came from a way whose address can change. */
 export function isTemporaryStopped(route: RouteDisplayInput): boolean {
-  return isQuickTest(route.providerId ?? "");
+  return wayAddressStability(route) === "ephemeral";
 }
 
-/** One sentence from the closed list: the cause when we know it, otherwise the plain one. */
+/** The stopped-address sentence for this way. */
 export function stoppedSentence(route: RouteDisplayInput): string {
   return isTemporaryStopped(route) ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE;
 }

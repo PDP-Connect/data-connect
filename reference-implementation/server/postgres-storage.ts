@@ -32,6 +32,9 @@ import {
   ConnectorInstanceAdmissionError,
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
+  connectorInstanceWriteHoldLimitMs,
+  ConnectorInstanceStalledError,
+  currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
@@ -404,7 +407,7 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HIST
 /** One read-path index built after start-up: `table(columns) INCLUDE (include)`, partial when `where` is set. */
 interface ReadPathIndex {
   readonly name: string;
-  readonly table: "run_history" | "spine_events";
+  readonly table: "records" | "run_history" | "spine_events";
   readonly columns: string;
   readonly include?: string;
   readonly where?: string;
@@ -477,7 +480,29 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
-const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+/**
+ * The record list's own order, for streams that order by `emitted_at` (those with no `cursor_field`): newest first,
+ * then primary key, over the rows that are not deleted (postgres-records.ts, `queryPostgresRecordPage`). Without it
+ * the list reads and sorts every row of the stream to return one page (5.7 s for 1.3 million rows). `emitted_at` is
+ * NOT NULL, so the list asks for no NULLS placement and this index serves both directions: a backward scan gives
+ * `order=asc`. The list text is the same with or without the index, so a read needs no check that it is valid. Built
+ * after start-up with CREATE INDEX CONCURRENTLY, never in schema setup.
+ */
+export const RECORDS_LIST_ORDER_INDEX_NAME = "idx_pg_records_list_order";
+export const RECORDS_LIST_ORDER_INDEXES = [
+  {
+    name: RECORDS_LIST_ORDER_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream, emitted_at DESC, primary_key_text DESC",
+    where: "deleted = FALSE",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
+  ...RUN_HISTORY_INSTANCE_INDEXES,
+  ...SPINE_HOME_READ_INDEXES,
+  ...RECORDS_LIST_ORDER_INDEXES,
+];
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
 // connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
 // ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
@@ -702,6 +727,11 @@ export function getStorageBackendKind() {
 
 export function isPostgresStorageBackend() {
   return activeBackend === "postgres";
+}
+
+/** Test seam: a fake pool lets a test drive `withPostgresTransaction` without a database. Pass null to undo. */
+export function __setPostgresPoolForTest(fake: PgPool | null): void {
+  pool = fake;
 }
 
 export function getPostgresPool(): PgPool {
@@ -1556,8 +1586,10 @@ async function acquireConnectorInstanceXactLock(client: PoolClient, connectorIns
       // connector-instance-write-coordinator.ts), so the original
       // lock_timeout error is not chained via `cause` — it carries no
       // information beyond the SQLSTATE already checked above.
+      // The advisory lock is the cross-process form of the writer gate: a live transaction holds it, and every
+      // transaction inside a write is bounded by the hold limit (see `withPostgresTransaction`), so this is busy.
       // biome-ignore lint/style/useErrorCause: matches ConnectorInstanceAdmissionError's existing no-arg constructor contract.
-      throw new ConnectorInstanceAdmissionError();
+      throw new ConnectorInstanceAdmissionError("gate_held");
     }
     throw err;
   }
@@ -1616,8 +1648,26 @@ export async function withPostgresTransaction<T>(
     bounds?: PostgresTransactionBounds | undefined;
   }
 ): Promise<T> {
+  // Inside a connector-instance write the transaction shares that write's liveness bound (see
+  // `runPostgresTransaction`). Outside a write nothing changes.
+  const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    liveness: writeSignal
+      ? {
+          boundMs: connectorInstanceWriteHoldLimitMs(),
+          commitInDoubt: (cause) => {
+            // What happened is not known, so this is never reported as "not saved": the caller replays the same
+            // write, and a replay of work already committed changes nothing (every durable write here is keyed by
+            // its record identity and compared with what is stored).
+            console.error(
+              `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
+            );
+            return new ConnectorInstanceStalledError({ cause, outcome: "unknown" });
+          },
+          signal: writeSignal,
+        }
+      : undefined,
     prepare: async (client) => {
       if (options?.lockConnectorInstanceId) {
         await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
@@ -4064,6 +4114,13 @@ async function bootstrapPostgresSchemaOnce({
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
         PRIMARY KEY(connector_instance_id, stream, record_family)
+      );
+
+      -- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does
+      -- not. A refresh pass reads it before it reads anything and publishes only if it is unchanged.
+      CREATE TABLE IF NOT EXISTS retained_size_epoch (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        epoch BIGINT NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS retained_size_top_rows (

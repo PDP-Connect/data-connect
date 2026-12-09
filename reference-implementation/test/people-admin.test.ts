@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
+import { getDb } from "../server/db.ts";
+import { postgresQuery } from "../server/postgres-storage.ts";
 import { applyRetainedSizeBlobDelta, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import { createPeopleInvite, createPeopleStore, redeemPeopleInvite, sqlAll } from "../server/stores/people-store.ts";
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
@@ -18,6 +20,15 @@ function sessionHash(cookie: string): string {
 
 before(async () => { world = await startPeopleWorld(); });
 after(async () => { await world?.close(); });
+
+async function exec(sql: string, params: unknown[]): Promise<void> {
+  if (world.backend === "postgres") {
+    let index = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `$${++index}`), params);
+    return;
+  }
+  getDb().prepare(sql).run(...params);
+}
 
 function request(route: string, cookie?: string, body?: object, accept = "application/json") {
   return fetch(new URL(route, world.asUrl), {
@@ -103,6 +114,18 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   }
   const providerPerson = await people.findBySubject(joined.person.subjectId);
   assert.ok(providerPerson);
+  // A person with no connection stores nothing: 0. A connection not yet measured makes the size unknown (null),
+  // never a made-up 0, until a measurement finds it empty: 0 again. The roster tells unknown from measured zero.
+  const rosterEntry = async () => ((await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] }).people
+    .find((candidate) => candidate.name === providerPerson.name);
+  assert.equal((await rosterEntry())?.storageBytes, 0, "no connection: nothing stored");
+  await exec(
+    "INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at) VALUES(?, ?, ?, 'Empty', 'account', 'binding-empty', '2026-01-01', '2026-01-01')",
+    ["cin_people_admin_empty", joined.person.subjectId, A.connectorId]
+  );
+  assert.equal((await rosterEntry())?.storageBytes, null, "an empty connection, not yet measured: unknown");
+  await rebuildRetainedSize();
+  assert.equal((await rosterEntry())?.storageBytes, 0, "an empty connection, measured: zero");
   const providerEntry = entries.find((candidate: { name: string }) => candidate.name === providerPerson.name);
   assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
   assert.equal(providerEntry?.signInContact, "guest@provider.example.test");

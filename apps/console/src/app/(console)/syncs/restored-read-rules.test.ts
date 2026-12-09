@@ -29,7 +29,7 @@ mock.module(new URL("../history/load-sources.ts", import.meta.url).href, {
   namedExports: { loadHistorySources: async () => [] },
 });
 mock.module(new URL("../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0 },
+  namedExports: { readPersonDateSettings: async () => ({language: "en-US", zone: 0}), readPersonOffset: async () => 0 },
 });
 mock.module(new URL("./load-history-runs.ts", import.meta.url).href, {
   namedExports: { loadHistoryRuns: async () => ({ runs: [], moreRuns: [] }) },
@@ -68,7 +68,8 @@ for (const reason of ["failed day read", "partial day read"])
       const { default: Page } = await import("../sync-history/page.tsx");
       const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ connection_id: "selected" }) }));
       assert.ok(html.includes("Couldn’t load sync history."));
-      assert.ok(html.includes('href="/sync-history?connection_id=selected">Reload</a>'));
+      assert.ok(html.includes(">Try again</button>"));
+      assert.doesNotMatch(html, /Reload|Refresh/);
       assert.doesNotMatch(html, /Nothing has synced|no problems|0 sync|signed in/i);
     } finally {
       readError = null;

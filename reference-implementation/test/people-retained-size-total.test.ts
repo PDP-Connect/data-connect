@@ -5,8 +5,10 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
+  applyRetainedSizeBlobDelta,
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
@@ -307,6 +309,129 @@ async function overlappingPasses(dialect: Dialect) {
   assert.ok(after > before);
 }
 
+/**
+ * Refresh -> write -> rebuild -> delayed publish. The rows an upgraded, previously rebuilt connection has are clean
+ * and at generation 0, and so are the rows the rebuild writes: only the rebuild epoch tells the two apart.
+ */
+async function rebuildFence(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_f", "owner_session");
+  await seedConnection(dialect, "cin_f", "person_f");
+  const write = (key: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_f" }, {
+    stream: "items", key, data: { id: key, value: `payload for ${key}`.repeat(6) }, emitted_at: NOW,
+  });
+  assert.equal((await write("first")).accepted, true);
+  await rebuildRetainedSize();
+  // Rows measured before the measurement columns existed: clean, generation 0, no measured_at.
+  await exec(dialect, "UPDATE retained_size_connection SET initialised = 1, measured_at = NULL, measured_bytes = NULL WHERE connector_instance_id = ?", ["cin_f"]);
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), null, "an unmeasured connection shows no size");
+  const old = await streamTotal(dialect, "cin_f");
+
+  let landed = false;
+  const lost = await reconcilePersonalRetainedSize(scope, {
+    beforePublish: async ({ kind }) => {
+      if (kind !== "connection" || landed) return;
+      landed = true;
+      assert.equal((await write("second")).accepted, true);
+      await rebuildRetainedSize();
+    },
+  });
+  assert.ok(landed, "the interleaving ran");
+  assert.equal(lost.residual, 1, "a lost publish reports that work is left");
+  const row = await storedSize(dialect, "cin_f");
+  const truth = await streamTotal(dialect, "cin_f");
+  assert.ok(truth > old);
+  assert.equal(Number(row?.measured_bytes), truth, "the rebuild's measurement stands; the parked pass did not overwrite it");
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+  const retry = await reconcilePersonalRetainedSize(scope, {});
+  assert.equal(retry.residual, undefined, "the retry finds nothing left");
+  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+}
+
+/** A bounded call that loses its publish once says so; its retry brings the size up to date. */
+/**
+ * Adding an attachment to a measured, clean source moves only its generation: no dirty flag. The page must still see
+ * work left, so the automatic refresh starts; the old size stays until the refresh publishes the new one. Deciding
+ * that reads no record: with the records replaced by an empty stand-in, the page gives the same answer.
+ */
+async function attachmentOnlyWrite(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_t", "owner_session");
+  const reads = personalDatasetReads(scope, {} as never);
+  await seedConnection(dialect, "cin_t", "person_t");
+  const saved = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_t" }, {
+    stream: "items", key: "row", data: { id: "row", value: "payload" }, emitted_at: NOW,
+  });
+  assert.equal(saved.accepted, true);
+  for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
+    // Repeat until the pass reports nothing left.
+  }
+  const first = Number((await listPeopleRetainedBytes()).get("person_t"));
+  assert.ok(first > 0);
+  assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
+
+  // The real attachment write's size delta: SQLite applies it after the binding commits, PostgreSQL inside it.
+  const attachment = { blobBytesDelta: 4096, blobCountDelta: 1, blobOwnedBytesDelta: 4096, connectorId: CONNECTOR_ID, connectorInstanceId: "cin_t", stream: "items" };
+  if (dialect === "postgres") {
+    await withPostgresTransaction((client) => applyRetainedSizeDeltaWithin(client, attachment));
+  } else {
+    await applyRetainedSizeBlobDelta(attachment);
+  }
+  const written = await storedSize(dialect, "cin_t");
+  assert.equal(Number(written?.dirty), 0, "an attachment-only write sets no dirty flag");
+  assert.notEqual(Number(written?.generation), Number(written?.measured_generation));
+
+  // The records move aside and an empty stand-in with one column takes their name: a query that read any record
+  // column fails, and figures counted from records would come out empty.
+  await exec(dialect, "ALTER TABLE records RENAME TO records_out_of_reach", []);
+  await exec(dialect, "CREATE TABLE records (connector_instance_id TEXT)", []);
+  let projection: Awaited<ReturnType<typeof reads.getDatasetSummaryProjection>>;
+  try {
+    projection = await reads.getDatasetSummaryProjection();
+  } finally {
+    await exec(dialect, "DROP TABLE records", []);
+    await exec(dialect, "ALTER TABLE records_out_of_reach RENAME TO records", []);
+  }
+  assert.equal(projection.metadata.state, "stale", "work is left, so the automatic refresh starts");
+  assert.equal(projection.counts.record_count, 1, "the page's figures come from the size rows, not from records");
+  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first, "the old size stays until a new one is published");
+
+  await reads.refreshStoredFigures();
+  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first + 4096, "the refresh published the new size");
+  assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
+}
+
+async function lostPublishSignalsRetry(dialect: Dialect) {
+  await insertConnector(dialect);
+  const reads = personalDatasetReads(personScopeFromCheckedSubject("person_l", "owner_session"), {} as never);
+  await seedConnection(dialect, "cin_l", "person_l");
+  const write = (key: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_l" }, {
+    stream: "items", key, data: { id: key, value: `payload for ${key}`.repeat(6) }, emitted_at: NOW,
+  });
+  assert.equal((await write("first")).accepted, true);
+  assert.equal((await reads.refreshStoredFigures({ limit: 256 })).residual ?? 0, 0);
+  const first = Number((await listPeopleRetainedBytes()).get("person_l"));
+  assert.ok(first > 0);
+
+  assert.equal((await write("second")).accepted, true);
+  let landed = false;
+  const lost = await reads.refreshStoredFigures({
+    limit: 256,
+    beforePublish: async ({ kind }) => {
+      if (kind !== "connection" || landed) return;
+      landed = true;
+      assert.equal((await write("third")).accepted, true);
+    },
+  });
+  assert.ok(landed, "a write landed between the read and the publish");
+  assert.equal(lost.residual, 1, "the bounded call reports the work left after losing its publish");
+  assert.equal((await listPeopleRetainedBytes()).get("person_l"), first, "the last measurement stays while work is left");
+
+  const retry = await reads.refreshStoredFigures({ limit: 256 });
+  assert.equal(retry.residual ?? 0, 0, "the retry completes");
+  assert.equal((await listPeopleRetainedBytes()).get("person_l"), await streamTotal(dialect, "cin_l"));
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -339,6 +464,9 @@ for (const [name, body] of [
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
+  ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
+  ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
+  ["an attachment-only write starts the automatic refresh, and the size updates", attachmentOnlyWrite],
 ] as const) {
   test(`${name} (SQLite)`, async () => {
     initDb(":memory:");

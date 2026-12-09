@@ -2,14 +2,51 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { defineScanRule } from "../../lib/source-scan.ts";
+import { ALLOWLIST_DIR, checkScanRule, defineScanRule } from "../../lib/source-scan.ts";
+import { COULD_NOT_BE_LOADED } from "../(console)/components/load-failure-words.ts";
 import { SIGN_OUT_ALL_DEVICES_CONFIRM } from "../(console)/settings/sign-out-words.ts";
 import { rule } from "./dup-sentences.rule.ts";
 
 defineScanRule(rule);
 
 const NEW_FILE = "apps/console/src/app/(console)/settings/new-screen.tsx";
+
+test("the duplicate-sentence allowlist cannot hide the shared load-failure sentence, even with a retry instruction", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "dup-sentences-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const page = "apps/console/src/app/(console)/webhooks/page.tsx";
+  const technical = "apps/console/src/app/(console)/syncs/source-technical-overview.tsx";
+  const oldCopy = `const confirm = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`;
+  const files = {
+    [`${ALLOWLIST_DIR}/dup-sentences/ask-devices.txt`]: `${page}\n`,
+    [`${ALLOWLIST_DIR}/dup-sentences/syncs-history.txt`]: `${technical}\n`,
+    [page]: `${oldCopy}\nexport const Notice = () => <p>${COULD_NOT_BE_LOADED}{" "}<a href="/webhooks">Try again</a>.</p>;`,
+    [technical]: `export const Notice = () => <p>${COULD_NOT_BE_LOADED} Reload this page to try again</p>;`,
+  };
+  for (const [path, contents] of Object.entries(files)) {
+    const absolute = join(root, path);
+    mkdirSync(dirname(absolute), { recursive: true });
+    writeFileSync(absolute, contents);
+  }
+
+  const { unlisted } = checkScanRule(rule, root);
+  for (const file of [page, technical]) {
+    const findings = unlisted.get(file) ?? [];
+    assert.equal(findings.length, 1, file);
+    assert.match(findings[0] as string, /"This could not be loaded\." .*load-failure-words\.ts/u);
+  }
+});
+
+test("an unlisted file gets one shared-sentence finding, and an import is clean", () => {
+  const source = `export const Notice = () => <p>${COULD_NOT_BE_LOADED} Reload this page to try again.</p>;`;
+  assert.equal(rule.violations(source, NEW_FILE).length, 1);
+  const imported = `import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";\nexport const Notice = () => <p>{COULD_NOT_BE_LOADED}</p>;`;
+  assert.deepEqual(rule.violations(imported, NEW_FILE), []);
+});
 
 test("a sentence another production file already shows is reported, with where else it sits", () => {
   const found = rule.violations(`const ask = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`, NEW_FILE);

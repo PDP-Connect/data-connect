@@ -35,6 +35,7 @@ import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -239,7 +240,7 @@ export default async function ConnectionSetupStatusPage({
     <RecordroomShellWithPalette>
       <ConnectionStatusPoller key={runId ?? connectionId} decision={decision} />
       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
-        <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
+        <p role="alert">Couldn’t load all sync details. <TryAgain /></p>
       ) : null}
       <FirstSyncBody
         connectionId={accountId}

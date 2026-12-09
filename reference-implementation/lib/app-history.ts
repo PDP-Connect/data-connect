@@ -103,7 +103,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     const data = rows.map(({ event_type, ...row }) => ({ ...row, records: row.records === null ? null : Number(row.records), refused: event_type === "query.rejected" }));
     return { ...historyPage(data, limit, "reads", row => Buffer.from(JSON.stringify([row.at, row.id])).toString("base64url")), discovery };
   }
-  const day = historyDaySql("e.occurred_at", backend, input.offset);
+  const day = historyDaySql("e.occurred_at", backend, input.offset, input.time_zone);
   const disclosure = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   const refusal = `e.event_type='query.rejected' AND ${reason} IN (${PERMISSION_REFUSALS.map(value => `'${value}'`).join(",")})`;
   let page: { dates: string[]; selected: string[]; ids: string[]; where: string; values: unknown[] } | undefined;
@@ -112,7 +112,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     // Discover that day before paging so an older duplicate never creates a
     // second row on an earlier page.
     const change = `CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END`;
-    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset);
+    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset, input.time_zone);
     const occupied = await historyRows<{day:string; client_id:string}>(`WITH relevant AS MATERIALIZED (
       SELECT ${day} AS day, ${client} AS client_id, e.trace_id, e.occurred_at, ${change} AS decision,
         CASE WHEN (${disclosure}) OR (${refusal}) THEN 1 ELSE 0 END AS is_read
