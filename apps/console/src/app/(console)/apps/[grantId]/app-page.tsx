@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -264,7 +264,7 @@ export function AppPage({
               >
                 {question(
                   key,
-                  `Remove ${app.name}'s ${name.toLowerCase()}?`,
+                  removeConnectionQuestion(app.name, name),
                   "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
                   "Remove connection"
