@@ -44,6 +44,8 @@ export interface ConsentStreamModel {
   readonly id: string;
   readonly label: string;
   readonly name: string;
+  /** Console-only presentation hint; never changes the granted stream or its fields. */
+  readonly inventoryOnly?: true;
   /** Opaque server encoding; the console echoes it, never parses it. */
   readonly selectionValue: string;
   readonly selected: boolean;
@@ -120,7 +122,7 @@ export interface ConsentReviewFacts {
   readonly approvalId: string;
   /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
   readonly breadth: string;
-  /** One line after the trust word: when the app registered, or that who is asking could not be checked. */
+  /** An additional explanation if requester details could not be loaded. */
   readonly askingNote: string;
   /** When the request ends, or null when its saved review states no end. */
   readonly expiresAt: string | null;
@@ -152,6 +154,8 @@ export interface ConsentDecision {
   readonly accessMode: string;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
+  /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
+  readonly grantExpiryZone?: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSelectedSource[];
   /** Selected fields by `ConsentStreamModel.id`, validated against the manifest by the AS. */
@@ -174,7 +178,7 @@ export function plainCopy(value: string): string {
     .replace(/\bclients?\b/giu, "app")
     .replace(/\bscopes?\b/giu, "what it can read")
     .replace(/\bgrants?\b/giu, "access")
-    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "kind of data" : "kinds of data"))
+    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "type of data" : "types of data"))
     .replace(/\btokens?\b/giu, "access details")
     .replace(/\bOAuth\b/giu, "sign-in")
     .replace(/\bPKCE\b/giu, "secure sign-in check")

@@ -16,6 +16,9 @@ import {
   type ReachabilityContract,
 } from "../server/reachability-contract.ts"
 
+/** Nothing published: these cases are about the host and proxy checks, not a relay. */
+const NOT_PUBLISHED = () => false
+
 test("default AS public URL uses only specific loopback bind addresses", () => {
   assert.equal(defaultAsPublicUrl("127.0.0.1", 7662), "http://127.0.0.1:7662")
   assert.equal(defaultAsPublicUrl("::1", 7662), "http://[::1]:7662")
@@ -100,7 +103,7 @@ test("R3 refuses a hosted request whose effective host is not allowlisted", () =
     host: "attacker.example",
     origin: "https://vault.example",
   })
-  const decision = evaluateReachabilityRequest(req, contract, { hosted: true })
+  const decision = evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
   assert.doesNotMatch(decision?.message ?? "", /attacker\.example/)
@@ -133,10 +136,10 @@ test("R3b a loopback-originated request presenting the trusted Host is allowed, 
   // finish booting once ngrok assigned a public origin.
   const contract = hostedContract({ PDPP_TRUSTED_HOSTS: "vault.example" })
   const trusted = request({ host: "vault.example", origin: "https://vault.example" })
-  assert.equal(evaluateReachabilityRequest(trusted, contract, { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(trusted, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
 
   const bareLoopback = request({ host: "127.0.0.1:38365", origin: "https://vault.example" })
-  assert.equal(evaluateReachabilityRequest(bareLoopback, contract, { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(bareLoopback, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
 })
 
 test("R3c an external request is still refused even when it claims a loopback Host", () => {
@@ -151,7 +154,7 @@ test("R3c an external request is still refused even when it claims a loopback Ho
     origin: "https://vault.example",
   })
   const decision = evaluateReachabilityRequest(external, contract, {
-    hosted: true,
+    hosted: true, reachableFromOutside: NOT_PUBLISHED,
   })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
@@ -175,7 +178,7 @@ test("R3d a bind-all posture (0.0.0.0) does not get the loopback Host exemption"
     origin: "https://vault.example",
   })
   const decision = evaluateReachabilityRequest(claimedLoopback, contract, {
-    hosted: true,
+    hosted: true, reachableFromOutside: NOT_PUBLISHED,
   })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
@@ -187,10 +190,10 @@ test("a wildcard bind accepts its mapped Host only from an actual loopback peer"
     PDPP_TRUSTED_HOSTS: "vault.example",
   })
   const selfCall = request({ host: "127.0.0.1:38365" }, "::ffff:127.0.0.1")
-  assert.equal(evaluateReachabilityRequest(selfCall, contract, { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(selfCall, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
 
   const remote = request({ host: "127.0.0.1:38365" }, "203.0.113.9")
-  const decision = evaluateReachabilityRequest(remote, contract, { hosted: true })
+  const decision = evaluateReachabilityRequest(remote, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED })
   assert.equal(decision?.code, "invalid_host")
 })
 
@@ -213,7 +216,7 @@ test("R3e an x-forwarded-host claiming loopback from an untrusted peer is still 
     "203.0.113.9"
   )
   const decision = evaluateReachabilityRequest(spoofed, contract, {
-    hosted: true,
+    hosted: true, reachableFromOutside: NOT_PUBLISHED,
   })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
@@ -224,7 +227,7 @@ test("R4 refuses a bad Origin on MCP with HTTP 403", () => {
   const decision = evaluateReachabilityRequest(
     request({ host: "vault.example", origin: "https://attacker.example" }),
     contract,
-    { hosted: true, mcpSurface: true }
+    { hosted: true, reachableFromOutside: NOT_PUBLISHED, mcpSurface: true }
   )
   assert.equal(decision?.status, 403)
   assert.equal(decision?.code, "invalid_origin")
@@ -241,7 +244,7 @@ test("loopback listeners trust only the bundled console's forwarded origin by de
       "x-forwarded-for": "192.0.2.20",
       forwarded: "proto=https",
     }, peer)
-    assert.equal(evaluateReachabilityRequest(local, contract, { hosted: true }), null)
+    assert.equal(evaluateReachabilityRequest(local, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
     assert.equal(local.headers["x-forwarded-host"], "vault.example")
     assert.equal(local.headers["x-forwarded-proto"], "https")
     assert.equal(local.headers["x-forwarded-for"], undefined)
@@ -262,7 +265,7 @@ test("loopback default does not apply to non-loopback peers, non-loopback binds,
       "x-forwarded-host": "vault.example",
       "x-forwarded-proto": "https",
     }, peer)
-    assert.equal(evaluateReachabilityRequest(req, hostedContract(overrides), { hosted: true }), null)
+    assert.equal(evaluateReachabilityRequest(req, hostedContract(overrides), { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
     assert.equal(req.headers["x-forwarded-host"], undefined)
     assert.equal(req.headers["x-forwarded-proto"], undefined)
   }
@@ -273,7 +276,7 @@ test("implicit loopback trust needs a complete supported origin pair", () => {
     host: "vault.example",
     "x-forwarded-host": "vault.example",
   }, "127.0.0.1")
-  assert.equal(evaluateReachabilityRequest(req, hostedContract(), { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(req, hostedContract(), { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
   assert.equal(req.headers["x-forwarded-host"], undefined)
 })
 
@@ -285,7 +288,7 @@ test("an explicitly trusted proxy still retains its forwarded metadata", () => {
     "x-forwarded-for": "192.0.2.20",
   }, "10.0.0.1")
   const contract = hostedContract({ PDPP_TRUSTED_PROXIES: "10.0.0.0/8" })
-  assert.equal(evaluateReachabilityRequest(req, contract, { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
   assert.equal(req.headers["x-forwarded-for"], "192.0.2.20")
 })
 
@@ -300,7 +303,7 @@ test("R5 discards forwarded headers from a peer outside PDPP_TRUSTED_PROXIES", (
     "192.0.2.20"
   )
   assert.equal(
-    evaluateReachabilityRequest(req, contract, { hosted: true }),
+    evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }),
     null
   )
   assert.equal(req.headers["x-forwarded-host"], undefined)
@@ -317,14 +320,14 @@ test("R5 reads the effective forwarded host only from a trusted proxy peer", () 
     },
     "10.0.0.1"
   )
-  assert.equal(evaluateReachabilityRequest(req, contract, { hosted: true }), null)
+  assert.equal(evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }), null)
 })
 
 test("R5 fails closed when the proxy peer is absent or the host is ambiguous", () => {
   const contract = hostedContract({ PDPP_TRUSTED_PROXIES: "10.0.0.0/8" })
   const noPeer = request({ "x-forwarded-host": "vault.example" })
   assert.equal(
-    evaluateReachabilityRequest(noPeer, contract, { hosted: true })?.status,
+    evaluateReachabilityRequest(noPeer, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED })?.status,
     400
   )
 
@@ -333,7 +336,7 @@ test("R5 fails closed when the proxy peer is absent or the host is ambiguous", (
     "10.0.0.1"
   )
   assert.equal(
-    evaluateReachabilityRequest(ambiguousHost, contract, { hosted: true })
+    evaluateReachabilityRequest(ambiguousHost, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED })
       ?.status,
     400
   )
@@ -349,7 +352,7 @@ test("R6 keeps a declared origin authoritative over trusted forwarded headers", 
     "10.0.0.1"
   )
   assert.equal(
-    evaluateReachabilityRequest(req, contract, { hosted: true }),
+    evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED }),
     null
   )
   assert.equal(
@@ -422,4 +425,47 @@ test("the four fields reject malformed proxy and bind declarations", () => {
     () => parseReachabilityContract({ env: { PDPP_BIND_HOST: "not-an-ip" } }),
     /PDPP_BIND_HOST/
   )
+})
+
+// A route this server holds (a Gozar tunnel) counts as a configured public
+// origin for exactly its own host and port, and only while no reference origin
+// is configured. On a hosted listener the existing Host allowlist (R3) still
+// answers every other host with 400 invalid_host before any route runs: that is
+// the hosted posture's published refusal for all paths, not a discovery answer,
+// and its message never names the host. Discovery's 421 applies on loopback
+// (desktop) listeners, where no Host allowlist runs.
+test("a held route's exact origin passes the hosted Host check; any other host keeps R3's refusal", () => {
+  const held = ["https://fixture.app.lhr.life", "https://fixture.tail0000.ts.net:8443", "http://plain.example"]
+  const contract = parseReachabilityContract({ env: { PDPP_BIND_HOST: "0.0.0.0" } })
+  const evaluate = (headers: Record<string, string>, remoteAddress = "203.0.113.9") => {
+    const req = request(headers, remoteAddress)
+    return evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED, publishedOrigins: () => held })
+  }
+  assert.equal(evaluate({ host: "fixture.app.lhr.life" }), null)
+  assert.equal(evaluate({ host: "fixture.tail0000.ts.net:8443" }), null)
+  for (const host of [
+    "attacker.example",
+    "fixture.app.lhr.life:8080",
+    "fixture.tail0000.ts.net",
+    // A held origin that is not https is never trusted.
+    "plain.example",
+  ]) {
+    const decision = evaluate({ host })
+    assert.equal(decision?.status, 400, host)
+    assert.equal(decision?.code, "invalid_host", host)
+    assert.ok(!(decision?.message ?? "").includes(host.split(":")[0] ?? host), `${host} is echoed`)
+  }
+  // An untrusted peer cannot borrow the held host through a forwarded header.
+  assert.equal(evaluate({ host: "attacker.example", "x-forwarded-host": "fixture.app.lhr.life" })?.status, 400)
+})
+
+test("a configured reference origin outranks every held route", () => {
+  const contract = hostedContract()
+  const req = request({ host: "fixture.app.lhr.life" })
+  const decision = evaluateReachabilityRequest(req, contract, {
+    hosted: true, reachableFromOutside: NOT_PUBLISHED,
+    publishedOrigins: () => ["https://fixture.app.lhr.life"],
+  })
+  assert.equal(decision?.status, 400)
+  assert.equal(decision?.code, "invalid_host")
 })

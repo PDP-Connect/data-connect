@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createOwnerAuthPlaceholder } from "../server/owner-auth.ts";
 import { mountRefConnectionSearchIndexControl } from "../server/routes/ref-connectors.ts";
+import { createEphemeralInstanceIdentity } from "../server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 interface TestResponse {
   body: unknown;
@@ -49,6 +52,7 @@ test("park and rearm routes reject an unauthenticated caller before mutation", a
     },
   };
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     allowUnauthenticatedWhenDisabled: false,
     password: null,
   });

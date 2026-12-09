@@ -52,7 +52,7 @@ test("history rows use one plain phrase for the result", () => {
   // DIRECTION.md, Values: each row uses a short phrase and words for its time.
   assert.equal(
     recentSyncPhrase({ outcome: "ok", status: "succeeded" } as RecentSyncEntry, false),
-    "Sync finished"
+    "Finished"
   );
   assert.equal(recentSyncPhrase({ outcome: "failed", status: "failed" } as RecentSyncEntry, false), "Sync failed");
   assert.equal(recentSyncPhrase({ outcome: "ok", status: "succeeded" } as RecentSyncEntry, true), "Needs you");
@@ -136,7 +136,7 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
 
 test("failed History reads use a plain retry sentence without a technical fold", async () => {
   const source = await readFile(new URL("../sync-history/page.tsx", import.meta.url), "utf8");
-  assert.match(source, /Couldn’t load sync history\.[\s\S]*?Reload/);
+  assert.match(source, /Couldn’t load sync history\.[\s\S]*?<TryAgain/);
   assert.doesNotMatch(source, /<details/);
 });
 

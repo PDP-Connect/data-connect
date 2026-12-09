@@ -155,9 +155,10 @@ export function formatRecordFieldValue(
   fieldName: string,
   declaredType: unknown,
   schemaType?: unknown,
-  data: Record<string, unknown> = {}
+  data: Record<string, unknown> = {},
+  language = "en-US",
 ): FormattedRecordFieldValue | null {
-  const amount = formatDeclaredAmount(value, declaredType, data);
+  const amount = formatDeclaredAmount(value, declaredType, data, language);
   if (amount) {
     return { kind: "amount", positive: amount.positive, text: amount.text };
   }
@@ -173,7 +174,8 @@ export function formatRecordFieldValue(
     GROUPED_NUMBER_TYPES.has(normalizedSchemaType) &&
     !isIdentifierLikeField(fieldName)
   ) {
-    return { kind: "plain", text: WHOLE_NUMBER_FORMAT.format(value) };
+    const format = language === "en-US" ? WHOLE_NUMBER_FORMAT : new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
+    return { kind: "plain", text: format.format(value) };
   }
   return null;
 }

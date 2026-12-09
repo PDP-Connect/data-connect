@@ -129,7 +129,7 @@ const GO_TO_RECORD_UNSCOPED_RE =
 const GO_TO_RECORD_FEEDBACK_RE =
   /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
-  /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
+  /The full list opens every record of this type; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =
   /<details className="rr-x-technical-details rr-x-explore-details">[\s\S]*fullListHref[\s\S]*<Link className="rr-link" href=\{fullListHref\}>Open the full list →/;
 const SEARCH_HAS_MORE_RE =
@@ -148,7 +148,7 @@ const SORT_NEWEST_ARIA_RE = /aria-pressed=\{order === "newest"\}/;
 const SORT_OLDEST_ARIA_RE = /aria-pressed=\{order === "oldest"\}/;
 const DATE_PRESET_ARIA_CHECKED_RE = /aria-checked=\{selected\}/;
 const RAW_JSON_DISCLOSURE_RE =
-  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>Raw JSON<\/summary>[\s\S]*<pre>\{record\.bodyJson\}<\/pre>/;
+  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>\{anyHidden \? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL\}<\/summary>[\s\S]*<pre>\{rawJson\}<\/pre>/;
 const INSPECTOR_OPEN_FULL_RECORD_TOP_RE = /<SheetHead>[\s\S]*recordHref \? <a href=\{recordHref\}>Open full record →<\/a>/;
 const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buildRecordDetailHref\(recordsBasePath, data\.peek\) : null\}/;
 const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
@@ -175,7 +175,7 @@ const GENERIC_KV_CSS_RE = /\.rr-x-kv\s*\{/;
 // role is parsed via parseFieldRole (unknown roles drop → generic fallback).
 const ASSEMBLER_ROLES_SEAM_RE =
   /function declaredRolesFromCapabilities\([\s\S]*\):\s*DeclaredFieldRoles\s*\{[\s\S]*parseFieldRole\(cap\.role\)/;
-const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles\)/;
+const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles(?:, [^)]*\)?)?\)/;
 // The live feed uses one shared presentation rule for its title and context.
 const CANVAS_RECORD_ROW_HELPER_RE = /const \{ title, source: sourceName, kind, time \} = exploreRecordRow\(entry, useExploreNow\(\)\);/;
 const CANVAS_ROW_CONTEXT_RE = /<span className="rr-x-row__meta">\{kind\} · \{sourceName\}<\/span>/;
@@ -482,7 +482,7 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 test("Explore rows use Today's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(row.includes("recordTimeValue(entry)"));
-  assert.ok(row.includes("formatRelative(new Date(displayAt), now)"));
+  assert.ok(row.includes("formatReadRelativeTime(displayTime, { language, now, zone })"));
   assert.ok(row.includes("rr-g-record-figure"));
   assert.ok(row.includes("entry.preview.amount"));
 });

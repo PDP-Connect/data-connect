@@ -7,6 +7,7 @@ import { issueOwnerToken } from "../server/auth.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
   OWNER_PASSWORD,
   type SoloOwnerWorld,
@@ -43,9 +44,9 @@ function accept(token: string, signInName: string, cookie?: string) {
   return request(acceptPath, { token, signInName, password }, cookie);
 }
 
-async function issue(name: string) {
+async function issue(name: string, inviter = admin) {
   const before = Math.floor(Date.now() / 1000);
-  const response = await request(invitePath, { name }, admin);
+  const response = await request(invitePath, { name }, inviter);
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   const body = await response.json() as { id: string; link: string; expiresAt: number; hasOutsideAddress: boolean };
@@ -64,6 +65,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   const settings = await request("/owner/people/first-invite", undefined, admin);
   assert.equal(settings.status, 200);
   assert.deepEqual(await settings.json(), {
+    displayName: null,
     hasOutsideAddress: false,
     invitingAllowed: false,
     object: "first_invite_check",
@@ -121,7 +123,7 @@ test("expired invites are absent from the list and their tokens are refused", as
 test("the restore step cancels invites present in the backup", async () => {
   const { token } = await issue("Before restore");
   assert.equal((await request(previewPath, { token })).status, 200);
-  await beginStorageEpochAfterRestore();
+  await beginStorageEpochAfterRestore(systemScope("test"));
   assert.equal((await request(previewPath, { token })).status, 404);
 });
 
@@ -158,6 +160,8 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal(everyone.length, 2);
   const invited = everyone.find((person) => person.signInName === result.signInName);
   assert.equal(invited?.hasRecoveryCode, true);
+  const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE person_id = ?", [invited?.personId]);
+  assert.equal(source?.name_source, "invite", "joining without typing a name keeps the admin's invitation name, which is not the person's own choice");
   assert.equal(invited?.isAdmin, false);
   assert.ok(invited?.lastSignedInAt);
   assert.equal((await request(previewPath, { token })).status, 404);
@@ -168,4 +172,51 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 404);
   assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
+});
+
+test("a name left as the invitation made it stays the admin's; an edited name is the person's own", async () => {
+  const untouched = await issue("Pat");
+  const edited = await issue("Quinn");
+  const same = await request(acceptPath, { token: untouched.token, name: "Pat", signInName: "pat-untouched", password });
+  const changed = await request(acceptPath, { token: edited.token, name: "Quinn Rivera", signInName: "quinn-edited", password });
+  assert.equal(same.status, 201);
+  assert.equal(changed.status, 201);
+  const sources = await sqlAll<{ sign_in_name: string; name: string; name_source: string }>(
+    "SELECT sign_in_name, name, name_source FROM people WHERE sign_in_name IN ('pat-untouched', 'quinn-edited') ORDER BY sign_in_name",
+  );
+  assert.deepEqual(sources, [
+    { sign_in_name: "pat-untouched", name: "Pat", name_source: "invite" },
+    { sign_in_name: "quinn-edited", name: "Quinn Rivera", name_source: "typed" },
+  ]);
+});
+
+test("a seeded Admin is unnamed and someone who typed Admin keeps it on all three surfaces", async () => {
+  async function verifyName(cookie: string, token: string, expected: string | null) {
+    const preview = await request(previewPath, { token });
+    assert.equal(preview.status, 200);
+    assert.equal((await preview.json() as { invitedBy: unknown }).invitedBy, expected);
+
+    const account = await request("/owner/sessions?view=account", undefined, cookie);
+    assert.equal(account.status, 200);
+    assert.equal((await account.json() as { name: unknown }).name, expected);
+
+    const roster = await request("/owner/people?view=management", undefined, cookie);
+    assert.equal(roster.status, 200);
+    const { people } = await roster.json() as { people: { current: boolean; name: string }[] };
+    assert.equal(people.find((person) => person.current)?.name, expected ?? "Account");
+  }
+
+  const { token } = await issue("Robin");
+  await verifyName(admin, token, null);
+
+  const signInName = "chosen-admin";
+  const accepted = await request(acceptPath, { token, name: "Admin", signInName, password });
+  assert.equal(accepted.status, 201);
+  const chosen = await createPeopleStore().findBySignInName(signInName);
+  assert.ok(chosen);
+  const promoted = await request(`/owner/people/${chosen.personId}/role`, { role: "admin" }, admin);
+  assert.equal(promoted.status, 204);
+  const chosenAdmin = await signInAs(world.asUrl, signInName, password);
+  const invited = await issue("Another person", chosenAdmin);
+  await verifyName(chosenAdmin, invited.token, "Admin");
 });

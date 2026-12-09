@@ -425,7 +425,7 @@ async function approveClientGrant(asUrl: string, params: ApproveClientGrantParam
     {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: initiate.request_uri,
+        confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",

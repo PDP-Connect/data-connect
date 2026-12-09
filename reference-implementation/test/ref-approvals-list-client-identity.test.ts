@@ -23,6 +23,7 @@ import {
   initiateOwnerDeviceAuthorization,
   registerDynamicClient,
   seedPreRegisteredClients,
+  stageOAuthAuthorizationCodeRequest,
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -46,6 +47,7 @@ const SIGNED_IN = await mintReadAuthority("person_session", "owner_local");
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const REDIRECT = "https://app.acme.example/oauth/callback?code=SECRET-CODE&state=SECRET-STATE";
+const UNUSED_REDIRECT = "https://unused.acme.example/oauth/callback";
 
 async function assertQueueSaysWhoIsAsking(): Promise<void> {
   await seedPreRegisteredClients([
@@ -53,7 +55,7 @@ async function assertQueueSaysWhoIsAsking(): Promise<void> {
       client_id: "named_client",
       metadata: {
         client_name: "Acme Notes",
-        redirect_uris: [REDIRECT],
+        redirect_uris: [UNUSED_REDIRECT, REDIRECT],
         token_endpoint_auth_method: "none",
       },
     },
@@ -65,21 +67,31 @@ async function assertQueueSaysWhoIsAsking(): Promise<void> {
   const named = await initiateOwnerDeviceAuthorization("named_client", { expiresIn: 300, interval: 1 });
   const unnamed = await initiateOwnerDeviceAuthorization(String(nameless.client_id), { expiresIn: 300, interval: 1 });
 
+  const consentCode = await insertPendingConsent("selected", GOOD_PAYLOAD, new Date().toISOString());
+  await sql("UPDATE pending_consents SET subject_id = ? WHERE device_code = ? RETURNING device_code", ["owner_local", consentCode]);
+  await stageOAuthAuthorizationCodeRequest({
+    clientId: "named_client", deviceCode: consentCode, redirectUri: REDIRECT,
+    codeChallenge: "A".repeat(43), codeChallengeMethod: "S256",
+  });
   const approvals = await listPendingApprovals(scopeFor("owner_local"), true);
-  const byClient = new Map(approvals.map((approval) => [approval.client_id, approval]));
+  const byClient = new Map(approvals.filter((approval) => approval.kind === "owner_device").map((approval) => [approval.client_id, approval]));
+  assert.equal(approvals.find((approval) => approval.approval_id === "appr_selected")?.client?.return_host, "app.acme.example");
+  const otherPerson = await listPendingApprovals(scopeFor("another_person"), true);
+  assert.ok(otherPerson.every((approval) => approval.approval_id !== "appr_selected"));
+  assert.doesNotMatch(JSON.stringify(otherPerson), /app\.acme\.example/);
 
   const namedItem = byClient.get("named_client");
   assert.equal(namedItem?.client?.display_name, "Acme Notes");
-  assert.equal(namedItem?.client?.return_host, "app.acme.example");
+  assert.equal(namedItem?.client?.return_host, null, "device authorization has no callback");
   assert.equal(namedItem?.client?.verified_domain, null, "a registered name is not a verified domain");
   assert.match(String(namedItem?.client?.registered_at), /^\d{4}-\d\d-\d\dT/);
 
   const unnamedItem = byClient.get(String(nameless.client_id));
   assert.equal(unnamedItem?.client?.display_name, null, "no name given means no name, not the client id");
-  assert.equal(unnamedItem?.client?.return_host, "localhost");
+  assert.equal(unnamedItem?.client?.return_host, null, "a registered loopback URI is not used by device authorization");
 
   const wire = JSON.stringify(approvals);
-  for (const secret of ["/oauth/callback", "SECRET-CODE", "SECRET-STATE", named.device_code, named.user_code, unnamed.device_code, unnamed.user_code]) {
+  for (const secret of ["/oauth/callback", "SECRET-CODE", "SECRET-STATE", named.device_code, named.user_code, unnamed.device_code, unnamed.user_code, consentCode]) {
     assert.ok(!wire.includes(String(secret)), `approvals list must not carry ${String(secret).slice(0, 12)}`);
   }
 }
@@ -433,7 +445,7 @@ async function assertConsentRoutesDenyButNeverApprove(damagedPayloads: string[])
     const requestUri = buildPendingConsentRequestUri(`dev_bad${String(index)}`);
     const refused = respond();
     await assert.rejects(
-      routeHandler("/consent/approve")({ body: { approval_id: approvalId, approval_review_revision: "r1", request_uri: requestUri }, query: {}, readAuthority: SIGNED_IN }, refused),
+      routeHandler("/consent/approve")({ body: { confirm_reviewed_decision: "1", approval_id: approvalId, approval_review_revision: "r1", request_uri: requestUri }, query: {}, readAuthority: SIGNED_IN }, refused),
       { code: "invalid_request" }
     );
     const denied = respond();

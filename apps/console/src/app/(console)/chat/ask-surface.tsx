@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CHAT_ACCESS_ENDED, CHAT_SIGN_IN_AGAIN } from "../../../lib/ask/harness/failure-words.ts";
+import { Button } from "../components/button.tsx";
 import {
 	useCallback,
 	useEffect,
@@ -116,14 +118,14 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 			harness={harness}
 			loadProgress={loadProgress}
 			headerAction={
-				<button
+				<Button tone="link"
 					aria-expanded={settingsOpen}
 					className="min-h-11 text-primary text-sm"
 					onClick={() => setSettingsOpen((open) => !open)}
 					type="button"
 				>
 					{settingsOpen ? "Back to Chat" : "Model settings"}
-				</button>
+				</Button>
 			}
 			onCompose={
 				!(settingsOpen || accessEnded) &&
@@ -152,9 +154,9 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 function AccessEnded() {
 	return (
 		<>
-			Chat's access ended.{" "}
+			{CHAT_ACCESS_ENDED}{" "}
 			<a className={LINK_CLASS} href={SIGN_IN_HREF}>
-				Sign in again to keep going.
+				{CHAT_SIGN_IN_AGAIN}
 			</a>
 		</>
 	);

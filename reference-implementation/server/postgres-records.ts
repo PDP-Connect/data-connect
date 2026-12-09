@@ -68,6 +68,7 @@ import {
 } from "./record-filters.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
+  firstCopiedAtNow,
   getChangeHistoryLimit,
   nowIso,
   RecordIngestRunTerminalError,
@@ -978,7 +979,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
         async (streamPrevious, facts) => (await streamPrevious) + (await backfillStream(connectorInstanceId, facts)),
         Promise.resolve(0)
       );
-    });
+    }, undefined, { purpose: "other" });
     return total + instanceUpdated;
   }, Promise.resolve(0));
   invalidatePostgresRecordManifestCache(connectorId);
@@ -1268,7 +1269,7 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
-function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
+export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
@@ -1390,7 +1391,7 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
-function postgresGrantTimeExpr(field: string): string {
+export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
   return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
@@ -1946,8 +1947,8 @@ async function writePostgresIngestMutation({
   } else {
     const stored = await client.query(
       `INSERT INTO records
-         (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, deleted_at, cursor_value, primary_key_text, semantic_time)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, FALSE, NULL, $8, $9, $10)
+         (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, deleted_at, cursor_value, primary_key_text, semantic_time, first_copied_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, FALSE, NULL, $8, $9, $10, $11)
        ON CONFLICT (connector_instance_id, stream, record_key) DO UPDATE
          SET connector_id = EXCLUDED.connector_id,
              record_json = EXCLUDED.record_json,
@@ -1970,6 +1971,9 @@ async function writePostgresIngestMutation({
         storedCursorValue,
         storedPrimaryKeyText,
         storedSemanticTime,
+        // first_copied_at is this server's clock at the first copy, never the envelope's emitted_at.
+        // Only the INSERT branch writes it; DO UPDATE keeps the stored value.
+        firstCopiedAtNow(effectiveEmittedAt),
       ]
     );
     nextRecordJsonBytes = Number(stored.rows[0]?.record_json_bytes || 0);
@@ -2584,8 +2588,16 @@ async function queryPostgresRecordPage({
   // §8 "Stable sort"), ordered by primary key. `cursor = NULL` is never true,
   // so a position inside the null group needs its own predicate.
   const cmp = order === "asc" ? ">" : "<";
+  // `emitted_at` is NOT NULL, so a stream ordered by it has no null group: the seek is one row comparison and the
+  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page; the general
+  // seek below has an OR that no index can bound.
+  const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
     const cursorValue = position.cursor_value ?? null;
+    if (orderedByEmittedAt && cursorValue !== null) {
+      params.push(cursorValue, position.primary_key_text);
+      return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
+    }
     if (cursorValue === null) {
       params.push(position.primary_key_text);
       return ` AND (${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length})`;
@@ -2600,7 +2612,7 @@ async function queryPostgresRecordPage({
       )`;
   }
   const dir = order === "asc" ? "ASC" : "DESC";
-  const nulls = "NULLS LAST";
+  const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
   function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
     const params: unknown[] = [...(browseParams ?? countParams)];
     const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
@@ -2612,7 +2624,7 @@ async function queryPostgresRecordPage({
               ${primarySql} AS primary_key_text
        FROM records
        ${where}
-       ORDER BY ${cursorSql} ${dir} ${nulls}, ${primarySql} ${dir}
+       ORDER BY ${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}
        LIMIT $${params.length}`,
       params
     );
@@ -3886,7 +3898,8 @@ export function postgresPersistContentAddressedBlob({
         ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
         ...(applyRetainedSize ? { applyRetainedSize } : {}),
       }),
-    coordinatorOwnership ?? undefined
+    coordinatorOwnership ?? undefined,
+    { phase: "ingest-blob", purpose: "record_save" }
   );
 }
 

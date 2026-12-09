@@ -58,6 +58,8 @@ import { listConnectorSummaries, listPublicCatalogConnectorIds } from "../server
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const REFERENCE_OWNER_SUBJECT_ID = "owner_local";
 const INSTALLED_PROFILE_KEYS = ["github", "gmail", "ical", "ynab"] as const;
 
@@ -214,7 +216,7 @@ test(
 
     // The owner connection projection is the path that previously
     // materialized one default-account connection per registered connector.
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     assert.equal(
       summaries.length,
       0,

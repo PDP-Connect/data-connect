@@ -3,9 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
-import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { CHECKING_DATACONNECT, checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -19,24 +20,35 @@ import {
   type ServerInputs,
   storageBackendRow,
 } from "../components/deployment-readiness-rows.ts";
-import { Button, buttonClass } from "../components/button.tsx";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
+import { Button } from "../components/button.tsx";
 
 export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
   if (technical) return <TechnicalServerChecks inputs={inputs} />;
   return <PlainServerChecks inputs={inputs} practice={practice} desktop={desktop} />;
 }
 function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs; desktop: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
+  const { language } = usePersonDate();
   const address = useBrowserOrigin();
   const probe = useRefreshTokenProbe(Boolean(practice));
-  return <ServerChecksView rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop)} />;
+  return <ServerChecksView rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
 }
 export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
+  const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
+  const headline = checksHeadline(rows, language);
+  const verdict = <p className="rr-g-verdict" role="status">{headline}</p>;
+  const checking = headline === CHECKING_DATACONNECT;
   return (
     <>
-      <p className="rr-g-verdict" role="status">{checksHeadline(rows)}</p>
+      {checking ? <BoundedLoading>{verdict}</BoundedLoading> : verdict}
       <RowGroup label="Checks">
         {rows.map((row) => {
+          if (row.status === "unknown") {
+            return <Row key={row.id ?? row.name} label="check" name={row.name} second={
+              checking ? undefined : <BoundedLoading inline><span role="status">{row.sentence}</span></BoundedLoading>
+            } />;
+          }
           const needsYou = row.status === "error" || row.status === "warn";
           const second = needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence;
           // GRAMMAR.md 3: a check's fix is the row itself (a link to where it is done, or the
@@ -129,9 +141,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
       <span className={`rr-g-text-small ${state.tone}`}>{state.label}</span>
       {row.action ? (
         <div className="sm:col-start-2">
-          <button className={buttonClass({ className: "w-fit", tone: "outlined" })} onClick={row.action.onClick} type="button">
+          <Button className="w-fit" tone="outlined" onClick={row.action.onClick} type="button">
             {row.action.label}
-          </button>
+          </Button>
         </div>
       ) : null}
       <details className="sm:col-start-2">

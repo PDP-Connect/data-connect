@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { executeAsConsentDecision } from "../operations/as-consent-decision/index.ts";
 import { canReadPendingConsent, getPendingConsent, getPersonalPendingConsent, initiateGrant,
-  parsePendingConsentRequestUri } from "../server/auth.ts";
+  parsePendingConsentRequestUri, stageOAuthAuthorizationCodeRequest } from "../server/auth.ts";
 import { OWNER_CSRF_COOKIE_NAME, OWNER_CSRF_FIELD_NAME, readCsrfTokenFromCookieHeader } from "../server/owner-csrf.ts";
 import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
@@ -60,6 +60,64 @@ test("the owner's link opens their named request and only finalized review adds 
     assert.ok(waiting, "the owner who finalized the review can resume it from waiting");
     assert.equal(waiting.request_uri, null, "waiting contains no app link");
     assert.equal((await getConsentRequestOutcome(id, scope, true))?.state, "waiting");
+  });
+});
+
+test("the queue and hosted review show only the current callback for the person and client that own the request", async () => {
+  await freshWorld(async (world) => {
+    const owner = world.people.A;
+    const other = world.people.B;
+    const a = actAs(world, personActor(world, "A"));
+    const b = actAs(world, personActor(world, "B"));
+    const scope = scopeFor(owner.subject);
+    const allowUnbound = "single-person";
+    const { deviceCode, requestUri } = owner.pendingConsent;
+    const review = await getPendingConsent(deviceCode, {
+      finalizeReview: true, personalScope: { allowUnbound, scope }, subjectId: owner.subject,
+    });
+    assert.ok(review?.reviewRevision);
+    const row = (await listPendingApprovals(scope, allowUnbound)).find(item => item.client_id === owner.app.clientId);
+    assert.ok(row);
+
+    const realHost = "selected-callback.example";
+    const otherHost = "different-client.example";
+    const queryHost = "query-callback.example";
+    const link = "/consent?" + new URLSearchParams({
+      request_uri: requestUri, redirect_uri: `https://${queryHost}/callback`,
+    });
+    const consentHtml = { headers: { Accept: "text/html" } };
+    const cases = [
+      { clientId: null, target: null, expiresInSeconds: 300, expected: null },
+      { clientId: other.app.clientId, target: otherHost, expiresInSeconds: 300, expected: null },
+      { clientId: owner.app.clientId, target: realHost, expiresInSeconds: -1, expected: null },
+      { clientId: owner.app.clientId, target: realHost, expiresInSeconds: 300, expected: realHost },
+    ];
+    for (const { clientId, target, expiresInSeconds, expected } of cases) {
+      if (clientId && target) {
+        await stageOAuthAuthorizationCodeRequest({
+          clientId, deviceCode, redirectUri: `https://${target}/callback?private=opaque`,
+          state: "secret-state", codeChallenge: "A".repeat(43), codeChallengeMethod: "S256", expiresInSeconds,
+        });
+      }
+      const [ownerQueue, ownerPage, otherQueue, otherPage] = await Promise.all([
+        a.as("/_ref/approvals"), a.as(link, consentHtml), b.as("/_ref/approvals"), b.as(link, consentHtml),
+      ]);
+      assert.equal(ownerQueue.status, 200);
+      assert.equal(ownerPage.status, 200);
+      assert.equal(otherQueue.status, 200);
+      assert.equal(otherPage.status, 404);
+      const entries = (ownerQueue.body as { data: { approval_id: string; client: { return_host: string | null } }[] }).data;
+      assert.equal(entries.find(entry => entry.approval_id === row.approval_id)?.client?.return_host, expected);
+
+      const expectedCopy = expected ? `After you approve, you go back to ${expected}.` : "No address given.";
+      assert.ok(ownerPage.text.includes(expectedCopy), expectedCopy);
+      assert.doesNotMatch(ownerPage.text, /different-client\.example|query-callback\.example|private=opaque|secret-state/);
+      assert.doesNotMatch(JSON.stringify(ownerQueue.body), /different-client\.example|query-callback\.example|private=opaque|secret-state/);
+      assert.ok(!JSON.stringify(otherQueue.body).includes(row.approval_id));
+      for (const response of [JSON.stringify(otherQueue.body), otherPage.text]) {
+        assert.doesNotMatch(response, /selected-callback\.example|different-client\.example|query-callback\.example/);
+      }
+    }
   });
 });
 
@@ -204,7 +262,7 @@ test("before review, the owner cannot open, approve or deny a named request by i
       const reply = await actor.as(path, {
         method: "POST",
         headers: { Accept: "text/html", Cookie: cookie },
-        body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, approval_id: id }),
+        body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, confirm_reviewed_decision: "1", approval_id: id }),
       });
       assert.notEqual(reply.status, 200, `${path} by approval id is refused`);
       assert.equal((await readOwnerRequest())?.status, "pending", `${path} by approval id changes nothing`);

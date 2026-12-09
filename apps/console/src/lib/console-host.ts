@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
+
 /**
  * Host-header allowlist for this process's own listener, active ONLY when
  * `HOSTNAME` (set by `src-tauri/src/unified.rs`'s `console_process_spec`)
@@ -22,12 +24,7 @@
  * shape, both fixed by adding exactly this kind of allowlist.
  */
 function isLoopbackBindHost(bindHost: string): boolean {
-  return (
-    bindHost === "" ||
-    bindHost === "127.0.0.1" ||
-    bindHost === "localhost" ||
-    bindHost === "::1"
-  );
+  return bindHost === "" || isThisDeviceHost(bindHost);
 }
 
 function requestHostname(host: string): string {

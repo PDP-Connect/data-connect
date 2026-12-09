@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -44,7 +45,7 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 				}>(connectorId);
 		const original = rows();
 		const started = Date.now();
-		const failed = await runRecordDerivedRepairRound({ connectorId });
+		const failed = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId });
 		const ended = Date.now();
 		assert.deepEqual(failed, {
 			attempted: 2,
@@ -69,7 +70,7 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 		const earliest = Math.min(...dueTimes);
 		assert.equal(
 			(
-				await listPendingRecordDerivedRepairs({
+				await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), {
 					connectorId,
 					nowIso: new Date(earliest - 1).toISOString(),
 				})
@@ -79,7 +80,7 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 		const latest = Math.max(...dueTimes);
 		assert.equal(
 			(
-				await listPendingRecordDerivedRepairs({
+				await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), {
 					connectorId,
 					nowIso: new Date(latest).toISOString(),
 				})
@@ -93,7 +94,7 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 			)
 			.run(connectorId);
 		const capStart = Date.now();
-		const again = await runRecordDerivedRepairRound({ connectorId });
+		const again = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId });
 		const capEnd = Date.now();
 		assert.equal(
 			again.failed,
@@ -125,7 +126,7 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 				JSON.stringify({ connector_id: connectorId, streams: [] }),
 				markedAt,
 			);
-		const recovered = await runRecordDerivedRepairRound({ connectorId });
+		const recovered = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId });
 		assert.deepEqual(recovered, {
 			attempted: 2,
 			completed: 2,
@@ -161,11 +162,11 @@ test("a round is incomplete when the due list was cut by its cap", async () => {
 				},
 				markedAt,
 			);
-		const cut = await runRecordDerivedRepairRound({ limit: 2 });
+		const cut = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { limit: 2 });
 		assert.equal(cut.attempted, 2);
 		assert.equal(cut.incomplete, true);
 		// One row is left (the failed two are backing off): exactly at the cap.
-		const exact = await runRecordDerivedRepairRound({ limit: 1 });
+		const exact = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { limit: 1 });
 		assert.equal(exact.attempted, 1);
 		assert.equal(exact.incomplete, false);
 	} finally {

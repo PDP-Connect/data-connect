@@ -18,9 +18,9 @@ if git ls-remote --exit-code origin "$branch" >/dev/null 2>&1; then
 fi
 
 git switch -c "$branch"
-git add package.json package-lock.json reference-implementation/package.json \
-  pdpp-runtime/package.json pdpp-runtime/package-lock.json \
-  playwright-runner/package.json playwright-runner/package-lock.json
+git add package.json pnpm-lock.yaml reference-implementation/package.json \
+  pdpp-runtime/package.json pdpp-runtime/pnpm-lock.yaml \
+  playwright-runner/package.json playwright-runner/pnpm-lock.yaml
 git commit -s -m "chore(deps): move the browser stack to $VERSION" -m "Assisted-by: AI"
 git push origin "$branch"
 gh pr create --base main --head "$branch" \

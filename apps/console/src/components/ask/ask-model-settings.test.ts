@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement } from "react";
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
 	EngineModelProvider,
@@ -13,6 +13,10 @@ import type {
 import { MODELS } from "../../lib/ask/engine/models.ts";
 import { defaultSettings } from "../../lib/ask/engine/settings.ts";
 import { AskModelSettings } from "./ask-model-settings.tsx";
+
+// The shared input is built outside the console tsconfig.
+Object.assign(globalThis, { React });
+const { createElement } = React;
 
 function provider(
 	status: ModelStatus,

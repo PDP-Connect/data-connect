@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { mountRefRunObservations } from "../server/routes/ref-run-observations.ts";
 import type {
   ConnectorObservationRunKey,
@@ -60,7 +61,7 @@ function fakeStore(record: ConnectorObservationRunRecord | null): ConnectorObser
   const calls: unknown[] = [];
   return {
     calls,
-    get(key: ConnectorObservationRunKey) {
+    get(_scope: PersonScope, key: ConnectorObservationRunKey) {
       calls.push(key);
       if (
         record &&
@@ -110,7 +111,7 @@ async function invoke(
           : null;
       },
     }),
-    getOwnerSubjectId: () => viewer.subject ?? OWNER_SUBJECT,
+    getOwnerScope: () => personScopeFromCheckedSubject(viewer.subject ?? OWNER_SUBJECT, "owner_session"),
     handleError: (_res, err) => {
       throw err;
     },

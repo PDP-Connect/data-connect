@@ -14,6 +14,7 @@
 import { isIP } from "node:net";
 import { validateProviderNativeDiscoveryMetadata } from "@pdpp/reference-contract";
 import { getReachabilityRequestContext } from "./reachability-contract.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 // Lightweight Express-like accessors. We don't import express types
 // directly here because the helper is also called from Fastify and
@@ -63,9 +64,7 @@ function normalizeHostname(hostname: string): string {
 
 function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeHostname(hostname);
-  return (
-    normalized === "localhost" || normalized === "0.0.0.0" || normalized === "::1" || normalized.startsWith("127.")
-  );
+  return isThisDeviceHost(normalized) || normalized === "0.0.0.0";
 }
 
 export function isPrivateNetworkHost(hostname: string): boolean {
@@ -207,10 +206,33 @@ export function resolveRequestPublicUrl(req: ResolvePublicUrlRequest): string {
   return stripTrailingSlash(`${protocol}://${host}`);
 }
 
+/**
+ * The published origin of a route this server holds, when the request arrived
+ * for it (see `publishedOriginForRequest`). Configuration stays authoritative:
+ * this answers null when `configuredUrl` names anything but loopback. A
+ * desktop install configures only its loopback console address, so a request
+ * through its remote route is answered with that route's address.
+ */
+export function heldRoutePublicOrigin(
+  req: ResolvePublicUrlRequest,
+  configuredUrl?: string | null
+): string | null {
+  const publishedOrigin = getReachabilityRequestContext(req)?.publishedOrigin ?? null;
+  if (!publishedOrigin || !configuredUrl) {
+    return publishedOrigin;
+  }
+  const configured = parseUrl(configuredUrl);
+  return configured && isLoopbackHost(configured.hostname) ? publishedOrigin : null;
+}
+
 export function resolvePublicUrl(req: ResolvePublicUrlRequest, explicitUrl?: string | null): string {
   const reachability = getReachabilityRequestContext(req);
   if (reachability?.hosted && reachability.referenceOrigin) {
     return reachability.referenceOrigin;
+  }
+  const heldOrigin = heldRoutePublicOrigin(req, explicitUrl);
+  if (heldOrigin) {
+    return heldOrigin;
   }
   const forwardedOrigin = forwardedPublicOrigin(req);
   if (explicitUrl) {
@@ -261,7 +283,7 @@ export function shouldUseDirectRequestOrigin(req: ResolvePublicUrlRequest, expli
   if (reachability?.hosted && reachability.referenceOrigin) {
     return false;
   }
-  if (!explicitUrl || forwardedPublicOrigin(req)) {
+  if (!explicitUrl || forwardedPublicOrigin(req) || heldRoutePublicOrigin(req, explicitUrl)) {
     return false;
   }
   const parsedExplicit = parseUrl(explicitUrl);
@@ -302,6 +324,9 @@ export function isTrustedMetadataRequestOrigin(
   trustedHosts?: MetadataTrustedHosts,
   options: TrustedMetadataRequestOriginOptions = {}
 ): boolean {
+  if (heldRoutePublicOrigin(req, explicitUrl)) {
+    return true;
+  }
   if (!(options.forceHostDerived || explicitUrlUsesRequestOrigin(req, explicitUrl))) {
     return true;
   }
@@ -322,6 +347,10 @@ export function resolveSiblingPublicUrl(req: ResolvePublicUrlRequest, explicitUr
   }
   if (!explicitUrl) {
     return null;
+  }
+  const heldOrigin = heldRoutePublicOrigin(req, explicitUrl);
+  if (heldOrigin) {
+    return heldOrigin;
   }
   const forwardedOrigin = forwardedPublicOrigin(req);
   const parsedExplicit = parseUrl(explicitUrl);

@@ -7,6 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
+// Whether the signed-in person was invited to this server; only setup words read it.
+let invited = false;
+mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => invited } });
 // Every test runs as a person who never skipped setup, which is what an owner who just opened Home is: the skip cookie hides the first-paint state under test. Only the test of the skip itself sets it.
 let setupSkipped = false;
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
@@ -56,7 +59,7 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
-mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
+mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
@@ -69,7 +72,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false;
+  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false;
   summaryFail = false;
   summaryReads = 0;
   markSummaryStarted = () => {};
@@ -143,6 +146,7 @@ test("Home returns Today and labelled reserved regions before the summary read f
     assert.match(html, /Needs you/);
     assert.match(html, /Data sources/);
     assert.match(html, /Apps that can read your data/);
+    assert.match(html, /id="home-pending"/);
     assert.match(html, /Checking today’s overview…/);
     assert.doesNotMatch(html, /No app can read your data yet|Set up DataConnect/);
   } finally {
@@ -370,6 +374,10 @@ test("with sources and no apps, the Apps section's own call is the one primary b
 /** Where a line of text sits in its section: the chain of tags and classes, and each step's index among its siblings. */
 function placeOf(html: string, text: string): string {
   const { document } = new JSDOM(html).window;
+  // Compare where the pending content sits, ignoring the timed fallback around it.
+  for (const wrapper of document.querySelectorAll(".rr-g-bounded-loading")) {
+    wrapper.replaceWith(...(wrapper.querySelector(".rr-g-bounded-loading__pending")?.childNodes ?? []));
+  }
   let node: Element | null = [...document.querySelectorAll("p")].find((p) => p.textContent === text) ?? null;
   assert.ok(node, `"${text}" is on the page`);
   const steps: string[] = [];
@@ -459,6 +467,16 @@ test("with no data source the setup page still shows, with the apps read first",
   await reset(); sources = [];
   const result: any = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await homeSetupType());
+});
+
+test("the setup page is told whether the person was invited to this server", async () => {
+  const { default: Page } = await page;
+  for (const asInvited of [false, true]) {
+    await reset(); sources = []; invited = asInvited;
+    const setup = await standing(await Page({ searchParams: Promise.resolve({}) }));
+    assert.equal(setup.type, await homeSetupType());
+    assert.equal(setup.props.invited, asInvited);
+  }
 });
 
 test("a person with no data source who skipped setup sees Today with the add-source action", async () => {

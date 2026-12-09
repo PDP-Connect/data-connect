@@ -86,18 +86,10 @@ NODE
 source_path="packages/polyfill-connectors/src/local-jsonl-cursor.ts"
 git -C "$upstream_repo" show "$pin_sha:$source_path" > "$source_path"
 
-# Replacing a file tarball at the same path requires clearing npm's old integrity.
-node --input-type=module <<'NODE'
-import { readFileSync, writeFileSync } from "node:fs";
-const file = "package-lock.json";
-const lock = JSON.parse(readFileSync(file, "utf8"));
-for (const key of Object.keys(lock.packages)) {
-  if (key.endsWith("node_modules/@pdpp/polyfill-connectors")) delete lock.packages[key];
-}
-writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
-NODE
-npm install --package-lock-only --ignore-scripts
-npm ci --allow-git=all
+# Replacing a file tarball at the same path changes its checksum; the lock file
+# still records the old one, so ask pnpm to record the new checksum.
+pnpm install --lockfile-only --update-checksums --ignore-scripts
+pnpm install --frozen-lockfile
 
 node --input-type=module - "$pin_sha" <<'NODE'
 import { appendFileSync } from "node:fs";

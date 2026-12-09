@@ -100,7 +100,7 @@
     {
       // Architectural shim waiver — NOT a barrel-file pattern.
       //
-      // src/components/{ui,pdpp,theme}/*.tsx and src/components/pdpp-logo.tsx
+      // src/components/{ui,theme}/*.tsx and src/components/pdpp-logo.tsx
       // are one-line re-export shims that forward to @pdpp/operator-ui. They
       // exist so that every existing `@/components/ui/badge` import continues
       // to resolve without touching 38 call-site files. Each shim exports
@@ -116,8 +116,6 @@
       "includes": [
         "src/components/ui/*.ts",
         "src/components/ui/*.tsx",
-        "src/components/pdpp/*.ts",
-        "src/components/pdpp/*.tsx",
         "src/components/theme/*.ts",
         "src/components/theme/*.tsx",
         "src/components/pdpp-logo.tsx"

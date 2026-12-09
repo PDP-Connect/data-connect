@@ -1,0 +1,212 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-calendar.ts";
+import { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
+
+export { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
+
+export const TIME_NOT_AVAILABLE = "Time not available";
+/** A named zone or a fixed offset in minutes east of UTC. */
+export type PersonZone = string | number;
+
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+const formatters = new Map<string, Intl.DateTimeFormat>();
+const dayParts = { day: "2-digit", month: "2-digit", year: "numeric" } as const;
+
+function dateFormatter(language: string, timeZone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = JSON.stringify([language, timeZone, options]);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(language, { ...options, timeZone });
+    formatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+/** Ordering key only. A written clock sorts by its written parts. */
+export function storedTimeSortKey(value: PersonTimeValue): number | null {
+  const time = readStoredTime(value);
+  switch (time.kind) {
+    case "unreadable": return null;
+    case "calendar-day": return time.dayMs;
+    case "wall-time": return time.wallMs;
+    case "instant": return time.ms;
+  }
+}
+
+/** A date with no time of day, e.g. "2026-12-01". */
+export function isCalendarDay(at: PersonTimeValue): at is string {
+  return readStoredTime(at).kind === "calendar-day";
+}
+
+/** Return epoch milliseconds. Calendar days retain the historical UTC day key for callers doing calendar math. */
+export function personInstant(at: PersonTimeValue): number | null {
+  const read = readStoredTime(at);
+  if (read.kind === "instant") return read.ms;
+  return read.kind === "calendar-day" ? read.dayMs : null;
+}
+
+export function isCivilDateTime(at: PersonTimeValue): boolean {
+  return readStoredTime(at).kind === "wall-time";
+}
+
+export function isValidPersonZone(zone: PersonZone): boolean {
+  if (typeof zone === "number") return Number.isInteger(zone) && zone >= -12 * 60 && zone <= 14 * 60;
+  try {
+    dateFormatter("en-CA", zone, dayParts);
+    return true;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return false;
+  }
+}
+
+/** Whole-minute offsets outside UTC−12 through UTC+14 are unknown. Display and history queries use UTC for them. */
+export function fixedOffsetOrUtc(offset: number): number {
+  return isValidPersonZone(offset) ? offset : 0;
+}
+
+function instantFrame(ms: number, zone: PersonZone): { ms: number; timeZone: string } | null {
+  if (typeof zone === "string" && !isValidPersonZone(zone)) return null;
+  const date = new Date(typeof zone === "number" ? ms + fixedOffsetOrUtc(zone) * MINUTE_MS : ms).getTime();
+  if (!Number.isFinite(date)) return null;
+  return { ms: date, timeZone: typeof zone === "number" ? "UTC" : zone };
+}
+
+function instantDay(ms: number, zone: PersonZone): string | undefined {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return undefined;
+  if (frame.timeZone === "UTC") return new Date(frame.ms).toISOString().split("T")[0];
+  const parts = dateFormatter("en-CA", frame.timeZone, dayParts).formatToParts(frame.ms);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? "";
+  return [part("year").padStart(4, "0"), part("month"), part("day")].join("-");
+}
+
+/** The written day, or the local day of an instant in the person's zone. */
+export function dayOfReadTime(read: ReadTime, zone: PersonZone): string | undefined {
+  if (read.kind === "unreadable") return undefined;
+  return read.kind === "instant" ? instantDay(read.ms, zone) : read.day;
+}
+
+/** A civil day key and its half-open instant range, in the same viewer zone. */
+export function personDayWindow(at: PersonTimeValue, zone: PersonZone): { day: string; bounds: () => [startMs: number, endMs: number] } | null {
+  const day = dayOfReadTime(readStoredTime(at), zone);
+  if (!day || (typeof zone === "string" && !isValidPersonZone(zone))) return null;
+  return {
+    day,
+    bounds: () => {
+      if (typeof zone === "string") return [startOfZoneDayMs(day, zone), startOfNextZoneDayMs(day, zone)];
+      const start = Date.parse(day) - fixedOffsetOrUtc(zone) * MINUTE_MS;
+      return [start, start + DAY_MS];
+    },
+  };
+}
+
+/** Count civil-day boundaries instead of 24-hour intervals, including daylight-saving changes. */
+export function readTimeDayDistance(read: ReadTime, now: number, zone: PersonZone): number {
+  const today = instantDay(now, zone);
+  const day = dayOfReadTime(read, zone);
+  return today && day ? (Date.parse(today) - Date.parse(day)) / DAY_MS : NaN;
+}
+
+/** The instant argument is retained for compatibility. The read value supplies the instant or written day. */
+export function personDayDistance(at: string | number, _instant: number, now: number, zone: PersonZone): number {
+  return readTimeDayDistance(readStoredTime(at), now, zone);
+}
+
+function formatDay(dayMs: number, language: string, withYear: boolean): string {
+  return dateFormatter(language, "UTC", {
+    day: "numeric", month: "short", year: withYear ? "numeric" : undefined,
+  }).format(dayMs);
+}
+
+/** In this locale: abbreviated month + day, plus the year when it differs from the person's current year,
+ *  or when that year is unavailable. A written wall time or calendar day needs neither zone nor clock. */
+export function personDate(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
+  return formatReadDate(readStoredTime(at), zone, language, now);
+}
+
+export function formatReadDate(read: ReadTime, zone: PersonZone, language: string, now: number): string {
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const current = instantDay(now, zone);
+  if (read.kind !== "instant") return formatDay(read.dayMs, language, read.day.split("-")[0] !== current?.split("-")[0]);
+  const day = instantDay(read.ms, zone);
+  return day && current
+    ? formatDay(Date.parse(day), language, day.split("-")[0] !== current.split("-")[0])
+    : TIME_NOT_AVAILABLE;
+}
+
+/** A civil date with the year forced on or off, so both ends of a range can read alike. */
+export function personDateWithYear(day: string, language: string, withYear: boolean): string {
+  const read = readStoredTime(day);
+  return read.kind === "calendar-day" ? formatDay(read.dayMs, language, withYear) : TIME_NOT_AVAILABLE;
+}
+
+/** A civil day heading, e.g. “Sunday, December 6”, with a year only outside the current year. */
+export function personDayHeading(day: string, language: string, currentYear: string): string {
+  const read = readStoredTime(day);
+  return formatReadDayHeading(read, language, currentYear);
+}
+
+export function formatReadDayHeading(read: ReadTime, language: string, currentYear: string): string {
+  if (read.kind !== "calendar-day") return TIME_NOT_AVAILABLE;
+  return dateFormatter(language, "UTC", {
+    day: "numeric", month: "long", weekday: "long", year: read.day.slice(0, 4) === currentYear ? undefined : "numeric",
+  }).format(read.dayMs);
+}
+
+function clockFrame(read: Extract<ReadTime, { kind: "wall-time" | "instant" }>, zone: PersonZone) {
+  return read.kind === "wall-time" ? { ms: read.wallMs, timeZone: "UTC" } : instantFrame(read.ms, zone);
+}
+
+/** The locale's short time, e.g. “1:00 PM”. A calendar day has no clock words. */
+export function personTime(at: PersonTimeValue, zone: PersonZone, language: string): string {
+  return formatReadTime(readStoredTime(at), zone, language);
+}
+
+export function formatReadTime(read: ReadTime, zone: PersonZone, language: string, hour: "numeric" | "2-digit" = "numeric"): string {
+  if (read.kind === "calendar-day") return "";
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const frame = clockFrame(read, zone);
+  return frame ? dateFormatter(language, frame.timeZone, { hour, minute: "2-digit" }).format(frame.ms) : TIME_NOT_AVAILABLE;
+}
+
+/** A date with no time of day is written as a date. A wall time needs neither zone nor clock. */
+export function personDateTime(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
+  return formatReadDateTime(readStoredTime(at), zone, language, now);
+}
+
+export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: string, now: number): string {
+  if (read.kind === "calendar-day") return formatReadDate(read, zone, language, now);
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const frame = clockFrame(read, zone);
+  const current = instantDay(now, zone);
+  if (!frame || (read.kind === "instant" && !current)) return TIME_NOT_AVAILABLE;
+  const day = dayOfReadTime(read, zone);
+  const year = day?.slice(0, 4) === current?.slice(0, 4) ? undefined : "numeric";
+  return dateFormatter(language, frame.timeZone, {
+    day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
+  }).format(frame.ms);
+}
+
+/** A fixed-offset zone's name, e.g. “UTC-8” or “UTC+5:30”. A named zone gets its own short name from the formatter. */
+function fixedOffsetName(zone: number): string {
+  const offset = fixedOffsetOrUtc(zone);
+  if (offset === 0) return "UTC";
+  const minutes = Math.abs(offset);
+  return `UTC${offset < 0 ? "-" : "+"}${Math.floor(minutes / 60)}${minutes % 60 ? `:${String(minutes % 60).padStart(2, "0")}` : ""}`;
+}
+
+/**
+ * The hover text of a recorded instant: weekday, full date, clock with seconds, and the zone's short name.
+ * A written wall time has no zone, so it has no hover of this kind (its hover is its date and clock).
+ */
+export function personInstantTitle(ms: number, zone: PersonZone, language: string): string {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return TIME_NOT_AVAILABLE;
+  const parts = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", second: "2-digit", weekday: "short", year: "numeric" } as const;
+  if (typeof zone === "string") return dateFormatter(language, zone, { ...parts, timeZoneName: "short" }).format(ms);
+  return `${dateFormatter(language, "UTC", parts).format(frame.ms)} ${fixedOffsetName(zone)}`;
+}

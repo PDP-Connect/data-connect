@@ -5,6 +5,7 @@
 // a stopped sync comes back by itself and how much it copied. The count of records the connector handed over is
 // not that number: some of those may still sit unsent when a run fails.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -29,8 +30,9 @@ function event(eventType: string, data: Record<string, unknown>, status: string)
 
 function stoppedRun(extra: Record<string, unknown>) {
   initDb(makeTemporaryDbPath("pdpp-busy-facts-"));
-  writeSqliteRunHistoryForSpineEvent(event("run.started", { trigger_kind: "manual" }, "running"));
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), event("run.started", { trigger_kind: "manual" }, "running"));
   writeSqliteRunHistoryForSpineEvent(
+    systemScope("test run-history write"),
     event(
       "run.failed",
       {

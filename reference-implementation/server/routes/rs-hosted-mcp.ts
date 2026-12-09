@@ -122,10 +122,11 @@ export interface MountRsHostedMcpContext {
   createRsClient: (options: { providerUrl: string; accessToken: string; fetch: typeof globalThis.fetch }) => unknown;
   /**
    * This server's own resource address from `trusted-resource.ts` (configuration or the bound
-   * loopback listener, never the request). Null: nothing trustworthy is configured, so `/mcp`
-   * answers 503 instead of guessing from Host.
+   * loopback listener). Given the request, the exact published origin of a route this server
+   * holds when the request arrived for it; never a Host header alone. Null: nothing
+   * trustworthy is configured, so `/mcp` answers 503 instead of guessing from Host.
    */
-  readonly resolveTrustedResourceBase: () => string | null;
+  readonly resolveTrustedResourceBase: (req?: unknown) => string | null;
   /** The fetch the hosted MCP's self-calls use for record reads, so stored selectors from older replays are translated. */
   fetchHostedRecords: (resource: string, fetchImpl: typeof globalThis.fetch) => typeof globalThis.fetch;
   /** From auth.js: resolve active grant-package members for a package token. */
@@ -284,7 +285,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
       );
       return;
     }
-    if (isTrustedMetadataRequestOrigin(req, resolveTrustedResourceBase(), trustedMetadataHosts)) {
+    if (isTrustedMetadataRequestOrigin(req, resolveTrustedResourceBase(req), trustedMetadataHosts)) {
       next();
       return;
     }
@@ -297,7 +298,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   }
 
   function setHostedMcpProtectedResourceMetadata(req: RouteRequest, res: RouteResponse, next: () => void): void {
-    const resource = resolveTrustedResourceBase();
+    const resource = resolveTrustedResourceBase(req);
     if (resource && isTrustedMetadataRequestOrigin(req, resource, trustedMetadataHosts)) {
       res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL] = protectedResourceMetadataUrlForResource(
         trustedMcpResource(resource)
@@ -370,7 +371,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   }
 
   async function handleHostedMcp(req: RouteRequest, res: RouteResponse): Promise<void> {
-    const resource = resolveTrustedResourceBase();
+    const resource = resolveTrustedResourceBase(req);
     if (!resource) {
       ctx.pdppError(res, 503, RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE);
       return;

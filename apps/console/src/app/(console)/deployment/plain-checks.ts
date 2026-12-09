@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type {
   RefreshTokenProbe,
   ServerInputs,
@@ -13,12 +15,7 @@ export interface PlainCheck {
   action?: string
   href?: string
 }
-/** "Slack", "Slack and Codex", "Slack, Codex and Gmail". */
-function joinNames(names: readonly string[]): string {
-  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
-}
-
-function storageChecks(inputs: ServerInputs): PlainCheck[] {
+function storageChecks(inputs: ServerInputs, language: string): PlainCheck[] {
   const health = inputs.vectorIndexHealth
   if (health?.kind === "behind") {
     if (health.source_failures?.length) {
@@ -41,10 +38,10 @@ function storageChecks(inputs: ServerInputs): PlainCheck[] {
       }))
     }
   }
-  return [storageCheck(inputs)]
+  return [storageCheck(inputs, language)]
 }
 
-function storageCheck(inputs: ServerInputs): PlainCheck {
+function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
   const health = inputs.vectorIndexHealth
   const noIndexYet =
     inputs.vectorIndexKind === null && inputs.vectorIndexState === null
@@ -63,7 +60,7 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
           ? {
               name: "Storage",
               status: "warn",
-              sentence: `Search is missing recent records from ${joinNames(health.behind_sources)}.`,
+              sentence: `Search is missing recent records from ${joinList(health.behind_sources, language)}.`,
             }
           : {
               name: "Storage",
@@ -122,7 +119,8 @@ export function plainServerChecks(
   inputs: ServerInputs,
   address: string | null,
   probe: RefreshTokenProbe,
-  desktop = false
+  desktop = false,
+  language = DEFAULT_LANGUAGE
 ): PlainCheck[] {
   const expected = inputs.referenceOriginConfigured
   const mismatch =
@@ -166,7 +164,7 @@ export function plainServerChecks(
         ? { action: desktop ? "Open remote access" : "Change the address where DataConnect is installed.", ...(desktop ? { href: "/settings/remote-access" } : {}) }
         : {}),
     },
-    ...storageChecks(inputs),
+    ...storageChecks(inputs, language),
     {
       name: "Search",
       status: searchStatus,
@@ -207,17 +205,31 @@ export function plainServerChecks(
     },
   ]
 }
-export function checksHeadline(rows: PlainCheck[]): string {
+export const CHECKING_DATACONNECT = "Checking DataConnect…";
+export const EVERYTHING_WORKING = "Everything is working.";
+
+export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE): string {
   const blocked = rows.filter(row => row.status === "error").length
   const attention = rows.filter(row => row.status === "warn").length
   if (blocked)
-    return `DataConnect can’t work until ${blocked} ${blocked === 1 ? "thing is" : "things are"} fixed.`
+    return `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
   if (attention)
-    return `${attention} ${attention === 1 ? "check needs" : "checks need"} attention.`
-  if (rows.some(row => row.status === "unknown")) return "Checking DataConnect…"
+    return `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
+  if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "Search by meaning is still getting ready."
-  return "Everything is working."
+  return EVERYTHING_WORKING
+}
+
+/**
+ * The server-checks headline from the checks the server itself can answer.
+ * Home reads it on the server, so the browser-side refresh-token probe that
+ * Server checks runs is left out rather than guessed: Home never claims that
+ * check passed, and an unknown address still reads as checking.
+ */
+export function serverReadinessHeadline(inputs: ServerInputs, address: string | null, language = DEFAULT_LANGUAGE): string {
+  const rows = plainServerChecks(inputs, address, { state: "loading" }, false, language)
+  return checksHeadline(rows.slice(0, -1), language)
 }
 export function buildServerPractice(state: string) {
   if (

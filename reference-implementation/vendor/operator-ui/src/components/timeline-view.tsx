@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 // biome-ignore lint/correctness/noUnresolvedImports: React 19 exports Fragment; tsc validates the import and Biome 2.5.5 misreads the package export map.
@@ -236,7 +237,7 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
             {humanizeFieldLabel("run.progress_reported")}
           </code>
           <span className="pdpp-eyebrow rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-            {events.length.toLocaleString()} reports
+            {formatCount(events.length, COUNT_LANGUAGE)} reports
           </span>
         </div>
         <span className="pdpp-caption text-muted-foreground">
@@ -263,7 +264,7 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
               </dt>
               <dd className="truncate text-muted-foreground">{s.latestMessage ?? "—"}</dd>
               <dd className="text-right text-muted-foreground tabular-nums">
-                {s.count.toLocaleString()}
+                {formatCount(s.count, COUNT_LANGUAGE)}
                 {formatStreamProgress(s)}
               </dd>
             </Fragment>
@@ -272,7 +273,7 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
       ) : null}
       <details className="mt-2">
         <summary className="pdpp-caption cursor-pointer text-muted-foreground hover:text-foreground">
-          show {events.length.toLocaleString()} individual reports
+          show {formatCount(events.length, COUNT_LANGUAGE)} individual reports
         </summary>
         <ol className="mt-2 space-y-1">
           {events.map((ev, offset) => (

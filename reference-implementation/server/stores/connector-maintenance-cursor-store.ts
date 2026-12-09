@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Durable fenced ownership for bounded, name-keyed maintenance passes. */
+import { nowIso } from "../utc-timestamp.ts";
 import { randomUUID } from "node:crypto";
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
@@ -133,15 +134,15 @@ function createPostgresConnectorMaintenanceCursorStore(
       assertLeaseDuration(leaseDurationMs);
       await postgresQuery(
         `INSERT INTO connector_maintenance_cursor(name, resume_after_id, updated_at, generation, lease_token, lease_expires_at)
-         VALUES ($1, NULL, clock_timestamp()::text, 0, NULL, NULL)
+         VALUES ($1, NULL, $2, 0, NULL, NULL)
          ON CONFLICT(name) DO NOTHING`,
-        [cursorName]
+        [cursorName, nowIso()]
       );
       const result = await postgresQuery<CursorRow>(
         `UPDATE connector_maintenance_cursor
            SET generation = generation + 1,
                lease_token = $2,
-               lease_expires_at = (clock_timestamp() + ($3::bigint * INTERVAL '1 millisecond'))::text
+               lease_expires_at = to_char((clock_timestamp() + ($3::bigint * INTERVAL '1 millisecond')) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
          WHERE name = $1 AND (lease_token IS NULL OR lease_expires_at::timestamptz <= clock_timestamp())
          RETURNING resume_after_id, generation`,
         [cursorName, token, leaseDurationMs]

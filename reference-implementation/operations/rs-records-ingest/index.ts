@@ -232,16 +232,27 @@ export class RecordsIngestResourceLimitError extends Error {
  * No raw detail is retained on this error object.
  */
 export class RecordsIngestSystemicFailureError extends Error {
-  readonly code: "ingest_batch_storage_error";
+  /**
+   * `connector_instance_busy` when every retryable line failed only because the writer gate was held (saving
+   * is queued, and waiting always ends); `ingest_batch_storage_error` for any other storage or coordination
+   * failure. `connector_instance_storage_stalled` when a writer holding the gate outlived its hold limit and
+   * has not settled. A client that waits without bound may do so only for the first: the others can persist.
+   */
+  readonly code: "ingest_batch_storage_error" | "connector_instance_busy" | "connector_instance_storage_stalled";
   readonly retryableFailureCount: number;
 
-  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions) {
+  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions & { kind?: "busy" | "stalled" | "storage" }) {
     super(
       `Ingest for stream '${streamName}' had ${retryableFailureCount} systemic/retryable record failure(s) out of ${submittedCount} submitted; retry the batch`,
       options
     );
     this.name = "RecordsIngestSystemicFailureError";
-    this.code = "ingest_batch_storage_error";
+    this.code =
+      options?.kind === "busy"
+        ? "connector_instance_busy"
+        : options?.kind === "stalled"
+          ? "connector_instance_storage_stalled"
+          : "ingest_batch_storage_error";
     this.retryableFailureCount = retryableFailureCount;
   }
 }
@@ -611,6 +622,33 @@ function buildIngestEnvelope(
   return { errors, records_accepted: recordsAccepted, records_rejected: recordsRejected, stream };
 }
 
+/** The writer gate's own code for a save that waited too long behind other saving (see `ConnectorInstanceAdmissionError`). */
+const BUSY_LINE_CODE = "connector_instance_busy";
+
+const STALLED_LINE_CODE = "connector_instance_storage_stalled";
+
+/**
+ * What the retryable lines of a batch say about waiting. `stalled` when any line met a writer that outlived its
+ * hold limit (waiting may never end). `busy` when every retryable line failed only because a live writer held
+ * the gate (saving is queued: waiting always ends). Anything else is an ordinary storage failure.
+ */
+function retryableFailureKind(lineErrors: readonly (IngestLineFailure | null)[]): "busy" | "stalled" | "storage" {
+  let any = false;
+  let allBusy = true;
+  for (const error of lineErrors) {
+    if (error?.retryable) {
+      if (error.code === STALLED_LINE_CODE) {
+        return "stalled";
+      }
+      if (error.code !== BUSY_LINE_CODE) {
+        allBusy = false;
+      }
+      any = true;
+    }
+  }
+  return any && allBusy ? "busy" : "storage";
+}
+
 function countRetryableFailures(lineErrors: readonly (IngestLineFailure | null)[]): number {
   let count = 0;
   for (const error of lineErrors) {
@@ -699,7 +737,9 @@ export async function executeRecordsIngest(
   // retryable failure is strictly safer than the 200 envelope this replaces.
   const retryableFailureCount = countRetryableFailures(parsed.lineErrors);
   if (retryableFailureCount > 0) {
-    throw new RecordsIngestSystemicFailureError(input.streamName, retryableFailureCount, lines.length);
+    throw new RecordsIngestSystemicFailureError(input.streamName, retryableFailureCount, lines.length, {
+      kind: retryableFailureKind(parsed.lineErrors),
+    });
   }
 
   return {

@@ -3,14 +3,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
 import styles from "./shell-account.module.css";
+import { BoundedLoading } from "./bounded-loading.tsx";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
-const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
@@ -53,7 +55,7 @@ export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; o
     return <section aria-live="polite" role="status"><p>Your session could not be verified.</p><button onClick={onRetry} type="button">Try again</button></section>;
   }
   if (status.checking || !scopeConfirmed) {
-    return <section aria-busy="true" aria-live="polite" role="status"><p>Checking your session…</p><button onClick={onRetry} type="button">Try again</button></section>;
+    return <BoundedLoading><p role="status">Checking your session…</p></BoundedLoading>;
   }
   return children;
 }
@@ -75,12 +77,13 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   const preferencesScope = typeof account.preferencesScope === "string" && /^[A-Za-z0-9_-]+$/u.test(account.preferencesScope)
     ? account.preferencesScope
     : null;
-  if (account.name === null && account.csrfToken === null && preferencesScope) {
-    return { name: null, csrfToken: null, preferencesScope };
+  // A person who has not chosen a name has none (null); an empty name is not an answer.
+  const name = account.name === null ? null : typeof account.name === "string" && account.name.trim() ? account.name : undefined;
+  if (name !== undefined && account.csrfToken === null && preferencesScope) {
+    return { name, csrfToken: null, preferencesScope };
   }
   if (
-    typeof account.name !== "string" ||
-    account.name.trim().length === 0 ||
+    name === undefined ||
     typeof account.csrfToken !== "string" ||
     account.csrfToken.length === 0
   ) return null;
@@ -88,7 +91,7 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   // it is not a session change: the payload is not an account this page can use.
   if (!preferencesScope) return null;
   const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
-  return { name: account.name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
+  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -113,6 +116,9 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let confirmedSignOut = false;
     // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
     let recheckOnReturn = false;
+    // A page asked for a fresh read (it changed what the account shows) while a read that left earlier was
+    // still out. That read may carry the old answer, so one more read follows it.
+    let recheckAfterCurrent = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -158,6 +164,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (sessionChangeDetected) return;
       if (background && (checking || !accountVisible)) return;
       if (!background) clearAccount();
+      // A read that leaves now answers every request made before it.
+      recheckAfterCurrent = false;
       const nextController = new AbortController();
       controller = nextController;
       // Time out the visible check even if a transport ignores abort and never settles.
@@ -172,6 +180,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
         setAccount(null);
         setUnavailable(true);
         setChecking(false);
+        // A recheck asked for while this read was out (a name was saved meanwhile) still gets its own read.
+        if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount();
       }, SESSION_CHECK_DEADLINE_MS);
       const stopDeadline = () => clearTimeout(deadline);
       nextController.signal.addEventListener("abort", stopDeadline, { once: true });
@@ -251,6 +261,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             checking = false;
             setChecking(false);
             if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
+            else if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount(accountVisible);
           }
         });
     }
@@ -297,7 +308,15 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     }
 
     function onRecheckRequested() {
-      if (document.visibilityState === "hidden" || checking) return;
+      if (document.visibilityState === "hidden") {
+        // A kept page is read again when it is shown; a suspended one starts from a fresh read anyway.
+        if (!suspended && accountVisible) recheckOnReturn = true;
+        return;
+      }
+      if (checking) {
+        recheckAfterCurrent = true;
+        return;
+      }
       refreshAccount(accountVisible);
     }
 
@@ -346,14 +365,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
 
 export function ShellAccountFooter() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} />;
 }
 
 export function ShellAccountHeader() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} header />;
 }
@@ -365,10 +384,14 @@ export function ShellAccountDrawerAction() {
   return <LogoutForm account={account} />;
 }
 
-function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
+function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
+  const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
+  if (account.csrfToken === null) {
+    return <div className={`${styles.account} ${styles.name}${header ? ` ${styles.headerName}` : ""}`}>{name}</div>;
+  }
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name}</span>
+      <span className={styles.name}>{name}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;
@@ -458,7 +481,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
         window.location.reload();
       } else {
         // Sign out only on a new click made against the newly confirmed view.
-        window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+        requestOwnerAccountRecheck();
         stop("refreshed");
       }
       return;

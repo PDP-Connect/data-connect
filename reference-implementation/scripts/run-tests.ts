@@ -3,8 +3,9 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -487,6 +488,12 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   // unset when the guard is disabled so the child is byte-identical to a
   // pre-guard run (guard-absent parity).
   const childEnv: ProcessEnvLike = hermeticGuardEnabled ? { ...childEnvBase, PDPP_HERMETIC_GUARD: "1" } : childEnvBase;
+  // A server writes its identity key file to its data directory on first start, and its database
+  // remembers that identity. Files that run side by side must not share the default directory
+  // (`<repo>/data`): two of them would race to make the file and one database would then hold an
+  // identity the file no longer has. Each file gets its own folder unless the caller chose one.
+  const fileDataDir = childEnv.PDPP_DATA_DIR ? undefined : mkdtempSync(join(tmpdir(), "pdpp-test-file-data-"));
+  if (fileDataDir) childEnv.PDPP_DATA_DIR = fileDataDir;
 
   return new Promise<NodeTestResult>((resolve) => {
     const childStartedAt = reportRunnerTimings ? Date.now() : undefined;
@@ -541,6 +548,7 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
     );
   }).then(
     async (result) => {
+      if (fileDataDir) rmSync(fileDataDir, { force: true, recursive: true });
       try {
         await releaseFileResources();
       } catch (cleanupError) {
@@ -558,6 +566,7 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
       return result;
     },
     async (error) => {
+      if (fileDataDir) rmSync(fileDataDir, { force: true, recursive: true });
       try {
         await releaseFileResources();
       } catch (cleanupError) {

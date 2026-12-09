@@ -9,7 +9,9 @@
  * from here; call-sites do not need to change their import paths.
  */
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import type { RecordKind, RecordPreview } from "@pdpp/display";
+import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -98,6 +100,8 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  /** The label for the fallback title of an unnamed record. */
+  recordTitleLabel?: string | undefined;
   feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
@@ -154,9 +158,10 @@ export interface ExplorerPeekData {
    * The semantic/authored timestamp for this record (from `consent_time_field` or
    * `cursor_field`). `null` when the stream declares no semantic field or when the
    * record body could not be read. Always shown alongside `emittedAt`, never as a
-   * replacement — both are honest.
+   * replacement — both are honest. `field` is the canonical source field name and
+   * the only key for access decisions; `label` is display text and may differ.
    */
-  semanticTimestamp: { label: string; value: string } | null;
+  semanticTimestamp: { field: string; label: string; value: string } | null;
   stream: string;
 }
 
@@ -202,6 +207,10 @@ export interface ExplorerPeekField {
   state: "visible" | "withheld";
   /** = capabilityByName(...).get(name)?.type — a plain optional-chain read. */
   type?: string | undefined;
+  /** Declared fixed currency (field_capabilities[].currency), carried so the inspector reads money like the card does. */
+  currency?: string | undefined;
+  /** Declared sibling field holding the currency (field_capabilities[].currency_field). */
+  currencyField?: string | undefined;
   valueJson: string | null;
 }
 
@@ -225,7 +234,9 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
-    | "search_cursor_unavailable";
+    | "search_cursor_unavailable"
+    // Explore restarted from the top because the server refused the page position (the console's restart redirect).
+    | "explore_restarted";
   message: string;
 }
 
@@ -574,15 +585,6 @@ export interface ExplorerFeedDayGroup {
   label: string;
 }
 
-// Server-deterministic day label. Locale-pinned so SSR and client agree.
-const DAY_LABEL_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  weekday: "short",
-  year: "numeric",
-});
-
 function dayKeyFromDisplayAt(displayAt: string): string {
   if (typeof displayAt !== "string" || displayAt.length < 10) {
     return "";
@@ -602,7 +604,8 @@ function labelForDayKey(day: string): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  return DAY_LABEL_FMT.format(new Date(ms));
+  // Server-deterministic day label. Locale-pinned so SSR and client agree; no current year is passed, so the year always shows.
+  return personDayHeading(day, "en-US", "");
 }
 
 export function groupFeedByDay(entries: ExplorerFeedEntry[]): ExplorerFeedDayGroup[] {
@@ -743,6 +746,58 @@ export function buildBlobAffordance(
   };
 }
 
+/**
+ * The one answer to "may this app read this field?". The server sets `granted` on every `field_capabilities`
+ * entry (reference-implementation/server/schema-capabilities.ts, `granted` in the entry built by
+ * `buildFieldCapabilities`). Nothing else decides access: `usable` only exists on the per-feature flags
+ * (`exact_filter`, `lexical_search`, ...) and on relations, where it means "declared and granted", and a
+ * feature that is merely not declared reads `usable: false` too.
+ */
+export function isFieldGranted(capability: { granted?: unknown } | null | undefined): boolean {
+  return capability?.granted !== false;
+}
+
+/** True when stream metadata carries a `field_capabilities` object, the only source of field access. */
+export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } | null | undefined): boolean {
+  const raw = metadata?.field_capabilities;
+  return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
+/**
+ * The field policy a stream's metadata carries, in the form `omitWithheldFields` takes: `null` when the metadata
+ * (or its `field_capabilities`) is missing, so a record read with it is never shown raw.
+ */
+export function fieldPolicyOf(metadata: { field_capabilities?: unknown } | null | undefined): ExplorerFieldCapability[] | null {
+  if (!hasFieldCapabilities(metadata)) {
+    return null;
+  }
+  return Object.entries(metadata?.field_capabilities as Record<string, { granted?: unknown } | null>).map(([name, capability]) => ({
+    granted: isFieldGranted(capability),
+    name,
+  }));
+}
+
+/**
+ * The record body without any field the capabilities mark as not granted, or `null` when the capabilities are
+ * unknown (`null`). Unknown policy never falls back to the raw body: callers show a no-body view instead. Run this
+ * on the server before deriving any UI value (dates, titles, links) or serializing the body to a client
+ * component, because a render-time mask does not keep a value out of the browser. Capabilities are keyed by
+ * canonical field name, never by display label.
+ */
+export function omitWithheldFields(
+  data: Record<string, unknown>,
+  capabilities: readonly ExplorerFieldCapability[] | null
+): Record<string, unknown> | null {
+  if (capabilities === null) {
+    return null;
+  }
+  const withheld = new Set(capabilities.filter((cap) => !cap.granted).map((cap) => cap.name));
+  if (withheld.size === 0) {
+    return data;
+  }
+  return Object.fromEntries(Object.entries(data).filter(([name]) => !withheld.has(name)));
+}
+
 export function buildPeekFields(
   data: Record<string, unknown>,
   capabilities: readonly ExplorerFieldCapability[]
@@ -753,6 +808,8 @@ export function buildPeekFields(
   for (const name of stableFieldNames(data, capabilities)) {
     const cap = caps.get(name);
     const type = cap?.type;
+    const currency = cap?.currency ? { currency: cap.currency } : {};
+    const currencyField = cap?.currency_field ? { currencyField: cap.currency_field } : {};
     if (cap && !cap.granted) {
       fields.push({
         blobAffordance: blob?.fieldName === name ? blob : undefined,
@@ -771,6 +828,8 @@ export function buildPeekFields(
       name,
       state: "visible",
       type,
+      ...currency,
+      ...currencyField,
       valueJson: prettyFieldValue(data[name]),
     });
   }
@@ -778,7 +837,7 @@ export function buildPeekFields(
 }
 
 export function exactWindowSummaryText(window: { earliestAt: string | null; latestAt: string | null; total: number }) {
-  const count = window.total.toLocaleString();
+  const count = formatCount(window.total, COUNT_LANGUAGE);
   if (window.earliestAt && window.latestAt) {
     return `exact for loaded streams: ${count} records from ${window.earliestAt.slice(0, 10)} to ${window.latestAt.slice(0, 10)}`;
   }
@@ -842,7 +901,7 @@ export function feedCountLabel(count: number, fromSearch: boolean, truncated: bo
     noun = singular ? "match" : "matches";
   }
   const suffix = truncated ? "+" : "";
-  return `${count.toLocaleString()}${suffix} ${noun}`;
+  return `${formatCount(count, COUNT_LANGUAGE)}${suffix} ${noun}`;
 }
 
 export function feedDescription(lens: ExplorerLens): string {

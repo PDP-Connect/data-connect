@@ -14,8 +14,11 @@ function approvalRule(suffix: string): string {
   return HOSTED_UI_CSS.slice(start, HOSTED_UI_CSS.indexOf("}", start));
 }
 
-test("approval title uses the picker's task measure with a shrinkable text box", () => {
-  assert.match(approvalRule(" .hosted-ui-consent-head"), /width: min\(calc\(100vw - 32px\), 42rem\)/);
+test("approval title uses the picker's task measure with a shrinkable text box, never wider than its column", () => {
+  // A head wider than the page's column is centred past both edges, and the title loses its first letters.
+  const head = approvalRule(" .hosted-ui-consent-head");
+  assert.match(head, /width: min\(100%, 42rem\)/);
+  assert.doesNotMatch(head, /\b\d+vw\b/, "the width follows the column, not the window");
   assert.match(approvalRule(" .hosted-ui-consent-head > .hosted-ui-intro"), /min-width: 0/);
 });
 

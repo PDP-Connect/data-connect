@@ -6,8 +6,8 @@
  *
  * `record-kind.ts` already derives a coarse presentation `kind` (message /
  * money / event / titled / generic) from the `connector::stream` pair and the
- * record body's field names, and `timeline-summaries.ts` derives a one-line
- * `summary`. Both are honest, hand-picked reads — not protocol claims.
+ * record body's field names, and the summary path in this module derives a
+ * one-line `summary`. Both are honest, hand-picked reads — not protocol claims.
  *
  * This module goes one small step further for the lenses that hold the record
  * body (recency and time-range): it pulls a handful of kind-specific preview
@@ -31,6 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
+import { formatReadTime, readStoredTime } from "../time/date-words.ts";
 import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
@@ -39,9 +40,12 @@ import {
   fieldForRole,
   hasDeclaredRoles,
 } from "./declared-field-roles.ts";
+import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts";
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
+import { formattedRecordExcerpt, recordTextMediaType } from "./formatted-text-signs.ts";
+import { isPageCode } from "./record-text.ts";
 
 /** One humanized key/value row of the honest generic card (design.md §5.4). */
 export interface GenericField {
@@ -73,6 +77,10 @@ export interface RecordPreview {
   amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
+  /** Names or count of files, only from manifest-declared attachment fields. */
+  attachments?: string | undefined;
+  /** Whether this attachment-bearing record also has text in a declared title or body field. */
+  hasDeclaredText?: boolean;
   /** Secondary body text: message content, memo, location, description. */
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
@@ -218,25 +226,17 @@ function genericValue(v: unknown): string | undefined {
 
 // 24h or 12h clock fragment, optionally a range. Locale-pinned UTC formatting
 // so SSR and client agree and tests can pin it.
-const TIME_FMT = new Intl.DateTimeFormat("en-US", {
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-
 /**
  * Format the time value of the DECLARED `event-time` field. Never guesses the time
  * from `start`/`end`/`when` field names (end-review P0: event time is the
  * declared event-time role, not a name guess). Returns undefined when the field is
- * not a parseable instant.
+ * not a readable date-time.
  */
 function extractEventTimeFromField(data: RecordData, field: string): string | undefined {
   const v = data[field];
-  const ms = typeof v === "string" || typeof v === "number" ? Date.parse(String(v)) : Number.NaN;
-  if (Number.isNaN(ms)) {
-    return;
-  }
-  return TIME_FMT.format(new Date(ms));
+  const time = readStoredTime(typeof v === "string" || typeof v === "number" ? v : null);
+  if (time.kind === "instant" || time.kind === "wall-time") return formatReadTime(time, "UTC", "en-US");
+  return undefined;
 }
 
 function buildMoneyPreview(
@@ -445,7 +445,33 @@ export function buildRecordPreview(
   data: RecordData | null,
   fieldTypes?: DeclaredFieldTypes | null,
   roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
-  language = "en-US"
+  attachments: readonly DeclaredAttachment[] = [],
+  language = "en-US",
+  properties?: Readonly<Record<string, unknown>>,
+): RecordPreview | null {
+  if (!data) return null;
+  const readable = Object.fromEntries(Object.entries(data).filter(([name, value]) => !isPageCode(value, properties?.[name])));
+  const bodyField = fieldForRole(roles, "secondary");
+  if (bodyField && typeof readable[bodyField] === "string") {
+    readable[bodyField] = formattedRecordExcerpt(readable[bodyField], recordTextMediaType(properties?.[bodyField]));
+  }
+  const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
+  const files = attachmentsText(data, attachments);
+  if (!files) return preview;
+  // Inspect the whole declared value, before first-line truncation or title screening.
+  const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
+    const field = fieldForRole(roles, role);
+    const value = field === undefined ? undefined : readable[field];
+    return typeof value === "string" && value.trim() !== "";
+  });
+  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };
+}
+function buildDeclaredPreview(
+  kind: PreviewKind,
+  data: RecordData | null,
+  fieldTypes: DeclaredFieldTypes | null | undefined,
+  roles: DeclaredFieldRoles,
+  language: string,
 ): RecordPreview | null {
   if (!data) {
     return null;
@@ -474,7 +500,7 @@ export function buildRecordPreview(
   const eventField = fieldForRole(roles, "event-time");
   const rawEvent = eventField ? data[eventField] : undefined;
   const event = typeof rawEvent === "string" ? parseTimestampValue(rawEvent) : null;
-  const withTime = event?.kind === "instant" ? { ...preview, eventAt: event.dateTime } : preview;
+  const withTime = event && event.kind !== "calendar-date" ? { ...preview, eventAt: event.dateTime } : preview;
   const actorField = fieldForRole(roles, "actor");
   const bodyField = fieldForRole(roles, "secondary");
   const actor = actorDisplayName(actorField ? data[actorField] : undefined);

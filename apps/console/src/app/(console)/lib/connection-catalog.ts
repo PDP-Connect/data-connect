@@ -14,7 +14,7 @@
  * into the compact catalog shape this page renders.
  */
 
-import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 
 import {
   buildConnectionSetupPlan,
@@ -34,7 +34,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
-import { isSinglePastedKey } from "./credential-setup-kind.ts";
+import { declaresKey, isSinglePastedKey } from "./credential-setup-kind.ts";
 
 /**
  * Minimal manifest shape the catalog reads. The real `ConnectorManifest`
@@ -126,7 +126,7 @@ function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): C
     },
     connector_id: connectorId,
     connector_key: entry.connector_key,
-    display_name: entry.display_name ?? entry.connector_key,
+    ...(entry.display_name ? { display_name: entry.display_name } : {}),
     runtime_requirements: { bindings: entry.bindings },
     setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
   };
@@ -344,6 +344,8 @@ export interface ConnectorCatalogEntry {
   requiresCredentialStorage?: true;
   /** The declared sign-in details consist of one key or token. */
   singlePastedKey?: true;
+  /** The declared kind of the sign-in details is a key or token (it may ask for more than that one value). */
+  declaresKey?: true;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -367,17 +369,7 @@ export function catalogModalityFromManifest(manifest: CatalogManifestLike): Cata
   return classifyConnectorIntentModality(manifest);
 }
 
-function displayNameFor(manifest: CatalogManifestLike, connectorKey: string): string {
-  const display = manifest.display_name?.trim();
-  if (display) {
-    return display;
-  }
-  const name = manifest.name?.trim();
-  if (name) {
-    return name;
-  }
-  return connectorKey;
-}
+
 
 function cleanManifestText(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -409,6 +401,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   helpUrl: string | null;
   requiresCredentialStorage: boolean;
   singlePastedKey: boolean;
+  declaresKey: boolean;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
@@ -418,6 +411,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
     helpUrl: uploadSetup?.helpUrl ?? null,
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
+    declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
   };
 }
 
@@ -490,7 +484,7 @@ export function buildConnectorCatalog(
       ...serviceDisplayFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
-      displayName: formatConnectorNameForDisplay({ displayName: displayNameFor(manifest, connectorKey), connectorId: connectorKey }),
+      displayName: dataSourceServiceName(manifest, connectorKey),
       disposition: plan.catalogDisposition,
       externalDocs: externalDocsFromManifest(manifest),
       icon: manifest.icon ?? null,
@@ -506,6 +500,7 @@ export function buildConnectorCatalog(
         : {}),
       runbookPath: plan.runbookPath,
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
+      ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -718,7 +713,7 @@ export function buildOwnerConnectorCatalog(
       ...serviceDisplayFromManifest(manifestForCopy),
       connectorKey: canonicalConnectorKey(connectorKey),
       deploymentReadiness,
-      displayName: formatConnectorNameForDisplay({ displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey), connectorId: connectorKey }),
+      displayName: dataSourceServiceName(localManifest ?? { display_name: template.display_name }, connectorKey),
       disposition,
       externalDocs: externalDocsFromManifest(manifestForCopy),
       icon: template.icon ?? localManifest?.icon ?? null,
@@ -738,6 +733,7 @@ export function buildOwnerConnectorCatalog(
         : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
+      ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,

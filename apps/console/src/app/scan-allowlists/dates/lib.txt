@@ -1,0 +1,3 @@
+# Files in lib that still break "dates". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/connection-evidence.ts
+apps/console/src/app/(console)/lib/rs-client.ts

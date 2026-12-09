@@ -194,7 +194,7 @@ async function scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure(): Prom
   const released = new Promise<void>((resolve) => {
     releaseHolder = resolve;
   });
-  const holder = withConnectorInstanceWrite("cin_slow_holder", () => released);
+  const holder = withConnectorInstanceWrite("cin_slow_holder", () => released, undefined, { purpose: "other" });
   try {
     const round = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 5000, pageSize: 10 });
     assert.equal(round.failed, 0, "waiting out the lock wait behind a slow holder is not the scope's failure");

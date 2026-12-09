@@ -13,6 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
 import {
@@ -585,8 +587,12 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
   // deliberately curated subset (see its own package.json) vendored for
   // @pdpp/local-collector's build only, not a general-purpose mirror of the
   // full @pdpp/polyfill-connectors package, and does not carry this file.
-  const staticSecretInjectionModule = "@pdpp/polyfill-connectors/static-secret-injection";
-  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(staticSecretInjectionModule);
+  // The reference implementation declares the package, so pnpm links it only
+  // into that package: resolve from there, as way-selection.test.ts does for gozar.
+  const staticSecretInjectionPath = createRequire(
+    new URL("../../../../../../reference-implementation/package.json", import.meta.url)
+  ).resolve("@pdpp/polyfill-connectors/static-secret-injection");
+  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(pathToFileURL(staticSecretInjectionPath).href);
   for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);
@@ -1098,7 +1104,7 @@ test("a supported owner action has an invariant actionable provider projection",
     label: "Authorize account",
   });
   assert.deepEqual(entry.externalDocs, [{ label: "Provider docs", url: "https://example.test/docs" }]);
-  assert.equal(entry.displayName, "test-provider");
+  assert.equal(entry.displayName, "Provider display from manifest");
 });
 
 test("claude-code enrollment key is its manifest key", async () => {
@@ -1703,7 +1709,7 @@ test("the catalog retains a template whose settings could not be checked", () =>
   assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
 });
 
-test("catalog entries exposed to setup pages hide package suffixes", () => {
-  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+test("catalog entries exposed to setup pages take the name the source's manifest supplies", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
   assert.equal(entries[0]?.displayName, "Example");
 });

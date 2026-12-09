@@ -1,4 +1,5 @@
 import { developersTrail } from "../../settings/settings-trail.ts";
+import { requireAdminConsolePage } from "../../settings/admin-page-guard.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -53,6 +54,7 @@ export default async function DeploymentPage({
 }: {
   searchParams: Promise<DeploymentPageParams>
 }) {
+  await requireAdminConsolePage("/server-checks/technical")
   const params = await searchParams
   let report: DeploymentDiagnostics | null = null
   let unreachable = false

@@ -237,7 +237,7 @@ test("plain() removes codes, flags, ISO times and the old name from library text
   assert.match(plain("seen 2026-11-18T13:05:42.477Z", options), /^seen 1:05.PM$/);
   assert.match(plain("seen 2026-11-19T13:05:00Z", options), /^seen Nov 19, 1:05.PM$/);
   assert.equal(plain("Open https://owner.example.invalid/x and localhost.run", options), "Open https://owner.example.invalid/x and localhost.run");
-  assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "an unknown time");
+  assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "Time not available");
 });
 
 test("plain() leaves URLs, host names, addresses, queries and commands alone", () => {
@@ -260,16 +260,18 @@ test("plain() leaves URLs, host names, addresses, queries and commands alone", (
   assert.equal(plain("Fix needs_provider_call now", options), "Fix needs provider call now");
 });
 
-test("instructions the owner must copy are shown exactly as given", async () => {
+test("what the relay library wrote about a cause never reaches the page, only the support details", async () => {
   const instructions = "Open reset_password?client_id=abc on host.example.com and run ./install_helper --target=127.0.0.1:37807";
   const copyRoute = {
     ...route,
-    binding: { ...route.binding, remedy: { label: "Fix", instructions, disclosure: { text: "" } } },
+    binding: { ...route.binding, remedy: { id: "verify-trial", label: "Fix", instructions, disclosure: { text: "" } } },
     facts: [{ id: "v", group: "address", label: "Address", known: true, value: "host.example.com", source: "provider", asOf: null }],
   };
   await withScreen(world({ "/state": ok({ routes: [copyRoute], reasons: {}, lifecycle: lifecycle("stale"), starting: false }) }), async ({ container }) => {
-    const text = visibleText(container);
-    assert.ok(text.includes(instructions), text);
+    const copy = container.cloneNode(true) as Element;
+    for (const node of copy.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.ok(!(copy.textContent ?? "").includes(instructions), copy.textContent ?? "");
+    assert.ok((await copySupport(container)).includes(instructions), "the library's text is kept for support");
   });
   const html = renderToStaticMarkup(
     createElement(TurnOnCard, {
@@ -300,7 +302,7 @@ test("every error message is plain, and an unknown code gets the generic message
   assert.equal(publicError(undefined).message, GENERIC_ERROR);
   assert.equal(publicError("toString").message, GENERIC_ERROR);
   // RAISE rule 4: the failure sentence now ends with a plain next step.
-  assert.equal(publicError("host_path_too_long").message, "DataConnect's data folder path is too long for remote access. Choose a shorter folder path and try again.");
+  assert.equal(publicError("host_path_too_long").message, "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.");
 });
 
 test("error sentences stay plain and end with a next step", () => {
@@ -460,9 +462,10 @@ function visibleText(container: Element): string {
 async function withScreen<T>(
   handler: Handler,
   run: (screen: { container: Element; act: typeof act; settle: () => Promise<void> }) => Promise<T>,
-  technical = false
+  technical = false,
+  url = "http://localhost"
 ): Promise<T> {
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  const dom = new JSDOM('<div id="root"></div>', { url });
   Object.assign(globalThis, {
     React,
     window: dom.window,
@@ -493,10 +496,10 @@ test("the main state, with library and server values full of codes, shows none",
     const text = visibleText(container);
     assertClean("main state", text);
     assert.match(text, /Remote access/);
-    assert.match(text, /Needs your action/);
+    assert.match(text, /Needs you/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
-    assert.match(text, /too long for remote access/);
-    assert.match(text, /Works from the internet · checked (just now|\d+ (min|hr|days?) ago)/);
+    assert.match(text, /has a path that is too long/);
+    assert.match(text, /Works from the internet · checked (just now|\d+ (minutes?|hours?|days?) ago|yesterday|[A-Z][a-z]{2} \d+)/);
     assert.doesNotMatch(text, /Staged configuration|Reload draft|Commit and review route|Host settings/);
     // Host internals live under Details.
     const details = await copySupport(container);
@@ -527,6 +530,105 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
     assert.equal(container.querySelector('input[type="checkbox"]'), null, "there is no approval checkbox");
   });
 });
+
+const pausedWords = [
+  ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
+  ["public_address", "This network gave this computer an address that “Same Wi-Fi only” can’t use. It turns back on by itself when this computer is on your own network again."],
+] as const;
+
+for (const [reason, sentence] of pausedWords) {
+  test(`Settings shows Paused and the exact Same Wi-Fi reason: ${reason}`, async () => {
+    const selected = { ...host, value: { ...host.value, mode: "lan", lanPaused: reason } };
+    await withScreen(readyWorld({ "/host-settings": ok(selected) }), async ({ container, settle }) => {
+      await settle();
+      const notice = [...container.querySelectorAll('[role="status"]')]
+        .find((part) => part.firstElementChild?.textContent === "Paused");
+      assert.ok(notice);
+      assert.equal(notice.lastElementChild?.textContent?.trim(), sentence);
+      const buttons = [...container.querySelectorAll("button")].map((button) => button.textContent);
+      assert.ok(buttons.includes("Turn off"));
+      assert.ok(buttons.includes("Choose another way"));
+      assert.equal(container.querySelector('[aria-label="Turn on remote access"]'), null);
+    });
+  });
+}
+
+for (const choice of ["Turn off", "Choose another way"]) {
+  test(`paused Same Wi-Fi only: ${choice} uses the revision-checked off mutation`, async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let paused = true;
+    const fallback = readyWorld();
+    const handler: Handler = (url, body) => {
+      if (body) calls.push({ url, body });
+      if (url !== "/host-settings") return fallback(url, body);
+      if (body) {
+        paused = false;
+        return ok({ ...host.value, revision: "off-h2" });
+      }
+      return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: "no_network" } } : host);
+    };
+    await withScreen(handler, async ({ container, act, settle }) => {
+      await settle();
+      assert.equal(calls.length, 0, "the paused screen must not prepare or start another route");
+      const button = [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find((item) => item.textContent === choice);
+      assert.ok(button);
+      await act(async () => button.click());
+      await settle();
+      const off = { url: "/host-settings", body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true } };
+      assert.deepEqual(calls.find((call) => call.url === "/host-settings"), off);
+      assert.doesNotMatch(visibleText(container), /can’t find a network on this computer/);
+      if (choice === "Choose another way") {
+        assert.ok(container.querySelector('[aria-label="Turn on remote access"] input[type="radio"]'));
+        assert.deepEqual(calls, [off], "choosing to see ways must not prepare or start any route");
+      }
+    });
+  });
+}
+
+for (const passwordSet of [true, false]) {
+  test(`Choose another way survives the desktop remount without preparing a way (password ${passwordSet ? "set" : "missing"})`, async () => {
+    const writes: string[] = [];
+    let paused = true;
+    let pathAtOff = "";
+    const fallback = readyWorld({ "/state": ok({ routes: [], reasons: {}, starting: false, passwordSet }) });
+    const handler: Handler = (url, body) => {
+      if (body) writes.push(url);
+      if (url !== "/host-settings") return fallback(url, body);
+      if (body) {
+        assert.equal(body.mode, "off");
+        const { pathname, search, hash } = window.location;
+        pathAtOff = pathname + search + hash;
+        paused = false;
+        return ok({ ...host.value, revision: "off-h2" });
+      }
+      return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: "no_network" } } : host);
+    };
+    const offeredWays = (container: Element) => [
+      ...container.querySelectorAll<HTMLInputElement>('[aria-label="Turn on remote access"] input[type="radio"]'),
+    ].map(({ value, checked }) => ({ value, checked }));
+    const beforeRestart = await withScreen(handler, async ({ container, act, settle }) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === "Choose another way");
+      assert.ok(button);
+      await act(async () => button.click());
+      await settle();
+      const ways = offeredWays(container);
+      assert.ok(ways.length > 0, "the list is open");
+      assert.ok(ways.every(({ checked }) => !checked), "Off did not choose another way");
+      return ways;
+    }, false, "http://localhost/settings/remote-access?keep=1#remote-access");
+    // withScreen unmounts and closes the old document. Recreate the URL the
+    // desktop captured at the write, on a different origin like a new port.
+    const returnUrl = new URL(pathAtOff, "http://127.0.0.1:19541");
+    assert.equal(returnUrl.searchParams.get("keep"), "1");
+    assert.equal(returnUrl.hash, "#remote-access");
+    await withScreen(handler, async ({ container, settle }) => {
+      await settle();
+      assert.deepEqual(offeredWays(container), beforeRestart, "same list and no new selection after the remount");
+      assert.deepEqual(writes, ["/host-settings"], "no draft, setup or route starts without another choice");
+    }, false, returnUrl.href);
+  });
+}
 
 test("clearing a port asks before it acknowledges that remote access may stop", async () => {
   const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
@@ -641,7 +743,7 @@ test("a read the service answers with its generic error shows a card that says i
 test("a read the service answers with a specific error is shown even when another read got no answer", async () => {
   await withScreen(world({ "/catalog": fail("service_unreachable"), "/state": fail("host_path_too_long") }), async ({ container }) => {
     const alert = container.querySelector("[role=alert]")?.textContent ?? "";
-    assert.match(alert, /too long for remote access/);
+    assert.match(alert, /has a path that is too long/);
     assert.doesNotMatch(visibleText(container), /Can't reach DataConnect's background service/);
   });
 });
@@ -655,7 +757,7 @@ test("a read the service answers with a specific error is shown even when anothe
     }) as unknown as Handler,
     async ({ container }) => {
       const alert = container.querySelector("[role=alert]")?.textContent ?? "";
-      assert.match(alert, /too long for remote access/);
+      assert.match(alert, /has a path that is too long/);
       assert.doesNotMatch(visibleText(container), /Can't reach DataConnect's background service/);
       const details = await copySupport(container.querySelector("[role=alert]")!);
       assert.match(details, /Code: client_error/, "the thrown read keeps its code under Details");
