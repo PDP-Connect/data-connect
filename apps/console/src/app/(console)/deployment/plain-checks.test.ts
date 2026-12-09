@@ -69,7 +69,7 @@ test("the headline is a status line, so no heading is left with only another hea
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows, language\)\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{headline\}<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {

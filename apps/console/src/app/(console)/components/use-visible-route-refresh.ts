@@ -5,7 +5,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { STILL_LOADING_DELAY_MS } from "./still-loading.tsx";
+import { STILL_LOADING_DELAY_MS } from "./bounded-loading.tsx";
 
 const MAX_BACKOFF_MS = 30_000;
 
