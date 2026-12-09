@@ -350,39 +350,55 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   async function form(step: Extract<SceneStep, { form: unknown }>["form"]) {
     await register(step.connector)
     await enqueue(step.connector, step.first)
+    const connectorId = opKey(step.connector)
     const page = await context.newPage()
     try {
+      using database = db()
       await page.goto(`${stack.baseUrl}${step.path}`, { waitUntil: "networkidle" })
       for (const [label, value] of Object.entries(step.fill)) await page.getByLabel(label, { exact: false }).first().fill(value)
       if (step.file) {
         const { name, mimeType, text } = step.file
         await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
       }
+      const previousRuns = new Set(database.prepare("SELECT run_id FROM run_history WHERE connector_id = ?")
+        .all(connectorId).map(row => row.run_id))
       await Promise.all([
         page.waitForURL(url => !url.pathname.startsWith(step.path.split("?")[0]!), { timeout: 30_000 }),
         page.getByRole("button", { name: step.button }).click(),
       ])
       await page.waitForLoadState("networkidle").catch(() => null)
-      const { pathname } = new URL(page.url())
-      const onStatus = /^\/connect\/status\/([^/]+)/.exec(pathname)
-      const [, section, runSegment] = pathname.split("/")
-      const onRun = (section === CONSOLE_SEGMENTS.runs || section === "syncs") && runSegment
+      const { pathname, searchParams } = new URL(page.url())
+      const segments = pathname.split("/")
+      if (segments.at(-1) === "") segments.pop()
+      const [, section, target, leaf] = segments
+      const onStatus = segments.length === 4 && section === "connect" && target === "status" && leaf
+      const onRun = segments.length === 4 && (section === CONSOLE_SEGMENTS.runs || section === "syncs") && leaf === "stream" && target
       if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
-      let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
-      let runId = onRun ? decodeURIComponent(onRun) : ""
-      for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
-        const row = (runId
-          ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
-          : db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE connector_instance_id = ? ORDER BY rowid DESC").get(connectionId)) as { run_id?: string; connector_instance_id?: string } | undefined
-        runId = row?.run_id ?? runId
-        connectionId = row?.connector_instance_id ?? connectionId
-        if (!(connectionId && runId)) await delay(250)
+      const expectedConnection = onStatus ? decodeURIComponent(onStatus) : null
+      const expectedRun = onRun ? decodeURIComponent(onRun) : searchParams.get("run_id")
+      if (expectedRun && previousRuns.has(expectedRun)) {
+        throw new SceneError("scene", `The form opened run ${expectedRun}, which already existed before submitting`, "The first-sync page must open the run started by this form")
       }
-      if (!runId) throw new SceneError("scene", "The form started no first sync", "Check the connector's setup")
-      connections[step.as] = connectionId
-      keys[step.as] = step.connector
-      runs[step.as] = runId
-      runStatus[step.as] = await drive(step.connector, runId, step.first)
+      const runById = database.prepare("SELECT run_id, connector_instance_id, connector_id FROM run_history WHERE run_id = ?")
+      const runsForConnection = database.prepare("SELECT run_id, connector_instance_id, connector_id FROM run_history WHERE connector_instance_id = ? AND connector_id = ? ORDER BY rowid DESC")
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const run = expectedRun
+          ? runById.get(expectedRun)
+          : runsForConnection.all(expectedConnection, connectorId).find(row => row.run_id && !previousRuns.has(row.run_id))
+        if (run) {
+          if (run.connector_id !== connectorId || (expectedConnection && run.connector_instance_id !== expectedConnection)) {
+            throw new SceneError("scene", `Run ${run.run_id} does not belong to the submitted connector or its connection`, "Check the first-sync destination")
+          }
+          const runId = String(run.run_id)
+          connections[step.as] = String(run.connector_instance_id)
+          keys[step.as] = step.connector
+          runs[step.as] = runId
+          runStatus[step.as] = await drive(step.connector, runId, step.first)
+          return
+        }
+        await delay(250)
+      }
+      throw new SceneError("scene", "The submitted form started no matching first sync", "Check the connector's setup and first-sync destination")
     } finally {
       await page.close()
     }
