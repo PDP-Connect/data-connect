@@ -24,7 +24,7 @@ import {
   listRecordVersionGroundTruthStreams,
 } from "../server/record-version-stats.ts";
 import { ingestRecord } from "../server/records.ts";
-import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
+import { listRetainedSizeStreams, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -158,6 +158,7 @@ async function buildEnvelopeWithGroundTruthForKeysDisabled(): Promise<VersionSta
     getProjection: retainedTotals,
     listGroundTruthForKeys: null,
     listGroundTruthStreams: () => listInstallRecordVersionGroundTruthStreams(diagnosticScope),
+    listStreams: () => listRetainedSizeStreams(),
   });
 }
 
@@ -1185,6 +1186,7 @@ test("unfiltered envelope candidate path equals the full-scan envelope", async (
       {
         getProjection: retainedTotals,
         listGroundTruthForKeys: (params) => listRecordVersionGroundTruthForKeys(diagnosticScope, params),
+        listStreams: () => listRetainedSizeStreams(),
       }
     );
     // Force the legacy full-scan seam by disabling the bounded helper. This is a
@@ -1259,6 +1261,7 @@ test("a dirty projection row stays bounded and advisory on the unfiltered route"
       {
         getProjection: retainedTotals,
         listGroundTruthForKeys: (params) => listRecordVersionGroundTruthForKeys(diagnosticScope, params),
+        listStreams: () => listRetainedSizeStreams(),
       }
     );
     const hot = streamRow(envelope.data, "hot");
@@ -1288,6 +1291,7 @@ test("dirty connection totals keep the unfiltered request bounded", async () => 
       {},
       {
         getProjection: retainedTotals,
+        listStreams: () => listRetainedSizeStreams(),
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthForKeys: async ({ keys }: { keys?: StreamKey[] } = {}) => {
           forKeysCalled = true;
