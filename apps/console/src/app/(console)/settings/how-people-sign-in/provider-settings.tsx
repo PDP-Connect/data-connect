@@ -7,6 +7,7 @@ import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } fro
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
+import { addressReach } from "../../connect/remote-access.ts";
 import { SettingsDisclosure } from "../../components/page-kinds.tsx";
 import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
 
@@ -100,7 +101,9 @@ function SetupScreen({
   }
 
   const providerLabel = fields.label.trim() || "your sign-in service";
-  const returnAddress = loopback(callback) ? null : callback;
+  // A sign-in service elsewhere cannot send anyone back to an address that works only on this computer.
+  const reach = addressReach(callback).kind;
+  const returnAddress = reach === "this-computer" || reach === "unusable" ? null : callback;
   const setup = (
     <>
       {returnAddress ? (
@@ -222,27 +225,6 @@ function SetupScreen({
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
-
-/** The address people reach the server at is never loopback: a provider elsewhere cannot send anyone back to it. */
-function loopback(address: string): boolean {
-  let host: string;
-  try {
-    host = new URL(address).hostname.toLowerCase().replace(/\.$/u, "");
-  } catch {
-    return false;
-  }
-  // `new URL` writes IPv6 in brackets and turns a mapped IPv4 address into hex groups (::ffff:7f00:1).
-  const bare = host.replace(/^\[|\]$/gu, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    /^127\./u.test(host) ||
-    host === "0.0.0.0" ||
-    bare === "::1" ||
-    bare === "::" ||
-    /^::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}$/u.test(bare)
-  );
-}
 
 /** Where a password is added: each person adds their own, on their own Password and sign-in page. */
 function AddPasswordHint() {
