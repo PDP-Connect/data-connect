@@ -146,7 +146,9 @@ async function confirmationAfterChoosing(asUrl: string, client: RegisteredClient
   await bindHostedMcpConsentChallenge(asUrl, params);
   const challenge = mustExist(params.get("consent_challenge"), "challenge");
   const model = await fetchPickerConsentModel(asUrl, challenge);
-  assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+  // Read the whole page: a body left unread can trip an assertion inside Node 24's fetch when the server closes.
+  const native = await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`);
+  assert.equal(native.status, 200, await native.text());
   params.delete("decision_digest");
   params.set("decision", "allow");
   params.set("review_digest", model.reviewDigest);
