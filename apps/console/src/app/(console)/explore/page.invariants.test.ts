@@ -356,7 +356,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
   assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
-  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes("const second = detail ?? subtitle ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
@@ -502,7 +502,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
   assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
-  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes("const second = detail ?? subtitle ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });

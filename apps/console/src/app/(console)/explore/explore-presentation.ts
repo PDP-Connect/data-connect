@@ -251,12 +251,20 @@ export function oneChosenSourceShown(selectedConnectionIds: readonly string[], r
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string) {
+  // The time cell keeps the day the record was placed on. A declared date is said, and labelled, only when it is another day.
+  const declaredDay = entry.declaredListEventAt ? recordCalendarDay(entry.declaredListEventAt, zone) : undefined;
+  const otherDay = declaredDay !== undefined && declaredDay !== recordCalendarDay(entry.displayAt, zone);
+  const date = otherDay && entry.declaredListEventAt ? exploreRecordCalendarDate(entry.declaredListEventAt, zone, language, now) : "";
+  const sender = entry.declaredListSender;
+  const dated = date ? `Dated ${date}` : "";
+  const subtitle = sender && entry.declaredListEventAt ? (dated ? `From ${sender} · ${dated}` : `From ${sender}`) : dated && humanTitleText(entry.declaredListTitle) ? dated : undefined;
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
     title: exploreRecordTitle({ ...entry, language, now, zone }),
+    ...(subtitle ? { subtitle } : {}),
   };
 }
 

@@ -11,7 +11,7 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecord
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, hideSource = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
   entry: ExplorerFeedEntry;
   /** The person's language: the date a record is from is written in it. */
   language: string;
@@ -29,6 +29,8 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   hideSource?: boolean;
   /** The page already says which kind this is (a kind is chosen), so the second line does not. */
   hideKind?: boolean;
+  /** The source's own list shows its declared date and sender directly under the title. */
+  sourceList?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
@@ -43,8 +45,9 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     fallbackLabel: timeLabel === undefined ? time : timeLabel,
     language, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
-  const second = detail ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
-  const lead = detail === undefined ? recordLead(entry) : undefined;
+  const subtitle = sourceList ? row.subtitle : undefined;
+  const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
