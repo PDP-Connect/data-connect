@@ -37,6 +37,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
@@ -135,6 +136,29 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.status(status)
 		.setHeader("Content-Type", "application/json")
 		.json({ error: { code, message } });
+}
+
+/** What each action that waits on the people fence tells the person when the fence could not finish in time. */
+const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+
+/**
+ * Run `action`; if the people fence could not finish before its deadline, answer 503 with
+ * `Retry-After` and the action's own "try again" words, and return null. A "busy" answer means the
+ * COMMIT never started; "outcome unknown" (a COMMIT that got no answer) says the same words, because
+ * repeating the action is safe, and a program can tell them apart by the code.
+ */
+async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Promise<T | null> {
+	try {
+		return await action();
+	} catch (cause) {
+		const gaveUp = fenceGaveUp(cause);
+		if (!gaveUp) throw cause;
+		res.setHeader("Retry-After", gaveUp.retryAfter);
+		// The words are the same when the outcome is unknown; the code tells a program which it was.
+		error(res, 503, gaveUp.code, words);
+		return null;
+	}
 }
 
 /**
@@ -525,7 +549,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin"),
+		);
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
@@ -548,7 +575,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		res: S,
 		input: Parameters<typeof changePersonAccess>[0],
 	): Promise<void> {
-		const result = await changePersonAccess(input);
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () => changePersonAccess(input));
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -562,6 +590,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			case "invalid_state":
 				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
 				return;
+			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
+			case "already":
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
 				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);
@@ -619,7 +649,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		const outcome = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () =>
+			runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName),
+		);
+		if (!outcome) return;
 		if (outcome.kind === "name_taken") {
 			error(
 				res,

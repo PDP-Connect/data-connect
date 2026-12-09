@@ -13,13 +13,25 @@ import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
 
-export async function requestPeople(path: string, body?: object): Promise<Response> {
+/**
+ * How long the console waits for the server on one people request. A little above the server's own
+ * deadline for the people fence (15 s, plus the time to finish its COMMIT), so a server that has
+ * stopped answering does not leave the page waiting.
+ */
+export const PEOPLE_REQUEST_DEADLINE_MS = 20_000;
+
+export async function requestPeople(
+  path: string,
+  body?: object,
+  deadlineMs: number = PEOPLE_REQUEST_DEADLINE_MS
+): Promise<Response> {
   try {
     return await fetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
         redirect: "error",
+        signal: AbortSignal.timeout(deadlineMs),
         headers: body
           ? { Accept: "application/json", "Content-Type": "application/json" }
           : { Accept: "application/json" },

@@ -83,3 +83,18 @@ test("desktop and server invitations use only an address another person can open
   route.verification.validUntil.value = "2000-01-01T00:00:00Z";
   assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
 });
+
+test("a people request to a server that never answers gives up with a 503 instead of waiting", async () => {
+  const { requestPeople } = await import("./people-data.ts");
+  const original = globalThis.fetch;
+  globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })) as typeof fetch;
+  try {
+    const response = await requestPeople("/owner/people/first-invite", { signInName: "ada" }, 20);
+    assert.equal(response.status, 503);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

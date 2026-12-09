@@ -1,0 +1,7 @@
+# Files in syncs-history that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/schedules/schedule-row.tsx 12
+apps/console/src/app/(console)/sync-history/[runId]/stream/page.tsx 3
+apps/console/src/app/(console)/syncs/[runId]/cancel-run-control.tsx 2
+apps/console/src/app/(console)/syncs/[runId]/rejected-records-section.tsx 8
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx 20
+apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx 41

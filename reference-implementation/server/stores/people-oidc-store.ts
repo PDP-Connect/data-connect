@@ -182,7 +182,18 @@ export async function enableOidc(people: PeopleStore, input: {
 			WHERE c.slot = 'draft' AND c.revision = ? AND c.tested_person_id = ? AND c.tested_session_id_hash = ?
 				AND ${activeAdmin}`, [input.revision, input.personId, input.sessionHash],
 		);
-		if (!draft?.tested_oidc_subject) return "stale";
+		if (!draft?.tested_oidc_subject) {
+			// A repeat of an Enable whose answer was lost: the active config is this revision, enabled from this
+			// same session by this admin (activation keeps the session's hash as its proof). Any other admin,
+			// session or revision is stale.
+			const [enabled] = await tx.query(
+				`SELECT 1 FROM people_oidc_config c JOIN owner_sessions s ON s.id_hash = c.tested_session_id_hash
+				JOIN people p ON p.subject_id = s.subject_id
+				WHERE c.slot = 'active' AND c.revision = ? AND c.tested_session_id_hash = ? AND p.person_id = ?
+					AND ${activeAdmin}`, [input.revision, input.sessionHash, input.personId],
+			);
+			return enabled ? "enabled" : "stale";
+		}
 		// Lock the exact session after config and People. Check both lifetimes
 		// after acquiring the lock so a wait cannot extend either one.
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
@@ -227,8 +238,10 @@ export async function enableOidc(people: PeopleStore, input: {
 		})) await tx.exec(sql, params);
 		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active'");
 		await tx.exec(
+			// The session's hash stays as the proof of who enabled it, for a repeat whose answer was lost. Without
+			// tested_person_id the active config never reads as "tested" (owner-provider-routes.ts configView).
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
-				tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`,
+				tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`,
 		);
 		return "enabled";
 	});
