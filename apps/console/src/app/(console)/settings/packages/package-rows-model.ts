@@ -87,8 +87,8 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     const skipped = isSkippedRelease(auto, model.action?.digest) ? auto : null;
     const offered = model.action?.kind === "update" && !skipped;
     const { held, waits } = offered ? updateWaitsForPerson(input.autoUpdate ?? null, auto, model.action?.digest) : { held: null, waits: false };
-    const skippedAt = auto?.skipped?.at;
     const date = input.formatDate;
+    const warningDate = (at: string | null) => at !== null && date ? date(at) : null;
     const updateBlock = model.activationState === "update_available" && model.hostBlockReason
       ? packagesCopy.updateHostBlocked
       : !lifecycle.catalog?.latest && !input.catalogNotFresh ? packagesCopy.updateUnavailable : null;
@@ -100,9 +100,9 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       ...(auto?.blocked ? { blocked: true } : {}),
       needsYou: waits,
       held,
-      failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest && date
-        ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
-      skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
+      failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest
+        ? couldntInstallUpdate(warningDate(auto.installFailed.at)) : null,
+      skippedLine: auto?.skipped ? skippedUpdateRow(warningDate(auto.skipped.at), auto.skipped.cause) : null,
       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
       updateBlock: auto?.blocked && offered ? UPDATE_NEEDS_REVIEW : updateBlock,
       connectorId: model.connectorId,

@@ -17,6 +17,8 @@ import { Button, buttonClass } from "../components/button.tsx";
 import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
+import { FailureNotice } from "../components/failure-notice.tsx";
+import { TryAgainLink } from "../components/try-again.tsx";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
@@ -29,25 +31,14 @@ import type { ServerAddress } from "./server-address.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
-/** Shown instead of setup advice when it is not known whether this person runs the server. */
-function TryAgain({ href }: { href: string }) {
-  return (
-    <p className="rr-g-second">
-      <Link className="underline" href={href}>Try again</Link>
-    </p>
-  );
-}
 // Without a heading above it, the sentence is the only thing that says what failed.
+// Shown instead of setup advice when it is not known whether this person runs the server.
 function AddressUnread({ href }: { href: string }) {
-  return (
-    <>
-      <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p>
-      <TryAgain href={href} />
-    </>
-  );
+  return <FailureNotice retry={<TryAgainLink href={href} />}>{SERVER_ADDRESS_UNCHECKED}</FailureNotice>;
 }
 export function ConnectView({
   apps,
@@ -197,7 +188,7 @@ export function ConnectView({
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
     { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link href="/apps">See it in Apps</Link></> },
+    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   const questionRows = questions.length ? (
     <RowGroup label="Try asking">
@@ -309,7 +300,7 @@ export function ConnectView({
     steps.push({
       title: "Couldn’t check how this server is reached",
       state: "current",
-      content: <TryAgain href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
+      content: <div className="rr-g-buttons"><TryAgainLink href={`/connect?app=${encodeURIComponent(assistant.id)}`} /></div>,
     });
   } else if (blocked && member) {
     // Setting up the server's address is the job of the person who runs it, not a member's.
@@ -400,6 +391,8 @@ export function ConnectView({
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
+      {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
+      {member || unread ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>

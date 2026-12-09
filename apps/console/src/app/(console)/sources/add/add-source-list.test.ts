@@ -8,6 +8,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
+import { KeyConnectBody } from "./connect-bodies.tsx";
 import { setDeveloperMode } from "../../lib/source-setup-development.ts";
 import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
@@ -17,6 +19,125 @@ Object.assign(globalThis, { React });
 
 const SIGN_IN_SETTINGS_LINK = /href="\/server-checks\/sign-in-apps-for-data-sources"[^>]*>Open sign-in settings/;
 const BACK_TO_SOURCES_LINK = /href="\/data-sources"[^>]*>Back to Data sources/;
+
+const practiceSource = "practice-archive";
+const practiceName = "Practice Archive";
+const reviewLine = "Added on this server. Not checked by DataConnect.";
+const unknownLine = "Not checked by DataConnect.";
+const revision = `sha256:${"a".repeat(64)}`;
+
+function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"], removal: OwnerConnectorTemplateLike["definition_removal"], definitionRevision: string | null = revision) {
+  const lifecycle = installed(practiceSource);
+  assert.ok(lifecycle.catalog);
+  const catalog = buildOwnerConnectorCatalog(
+    [{ connector_id: practiceSource, display_name: practiceName }],
+    [{
+      connector_id: practiceSource,
+      connector_modality: "api_network",
+      definition_origin: origin ?? null,
+      definition_removal: removal ?? null,
+      definition_revision: definitionRevision,
+      display_name: practiceName,
+      public_listing: { tier: "supported" },
+      registration_status: "registered",
+      setup_plan: {
+        catalog_disposition: "static_secret_connect",
+        deployment_readiness: { blockers: [], guidance: null, state: "ready" },
+        next_step_kind: "capture_static_secret",
+        owner_actionable: true,
+        setup_modality: "static_secret",
+        support_state: "supported",
+      },
+      supported_actions: [{ family: "initiate_connection", method: "POST", status: "supported", url: "/practice" }],
+    }],
+    [{ ...lifecycle.catalog, display_name: practiceName }],
+  );
+  const entry = catalog.find((candidate) => candidate.connectorKey === practiceSource);
+  assert.ok(entry, "the exact registered definition is the row the real catalogue returns");
+  const picker = buildAddSourceList({
+    catalog,
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: () => lifecycle,
+  });
+  const rowHtml = renderToStaticMarkup(React.createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    React.createElement(AddSourceList, { model: picker, query: practiceName }),
+  ));
+  const setupHtml = renderToStaticMarkup(React.createElement(KeyConnectBody, {
+    action: () => undefined,
+    blockers: [],
+    credentialKind: "api_key",
+    fields: [],
+    helpUrl: null,
+    keyIsOptional: false,
+    mode: "new",
+    service: { accounts: [], connectorKey: entry.connectorKey, definition: entry.definition, icon: null, name: entry.displayName, tier: entry.publicTier },
+    storageReady: true,
+  }));
+  return { rowHtml, setupHtml };
+}
+
+test("a definition sharing a catalogue name is marked on its row and Connect form", () => {
+  const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available");
+  assert.match(rowHtml, /data-testid="add-source-row-practice-archive"/);
+  for (const html of [rowHtml, setupHtml]) {
+    assert.ok(html.includes(reviewLine), html);
+    assert.match(html, /aria-label="Remove definition: Practice Archive"/);
+    assert.doesNotMatch(html, />Included</);
+  }
+});
+
+test("an unknown definition is marked without a remove control for an invited person", () => {
+  const { rowHtml, setupHtml } = renderDefinition(undefined, undefined);
+  for (const html of [rowHtml, setupHtml]) {
+    assert.ok(html.includes(unknownLine), html);
+    assert.ok(!html.includes(reviewLine), html);
+    assert.doesNotMatch(html, /Remove definition|>Included</);
+  }
+});
+
+test("an upgraded definition with unknown origin is never offered Remove, even with old admin metadata", () => {
+  for (const removal of ["available", "in_use"] as const) {
+    const { rowHtml, setupHtml } = renderDefinition("unknown", removal);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(unknownLine), html);
+      assert.doesNotMatch(html, /Remove definition|A data source uses this/);
+    }
+  }
+});
+
+test("an in-use definition keeps the reason beside its disabled remove control", () => {
+  const { rowHtml, setupHtml } = renderDefinition("added_on_server", "in_use");
+  for (const html of [rowHtml, setupHtml]) {
+    const dom = new JSDOM(html);
+    const button = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Remove definition: Practice Archive"]');
+    assert.equal(button?.disabled, true);
+    const reason = dom.window.document.getElementById(button?.getAttribute("aria-describedby") ?? "");
+    assert.equal(reason?.textContent, "A data source uses this. Remove that data source first.");
+    dom.window.close();
+  }
+});
+
+test("a shipped definition has neither the unchecked line nor the remove control", () => {
+  const { rowHtml, setupHtml } = renderDefinition("shipped", "available");
+  for (const html of [rowHtml, setupHtml]) {
+    assert.equal(html.includes(reviewLine), false);
+    assert.doesNotMatch(html, /Remove definition/);
+  }
+});
+
+test("unknown, missing or malformed revision metadata never offers removal", () => {
+  for (const metadata of [null, "", "older-format"]) {
+    const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available", metadata);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(reviewLine), html);
+      assert.doesNotMatch(html, /Remove definition/);
+    }
+  }
+});
 
 const model = buildAddSourceList({
   catalog: [amazon, chase],

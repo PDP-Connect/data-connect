@@ -11,11 +11,14 @@ import type { ConnectStatus } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 
 mock.module("next/link", {
-  defaultExport: ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler }) =>
-    React.createElement("a", { href, onClick }, children),
+  defaultExport: ({ href, children, onClick, className }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler; className?: string }) =>
+    React.createElement("a", { className, href, onClick }, children),
 });
 const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
+// The stay-on notice reads remote access on its own and has its own tests (settings/stay-on-status.test.tsx).
+// Here it would take this page's fetch answers and keep polling, so it renders nothing.
+mock.module(new URL("../settings/stay-on-notice.tsx", import.meta.url).href, { namedExports: { StayOnNotice: () => null } });
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
 const initial: ConnectModel = {
@@ -88,6 +91,7 @@ test("an approval completed outside the page between polls updates the waiting p
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
     assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
     assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
+    assert.match([...dom.window.document.querySelectorAll('a[href="/apps"]')].find((link) => link.textContent === "See it in Apps")?.className ?? "", /pdpp-btn/, "See it in Apps looks pressable");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
     assert.ok(!dom.window.document.body.textContent?.includes("Waiting for Another app"));
   } finally {

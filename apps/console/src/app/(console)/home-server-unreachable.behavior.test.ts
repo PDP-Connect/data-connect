@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => false } });
@@ -64,7 +65,8 @@ const page = import("./page.tsx");
 async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>, skipped?: boolean) {
   const home = result.props.children.props.children;
   const fragment = await home.type(skipped === undefined ? home.props : { ...home.props, skipped });
-  return fragment.props.children[1];
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return fragment.props.children.at(-1);
 }
 
 async function homeData(failures: Record<string, "down" | "refused">, skipped?: boolean) {
@@ -90,6 +92,31 @@ test("Home says it could not reach the server when its reads got no answer at al
 test("Home does not say the server is unreachable when it answered some read, or answered with a failure", async () => {
   assert.equal((await homeData({ summary: "down", approvals: "down" })).serverUnreachable, false, "the source read got an answer");
   assert.equal((await homeData({ summary: "refused", approvals: "refused", sources: "refused" })).serverUnreachable, false, "an answer that says it failed is not 'no answer'");
+});
+
+async function homeHtml(failures: Record<string, "down" | "refused">) {
+  const data = await homeData(failures);
+  const { StandingOverview } = await import("./components/views/standing-overview.tsx");
+  const { buttonClass } = await import("./components/button.tsx");
+  return { buttonClass, data, html: renderToStaticMarkup(React.createElement(StandingOverview, { data, language: "en-US" })) };
+}
+
+test("server-down Home says so once, in the shared notice, with a Try again button to the same Home address", async () => {
+  const { buttonClass, data, html } = await homeHtml({ summary: "down", approvals: "down", sources: "down" });
+  assert.equal(html.match(/Home couldn’t load because DataConnect couldn’t reach your server\./g)?.length, 1);
+  assert.ok(html.includes("border-destructive/30"));
+  assert.ok(html.includes(`<a class="${buttonClass({ tone: "outlined" })}" href="${data.reloadHref}">Try again</a>`), "a pressable control to the exact address Home already used");
+  assert.doesNotMatch(html, /underline-offset-4 hover:underline[^>]*>Try again/u, "not a bare link");
+});
+
+test("a failed refresh of the Home summary says it could not update, never that it could not load, while the page still shows records", async () => {
+  const { buttonClass, data, html } = await homeHtml({ summary: "refused" });
+  assert.equal(data.summaryError, true);
+  assert.equal(data.summaryShown, true, "the source read answered completely, so a summary is on screen");
+  assert.match(html, /Couldn’t update this\./u);
+  assert.doesNotMatch(html, /Couldn’t load the Home summary/u);
+  assert.ok(html.includes(`>Try again</a>`) && html.includes(buttonClass({ tone: "outlined" })));
+  assert.match(html, /Data sources/u, "the rest of Home stays");
 });
 
 test("Home reads deployment diagnostics once for empty Today, not for setup or incomplete needs", async () => {
@@ -121,4 +148,17 @@ test("empty Home checks the address rather than guessing HTTP when the proxy lea
   assert.equal((await homeData({}, true)).serverChecksHeadline, "Everything is working.");
   protocol = null;
   assert.equal((await homeData({}, true)).serverChecksHeadline, "Checking DataConnect…");
+});
+
+test("a Home summary that never loaded says so once, without calling totals out of date", async () => {
+  const { HomeSummaryFeedback } = await import("./components/views/standing-overview.tsx");
+  const html = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
+    data: { warning: true, summaryError: true, summaryShown: false, deploymentHref: "/deployment", reloadHref: "/" },
+  }));
+  assert.equal(html.match(/Couldn’t load the Home summary/gu)?.length, 1);
+  assert.doesNotMatch(html, /may be out of date/u);
+  const stale = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
+    data: { warning: true, summaryError: false, summaryShown: true, deploymentHref: "/deployment", reloadHref: "/" },
+  }));
+  assert.match(stale, /may be out of date/u, "a loaded summary whose totals failed to refresh still warns");
 });

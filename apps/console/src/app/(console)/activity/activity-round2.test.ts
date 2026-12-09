@@ -5,7 +5,7 @@ import test from "node:test";
 import {buildAppPractice} from "../apps/app-practice.ts";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
-import {ActivityView,activityDayGroups,appFilterOptions,changeSentence, accessChangeHref, readSourcesPhrase} from "./activity-view.tsx";
+import {ActivityDays,ActivityView,activityDayGroups,appFilterOptions,changeSentence, accessChangeHref, readSourcesPhrase} from "./activity-view.tsx";
 import {activityPageDays} from "./activity-page-days.ts";
 import { readSourceName } from "../history/source-names.ts";
 Object.assign(globalThis,{React});
@@ -145,7 +145,7 @@ test("a quiet day still offers the filter and an earlier reader, and does not sa
   assert.match(html, /No activity today\./);
   assert.doesNotMatch(html, /No app has read your data yet/);
   assert.match(html, /All apps/);
-  assert.match(html, /Earlier/);
+  assert.match(html, /Show earlier days/);
 });
 
 test("when no app has ever read, there is no filter and the never-read line shows", () => {
@@ -177,5 +177,28 @@ test("an empty earlier group leaves pagination available", () => {
   assert.match(html, /Example app searched across your data sources · 1\.205 times/);
   assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
-  assert.match(html, />Earlier<\/button>/);
+  assert.match(html, />Show earlier days<\/button>/);
+});
+
+test("Activity says who removed a source from the choices, without adding an app or access entry", () => {
+ const props = {
+   language: "en-US", apps: [], rows: [], changes: [], sources: [], offset: 0,
+   now: Date.parse("2026-12-09T10:00:00Z"),
+   removals: [{ id: "event", actor: "Sam", source: "Example & notes", at: "2026-12-09T09:55:00Z", day: "2026-12-09" }],
+ };
+ const html = renderToStaticMarkup(React.createElement(ActivityView, props));
+ assert.match(html, /Sam removed Example &amp; notes from the data sources you can add/);
+ assert.doesNotMatch(html, /No app has read your data yet|Nothing matches\./);
+ const filtered = renderToStaticMarkup(React.createElement(ActivityView, { ...props, params: { only_access: "true" } }));
+ assert.doesNotMatch(filtered, /removed Example/);
+});
+
+test("Activity explains an incomplete removal list in both the first and appended pages", () => {
+ const props = { rows: [], changes: [], apps: [], sources: [], offset: 0, language: "en-US" };
+ const notice = /role="status">Some data source removals aren’t shown/;
+ for (const view of [ActivityView, ActivityDays]) {
+  const render = (removalsTruncated: boolean) => renderToStaticMarkup(React.createElement(view, { ...props, removalsTruncated }));
+  assert.match(render(true), notice);
+  assert.doesNotMatch(render(false), notice);
+ }
 });

@@ -1156,29 +1156,11 @@ async function buildConnectorPickerRows(
           emptyNames.has(stream.name) ? { ...stream, knownEmpty: true } : stream
         ),
       };
-      return { isArchived, row };
+      return row;
     })
   );
-  const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  // Both choosers show an archived entry's name and its line: what it saved and over which days. Two entries that
-  // still read exactly alike are not offered: the person could give an app the wrong one of their own removed data
-  // sources. No account name, date or number is made up to tell them apart.
-  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify(archivedRowFacts(row));
-  const archivedLooks = new Map<string, number>();
-  for (const entry of offeredRows) {
-    if (entry.isArchived) archivedLooks.set(looks(entry), (archivedLooks.get(looks(entry)) ?? 0) + 1);
-  }
-  return offeredRows.filter((entry) => !(entry.isArchived && (archivedLooks.get(looks(entry)) ?? 0) > 1)).map(({ row }) => row);
-}
-
-/**
- * What both choosers (the hosted page and the Console) show of an archived row, and so all a person can tell two
- * apart by: its name (service and account) and its line (the sentence, its record count and the days it saved them).
- * The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these. A fact joins
- * this list only when both choosers render it.
- */
-function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
-  return [row.connectorTypeLabel, row.connectionName ?? ""];
+  // Equal captions are presentation, not identity. Keep each selectable connection's own key.
+  return rows.filter((row): row is HostedMcpPickerRow => row !== null);
 }
 
 /** An archived entry as every approval step shows it: its name, then its line under it. */

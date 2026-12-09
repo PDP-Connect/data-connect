@@ -20,11 +20,11 @@ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } fr
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
-import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way-text.ts";
+import { serviceHeading, serviceName, stableAddressNeeded, wayWords, wayWordsById } from "./way-words.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { CHECKING_LINE, hasCurrentRouteProof, routeCheckPassed, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -38,6 +38,8 @@ import {
   toDisplayError,
 } from "./diagnostics.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { DOES_NOT_COME_BACK, type StayOnState, stayOnWords, TURNING_ON_AGAIN } from "./stay-on-status.ts";
+import { StayOnNoticeView } from "./stay-on-notice.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { formatLocalTime, plain } from "./plain-text.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
@@ -124,6 +126,8 @@ type State = {
   /** False while the owner has not chosen a password. Absent means there is nothing to ask. */
   passwordSet?: boolean;
   starting: boolean;
+  /** An address that stays on across restarts, and which listed route it is. Absent on hosts that keep nothing on. */
+  stayOn?: StayOnState | null;
 };
 // What the preparation chain has produced for the way on screen.
 type Prep =
@@ -398,7 +402,7 @@ export function RemoteAccessSetting({
       mounted.current = false;
     };
   }, []);
-  const reservations = setupCards(state.services);
+  const reservations = setupCards(state.services, (providerId) => serviceHeading(wayWordsById(inventory, providerId)));
   // Bumped when an action starts and when it ends. A poll started in an earlier
   // epoch is dropped. `loadSeq` and `appliedSeq` order the polls themselves.
   const actionEpoch = useRef(0);
@@ -639,9 +643,8 @@ export function RemoteAccessSetting({
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
   const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName, scope) : null;
-  const wayLabel = way ? serviceName(way.providerId) : undefined;
-  // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
+  const wayNow = way ? wayWords(way) : null;
+  const wayLabel = way ? serviceName(wayNow) : undefined;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -753,14 +756,19 @@ export function RemoteAccessSetting({
     const headline = routeHeadline(route, shownPhase(route), unsupportedOf(route), attentionOf(route));
     return headline === "On" && !hasCurrentRouteProof(route) ? "Turning on" : headline;
   };
-  const routesOff = state.routes.every((route) => headlineOf(route) === "Off");
+  // The carried route speaks through its own status (stayOnShown below), not through its route headline.
+  const routesOff = state.routes.every((route) => route.handle.id === state.stayOn?.routeId || headlineOf(route) === "Off");
   const outcome = operation ? operationOutcome(operation) : null;
   // Preparation runs only while nothing is on or on its way. A finished
   // start waits for the next state read to show its address.
+  // The address that stays on decides its own status (stay-on-status.ts); while it comes back, nothing else starts.
+  const stayOnShown = stayOnWords(state.stayOn, dates);
   const idle =
     stateLoaded &&
     !stale &&
     !state.starting &&
+    stayOnShown?.headline !== TURNING_ON_AGAIN &&
+    stayOnShown?.headline !== "On" &&
     routesOff &&
     (!operation ||
       outcome === "did-not-turn-on" ||
@@ -1100,7 +1108,7 @@ export function RemoteAccessSetting({
       if (!result.ok) return { ok: false, code: result.code };
       const checked = result.data as Route;
       await readStateFenced();
-      if (checked.verification.status !== "verified" || !checked.published) {
+      if (!routeCheckPassed(checked)) {
         return { ok: false, code: publicError("verification_failed").code };
       }
       return { ok: true };
@@ -1311,7 +1319,9 @@ export function RemoteAccessSetting({
   // A route turned off and replaced is history: the newest one is the card.
   // One the owner turned off shows its Off card once, right after the stop, and
   // a reload shows the start card. A route that ended with no owner stop stays.
-  const visibleRoutes = listedRoutes(state.routes, [...acknowledged], (route) => headlineOf(route) !== "Off");
+  const carriedRouteId = state.stayOn?.routeId ?? null;
+  const visibleRoutes = listedRoutes(state.routes, [...acknowledged], (route) => headlineOf(route) !== "Off")
+    .filter((route) => route.handle.id !== carriedRouteId || stayOnShown?.headline === "On");
   const onOrigin =
     visibleRoutes.find(
       (route) => route.origin !== null && headlineOf(route) === "On" && route.cleanup.state !== "confirmed"
@@ -1611,10 +1621,10 @@ export function RemoteAccessSetting({
                   onTurnOn={(review) => turnOn(review)}
                   review={done.review}
                   steps={done.steps}
-                  wayTitle={wayTitle}
+                  words={wayNow}
                 />
               ) : null}
-              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title ?? ourWayTitle(wayId) ?? "The way you chose"} /> : null}
+              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title || "The way you chose"} /> : null}
             </div>
             </>}
           </div>
@@ -1724,6 +1734,7 @@ export function RemoteAccessSetting({
         />
       ) : null}
       <section aria-label="Your address" className="grid gap-4">
+        {stayOnShown && stayOnShown.headline !== "On" ? <StayOnNoticeView showAction={false} status={state.stayOn ?? null} /> : null}
         {visibleRoutes.map((route) => {
           const unsupportedRefresh = unsupportedOf(route);
           const phase = phaseOf(route);
@@ -1772,10 +1783,10 @@ export function RemoteAccessSetting({
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           if (headline === "On" && route.cleanup.state !== "confirmed") {
             const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
-            const onWay = routeProvider && onRow
+            const onWay = routeProvider && onRow?.title
               ? {
                   title: plain(onRow.title),
-                  provider: serviceName(routeProvider.providerId),
+                  provider: serviceName(wayWords(routeProvider)),
                   reach: routeProvider.reach,
                   portNote: onRow.portNote,
                 }
@@ -1791,20 +1802,25 @@ export function RemoteAccessSetting({
                 synthetic={state.evidenceSource === "synthetic"}
                 way={onWay}
               >
-                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(wayWords(routeProvider)) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>
               <DifferentWay busy={busy} onTurnOff={() => requestStop(route, false)} />
+              {route.handle.id === carriedRouteId ? <StayOnNoticeView showAction={false} status={state.stayOn ?? null} /> : null}
+              {route.handle.id !== carriedRouteId && (route.handle.kind === "session" || route.handle.kind === "attached") ? (
+                <p className="rr-g-text-body text-muted-foreground">{DOES_NOT_COME_BACK}</p>
+              ) : null}
               </Fragment>
             );
           }
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic", ...dates });
           const needsOwner = headline === NEEDS_YOU;
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
-          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
+          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh, lifecyclePhase: phase });
           // The sentence already says to turn it on again: a check of the same address cannot help.
-          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed";
+          // A route waiting for approval has neither button: Review changes is its one step.
+          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed" && phase !== "review";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
             <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
@@ -1840,7 +1856,7 @@ export function RemoteAccessSetting({
                   Review changes
                 </Button>
               ) : null}
-              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown ? (
+              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown && phase !== "review" ? (
                 <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>

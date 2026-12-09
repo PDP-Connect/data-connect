@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
@@ -27,8 +28,6 @@ const HREFS = {
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
-
 Object.assign(globalThis, { React });
 
 test("Home puts the app's own words and the caution on separate lines under the request", () => {
@@ -126,12 +125,23 @@ test("a grouped action row puts the oldest age below its source names", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;
   data.needs = [{
-    detail: "Library and Photos", items: [],
+    detail: "Library and Photos",
+    items: ["Library", "Photos"].map(name => ({
+      actionHref: `/sources/${name.toLowerCase()}`, actionLabel: "Set up again", detail: null,
+      href: `/sources/${name.toLowerCase()}`, iconId: name, id: name, kind: "source", name, syncNote: null,
+    })),
     id: "group:install", kind: "group", needKind: "install",
     name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
   }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-  assert.match(html, AGE_ON_OWN_LINE);
+  const { document } = new JSDOM(html).window;
+  const names = document.querySelector(".rr-g-need-names");
+  assert.deepEqual([...names?.querySelectorAll("a") ?? []].map(link => [link.textContent, link.getAttribute("href")]), [
+    ["Library", "/sources/library"],
+    ["Photos", "/sources/photos"],
+  ]);
+  assert.equal(names?.lastElementChild?.className, "rr-g-need-note");
+  assert.equal(names?.lastElementChild?.textContent, "Oldest: 100 days ago");
 });
 
 test("only the first row in Needs you has a filled button", () => {
