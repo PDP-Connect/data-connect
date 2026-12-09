@@ -163,7 +163,7 @@ test("an admin gets each person's total and the server's total, and nothing fine
   assert.ok(typeof bBytes === "number" && bBytes > 0);
   assert.equal(bytesOf(body, "cam-empty"), 0);
   // What is stored, once: the sum of what each owner's own Storage page says they store.
-  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(personScopeFromCheckedSubject(A.subject, "owner_session")), getPersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"))]);
   assert.equal(body.serverStorageBytes, ownA.total_retained_bytes + ownB.total_retained_bytes);
   for (const person of [A, B]) {
     for (const marker of [person.connectionId, person.connectorId, person.recordKey, "attachments"]) {
@@ -265,7 +265,7 @@ test("deleting the source that first stored a shared file leaves it counted once
       )
     );
   await reconcile();
-  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(personScopeFromCheckedSubject(A.subject, "owner_session")), getPersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"))]);
   const earlier = (await listing(A.sessionCookie)).body;
 
   const deleted = await fetch(`${world.rsUrl}/v1/owner/connections/${A.connectionId}`, {
@@ -287,7 +287,7 @@ test("deleting the source that first stored a shared file leaves it counted once
       `${moment}: the total loses A's own data but keeps the shared file`
     );
     assert.equal(
-      (await getPersonalRetainedSize(B.subject)).total_retained_bytes,
+      (await getPersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"))).total_retained_bytes,
       ownB.total_retained_bytes + shared,
       `${moment}: B's own Storage page now counts the file B keeps`
     );
@@ -311,7 +311,7 @@ test("when the last source that uses a file is deleted, the total drops by the f
   const reconcileB = () => reconcilePersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"));
   await reconcileB();
   const earlier = Number((await listing(A.sessionCookie)).body.serverStorageBytes);
-  const ownB = (await getPersonalRetainedSize(B.subject)).total_retained_bytes;
+  const ownB = (await getPersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"))).total_retained_bytes;
 
   assert.equal((await deleteSource(B, "cin_people_b_empty")).status, 200);
   const reclaimed = isPostgresStorageBackend() ? lonely.byteLength : 0;
@@ -321,7 +321,7 @@ test("when the last source that uses a file is deleted, the total drops by the f
     }
     const later = (await listing(A.sessionCookie)).body;
     assert.equal(later.serverStorageBytes, earlier - reclaimed, `${moment}: the total follows what is stored`);
-    assert.equal((await getPersonalRetainedSize(B.subject)).total_retained_bytes, ownB - reclaimed, moment);
+    assert.equal((await getPersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"))).total_retained_bytes, ownB - reclaimed, moment);
   }
 });
 

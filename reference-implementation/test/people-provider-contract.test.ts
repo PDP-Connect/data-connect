@@ -2154,7 +2154,9 @@ peopleTest("the-forgot-password-page-offers-each-way-only-when-it-can-work-for-s
 	await onConfiguredStorage(() => withProviderWorld(async (world) => {
 		const active = await readOidcConfig("active");
 		assert.ok(active);
-		assert.equal(await isPersonLinkedToActiveOidc(active.revision, ownerSubject), true, "control: the admin's service account is linked");
+		const owner = await world.people.findBySubject(ownerSubject);
+		assert.ok(owner);
+		assert.equal(await isPersonLinkedToActiveOidc(active.revision, owner), true, "control: the admin's service account is linked");
 		const alone = await forgotPage(world);
 		assert.doesNotMatch(alone, ways);
 		assert.match(alone, /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u);
