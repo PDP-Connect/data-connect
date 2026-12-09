@@ -75,7 +75,7 @@ for (const demo of settingsPracticeNames) {
     assert.match(text, /My sign-in/);
     assert.match(text, /Signed-in devices/);
     assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
-    assert.match(text, /Signed in on \d+ devices/);
+    assert.match(text, /\d+ sign-ins? active/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {
       assert.match(text, /You haven’t set a password/);

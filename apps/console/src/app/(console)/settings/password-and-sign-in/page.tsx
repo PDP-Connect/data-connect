@@ -7,6 +7,7 @@ import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "../owner-password-data.ts"
+import { passwordHasControl } from "../owner-password-control.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { ProviderLinkSetting } from "../provider-link-setting.tsx"
 import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
@@ -38,6 +39,14 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   // Each person names themself here: the signed-in person, or with sign-in off the install's only person. The account
   // view decides who that is and has no answer when nobody can be chosen; the practice pages have no person to name.
   const yourName = practice ? undefined : await loadYourName()
+  const ownerPasswordSource = ownerPasswordState?.source
+  const canReveal = Boolean(ownerPasswordState?.isAdmin) && ownerPasswordSource === "desktop" && hasLocalRevealProof
+  // With nothing to press, the password is one sentence of the page, not a group headed "Password".
+  const passwordLabel = ownerPasswordState && ownerPasswordSource && passwordHasControl({
+    canReveal,
+    credentialRevealPeopleAllowed: ownerPasswordState.credentialRevealPeopleAllowed,
+    source: ownerPasswordSource,
+  }) ? "Password" : undefined
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
@@ -47,14 +56,14 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           </RowGroup>
         ) : null}
         {ownerPasswordState?.source ? (
-          <RowGroup id="owner-password" label="Password">
+          <RowGroup id="owner-password" label={passwordLabel}>
             {ownerPasswordState.source === "provider" ? (
               <ProviderPasswordSetting outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
             ) : (
               <>
                 {passwordOutcome === "added" ? <p role="status">Password added. You can now sign in with it.</p> : null}
                 <OwnerPasswordSetting
-                  canReveal={ownerPasswordState.isAdmin && ownerPasswordState.source === "desktop" && hasLocalRevealProof}
+                  canReveal={canReveal}
                   credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
                   passwordSet={ownerPasswordSet}
                   practice={!!practice}

@@ -105,8 +105,8 @@ export const worldStateScenes = [
   defineScene({
     id: "sign-in-apps-google",
     pages: [
-      // F2: the server render still fails when a group exists. The page now shows the Server checks error.
-      { captureFault: "error", expect: "Server checks couldn't load.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
+      // F2 (fixed): a listed group draws its form; it used to throw and show the Server checks error.
+      { expect: "These details let data sources start a sign-in with their provider.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
       // F4: saved shared sign-in details do not unblock the provider's setup.
       { expect: "Google Calendar", name: "add-google", path: "/data-sources/add/google-calendar" },
     ],
