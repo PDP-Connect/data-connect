@@ -195,8 +195,9 @@ async function assertSignInRefused(
     }
     assert.equal(address, undefined);
   });
-  await t.test("the sign-in does not start", () => {
-    assert.notEqual(started.status, 201, started.text.slice(0, 300));
+  await t.test("the sign-in does not start, and the answer says to install the connector", () => {
+    assert.equal(started.status, 409, started.text.slice(0, 300));
+    assert.equal((started.body.error as Json | undefined)?.code, "provider_auth_release_required");
   });
 }
 
