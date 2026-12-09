@@ -78,6 +78,21 @@ test("AS GET /oauth/authorize", async (t) => {
 		"B opens A's parked request",
 	);
 	assert.deepEqual(changedTables(rowsOfB, await rowsOf(B.subject)), [], "A's authorize request wrote nothing of B's");
+
+	// The other way round, which is what fails if the route stops reading the session person and falls back to the
+	// default owner (A in this world): B's request is parked for B, B can open it, and A is refused it as unknown.
+	const rowsOfA = await rowsOf(A.subject);
+	const bClient = await registerClient(b, "People protocol fixture B");
+	const bChallenge = await parkChallenge(b, bClient);
+	assert.deepEqual(await challengeRow(bChallenge), { owner_subject_id: B.subject, status: "pending" });
+	assert.equal((await b.as(readPackage(bChallenge))).status, 200, "B opens the request B started");
+	assertRefusedAsUnknown(
+		await a.as(readPackage(bChallenge)),
+		await a.as(readPackage(unknownTarget(bChallenge))),
+		bChallenge,
+		"A opens B's parked request",
+	);
+	assert.deepEqual(changedTables(rowsOfA, await rowsOf(A.subject)), [], "B's authorize request wrote nothing of A's");
 	t.diagnostic(`People protocol backend: ${world.backend}`);
 });
 
