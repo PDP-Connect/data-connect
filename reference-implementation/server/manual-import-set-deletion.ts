@@ -3,6 +3,7 @@
 
 import fs from "node:fs/promises";
 import { MANUAL_IMPORT_SET_IN_FLIGHT } from "./manual-import-set-evidence.ts";
+import type { SystemScope } from "./person-scope.ts";
 import { findClaimedManualImportSetIds, manualImportSetDirectory } from "./stores/manual-import-set-store.ts";
 
 export function manualImportSetsForSourceDeletionSql(parameter: string): string {
@@ -29,7 +30,7 @@ export async function removeManualImportSetDirectories(
   );
 }
 
-export async function cleanUnclaimedManualImportSets(baseDir: string): Promise<void> {
+export async function cleanUnclaimedManualImportSets(scope: SystemScope, baseDir: string): Promise<void> {
   const root = manualImportSetDirectory(baseDir, "");
   const entries = await fs.readdir(root, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [];
@@ -40,6 +41,6 @@ export async function cleanUnclaimedManualImportSets(baseDir: string): Promise<v
 
   // Read after listing the directories: a publisher commits the claim before
   // creating its directory, and claim ids are never reused.
-  const claimed = await findClaimedManualImportSetIds(directories);
+  const claimed = await findClaimedManualImportSetIds(scope, directories);
   await removeManualImportSetDirectories(baseDir, directories.filter(id => !claimed.has(id)).map(set_id => ({ set_id })));
 }

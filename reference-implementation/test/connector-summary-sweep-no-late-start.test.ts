@@ -41,6 +41,8 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import type { ConnectorSummaryReconcileObservation } from "../server/connector-summary-reconcile-observability.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-10T00:00:00.000Z";
 const PAGE_SIZE = 25;
@@ -111,7 +113,7 @@ test(
       }
     });
 
-    const result = await runBoundedSummaryEvidenceSweep({
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 1000,
       pageSize: PAGE_SIZE,
@@ -138,7 +140,7 @@ test(
   "ACCELERATION: its discovery read consuming the budget must not let its observe begin",
   withHarness(async ({ observations }) => {
     const ids = seedConnections(60);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PAGE_SIZE });
     // A dirty row late in the id order — the walk will not reach it this round,
     // so only the acceleration tranche could service it.
     const target = ids.at(-1);
@@ -156,7 +158,7 @@ test(
       }
     });
 
-    const result = await runBoundedSummaryEvidenceSweep({
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 1000,
       pageSize: PAGE_SIZE,
@@ -182,7 +184,7 @@ test(
     // Warm the fleet first: a COLD page's own fold reports incomplete and
     // legitimately resumes from before itself, which would mask the cursor
     // assertion below. After this, pages converge and advance the cursor.
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PAGE_SIZE });
 
     observations.length = 0;
     const clock = createClock(4_000_000);
@@ -200,7 +202,7 @@ test(
       }
     });
 
-    const result = await runBoundedSummaryEvidenceSweep({
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 1000,
       pageSize: PAGE_SIZE,
@@ -224,7 +226,7 @@ test(
   "a gated page leaves the cursor exactly at its incoming position, so the next round re-reads the SAME page",
   withHarness(async ({ observations }) => {
     seedConnections(120);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PAGE_SIZE });
 
     // Resume mid-fleet, so a non-null incoming cursor is at stake: if a gated
     // page advanced it, the connections in that page would be skipped for good.
@@ -238,7 +240,7 @@ test(
       }
     });
 
-    const gated = await runBoundedSummaryEvidenceSweep({
+    const gated = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: incomingCursor,
       maxDurationMs: 1000,
       pageSize: PAGE_SIZE,
@@ -255,7 +257,7 @@ test(
     // Releasing the clock, the very next round processes that same page for
     // real: nothing was permanently skipped.
     __testOnlySetSweepDiscoveryHook(null);
-    const resumed = await runBoundedSummaryEvidenceSweep({
+    const resumed = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: gated.resumeAfterId,
       maxDurationMs: 1000,
       maxPages: 1,
@@ -294,7 +296,7 @@ test(
   "LIVENESS: an acceleration tranche that overruns EVERY round cannot deny the cursor walk its first opportunity",
   withHarness(async () => {
     const ids = seedConnections(120);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PAGE_SIZE });
 
     const clock = createClock(9_000_000);
     __testOnlySetSweepClock(clock.read);
@@ -314,7 +316,7 @@ test(
     for (let round = 0; round < 6; round += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: Rounds are sequential by construction.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "sustained dirty work" });
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 1000,
         maxPages: 1,
