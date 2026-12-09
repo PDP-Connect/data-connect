@@ -85,6 +85,10 @@ export type SceneStep =
   | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
+  /** Delete one seeded record through the normal owner route in a local disposable scene. */
+  | { readonly deleteSceneRecord: { readonly on: string; readonly stream: string; readonly key: string } }
+  /** Require a succeeded run's skipped stream to have a genuinely measured held count of zero. */
+  | { readonly expectSceneGapAtZero: { readonly on: string; readonly stream: string; readonly reason: string } }
   /** Stop an ongoing run through the owner route. */
   | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */

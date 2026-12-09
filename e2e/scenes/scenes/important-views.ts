@@ -1,11 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
+import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
+import { resolveSyncCause } from "../../../reference-implementation/lib/sync-cause.ts"
+import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
 import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 
 const removePath = "/data-sources/{conn:a}"
+const notCopiedHeading = "Not copied this time"
+const steamFriends = sourceRecordLabel("friends", steamManifest.streams)
 const openRemove = {
   role: "button",
   name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
@@ -49,7 +55,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}", expect: resolveSyncCause({ reason: "owner_cancelled" }, steamManifest.display_name, { viewerIsRunOwner: true }).sentence },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -60,7 +66,14 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: notCopiedHeading,
+      also: [
+        { in: notCopiedHeading, text: steamFriends },
+        { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+      ],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
