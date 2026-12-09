@@ -123,6 +123,14 @@ assert.ok(edge && pathEdge && noKindsEdge);
 
 const record = (id: string, data: Record<string, unknown>) => ({ data, id });
 
+test("with no declared actor values, a readable own sender value is shown tidied and an opaque id, address or empty value names no one", () => {
+  const todayEdge = readingViewEdge(today.streams as never, "conversations");
+  assert.ok(todayEdge);
+  const senders = ["alice smith", "bob@example.com", "3f9a1c7e5b2d4a6f8e0c1b3d5f7a9c2e", "+15551230000", "", null];
+  const items = readingEntries(senders.map((role, i) => record(`s:${i}`, { content: `Text ${i}`, create_time: null, role })), todayEdge);
+  assert.deepEqual(items.map(item => item.kind === "message" ? item.by : "not a message"), [{ name: "Alice smith", who: "other" }, null, null, null, null, null]);
+});
+
 const mixed = [
   record("c:1", { content: "", create_time: null, role: "system" }),
   record("c:2", { content: "Which whey isolate is cheapest per gram?", create_time: "2026-12-04T10:00:00Z", role: "user" }),
