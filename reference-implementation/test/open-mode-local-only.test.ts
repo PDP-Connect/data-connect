@@ -124,6 +124,17 @@ const NOT_THIS_DEVICE: ReadonlyArray<{ headers: (port: number) => Headers; name:
     name: "a page on another site in this device's browser",
   },
   { headers: (port) => ({ Host: `localhost:${port}`, Origin: "null" }), name: "an opaque origin" },
+  // The console's own call carries a marker when the request it serves came from elsewhere. Any value counts,
+  // and a client that sends the marker itself only refuses its own request.
+  {
+    headers: (port) => ({ Host: `127.0.0.1:${port}`, "X-Pdpp-For-Remote-Request": "1" }),
+    name: "the console calling for a request from elsewhere",
+  },
+  { headers: (port) => ({ Host: `localhost:${port}`, "X-Pdpp-For-Remote-Request": "0" }), name: "the marker with any value" },
+  {
+    headers: () => ({ Host: "abc-123.lhr.life", "X-Pdpp-For-Remote-Request": "local" }),
+    name: "a tunnel client that sends the marker itself",
+  },
 ];
 
 /** Writes only: a browser marks a form or fetch that another site sends. A cross-site link that opens a page is still allowed. */
@@ -349,6 +360,7 @@ function sweepCallers(port: number): Array<{ headers: Headers; name: string }> {
     { headers: { Host: `localhost.:${port}` }, name: "trailing dot" },
     { headers: { Host: `localhost:${port}`, "Sec-Fetch-Site": "cross-site" }, name: "cross-site form" },
     { headers: { Host: `localhost:${port}`, Origin: "https://site.example" }, name: "cross-site fetch" },
+    { headers: { Host: `127.0.0.1:${port}`, "X-Pdpp-For-Remote-Request": "1" }, name: "console call for a remote request" },
   ];
 }
 
