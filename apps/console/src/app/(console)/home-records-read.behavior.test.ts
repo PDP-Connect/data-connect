@@ -55,7 +55,7 @@ async function homeOverview(result: Awaited<ReturnType<Awaited<typeof page>["def
   return fragment.props.children.at(-1);
 }
 
-async function recordsHtml(result: any) {
+async function recordsHtml(result: Parameters<typeof homeOverview>[0]) {
   const overview = await homeOverview(result);
   const slot = overview.props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);

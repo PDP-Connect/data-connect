@@ -1,6 +1,6 @@
 import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
-import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
 import type { ConnectorDefinitionOrigin } from "../lib/connector-definition.ts";

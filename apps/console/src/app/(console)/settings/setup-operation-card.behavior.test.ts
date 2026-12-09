@@ -250,7 +250,7 @@ test("the allow card and the turn-on card show every disclosure string and still
   const container = dom.window.document.querySelector("#root")!
   const root = createRoot(container)
   try {
-    const step = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } }) as never as Record<string, any>
+    const step: ReturnType<typeof withDisclosures> = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } })
     step.consent.disclosures = { action: { id: "next-step", digest: DIGEST }, disclosures: ["This step bills your card every month"] }
     const allowed: unknown[] = []
     await act(async () =>
@@ -345,7 +345,7 @@ test("the turn-on card shows unreadable route and step disclosures, open, above 
   // A claim about who can read, as the library makes one: the service's reading and where the secure connection ends.
   const readableRoute = { traffic: { tlsTermination: "endpoint", providerCanReadPayload: false }, cost: { kind: "free" }, address: { stability: "stable" } }
   const { typedRouteDisclosures } = await import("./real-gozar-shapes.fixture.ts")
-  const step = action("run-it") as never as Record<string, any>
+  const step: ReturnType<typeof withDisclosures> = action("run-it")
   step.consent.disclosures = { retentionDays: 30, recurring: true }
   const cases = [
     { name: "a step", props: { review: review(readableRoute), steps: [step] } },
@@ -545,7 +545,7 @@ async function renderCard(element: (React: typeof import("react")) => unknown) {
 
 test("the allow card gates Allow on required inputs only, and sends nothing for a blank optional one", async () => {
   const { AllowCard } = await import("./turn-on.tsx")
-  const step = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } }) as never as Record<string, any>
+  const step = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } })
   const field = (required: boolean) => ({ actionId: "next-step", id: "name", label: "Account name", secret: false, help: "", kind: "text", required, obtainUrl: null })
   for (const required of [false, true]) {
     const given: unknown[] = []
@@ -566,7 +566,7 @@ test("the allow card gates Allow on required inputs only, and sends nothing for 
 
 test("two fast clicks on Allow or Turn on remote access call the handler once", async () => {
   const { AllowCard, TurnOnCard } = await import("./turn-on.tsx")
-  const step = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } }) as never as Record<string, any>
+  const step: ReturnType<typeof withDisclosures> = action("run-it", { effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } })
   step.consent.disclosures = { action: { id: "next-step", digest: DIGEST }, disclosures: ["This step is free"] }
   let allows = 0
   let release!: () => void

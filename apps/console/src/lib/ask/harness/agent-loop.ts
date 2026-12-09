@@ -181,7 +181,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	}
 
 	yield snapshot();
-	let tools: ToolSpec[] = [];
+	let tools: ToolSpec[];
 	let toolsShown: ToolSpec[] = [];
 	try {
 		tools = selectReadOnlyTools(

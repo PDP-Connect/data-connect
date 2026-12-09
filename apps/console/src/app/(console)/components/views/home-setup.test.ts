@@ -5,7 +5,6 @@ import { test, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { sourceStatusWords } from "../../lib/source-status-words.ts";
 import { buildDemoInputs, demoAppsReads } from "./standing-demo-data.ts";
 import { buildHomeViewModel } from "./standing-view-model.ts";
 Object.assign(globalThis, { React });
