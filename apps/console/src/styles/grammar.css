@@ -555,6 +555,17 @@ button.rr-g-row:hover {
 .rr-g-row__action > * {
   pointer-events: auto;
 }
+/* Add a data source: an action with a longer label ("Add another account") may shrink and wrap inside the
+   row, so on a phone it keeps its gap from the text beside it and never pushes past the page inset. */
+.rr-g-add-way .rr-g-row__action {
+  flex: 0 1 auto;
+  max-width: 45%;
+  min-width: 0;
+}
+.rr-g-add-way .rr-g-row__action > * {
+  text-align: end;
+  overflow-wrap: anywhere;
+}
 @media (hover: hover) and (pointer: fine) {
 .rr-g-row--split:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;

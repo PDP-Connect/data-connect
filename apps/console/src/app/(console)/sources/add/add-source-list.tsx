@@ -47,7 +47,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
   const method = block ? null : row.method;
   const matchedWay = grouped ? undefined : wayTitle;
   return (
-    <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
+    <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid rr-g-add-way" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
         aria-label={isSimpleLink ? accessibleName : undefined}
         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}

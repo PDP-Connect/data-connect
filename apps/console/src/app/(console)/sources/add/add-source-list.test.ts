@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
@@ -360,4 +361,16 @@ test("flat same-name rows expose different way descriptions and accessible link 
   assert.match(html, />From your signed-in browser</);
   assert.match(html, />With an access token</);
   assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
+});
+
+test("a row's action may shrink and wrap inside the row, so it keeps its gap on a phone", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  assert.match(html, /<li[^>]*class="break-inside-avoid rr-g-add-way"/);
+  const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
+  const rule = css.match(/\.rr-g-add-way \.rr-g-row__action \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(rule, /flex:\s*0 1 auto/);
+  assert.match(rule, /max-width:\s*45%/);
+  assert.match(rule, /min-width:\s*0/);
+  // The shared row grammar keeps its own rule for every other list.
+  assert.match(css, /\.rr-g-row__action \{[^}]*flex:\s*none/);
 });
