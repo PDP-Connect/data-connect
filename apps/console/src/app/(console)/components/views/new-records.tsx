@@ -58,7 +58,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   const dayOf = (entry: ExplorerFeedEntry) => (offset === null ? null : entryDay(entry, timeZone ?? offset));
   // A stretch of records that would all read "<Kind> from <date>" is one row, so a list never repeats it.
   // It never crosses a local day: each day is grouped on its own. Counts below are records, not rows.
-  for (const item of groupDateFallbackRuns(sample, (entry) => dayOf(entry) ?? "")) {
+  for (const item of groupDateFallbackRuns(sample, (entry) => dayOf(entry) ?? "", undefined, carriedSourceName)) {
     const entry = "run" in item ? item.run[0] as ExplorerFeedEntry : item.entry;
     const day = dayOf(entry);
     const key = sourceDayKey(entry, day);
@@ -141,7 +141,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
           <p className="rr-g-record-day">{dayLabel(day, offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
+          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
             {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (

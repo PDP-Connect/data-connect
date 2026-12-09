@@ -201,6 +201,15 @@ test("when the data source list cannot be read a row shows its kind alone and ne
   assert.ok(html.includes(">and 1 more<"), html);
 });
 
+test("a dated group on Home leaves out the source when its name is unknown", () => {
+  const html = show([
+    { ...unnamed("a", "12:00"), preview: undefined },
+    { ...unnamed("b", "11:00"), preview: undefined },
+  ]);
+  assert.match(html, />2 owned games</);
+  assert.doesNotMatch(html, /this data source/);
+});
+
 test("the subtitle count is the number of today's records the rows account for; a hidden remainder makes it a floor", () => {
   const todays = (count: number, source: string) => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
   const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>
