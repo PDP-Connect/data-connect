@@ -1,6 +1,4 @@
 # Files in home-components that still break "dup-sentences". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/components/connector-summary-page.tsx
 apps/console/src/app/(console)/components/views/standing-overview.tsx
 apps/console/src/app/(console)/components/views/standing-view-model.ts
-apps/console/src/app/(console)/page.tsx
 apps/console/src/app/design-system/page.tsx

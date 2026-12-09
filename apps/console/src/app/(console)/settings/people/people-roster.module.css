@@ -102,7 +102,7 @@
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 0.5rem;
 }
 .menuTrigger:focus-visible,
@@ -193,6 +193,11 @@
   .method,
   .space {
     color: var(--muted-foreground);
+  }
+  /* A long sign-in method, such as one waiting for the next sign-in, wraps; the size stays whole beside it. */
+  .space {
+    flex: none;
+    white-space: nowrap;
   }
   .space::before {
     content: "· ";

@@ -1,4 +1,5 @@
 "use client";
+import { APP_ACCESS_REMOVAL_FAILED } from "../app-action-words.ts";
 import { useRouter } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -49,7 +50,7 @@ export function useAppRemoval(
       ? { ok: true, message: null }
       : await removeAppAction(input).catch(() => ({
           ok: false,
-          message: "Access could not be removed. Try again.",
+          message: APP_ACCESS_REMOVAL_FAILED,
         }));
     onResult(result);
     setBusy(false);
@@ -62,7 +63,7 @@ export function useAppRemoval(
     setError(null);
     await performRemoval({ client_ids: only ?? clientIds, ...(source ? { source } : {}) }, (result) => {
       if (!result.ok) {
-        setError({ source: key, message: result.message || "Access could not be removed. Try again." });
+        setError({ source: key, message: result.message || APP_ACCESS_REMOVAL_FAILED });
         return;
       }
       setAppQuestion(null);

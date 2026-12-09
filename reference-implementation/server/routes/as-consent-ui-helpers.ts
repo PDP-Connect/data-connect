@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { knownRedirectHost } from "../../lib/app-access.ts";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -1216,7 +1217,7 @@ function buildPickerRowMeta({
   // "Data types", not "streams": `stream` is a protocol noun the owner never
   // agreed to learn, and it means nothing on a screen about sharing data.
   if (streamCount > 0) {
-    parts.push(streamCount === 1 ? "1 type of data" : `${streamCount} types of data`);
+    parts.push(countWords(streamCount, { one: "type of data", other: "types of data" }, "en-US"));
   }
   // The connector key used to be appended here whenever it differed from the
   // display label — so a row read "5 data types · chase-bank". That is a
@@ -1331,11 +1332,11 @@ function buildStreamPreview(streams: Array<{ name: string; description: string |
   }
   const MAX_SHOWN = 4;
   if (labels.length <= MAX_SHOWN) {
-    return labels.join(", ");
+    return joinList(labels, "en-US");
   }
   const shown = labels.slice(0, MAX_SHOWN);
   const remaining = labels.length - shown.length;
-  return `${shown.join(", ")}, and ${remaining} more`;
+  return joinList([...shown, `${formatCount(remaining, "en-US")} more`], "en-US");
 }
 
 export async function listHostedMcpPickerRows(
@@ -4055,6 +4056,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   ${approvalEnd.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
+  const formatSourceCount = ${formatCount.toString()};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
@@ -4115,7 +4117,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
       if (currentSelection.hasSelection && sentence) {
-        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
+        summary.textContent = formatSourceCount(currentSelection.count, "en-US") + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
       } else {
         showNeedsSource();
       }

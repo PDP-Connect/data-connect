@@ -1,0 +1,5 @@
+# Files in settings-deployment that still break "counts". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/settings/diagnostics.tsx
+apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+apps/console/src/app/(console)/settings/people/people-roster.tsx
+apps/console/src/app/(console)/settings/route-display.ts

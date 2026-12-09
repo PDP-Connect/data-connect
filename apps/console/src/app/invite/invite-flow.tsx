@@ -3,6 +3,8 @@
 
 "use client";
 
+import { personDate } from "@pdpp/display/date-words";
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
@@ -27,12 +29,13 @@ interface Invite {
 
 /**
  * The link's token comes in the address fragment, which never reaches a server. The page keeps it for
- * this tab only, so a refresh finds the same invite: only a joined person, or a link the server calls
- * unavailable, ends it. It is never kept beyond the tab, and never the recovery code.
+ * this tab only, so a refresh finds the same invite. Only the server ends it: by calling it unavailable,
+ * or by saying, to a browser signed in here, that it is no longer open. It is never kept beyond the tab,
+ * and never the recovery code.
  *
- * A link's token is kept only once the server has answered for it with anything but "unavailable", so
- * opening a made-up link never replaces the saved invite; a link whose address has the token part but
- * no token clears it.
+ * Opening a link ends any other saved invite at once, so a refresh never shows an earlier invite (on a
+ * shared browser, perhaps someone else's) in place of the link that was opened. The new token is kept
+ * only once the server has answered for it with anything but "unavailable".
  */
 const TOKEN_KEY = "dataconnect-invite-token";
 function rememberToken(token: string) {
@@ -49,26 +52,11 @@ function rememberedToken(): string {
     return "";
   }
 }
-/**
- * The invite the tab sent to the sign-in service. The service's pages are the server's own, so the tab
- * cannot see how that ends; it learns it from the next time this page asks and finds the person signed
- * in. Until then the invite stays saved, so Back or a navigation that failed finds it again.
- */
-const PROVIDER_SENT_KEY = "dataconnect-invite-provider-token";
-function sentToProvider(token?: string): string {
-  try {
-    if (token !== undefined) window.sessionStorage.setItem(PROVIDER_SENT_KEY, token);
-    return window.sessionStorage.getItem(PROVIDER_SENT_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 /** Forget the saved invite; with `only`, just when the saved one is that token. */
 function forgetToken(only?: string) {
   try {
     if (only !== undefined && window.sessionStorage.getItem(TOKEN_KEY) !== only) return;
     window.sessionStorage.removeItem(TOKEN_KEY);
-    if (only === undefined || window.sessionStorage.getItem(PROVIDER_SENT_KEY) === only) window.sessionStorage.removeItem(PROVIDER_SENT_KEY);
   } catch {
     // Nothing was kept.
   }
@@ -90,12 +78,10 @@ export function suggestSignInName(name: string): string {
 /** How long the first page waits to learn whether a sign-in service is set up. */
 const PROVIDER_LOOKUP_MS = 5000;
 
-function expiryLine(expiresAt: number): string {
-  return `This invite expires on ${new Date(expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.`;
-}
 type PreviewScreen =
   | { kind: "unavailable" | "preview-failed" }
-  | { kind: "signed-in"; name: string | null }
+  /** `inviteEnded`: the server said the invite this tab holds is no longer open (used, cancelled or expired). */
+  | { kind: "signed-in"; name: string | null; inviteEnded?: boolean }
   | { kind: "intro"; invite: Invite };
 
 type Screen =
@@ -180,7 +166,7 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
-      return { kind: "signed-in", name: await signedInName(signal) };
+      return { kind: "signed-in", name: await signedInName(signal), inviteEnded: error.invite === "ended" };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
       return { kind: "unavailable" };
@@ -199,19 +185,24 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
 }
 
 /**
- * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable.
- * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
- * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
+ * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable, or
+ * says to a signed-in browser that it is no longer open (someone joined with it). A signed-in person
+ * whose invite is still open keeps it, to sign out and use it; nothing the tab did itself ends it.
  */
 async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
   const screen = await previewInvite(token, signal);
   const keepToken = Boolean(token) && screen.kind !== "unavailable"
-    && !(screen.kind === "signed-in" && sentToProvider() === token);
+    && !(screen.kind === "signed-in" && screen.inviteEnded === true);
   if (token && !signal?.aborted) {
     if (keepToken) rememberToken(token);
     else forgetToken(token);
   }
   return { screen, keepToken };
+}
+
+function inviteExpiryDate(expiresAt: number): string {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return personDate(expiresAt * 1000, timeZone, navigator.language, Date.now());
 }
 
 export function InviteFlow() {
@@ -226,36 +217,56 @@ export function InviteFlow() {
   const providerRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const { hash, pathname, search } = window.location;
-    if (tokenFromAddress.current === null) {
-      if (hash) {
-        tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
-        window.history.replaceState(window.history.state, "", pathname + search);
-        if (!tokenFromAddress.current) forgetToken();
-      } else {
-        tokenFromAddress.current = rememberedToken();
-      }
+    let request = new AbortController();
+    /** The token of a link opened in this tab, taken out of the address; null when the address has none. */
+    function openedLink(): string | null {
+      const { hash, pathname, search } = window.location;
+      if (!hash) return null;
+      const opened = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+      window.history.replaceState(window.history.state, "", pathname + search);
+      // The link that was opened is the invite now: any other saved one ends, even if this one can't be used.
+      if (rememberedToken() !== opened) forgetToken();
+      return opened;
     }
-    const inviteToken = tokenFromAddress.current;
-    setToken(inviteToken);
-    const request = new AbortController();
-    previewAndRemember(inviteToken, request.signal).then(
-      (next) => {
-        if (!request.signal.aborted) {
-          if (!next.keepToken) {
-            tokenFromAddress.current = "";
-            setToken("");
+    function show(inviteToken: string) {
+      request.abort();
+      const current = new AbortController();
+      request = current;
+      setToken(inviteToken);
+      previewAndRemember(inviteToken, current.signal).then(
+        (next) => {
+          if (!current.signal.aborted) {
+            if (!next.keepToken) {
+              tokenFromAddress.current = "";
+              setToken("");
+            }
+            setScreen(next.screen);
           }
-          setScreen(next.screen);
+        },
+        () => {
+          if (!current.signal.aborted) {
+            setScreen({ kind: "preview-failed" });
+          }
         }
-      },
-      () => {
-        if (!request.signal.aborted) {
-          setScreen({ kind: "preview-failed" });
-        }
-      }
-    );
+      );
+    }
+    if (tokenFromAddress.current === null) tokenFromAddress.current = openedLink() ?? rememberedToken();
+    show(tokenFromAddress.current);
+    // A link opened while this page is open changes only the address fragment, so the page is not loaded again:
+    // the link that was opened replaces whatever the page showed, as on a first load.
+    function onLinkOpened() {
+      const opened = openedLink();
+      if (opened === null) return;
+      tokenFromAddress.current = opened;
+      providerRequest.current?.abort();
+      setProvider({ kind: "unavailable" });
+      setProblem("");
+      setScreen({ kind: "loading" });
+      show(opened);
+    }
+    window.addEventListener("hashchange", onLinkOpened);
     return () => {
+      window.removeEventListener("hashchange", onLinkOpened);
       request.abort();
       providerRequest.current?.abort();
     };
@@ -411,17 +422,22 @@ export function InviteFlow() {
         <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation" />
       );
     case "signed-in":
+      // An invite that has ended can't be used by anyone, so signing out would lead nowhere: the way on is DataConnect.
       return (
         <TaskPage
-          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
+          intro={screen.inviteEnded === true
+            ? "This invite can’t be used any more."
+            : "This invite is for someone else. Send them the link, or sign out to use it yourself."}
           submit={
             <div className="rr-g-buttons">
               <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
                 Back to DataConnect
               </Link>
-              <Button disabled={busy} onClick={signOut} tone="outlined">
-                {busy ? "Signing out…" : "Sign out"}
-              </Button>
+              {screen.inviteEnded === true ? null : (
+                <Button disabled={busy} onClick={signOut} tone="outlined">
+                  {busy ? "Signing out…" : "Sign out"}
+                </Button>
+              )}
             </div>
           }
           title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}
@@ -444,7 +460,9 @@ export function InviteFlow() {
             )
           }
         >
-          {screen.invite.expiresAt === null ? null : <p>{expiryLine(screen.invite.expiresAt)}</p>}
+          {screen.invite.expiresAt === null ? null : (
+            <p>This invite expires on {inviteExpiryDate(screen.invite.expiresAt)}.</p>
+          )}
           <HouseholdPrivacy admin={screen.invite.invitedBy ?? undefined}>
             <Disclosure label="What that means">
               <HouseholdDetail admin={screen.invite.invitedBy ?? undefined} kit={screen.invite.kit} />
@@ -461,12 +479,12 @@ export function InviteFlow() {
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
               <>
-                <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
+                <form action="/owner/provider/invite" method="post">
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
-                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                  <Button tone="filled" type="submit">
                     Continue with {provider.label}
-                  </button>
+                  </Button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">
                   Set a password
@@ -517,10 +535,10 @@ function PasswordForm({
   return (
     <form className="rr-g-form" onSubmit={accept}>
       <Field id="invite-name" label="Name">
-        <input autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
+        <IcInput autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
       </Field>
       <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
-        <input
+        <IcInput
           autoCapitalize="none"
           autoComplete="username"
           defaultValue={suggestSignInName(invite.name)}
@@ -531,7 +549,7 @@ function PasswordForm({
         />
       </Field>
       <Field help={PASSWORD_RULE} id="invite-password" label="Password">
-        <input
+        <IcInput
           autoComplete="new-password"
           id="invite-password"
           name="password"

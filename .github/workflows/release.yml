@@ -285,7 +285,15 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+
+      # A restore that errored part-way can leave files behind without a hit.
+      # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
+      # stamp) reuses a partial tree.
+      - name: Remove a partial restore
+        if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'
+        shell: bash
+        run: node scripts/verify-installed-dependencies.mjs --discard
 
       - name: Verify restored dependencies
         id: installed-dependencies-verify
@@ -294,10 +302,25 @@ jobs:
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs
 
+      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # unpacking: build the workspace packages and run the root postinstall
+      # (connector check and platform registry). It runs before anything else
+      # uses the tree. If it fails, `ready` stays unset and every `npm ci`
+      # below runs, as on a miss, which replaces the restored tree.
+      - name: Finish restored frontend dependencies
+        id: installed-dependencies-ready
+        if: steps.installed-dependencies-verify.outputs.valid == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          npm run prepare --workspaces --if-present
+          npm run postinstall
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
         with:
-          npm-downloads: ${{ steps.installed-dependencies-verify.outputs.valid != 'true' }}
+          npm-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -346,26 +369,16 @@ jobs:
           echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         run: npm ci
 
-      # A restored tree skips `npm ci`, so do what `npm ci` does besides
-      # unpacking: build the workspace packages and run the root postinstall
-      # (connector check and platform registry).
-      - name: Finish restored frontend dependencies
-        if: steps.installed-dependencies-verify.outputs.valid == 'true'
-        shell: bash
-        run: |
-          npm run prepare --workspaces --if-present
-          npm run postinstall
-
       - name: Install playwright-runner dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: playwright-runner
         run: npm ci
 
       - name: Install personal-server dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: personal-server
         run: npm ci
 
@@ -373,10 +386,20 @@ jobs:
         run: node scripts/ensure-pdpp-runtime.js
 
       # Save the trees as installed, before any build or test touches them:
-      # the personal-server build replaces symlinks in its node_modules.
-      - name: Save installed dependencies
+      # the personal-server build replaces symlinks in its node_modules. The
+      # file list goes in the cache with them; the verify step checks a restore
+      # against it. Without a list nothing is saved, as a restore would be
+      # rejected.
+      - name: List installed files
+        id: installed-files
         # Pull requests never build Intel macOS, so nothing would restore its tree.
         if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        continue-on-error: true
+        shell: bash
+        run: node scripts/verify-installed-dependencies.mjs --write-installed-files
+
+      - name: Save installed dependencies
+        if: steps.installed-files.outputs.written == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
@@ -468,7 +491,7 @@ jobs:
           # On Linux they stay: the reference test lanes share that cache key.
           # A run that restored the tree installed nothing, so it has no
           # downloads to save.
-          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-verify.outputs.valid != 'true' }}
+          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash

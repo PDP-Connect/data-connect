@@ -3,6 +3,7 @@
 
 "use client";
 
+import { Button } from "../../../components/button.tsx";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { type ConnectionPollDecision, nextConnectionPoll } from "./connect-status-poll.ts";
@@ -31,10 +32,10 @@ export function ConnectionStatusPoller({ decision }: { readonly decision: Connec
   return (
     <div>
       <p role="status">We couldn’t check this sync. Automatic checks are paused.</p>
-      <button type="button" onClick={() => {
+      <Button tone="link" type="button" onClick={() => {
         setPoll({ failed: 0, tick: poll.tick + 1 });
         startTransition(() => router.refresh());
-      }}>Try again</button>
+      }}>Try again</Button>
     </div>
   );
 }

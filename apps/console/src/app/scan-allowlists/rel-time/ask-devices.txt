@@ -1,3 +1,0 @@
-# Files in ask-devices that still break "rel-time". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/device-exporters/collector-model.ts
-apps/console/src/app/(console)/device-exporters/render.ts

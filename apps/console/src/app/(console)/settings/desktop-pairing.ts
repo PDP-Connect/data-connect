@@ -135,3 +135,5 @@ export function countdownLabel(remainingSeconds: number): string {
     ? "Expired. Create a new code."
     : `Expires in ${formatCountdown(remainingSeconds)}`
 }
+
+export const PAIRING_CODE_FAILED = "Could not create a pairing code.";

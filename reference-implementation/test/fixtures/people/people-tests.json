@@ -488,7 +488,7 @@
 		},
 		"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "Settings and People call a link linked only once it is proven. An unproven one is reported as waiting for the person's next sign-in through the service, never as linked.",
+			"reason": "Settings and People call a link linked only once it is proven. An unproven one is reported as waiting for the person's next sign-in through the service, never as linked. People shows the email stored on that link while it waits; a password sign-in, or another account at the service with the same email, leaves it waiting; the person's own sign-in through the service clears the mark on the next read of People.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

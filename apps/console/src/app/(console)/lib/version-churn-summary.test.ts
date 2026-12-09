@@ -424,6 +424,7 @@ test("summarizeVersionChurn includes reviewed residue count even alongside other
   assert.match(summary.headline, REVIEWED_RESIDUE_RE);
   assert.match(summary.headline, COMPACTION_CANDIDATE_RE);
   assert.match(summary.headline, EXPECTED_RETAINED_HISTORY_RE);
+  assert.match(summary.headline, /1 compaction candidate, 1 reviewed residue, and 1 expected retained history/);
 });
 
 // ─── Defensive: a row missing the field falls back to needs-review ───────────

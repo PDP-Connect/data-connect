@@ -99,10 +99,10 @@ test("the setup page is only for a person with no data source: add a source now,
   assert.doesNotMatch(html, /href="\/connect\?app=/);
 });
 
-test("Home hides catalog package suffixes in source rows", () => {
+test("Home shows the name the source supplies in source rows", () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
   const original = inputs.sourcePage.sources[0]!;
-  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example (Live Session)", display_name: "example" }];
+  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example", display_name: "example" }];
   const result = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.ok(result.dataSources.some(row => row.name === "Example"));
 });
