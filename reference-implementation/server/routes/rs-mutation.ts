@@ -432,6 +432,8 @@ export interface MountRsMutationContext {
     runId: string | null
   ) => Promise<AcquisitionBatchLike | null> | AcquisitionBatchLike | null;
   readonly getOwnerTokenSubjectId?: (req: RouteRequest) => string;
+  /** The person a grant belongs to, or null when no such grant exists. */
+  readonly getGrantSubjectId: (grantId: string) => Promise<string | null>;
   readonly getSyncState: (target: StorageTargetLike, args: unknown) => Promise<unknown>;
 
   // Capability: error handler for untyped errors
@@ -1386,6 +1388,27 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
   });
 }
 
+// A person may name only their own grant on the state routes. Another person's grant and a grant
+// nobody has answer the same way, so a signed-in person cannot probe for ids, and no foreign grant id
+// or trace id reaches the caller's audit events: the check runs before the grant is loaded.
+async function refuseForeignStateGrant(
+  ctx: MountRsMutationContext,
+  req: RouteRequest,
+  res: RouteResponse,
+  grantId: string | null
+): Promise<boolean> {
+  if (grantId === null) return false;
+  try {
+    const subjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
+    if (subjectId && (await ctx.getGrantSubjectId(grantId)) === subjectId) return false;
+  } catch (err) {
+    ctx.handleError(res, err);
+    return true;
+  }
+  ctx.pdppError(res, 403, "permission_error", "Not permitted to use this grant");
+  return true;
+}
+
 // GET /v1/state/:connectorId (Collection Profile, polyfill mode only, owner-authenticated)
 //
 // Validation order, the storage call shape, and the grant-scope-driven
@@ -1402,6 +1425,7 @@ export function mountRsConnectorStateGet(app: AppLike, ctx: MountRsMutationConte
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const connectorId = canonicalizeConnectorId(decodeURIComponent(req.params.connectorId ?? "")) ?? "";
       const grantId = typeof req.query.grant_id === "string" ? req.query.grant_id : null;
+      if (await refuseForeignStateGrant(ctx, req, res, grantId)) return;
       const stateContext = ctx.buildStateContext(req, res, {
         connectorId,
         grantId,
@@ -1481,6 +1505,7 @@ export function mountRsConnectorStatePut(app: AppLike, ctx: MountRsMutationConte
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const connectorId = canonicalizeConnectorId(decodeURIComponent(req.params.connectorId ?? "")) ?? "";
       const grantId = typeof req.query.grant_id === "string" ? req.query.grant_id : null;
+      if (await refuseForeignStateGrant(ctx, req, res, grantId)) return;
       const body = req.body as Record<string, unknown> | null | undefined;
       const stateMap =
         body?.state && typeof body.state === "object" && !Array.isArray(body.state)

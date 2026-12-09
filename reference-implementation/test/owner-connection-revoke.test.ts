@@ -656,8 +656,17 @@ test("owner-agent revoke cannot cross owners (other-owner connection is not foun
       sourceBindingKey: "other@example.com",
     });
     const ownerToken = await issueOwnerToken(asUrl);
-    const { status } = await postRevoke(rsUrl, ownerToken, "/v1/owner/connections/cin_spotify_other/revoke");
-    assert.ok(status === 404 || status === 403, `expected 404/403, got ${status}`);
+    const foreign = await postRevoke(rsUrl, ownerToken, "/v1/owner/connections/cin_spotify_other/revoke");
+    const unknown = await postRevoke(rsUrl, ownerToken, "/v1/owner/connections/cin_nobody_has/revoke");
+    // Same answer for another person's connection and an id nobody has, so the id cannot be probed.
+    assert.equal(foreign.status, 404);
+    assert.equal(foreign.status, unknown.status);
+    assert.equal(foreign.body?.error?.code, "connector_instance_not_found");
+    assert.equal(foreign.body?.error?.code, unknown.body?.error?.code);
+    assert.equal(
+      foreign.body?.error?.message?.replace("cin_spotify_other", "ID"),
+      unknown.body?.error?.message?.replace("cin_nobody_has", "ID")
+    );
     // The foreign connection was not revoked.
     assert.equal(mustGetInstance("cin_spotify_other").status, "active");
   });
