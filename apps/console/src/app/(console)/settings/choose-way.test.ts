@@ -11,9 +11,9 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
-import { stableAddressNeeded } from "./way-words.ts";
+import { ONLY_THIS_COMPUTER, readerName, stableAddressNeeded, wayWords } from "./way-words.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
-import { pickUsage } from "./prepare-remote-access.ts";
+import { formatDisclosures, pickUsage, shortFactLines } from "./prepare-remote-access.ts";
 import { approvedWayWords, libraryWayFacts, projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
@@ -252,6 +252,53 @@ test("the Tailscale public way names only this computer as its reader only while
   // The way kept across restarts: the listener this computer's Tailscale serves is HTTPS, not a TCP pass-through.
   assert.deepEqual(recipe.durableRecipe.listener.tcp, { HTTPS: true });
   assert.equal(recipe.durableRecipe.listener.funnel, true);
+});
+
+// Design lead ruling on #1513: "Only this computer" is a claim, never a name. It is shown only as the answer to
+// "Can read what passes through", and only where the way's own traffic facts back it; elsewhere the way is named.
+test("only this computer is named as the reader only with its question, and only where the way's traffic facts back it", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  const traffic = (providerId: string) =>
+    JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8")).adapter.capabilities.traffic;
+  const review = (providerId: string, facts: Record<string, unknown>) => {
+    const words = wayWords(libraryWayFacts(providerId));
+    assert.ok(words, providerId);
+    const candidate = { consent: { disclosures: { traffic: facts } }, facts: [] } as never;
+    return formatDisclosures(candidate, words).lines;
+  };
+  const texts = (lines: ReturnType<typeof review>) => lines.map((line) => line.text);
+  const answer = "Can read what passes through: only this computer";
+
+  // The public way: the secure connection ends on this computer and the relay can't read it.
+  const funnelLines = review("tailscale-funnel", traffic("tailscale-funnel"));
+  const funnel = texts(funnelLines);
+  assert.ok(funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
+  assert.ok(funnel.includes(answer), funnel.join("\n"));
+  // The short list above the button names the way; the claim stays with its question below.
+  const short = shortFactLines(funnelLines);
+  assert.ok(short);
+  assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, "Tailscale can't read what passes through.");
+  assert.ok(short.rest.some((line) => line.text === answer));
+
+  // The private way says the same reader, but its facts do not say the service can't read: no claim, the way is named.
+  const tailnet = texts(review("tailscale-private", traffic("tailscale-private")));
+  assert.ok(tailnet.includes("Tailscale may be able to read what passes through. DataConnect can't check."), tailnet.join("\n"));
+  assert.ok(!tailnet.includes(answer), tailnet.join("\n"));
+
+  // Facts that do not back the claim never show it.
+  for (const facts of [
+    { tlsTermination: "provider", providerCanReadPayload: false },
+    { tlsTermination: "endpoint", providerCanReadPayload: true },
+    { tlsTermination: "unknown", providerCanReadPayload: null },
+    {},
+  ]) assert.ok(!texts(review("tailscale-funnel", facts)).includes(answer), JSON.stringify(facts));
+
+  // Anywhere, the claim never stands alone or starts a sentence.
+  for (const lines of [funnel, tailnet]) {
+    for (const text of lines) assert.ok(!text.startsWith(ONLY_THIS_COMPUTER), text);
+  }
+  assert.equal(readerName(wayWords(libraryWayFacts("tailscale-funnel"))), "Tailscale");
+  assert.equal(readerName(wayWords(libraryWayFacts("ngrok-https-edge"))), "ngrok");
 });
 
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {
