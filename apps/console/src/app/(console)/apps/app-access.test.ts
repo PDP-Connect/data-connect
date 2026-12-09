@@ -104,18 +104,6 @@ test("each verified identity document is its own app, named by what that documen
   assert.ok(apps.filter((a) => a.verifiedHost === "tools.example").every((a) => a.name === "tools.example"));
 });
 
-test("only a name the app registered or stored counts as a name it gave; a name made from its address does not", () => {
-  const given = (row: Registration) => groupGrantAccessByApp([row])[0]!.nameGiven;
-  const registered = given(registration("cli_registered", { client_name: "Notes", client_name_source: "registration", domain_control_verified: false }));
-  const stored = given(registration("cli_stored", { client_name: "Todo", client_name_source: "stored", domain_control_verified: false }));
-  const madeFromAddress = given(registration("cli_address", { client_name: "notes.example", client_name_source: "client_id", return_host: "notes.example", domain_control_verified: false }));
-  const none = given(registration("cli_none", { client_name: "", client_name_source: null, return_host: null, domain_control_verified: false }));
-  assert.equal(registered, true);
-  assert.equal(stored, true);
-  assert.equal(madeFromAddress, false);
-  assert.equal(none, false);
-});
-
 test("several grants of one verified document are one app that keeps every grant", () => {
   const id = "https://claude.ai/oauth/claude-code-client-metadata";
   const base = claudeDocument("claude-code-client-metadata", "Claude Code");

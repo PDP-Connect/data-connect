@@ -53,7 +53,7 @@ test("two grants from one app are one row on a data source's page", async () => 
   assert.equal(rows(await render([twoGrants])), 1);
 });
 
-test("two verified documents at one address are two rows, each saying it is connected through that address", async () => {
+test("two verified documents at one address are two rows, each showing that its address was verified", async () => {
   const html = await render([claude("claude-code-client-metadata", "Claude Code"), claude("mcp-oauth-client-metadata", "Claude")]);
   assert.equal(rows(html), 2);
   assert.equal(html.match(/Connected through claude\.ai · verified/g)?.length, 2);
@@ -62,11 +62,12 @@ test("two verified documents at one address are two rows, each saying it is conn
   assert.doesNotMatch(html, /Another app also calls itself/);
 });
 
-test("fourteen registrations of one app nobody verified are one row with their count, and say where they go", async () => {
+test("fourteen registrations share a row with their known host and connection count", async () => {
   const html = await render(unconfirmedClaude(14));
   assert.equal(rows(html), 1);
   assert.match(html, /Connected through claude\.ai · 14 connections/);
-  assert.doesNotMatch(html, /Another app also calls itself|not confirmed|Returns to/);
+  assert.doesNotMatch(html, /· verified|not confirmed/);
+  assert.doesNotMatch(html, /Another app also calls itself/);
 });
 
 test("a same-name registration returning elsewhere gets its own row and the warning; a verified one is unchanged", async () => {
@@ -79,7 +80,7 @@ test("a same-name registration returning elsewhere gets its own row and the warn
   assert.match(html, /Connected through claude\.ai · 3 connections/);
   // Only the one that returns somewhere other than the verified app's address is warned about.
   assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 1);
-  assert.match(html, /Connected through lookalike\.example/);
+  assert.match(html, /Connected through lookalike\.example(?! · verified)/);
   assert.equal(html.match(/Connected through claude\.ai · verified/g)?.length, 1);
 });
 
@@ -122,7 +123,7 @@ test("the data source page previews the three most recent apps and links to the 
   for (const [phrase, sourceCount, listCount] of [
     [/Connected through claude\.ai · verified/g, 2, 2],
     [/Connected through claude\.ai · 14 connections/g, 1, 1],
-    [/Connected through lookalike\.example/g, 0, 1],
+    [/Connected through lookalike\.example(?! · verified)/g, 0, 1],
     [/Another app also calls itself Claude\./g, 0, 1],
   ] as const) {
     assert.equal(source.body.textContent?.match(phrase)?.length ?? 0, sourceCount, String(phrase));

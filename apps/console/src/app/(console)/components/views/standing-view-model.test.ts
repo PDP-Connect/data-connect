@@ -697,11 +697,15 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
+  assert.equal(byId("a9")?.identityTitle, "An app that gave no name.");
   assert.equal(byId("a9")?.href, "/apps/approvals/a9");
   assert.equal(byId("a9")?.who, "After you approve, you go back to tools.example. Approve only if you started this yourself a moment ago.");
-  assert.equal(byId("a8")?.who, "Verified at claude.ai");
+  assert.equal(byId("a8")?.name, "An app that gave no name");
+  assert.equal(byId("a8")?.identityTitle, "An app that gave no name · verified at claude.ai");
+  assert.equal(byId("a8")?.who, null);
   assert.equal(byId("a7")?.name, "Acme Notes");
-  assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
+  assert.equal(byId("a7")?.identityTitle, "Says it is Acme Notes.");
+  assert.match(byId("a7")?.who ?? "", /No address given/);
 });
 
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
@@ -709,7 +713,7 @@ test("a waiting request's app name is shortened when very long and treated as mi
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
   const rows = buildHomeViewModel({ ...(base({ approvals: [long, blank] })), language: "en-US" }).needs;
   const name = (id: string) => rows.find((need) => need.id === `approval:${id}`)?.name ?? "";
-  assert.ok(name("a6").length <= 60 && name("a6").endsWith("…"), `shortened: ${name("a6").length}`);
+  assert.equal(name("a6"), `${"A".repeat(59)}…`);
   assert.equal(name("a5"), "An app that gave no name");
 });
 

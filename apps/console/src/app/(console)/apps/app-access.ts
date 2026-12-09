@@ -3,6 +3,7 @@
 
 import {
   approvalAppName,
+  unknownAppName,
   formatConnectorNameForDisplay,
   formatRelative,
   humanizeFieldLabel,
@@ -26,6 +27,7 @@ export interface AppAccess {
   offset?: number;
   clientIds: string[];
   presentationIdentity?: string;
+  setUpOnServer?: boolean;
   returnsToThisComputer?: boolean;
   /** This group is a list of local sign-ins, not a verified identity or a unit of revocation. */
   localSignIns?: boolean;
@@ -34,8 +36,6 @@ export interface AppAccess {
   hrefId: string;
   lastRead: string | null;
   name: string;
-  /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
-  nameGiven?: boolean;
   neverRead?: boolean;
   pendingId?: string;
   place: string;
@@ -320,7 +320,7 @@ export function appNamesByClientId(
 }
 
 /** The one name every page uses for an app that did not give a usable name. */
-export const UNKNOWN_APP_NAME = "An app that gave no name";
+export const UNKNOWN_APP_NAME = unknownAppName;
 
 /** Never turn a return host or client id into the name an app gave. */
 export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
@@ -390,11 +390,9 @@ export function groupGrantAccessByApp(
     const suppliedName = registration.client_name.trim();
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
-    // A name made from the app's own address is not a name the app gave.
-    const nameGiven = Boolean(name) && registration.client_name_source !== "client_id";
-    const place = registration.returns_to_this_computer
+    const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
       ? "this computer"
-      : registration.return_host ? canonicalHost(registration.return_host) : "no address given";
+      : registration.return_host && registration.return_host_from === "web_redirect" ? canonicalHost(registration.return_host) : "no address given";
     const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
@@ -407,7 +405,6 @@ export function groupGrantAccessByApp(
         hrefId: "",
         lastRead: null,
         name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
-        nameGiven,
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
@@ -606,9 +603,10 @@ export function groupGrantAccessByApp(
       grantIds: [],
       hrefId: request.approval_id,
       name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
-      place: (request.client?.return_host ? canonicalHost(request.client.return_host) : request.client ? null : known?.place) || "no address given",
-      verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
-      verifiedHost: (request.client ? request.client.verified_domain && canonicalHost(request.client.verified_domain) : known?.verifiedHost) || null,
+      place: request.client?.return_host ?? "no address given",
+      verified: Boolean(request.client?.verified_domain),
+      verifiedHost: request.client?.verified_domain ?? null,
+      setUpOnServer: request.client?.set_up_on_server === true,
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
       since: request.created_at,

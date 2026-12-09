@@ -4,8 +4,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -103,13 +103,15 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** How this app identified itself, separate from its name and the Review label. */
+  identityTitle?: string | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
   syncNote: string | null;
-  /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
+  /** The approval destination and safety reminder. */
   who?: string | null;
 }
 
@@ -285,11 +287,12 @@ function approvalRow(
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
 ): HomeNeedItem {
-  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name);
+  const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
+  const identity = pendingClientIdentity(name, approval.client);
   return {
     actionHref: review,
     actionLabel: "Review",
@@ -299,10 +302,11 @@ function approvalRow(
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
+    identityTitle: damaged ? null : identity.title,
     kind: "approval",
     name,
     syncNote: null,
-    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client) : null,
+    who: damaged ? null : [identity.address, identity.warning].filter(Boolean).join(" ") || null,
   };
 }
 

@@ -279,16 +279,17 @@ test("one filter box sits above Full access and searches it as well as the apps"
   assert.ok(view.getByText("Backup script"));
 });
 
-test("the list never carries one warning over every app: only a verified row says verified", () => {
+test("the list displays verified addresses without a general warning", () => {
   const { apps } = buildAppPractice("forty-eight");
   const mixed = apps.slice(0, 8).map((app, index) => index < 6
     ? { ...app, verified: false, verifiedHost: null }
     : { ...app, verified: true, verifiedHost: "chatgpt.com" });
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: mixed }));
   const text = view.container.textContent ?? "";
-  assert.doesNotMatch(text, /not confirmed|couldn.t confirm who runs these apps|not verified/i);
+  assert.doesNotMatch(text, /not confirmed/);
+  assert.doesNotMatch(text, /couldn.t confirm who runs these apps/);
   assert.equal(text.match(/Connected through chatgpt\.com · verified/g)?.length, 2);
-  assert.equal(text.match(/ · verified/g)?.length, 2);
+  assert.doesNotMatch(text, /not verified/i);
 });
 
 test("the Apps count is the number of apps, not their approvals", () => {

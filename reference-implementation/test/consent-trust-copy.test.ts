@@ -23,7 +23,8 @@ test("server approval headings and identity shorten a 500-character app name", (
     const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
     const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
     assert.ok(html.includes(`<h1><bdi>${shortened}</bdi> wants to read`));
-    assert.ok(html.includes(`<p><bdi>${shortened}</bdi></p>`));
+    assert.ok(html.includes(`<p><bdi>`));
+    assert.match(html, new RegExp(shortened + "(?: · verified at example.com|\\.)</bdi></p>"));
     assert.ok(!html.includes("W".repeat(60)));
   }
 });
@@ -51,32 +52,26 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
     } as never, ui, { client });
     for (const html of [single, picker]) {
       if (verified) {
-        assert.match(html, /Verified(<\/span>)? at /);
+        assert.match(html, /· verified at example\.com/);
       } else {
         assert.equal(html.split(unverifiedAppWarning).length, 2);
         assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
         const identity = single.match(/<section class="hosted-ui-surface hosted-ui-consent-identity">[\s\S]*?<\/section>/)?.[0];
         assert.ok(identity, "the approval contains an app identity section");
-        assert.match(identity, /Says it is [^<]*\. After you approve, you go back to client\.example\./);
+        assert.match(identity, /After you approve, you go back to client\.example\./);
         assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the identity keeps exactly one verification warning beside the return host");
       }
-      assert.doesNotMatch(html, /Set up on this server/);
+      assert.doesNotMatch(html, /set up on this server/);
     }
   });
 }
-
-test("a return to this computer says where the browser goes, not where the app runs", () => {
-  const html = renderPendingGrantConsentHtml({ returnHost: "127.0.0.1:17912", request: { client: operatorClient, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } } as never, "request", null, "csrf", "DataConnect", ui);
-  assert.match(html, /After you approve, you come back to this computer\./);
-  assert.doesNotMatch(html, /runs on this computer/);
-});
 
 test("a metadata-document app without its own name keeps the missing-name notice when an operator name is not displayed", () => {
   const client = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document" };
   const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: client.client_id, client_name: "Operator-approved name" }] });
   const display = buildConsentClientDisplay(client, ui, config);
   assert.notEqual(display.displayName, "Operator-approved name");
-  assert.equal(display.nameNotice, "An app that gave no name.");
+  assert.equal(display.nameNotice, "This app did not provide a name.");
 });
 
 test("operator approval does not verify a client's displayed domain", () => {
@@ -86,14 +81,33 @@ test("operator approval does not verify a client's displayed domain", () => {
   assert.equal(client.domainLabel, "operator.example");
   assert.equal(client.verifiedDomain, null);
   const html = renderSingleConsentIdentity(client, ui, "");
-  assert.match(html, /Set up on this server/);
-  assert.doesNotMatch(html, /Verified at /);
+  assert.match(html, /set up on this server/);
+  assert.doesNotMatch(html, /· verified at example\.com/);
 });
 
-test("a URL client that has no domain verification is not described as verified", () => {
+test("a client ID URL does not stand in for an unknown callback", () => {
   const client = { ...operatorClient, client_id: "https://unverified.example/client" };
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-  assert.match(html, /class="hosted-ui-client-trust"><bdi>(Says it is|An app that gave no name\.)/);
-  assert.doesNotMatch(html, /Verified at |Set up on this server/);
+  assert.match(html, /class="hosted-ui-client-trust"><bdi>No address given<\/bdi>/);
+  assert.doesNotMatch(html, /verified at|set up on this server|unverified\.example/);
+});
+
+
+test("the hosted approval names the selected return host, including loopback, and distinguishes server setup", async () => {
+  const caps = { listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [] } as never;
+  const redirects = ["https://unused.example/callback", "https://chosen.example/callback", "http://127.0.0.1:9000/callback"];
+  const render = (redirect_uri: string, client: typeof operatorClient | typeof domainClient) =>
+    renderHostedMcpSourceSelection("owner", { redirect_uri }, "csrf", "DataConnect", caps, ui, { client, registeredRedirectUris: redirects });
+  const publicHtml = await render(redirects[1]!, operatorClient);
+  assert.match(publicHtml, /Says it is Self-reported name\./);
+  assert.match(publicHtml, /After you approve, you go back to chosen\.example\./);
+  assert.doesNotMatch(publicHtml, /unused\.example/);
+  const local = await render(redirects[2]!, operatorClient);
+  assert.match(local, /It runs on this computer\./);
+  assert.match(local, /Approve only if you started this yourself a moment ago\./);
+  const localDocument = { ...domainClient, set_up_on_server: true };
+  const configured = await render(redirects[1]!, localDocument);
+  assert.match(configured, /Example · set up on this server/);
+  assert.doesNotMatch(configured, /Approve only if/);
 });

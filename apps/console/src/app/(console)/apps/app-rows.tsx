@@ -5,8 +5,9 @@ import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
-import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
-import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine } from "./app-access-words.ts";
+import { type AppAccess, formatAppLastRead } from "./app-access.ts";
+import { appNameSharedLine, localAppName } from "@pdpp/display";
+import { appAccessEndingSoon, appIdentityLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -32,18 +33,14 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
   return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
 }
 
-/** The second line of an app's row, wherever apps are listed: only a name that passes for a verified app's gets the attention mark. */
+/** Add the name-conflict warning to an app row. */
 export function appSecondLine(
-  app: Pick<AppAccess, "name" | "sharesName" | "state" | "verified">,
+  app: Pick<AppAccess, "name" | "sharesName" | "state">,
   detail: string
 ): ReactNode {
-  if (app.state !== "reading" || app.verified) return detail;
-  return (
-    <span>
-      {detail}
-      {app.sharesName ? <> <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark></> : null}
-    </span>
-  );
+  if (app.state !== "reading") return detail;
+  if (!app.sharesName) return detail || null;
+  return <span>{detail} <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark></span>;
 }
 
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
@@ -53,18 +50,18 @@ export function appRowData(
 ): ListRowData {
   const { clock, demo, language = "en-US", now, stopped = false, presentation } = options;
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
-  if (app.localSignIns && app.state === "reading" && !stopped) {
-    const count = appActiveConnections(app).length;
+  const local = !app.verifiedHost && app.place === "this computer";
+  if (local && app.state === "reading" && !stopped) {
     return {
-      id: app.hrefId, title: `${app.name} on this computer`,
-      ...(count > 1 ? { second: appConnectionsLine(count) } : {}),
+      id: app.hrefId, title: localAppName(app.name),
+      second: appSecondLine(app, appIdentityLine(app)),
       href, label: "app",
     };
   }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
   const detail = [
-    appOriginLine(app),
+    appIdentityLine(app),
     appLastReadPhrase(grouped ?? app, now),
     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
     grouped ? "" : appAccessEndingSoon(app, clock, now, language),

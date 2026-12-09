@@ -1,13 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalReturnTo, approvalSaysName, approvalVerifiedLine, unverifiedAppWarning } from "@pdpp/display";
+import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
-import { appActiveConnections, appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
@@ -38,73 +38,21 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
     });
 }
 
-/**
- * The address part of an app's row, first match: "Connected through <host> · verified" for an app DataConnect checked;
- * "Connected through <host>" for one that gave a public address (with "· <n> connections" when several registrations
- * are live); "<n> connections" alone for an app on this computer; "No address given" when it gave none.
- */
-export function appOriginLine(app: Pick<AppAccess, "connections" | "place" | "state" | "verifiedHost">): string {
-  if (app.verifiedHost) return `Connected through ${app.verifiedHost} · verified`;
-  if (app.state !== "reading") return "";
-  const joined = appActiveConnections(app).length;
-  const address =
-    app.place === "this computer" ? "" : !app.place || app.place === "no address given" ? "No address given" : `Connected through ${app.place}`;
-  return [address, joined > 1 ? appConnectionsLine(joined) : ""].filter(Boolean).join(" · ");
+export function knownAppPlace(place: string | null | undefined): string | null {
+  return place && place !== "no address given" ? place : null;
 }
 
-/** A row that joins several registrations of one app says how many. */
-export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connections`;
+export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "verifiedHost">): string {
+  return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-/**
- * The one sentence under an app's title: what was checked, or what the app said about itself and which address the
- * browser returns to after approval. It never says who runs the app or where its data goes: neither is known.
- */
-export function appIdentitySentence(
-  app: Pick<AppAccess, "localSignIns" | "nameGiven" | "place" | "returnsToVerifiedOrigin" | "verified" | "verifiedHost">
-): string {
-  if (app.verified && app.verifiedHost) return `DataConnect checked this app’s details at ${app.verifiedHost}.`;
-  if (app.returnsToVerifiedOrigin) return `After you approve, the browser returns to ${app.place}.`;
-  const named = app.nameGiven !== false;
-  const care = app.place === "this computer" && app.localSignIns
-    ? "If you don’t recognize a connection, remove it below."
-    : "If you don’t recognize it, remove its access.";
-  if (!app.place || app.place === "no address given") {
-    return `${named ? "This app gave its own name and no address." : "This app gave no name and no address."} ${care}`;
-  }
-  const returns = app.place === "this computer" ? "this computer" : app.place;
-  return `${named ? "This app gave its own name." : "This app gave no name."} After you approve, the browser returns to ${returns}. ${care}`;
-}
-
-/** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */
-export function appNameSharedLine(name: string): string {
-  return `Another app also calls itself ${name}.`;
-}
-
-/** Where a waiting request sends you after approval, in the approval page's words. */
-function waitingReturnSentence(place: string): string {
-  if (place === "this computer") return approvalReturnTo("localhost");
-  return !place || place === "no address given" ? "" : approvalReturnTo(place);
-}
-
-/** A waiting request as it describes itself: verified, or what the app says and where approval leads. */
-export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
-  if (app.verified) {
-    return `${app.name} · verified at ${app.place}`;
-  }
-  const says = approvalSaysName(app.name, app.name !== UNKNOWN_APP_NAME);
-  return [says, waitingReturnSentence(app.place), unverifiedAppWarning].filter(Boolean).join(" ");
-}
-
-/**
- * Who a waiting request comes from, for an app that gave no name: the domain
- * DataConnect verified, else where approval sends you, then the one line that asks for care.
- * The home notice says this. When the app registered is in the approval's technical details.
- */
-export function pendingClientLine(client: PendingApprovalClient | null | undefined): string {
-  if (client?.verified_domain) return approvalVerifiedLine(client.verified_domain);
-  return [client?.return_host ? approvalReturnTo(client.return_host) : "", unverifiedAppWarning].filter(Boolean).join(" ");
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined) {
+  return approvalIdentity({
+    name,
+    verifiedHost: client?.verified_domain ?? null,
+    setUpOnServer: client?.set_up_on_server === true,
+    returnHost: client?.return_host ?? null,
+  });
 }
 
 export function appReadableSourceCount(count: number): string {

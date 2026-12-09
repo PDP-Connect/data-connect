@@ -31,8 +31,9 @@ test("browse badge batches declarations and counts once across many partitions",
     db.prepare(`INSERT INTO connector_instances(connector_instance_id,owner_subject_id,connector_id,display_name,
       source_kind,source_binding_key,created_at,updated_at) VALUES(?,?,'source','Source','account',?,?,?)`)
       .run("other-connection", "unrelated-person", "other", stamp, stamp);
-    const insert = db.prepare(`INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at)
-      VALUES('source',?,?,?,?,?)`);
+    // first_copied_at as a copy made today writes it: these rows declare no event time.
+    const insert = db.prepare(`INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at,first_copied_at)
+      SELECT 'source',?,?,?,?,copied.at,copied.at FROM (SELECT ? AS at) AS copied`);
     for (const stream of streams) {
       insert.run("owner-connection", stream.name, "valid", '{"total":0}', stamp);
       insert.run("owner-connection", stream.name, "blank", '{"total":null}', stamp);
@@ -94,8 +95,8 @@ test("Postgres: listing partitions returns the declarations in one statement and
       `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
        VALUES ($1, $2, 'source', 'Source', 'account', $3, $4, $4)`, [id, person.personId, binding, stamp]);
     const record = (id: string, stream: string, key: string, data: string) => postgresQuery(
-      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
-       VALUES ('source', $1, $2, $3, $4::jsonb, $5, $3)`, [id, stream, key, data, stamp]);
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, first_copied_at, primary_key_text)
+       VALUES ('source', $1, $2, $3, $4::jsonb, $5, $5, $3)`, [id, stream, key, data, stamp]);
     await instance("owner-connection", "owner");
     await record("owner-connection", "bucket", "valid", '{"total":0}');
     await record("owner-connection", "bucket", "blank", '{"total":null}');
