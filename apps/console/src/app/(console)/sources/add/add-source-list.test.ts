@@ -363,14 +363,13 @@ test("flat same-name rows expose different way descriptions and accessible link 
   assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
 });
 
-test("a row's action may shrink and wrap inside the row, so it keeps its gap on a phone", () => {
+test("the existing-account action uses the wrapping trailing link on a phone", (t) => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
-  assert.match(html, /<li[^>]*class="break-inside-avoid rr-g-add-way"/);
+  const dom = new JSDOM(html);
+  t.after(() => dom.window.close());
+  const action = dom.window.document.querySelector('[data-testid="add-source-row-chase"] .rr-g-add-way > .rr-g-row__trail > a');
+  assert.equal(action?.textContent, "Add another account");
   const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
-  const rule = css.match(/\.rr-g-add-way \.rr-g-row__action \{([^}]*)\}/)?.[1] ?? "";
-  assert.match(rule, /flex:\s*0 1 auto/);
-  assert.match(rule, /max-width:\s*45%/);
-  assert.match(rule, /min-width:\s*0/);
-  // The shared row grammar keeps its own rule for every other list.
-  assert.match(css, /\.rr-g-row__action \{[^}]*flex:\s*none/);
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
+  assert.match(css, /\.rr-g-add-way > \.rr-g-row__trail > a \{[^}]*white-space:\s*normal/);
 });

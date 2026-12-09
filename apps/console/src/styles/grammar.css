@@ -555,17 +555,6 @@ button.rr-g-row:hover {
 .rr-g-row__action > * {
   pointer-events: auto;
 }
-/* Add a data source: an action with a longer label ("Add another account") may shrink and wrap inside the
-   row, so on a phone it keeps its gap from the text beside it and never pushes past the page inset. */
-.rr-g-add-way .rr-g-row__action {
-  flex: 0 1 auto;
-  max-width: 45%;
-  min-width: 0;
-}
-.rr-g-add-way .rr-g-row__action > * {
-  text-align: end;
-  overflow-wrap: anywhere;
-}
 @media (hover: hover) and (pointer: fine) {
 .rr-g-row--split:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
@@ -1039,6 +1028,14 @@ button.rr-g-chip:focus-visible {
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
+  .rr-g-row.rr-g-add-way[data-mark] {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);
+  }
+  .rr-g-add-way > .rr-g-row__trail > a {
+    min-width: 0;
+    text-align: end;
+    white-space: normal;
+  }
   .rr-g-record-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
