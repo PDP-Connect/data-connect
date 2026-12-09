@@ -7,7 +7,7 @@
 #
 # Keep the dependency/reference stages in sync with deploy/docker/Dockerfile —
 # see that file's own header comment for the full pdpp -> data-connect path
-# translation (npm workspaces here, not pnpm; reference-implementation/vendor/*
+# translation (pnpm workspaces; reference-implementation/vendor/*
 # instead of packages/*).
 
 ARG NODE_VERSION=24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
@@ -24,10 +24,18 @@ RUN apt-get update \
 
 FROM base AS deps
 
+# pnpm comes from Corepack at the version the root package.json pins in
+# "packageManager", so the image and CI install with the same pnpm. This lives
+# in `deps`, not `base`, so the browser layers do not rebuild when only
+# package.json changes.
+COPY package.json /tmp/package-manager/package.json
+RUN cd /tmp/package-manager && corepack enable && pnpm --version \
+  && rm -rf /tmp/package-manager
+
 ENV PATCHRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
-COPY package.json package-lock.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/collector-runtime/package.json packages/collector-runtime/package.json
 COPY packages/connector-protocol/package.json packages/connector-protocol/package.json
 COPY packages/local-collector/package.json packages/local-collector/package.json
@@ -44,7 +52,7 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # reference-implementation depends on @pdpp/reference-contract and
 # @pdpp/polyfill-connectors via `file:./vendor/*.tgz` (Move B's interim,
 # pre-registry-publish pin — see reference-implementation/vendor/README.md).
-# npm resolves and unpacks these tarballs during install, so they must be
+# pnpm resolves and unpacks these tarballs during install, so they must be
 # present before the manifest-only install below runs.
 COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
 # The root devDependency data-connectors-legacy-installer is a vendored
@@ -52,13 +60,12 @@ COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
 # below resolves it, so it must be present too.
 COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
 
-# --allow-git=all: this repo declares a git-sourced devDependency
-# (@opendatalabs/data-connectors-tools); the manifest-only tree above is
-# enough for npm to resolve it. --ignore-scripts here for the same reason as
-# the Patchright env vars: native rebuilds happen explicitly below, after the
-# full source tree exists, not against a manifest-only skeleton.
-RUN npm install --allow-git=all --ignore-scripts \
-  && npm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
+# --frozen-lockfile installs exactly what pnpm-lock.yaml records, including
+# devDependencies (the git-sourced @opendatalabs/data-connectors-tools).
+# --ignore-scripts here for the same reason as the Patchright env vars: native
+# rebuilds happen explicitly below, not against a manifest-only skeleton.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+  && pnpm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
 
 FROM deps AS source
 
@@ -69,9 +76,10 @@ COPY . .
 # build script builds cli first, but not read-core, so that one needs its own
 # explicit build step. See deploy/docker/Dockerfile's own `source` stage for
 # the confirmed-live crash this avoids.
-RUN npm run build --workspace=packages/connector-protocol --workspace=packages/collector-runtime \
-  && npm run build --workspace=reference-implementation/vendor/read-core \
-  && npm run build --workspace=reference-implementation/vendor/mcp-server
+RUN pnpm --dir packages/connector-protocol run build \
+  && pnpm --dir packages/collector-runtime run build \
+  && pnpm --dir reference-implementation/vendor/read-core run build \
+  && pnpm --dir reference-implementation/vendor/mcp-server run build
 
 FROM base AS reference
 

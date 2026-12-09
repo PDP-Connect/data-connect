@@ -636,12 +636,23 @@ export function sourceSetupCardModel(
       (entry.registrationStatus !== "registered" &&
         (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
   const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
-  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  const installedStateUnknown = lifecycle?.installedStateUnknown === true;
+  const packageModel = lifecycle && !noSetupPath && !installedStateUnknown
+    ? connectorInstallRowModel(entry, lifecycle)
+    : null;
   const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
     ? { ...packageModel, action: null }
     : packageModel;
-  const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
-  const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
+  // A registered setup route (or a manifest-only route with no package offer) has its own evidence.
+  // Keep it usable, but do not infer any package action from the missing status list.
+  const knownSetupAction = installedStateUnknown && (entry.registrationStatus === "registered" || !target)
+    ? sourceSetupCardAction(entry, null, false)
+    : null;
+  const packageAvailabilityUnknown = !noSetupPath && (installedStateUnknown
+    ? knownSetupAction === null
+    : catalogTransientlyUnavailable && !lifecycle?.installed);
+  const setupAction = knownSetupAction ??
+    sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
   const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);
   const packageInstalled =
     installModel?.activationState === "active" || installModel?.activationState === "update_available";

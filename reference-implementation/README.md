@@ -309,8 +309,8 @@ once. The deployment diagnostics say when the next attempt is.
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
 
 ```
-npm run build:relation-key-indexes --workspace=reference-implementation                    # report only
-npm run build:relation-key-indexes --workspace=reference-implementation -- --apply [--field=message_id] [--data-dir=<path on the database volume>]
+pnpm --dir reference-implementation run build:relation-key-indexes                    # report only
+pnpm --dir reference-implementation run build:relation-key-indexes --apply [--field=message_id] [--data-dir=<path on the database volume>]
 ```
 
 It is the same builder, so it has the same guarantees; the default run changes nothing and prints what is missing, the
@@ -603,13 +603,14 @@ metadata, device verification URLs, and PAR authorization URLs.
 The reference server imports built output from the `@pdpp/connector-protocol`
 and `@pdpp/collector-runtime` workspace packages
 (`packages/connector-protocol`, `packages/collector-runtime`). A root-level
-`npm install` builds both automatically via their `prepare` scripts — if you
+`pnpm install` builds both automatically via their `prepare` scripts — if you
 ever see `ERR_MODULE_NOT_FOUND` for one of those packages' `dist/` files (for
-example after `npm install --workspace=<something>` instead of a plain
-`npm install` at the repo root), rebuild them directly:
+example after a partial install instead of a plain
+`pnpm install` at the repo root), rebuild them directly:
 
 ```bash
-npm run build --workspace=packages/connector-protocol --workspace=packages/collector-runtime
+pnpm --dir ../packages/connector-protocol run build
+pnpm --dir ../packages/collector-runtime run build
 ```
 
 Run the server:
