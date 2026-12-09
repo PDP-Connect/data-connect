@@ -32,7 +32,7 @@ export type AutoUpdatePhaseName =
   | "verifying-rollback-sync";
 
 export interface HeldUpdate {
-  readonly at: string;
+  readonly at: string | null;
   readonly digest: string;
   /** Legacy rows without a base are reclassified on the next unattended round. */
   readonly fromDigest?: string;
@@ -100,7 +100,7 @@ export interface ConnectorAutoUpdateState {
   /** A first sync failed after an update and rollback itself failed: that update may be the cause. */
   maybeCause?: { readonly at: string; readonly digest: string; /** As on `SkippedDigest`: whose sync failed. */ readonly ownerSubjectIds?: readonly string[] } | undefined;
   /** Reconciliation found state it could not place. No unattended swap happens for this connector until the owner updates by hand. */
-  blocked?: { readonly at: string; readonly reason: string } | undefined;
+  blocked?: { readonly at: string | null; readonly reason: string } | undefined;
   phase?: AutoUpdatePhase | undefined;
   /** The previous-install history row: the install the last swap replaced. Rollback restores it. */
   previous?: ConnectorInstallRecord | undefined;
@@ -178,8 +178,9 @@ const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text: Validator = (value) => typeof value === "string" && value.trim() !== "";
 const date: Validator = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
-// Holds and blocks record when the server made its decision, so their times must name an instant.
-const decisionTime: Validator = (value) => typeof value === "string" && readStoredTime(value).kind === "instant";
+// These dates describe a decision; they are not evidence that a hold or block exists.
+const decisionTime = (value: unknown): string | null =>
+  typeof value === "string" && readStoredTime(value).kind === "instant" ? value : null;
 const digest: Validator = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
 const bool: Validator = (value) => typeof value === "boolean";
 const count: Validator = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -199,12 +200,12 @@ const previousRecord = fields({
   tier: versionString, version: versionString,
 });
 const causeFields = { at: date, digest };
-const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
+const candidateFields = { digest, fromDigest: optional(digest), version: versionString };
 const connectorFields: Readonly<Record<string, Validator>> = {
   attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(date) }))),
-  blocked: optional(fields({ at: decisionTime, reason: text })),
-  failedAttempt: optional(fields(candidateFields)),
-  held: optional(fields({ ...candidateFields, at: decisionTime, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
+  blocked: optional(fields({ reason: text })),
+  failedAttempt: optional(fields({ ...candidateFields, at: date })),
+  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
   intent: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
@@ -243,7 +244,10 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
   if (!Object.keys(value).every((field) => Object.hasOwn(connectorFields, field) && connectorFields[field]?.(value[field]))) {
     throw new AutoUpdateStateUnreadableError(key);
   }
-  return value as ConnectorAutoUpdateState;
+  const state = value as ConnectorAutoUpdateState;
+  if (state.blocked) state.blocked = { ...state.blocked, at: decisionTime(state.blocked.at) };
+  if (state.held) state.held = { ...state.held, at: decisionTime(state.held.at) };
+  return state;
 }
 
 function createStore(rows: RowBackend): AutoUpdateStateStore {

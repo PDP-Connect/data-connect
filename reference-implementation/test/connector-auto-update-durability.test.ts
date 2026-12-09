@@ -28,6 +28,7 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
+import { readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 
 type Manifest = Parameters<RegisterInstalledManifest>[0];
@@ -71,7 +72,7 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row 
   }
 });
 
-test("SQLite: impossible held and blocked times make only their rows unreadable", async () => {
+test("SQLite: holds and blocks with unreadable dates stay visible and can be cleared", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-strict-time-"));
   initDb(join(dir, "pdpp.sqlite"));
   try {
@@ -83,19 +84,28 @@ test("SQLite: impossible held and blocked times make only their rows unreadable"
     const validId = "strict_times";
     const heldId = `${validId}_held`;
     const blockedId = `${validId}_blocked`;
+    const wallId = `${validId}_wall`;
     assert.equal(await store.compareAndWrite(validId, 0, { held, blocked }), true);
     assert.equal(await store.compareAndWrite(heldId, 0, { held: { ...held, at: bad } }), true);
     assert.equal(await store.compareAndWrite(blockedId, 0, { blocked: { ...blocked, at: bad } }), true);
+    assert.equal(await store.compareAndWrite(wallId, 0, { held: { ...held, at: "2026-12-05T09:00:00" } }), true);
     const reopened = createDbAutoUpdateStateStore();
     assert.deepEqual(await reopened.connector(validId), { held, blocked });
-    await Promise.all([
-      assert.rejects(reopened.connector(heldId), AutoUpdateStateUnreadableError),
-      assert.rejects(reopened.connector(blockedId), AutoUpdateStateUnreadableError),
-    ]);
     const states = await reopened.all();
     assert.deepEqual(states[validId], { held, blocked });
-    assert.equal(states[heldId], undefined);
-    assert.equal(states[blockedId], undefined);
+    assert.deepEqual(states[heldId], { held: { ...held, at: null } });
+    assert.deepEqual(states[blockedId], { blocked: { ...blocked, at: null } });
+    assert.deepEqual(states[wallId], { held: { ...held, at: null } });
+    const projection = await readAutoUpdateRoute(reopened);
+    assert.equal(projection[validId]?.held?.at, good);
+    assert.equal(projection[heldId]?.held?.at, null);
+    assert.equal(projection[heldId]?.held?.digest, held.digest);
+    assert.equal(projection[wallId]?.held?.at, null);
+    assert.equal(projection[blockedId]?.blocked?.at, null);
+    await reopened.mutate(heldId, () => undefined);
+    await reopened.mutate(blockedId, () => undefined);
+    assert.equal((await reopened.all())[heldId], undefined);
+    assert.equal((await reopened.all())[blockedId], undefined);
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
@@ -253,25 +263,30 @@ test("SQLite: a run the controller refused before launch is stored as that and i
     const id = String(manifest.connector_key);
     const now = "2026-12-08T00:00:00.000Z";
     const db = getDb();
-    for (const inst of ["cin_refused", "cin_failed"]) {
+    for (const inst of ["cin_refused", "cin_failed", "cin_changed"]) {
       db.prepare(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name,
         source_kind, source_binding_key, created_at, updated_at) VALUES(?, 'owner', ?, 'Amazon', 'account', ?, ?, ?)`)
         .run(inst, id, inst, now, now);
     }
     const events = [
+      ...succeededRunEvents({ at: "2026-12-07T23:00:00.000Z", connectorId: id, instanceId: "cin_changed", runId: "run_before_change" }),
+      ...launchFailureEvents({ at: "2026-12-08T01:15:00.000Z", connectorId: id, instanceId: "cin_changed", refused: "implementation-changed", runId: "run_changed" }),
+      ...succeededRunEvents({ at: "2026-12-08T04:00:00.000Z", connectorId: id, instanceId: "cin_changed", runId: "run_after_change" }),
       ...launchFailureEvents({ at: "2026-12-08T01:00:00.000Z", connectorId: id, instanceId: "cin_refused", refused: true, runId: "run_refused" }),
       ...launchFailureEvents({ at: "2026-12-08T01:30:00.000Z", connectorId: id, instanceId: "cin_failed", refused: false, runId: "run_launch_failed" }),
       ...succeededRunEvents({ at: "2026-12-08T03:00:00.000Z", connectorId: id, instanceId: "cin_refused", runId: "run_good_after_refusal" }),
       ...succeededRunEvents({ at: "2026-12-08T03:00:00.000Z", connectorId: id, instanceId: "cin_failed", runId: "run_good_after_failure" }),
     ];
     for (const event of events) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), event);
-    const stored = db.prepare("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id IN ('run_refused', 'run_launch_failed') ORDER BY run_id").all() as { run_id: string; status: string; terminal_reason: string | null }[];
-    assert.deepEqual(stored.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_launch_failed", "failed", "launch_failed"], ["run_refused", "failed", "refused_before_launch"]]);
+    const stored = db.prepare("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id IN ('run_refused', 'run_launch_failed', 'run_changed') ORDER BY run_id").all() as { run_id: string; status: string; terminal_reason: string | null }[];
+    assert.deepEqual(stored.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_changed", "failed", "implementation_changed_before_launch"], ["run_launch_failed", "failed", "launch_failed"], ["run_refused", "failed", "refused_before_launch"]]);
+    const beforeSwap = await settledRunsOfConnector(id, null, { before: "2026-12-08T01:20:00.000Z" });
+    assert.equal(beforeSwap.find(({ sourceId }) => sourceId === "cin_changed")?.runId, "run_before_change");
     const assertFirstRuns = async () => {
       const first = await settledRunsOfConnector(id, now);
       assert.deepEqual(
         first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
-        [["cin_failed", "run_launch_failed", "failed"], ["cin_refused", "run_good_after_refusal", "succeeded"]],
+        [["cin_changed", "run_after_change", "succeeded"], ["cin_failed", "run_launch_failed", "failed"], ["cin_refused", "run_good_after_refusal", "succeeded"]],
         "only the exact refusal is skipped; the failed launch is still the first run"
       );
     };

@@ -5,7 +5,7 @@
  * The SQL of automatic connector updates: the versioned state rows, the settled runs that are evidence for a release,
  * and the owners of sources. SQLite and PostgreSQL answer the same questions here; callers never run SQL.
  */
-import { RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../../lib/run-refusals.ts";
+import { RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../../lib/run-refusals.ts";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
@@ -128,6 +128,7 @@ export async function settledRunRowsOfConnector(
     // even though its first sync could not launch. Do not use it as a pre-swap baseline.
     ...(sinceIso === null ? ["connector_install_invalid", "connector_not_installed"] : []),
     "run_cancelled_before_launch", "owner_cancelled", RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE,
+    RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH,
   ].map((value) => `'${value}'`).join(", ");
   const excluded = `COALESCE(rh.failure_reason, '') NOT IN (${refusalCodes})
         AND COALESCE(rh.terminal_reason, '') NOT IN (${refusalCodes})`;
