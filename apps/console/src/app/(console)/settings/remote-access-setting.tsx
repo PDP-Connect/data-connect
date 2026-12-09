@@ -54,7 +54,7 @@ import {
   type WayRow,
 } from "./remote-access-view.ts";
 import { StayOnNoticeView } from "./stay-on-notice.tsx";
-import { stayOnOf } from "./stay-on-status.ts";
+import { stayOnOf, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
 
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
@@ -114,6 +114,7 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
               <p className="rr-g-text-body font-medium">{way.name}</p>
               {way.description ? <p className="rr-g-text-body text-muted-foreground">{way.description}</p> : null}
               {way.needs ? <p className="rr-g-text-body text-muted-foreground">{way.needs}</p> : null}
+              <p className="rr-g-text-body text-muted-foreground [overflow-wrap:anywhere]">Who can read your traffic: {way.readers}</p>
               {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
             </div>
             <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone="filled" type="button">
@@ -258,6 +259,15 @@ export function RemoteAccessSetting({
     };
   }, [read]);
 
+  const validUntil = answer?.route?.address?.validUntil;
+  useEffect(() => {
+    const expiresAt = validUntil ? Date.parse(validUntil) : Number.NaN;
+    const remaining = expiresAt - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return;
+    const timer = setTimeout(() => setReadAt(Date.now()), remaining);
+    return () => clearTimeout(timer);
+  }, [validUntil]);
+
   const reportedPlatform = capabilities["host.platform"];
   const reportedName =
     reportedPlatform?.known === true && typeof reportedPlatform.value === "string" && reportedPlatform.value !== "" ? reportedPlatform.value : null;
@@ -325,6 +335,11 @@ export function RemoteAccessSetting({
   const turnOn = (way: WayRow) =>
     change(async () => {
       adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+      await refresh();
+    });
+  const turnOnAgain = (revision: number) =>
+    change(async () => {
+      adopt(await send<RouteSnapshot>("/start", { retryRevision: revision }));
       await refresh();
     });
   const answerStep = (step: RouteStep, given: GivenAnswer) =>
@@ -410,6 +425,7 @@ export function RemoteAccessSetting({
   const stayOn = answer?.stayOn ?? null;
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
+  const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
 
   const turnOffButton = (
     <div className="flex flex-wrap gap-3">
@@ -464,6 +480,13 @@ export function RemoteAccessSetting({
             <StatusRow headline={view.headline} />
             <div className="grid gap-3 py-3">
               <p className="rr-g-text-body">{view.words}</p>
+              {!view.retrying && retryRevision !== null ? (
+                <div>
+                  <Button disabled={waiting} onClick={() => turnOnAgain(retryRevision)} tone="filled" type="button">
+                    {TURN_ON_AGAIN}
+                  </Button>
+                </div>
+              ) : null}
               {turnOffButton}
             </div>
           </section>

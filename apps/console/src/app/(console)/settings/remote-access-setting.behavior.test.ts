@@ -147,6 +147,34 @@ test("Off lists the ways as the server gave them, and Turn on sends the chosen w
   );
 });
 
+test("who can read traffic is visible before the owner turns on a way", async () => {
+  const reader = "The recipient organization managing this connection and the systems it uses";
+  const metadataReader = "The relay operator handling connection details";
+  const disclosure = {
+    address: { canChange: true, conditions: [], ports: null, scope: "public", stability: "ephemeral" },
+    cost: { kind: "free", summary: "Free" },
+    reach: "internet",
+    tlsEndsAt: "unknown",
+    transport: "https",
+  } satisfies Omit<NonNullable<ReturnType<typeof way>["disclosures"]>, "readers">;
+  await withScreen({
+    "/state": stateOf(null),
+    "/ways": waysOf(
+      way("first:session", "First", { disclosures: { ...disclosure, readers: { provider: true, others: [reader], metadata: [metadataReader] } } }),
+      way("second:session", "Second", { disclosures: { ...disclosure, readers: { provider: null, others: [], metadata: [] } } }),
+      way("third:session", "Third", { disclosures: { ...disclosure, readers: { provider: false, others: [], metadata: [] } } })
+    ),
+  }, async ({ container, count }) => {
+    const rows = [...container.querySelectorAll("fieldset [aria-label^='Turn on']")].map((button) => button.parentElement?.textContent ?? "");
+    assert.match(rows[0]!, /Who can read your traffic: This service/u);
+    assert.ok(rows[0]!.includes(reader));
+    assert.ok(rows[0]!.includes(metadataReader), "declared connection-detail readers remain visible too");
+    assert.match(rows[1]!, /Who can read your traffic: Not known/u);
+    assert.match(rows[2]!, /Who can read your traffic: No one else/u);
+    assert.equal(count("/start"), 0);
+  });
+});
+
 test("Off reads the ways once, not on the poll, and again only when the owner asks", async () => {
   await withScreen({ "/state": stateOf(null) }, async ({ count, press }) => {
     assert.equal(count("/ways"), 1);
@@ -364,6 +392,24 @@ test("down shows the library's words and keeps Turn off", async () => {
   await withScreen({ "/state": stateOf(route) }, async ({ text, has }) => {
     assert.match(text(), /The computer slept\. DataConnect is turning the address back on\./u);
     assert.ok(has("Turn off"));
+    assert.equal(has("Turn on again"), false);
+  });
+});
+
+test("when retries stop, Turn on again uses the current choice without turning it off first", async () => {
+  let route = snapshot({
+    down: { cause: "provider", retrying: false, since: null, words: "The service did not respond." },
+    intent: "on", revision: 4, status: "down",
+  });
+  await withScreen({
+    "/state": () => stateOf(route),
+    "/start": () => { route = onAt("https://restored.example.test"); return ok(route); },
+  }, async ({ calls, count, has, press, text }) => {
+    assert.ok(has("Turn off"));
+    await press("Turn on again");
+    assert.deepEqual(calls.find((call) => call.url === "/start")?.body, { retryRevision: 4 });
+    assert.equal(count("/stop"), 0);
+    assert.match(text(), /restored\.example\.test/u);
   });
 });
 

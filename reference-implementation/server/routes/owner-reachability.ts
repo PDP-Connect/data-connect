@@ -166,6 +166,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   get("/ways", async () => service().ways());
   post("/start", async (request) => {
     const input = body(request);
+    if (input.retryRevision !== undefined) return service().retry(input.retryRevision);
     return service().start({ need: input.need, way: input.way });
   });
   post("/answer", async (request) => service().answer(body(request)));

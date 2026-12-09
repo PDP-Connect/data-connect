@@ -39,8 +39,7 @@ const originOf = (url: string) => URL.parse(url)?.origin ?? url;
  */
 export function provenOn(snapshot: RouteSnapshot | null, now = Date.now()): boolean {
   if (snapshot?.status !== "on" || !snapshot.address) return false;
-  const until = snapshot.address.validUntil ? Date.parse(snapshot.address.validUntil) : Number.NaN;
-  return !Number.isFinite(until) || until > now;
+  return Date.parse(snapshot.address.validUntil) > now;
 }
 
 export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemory, now = Date.now()): StayOnStatus {
@@ -50,12 +49,18 @@ export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemo
   if (snapshot.intent === "off" || snapshot.status === "stopping") return { routeId, state: "off" };
   switch (snapshot.status) {
     case "on": {
-      const address = originOf(snapshot.address!.url);
+      const address = snapshot.address;
+      const origin = address ? originOf(address.url) : null;
       // No check for longer than the last one said it would hold: not on.
-      if (!provenOn(snapshot, now)) {
-        return { cause: "not_confirmed", oldAddress: address, routeId, since: snapshot.address!.validUntil ?? memory.seenAt, state: "off-since" };
+      if (!origin || !provenOn(snapshot, now)) {
+        const until = address?.validUntil;
+        return {
+          cause: "not_confirmed", oldAddress: origin, routeId,
+          since: until && Number.isFinite(Date.parse(until)) ? until : memory.seenAt,
+          state: "off-since",
+        };
       }
-      return { address, changedFrom: memory.changedFrom && memory.changedFrom !== address ? memory.changedFrom : null, routeId, state: "on" };
+      return { address: origin, changedFrom: memory.changedFrom && memory.changedFrom !== origin ? memory.changedFrom : null, routeId, state: "on" };
     }
     case "needs-you": {
       const step = snapshot.step;

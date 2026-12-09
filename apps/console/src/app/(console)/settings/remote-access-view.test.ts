@@ -79,6 +79,20 @@ test("on shows the address, where it works from and when it was checked", () => 
   assert.ok(here.screen === "on" && here.where === "Checked from this computer, not from the internet");
 });
 
+test("an expired or unreadable proof never supplies a copyable address", () => {
+  const now = Date.parse("2026-12-09T12:00:00.000Z");
+  const address = "https://maple.example.test";
+  for (const validUntil of [new Date(now - 1).toISOString(), new Date(now).toISOString(), "not a date"]) {
+    const route = onAt(address, { validUntil }, now);
+    assert.equal(provenAddress({ route }, now), null);
+    const view = remoteAccessView(input({ state: stateOf(route), now }));
+    assert.notEqual(view.screen, "on");
+    assert.equal(JSON.stringify(view).includes(address), false);
+  }
+  const valid = onAt(address, { validUntil: new Date(now + 1).toISOString() }, now);
+  assert.equal(remoteAccessView(input({ state: stateOf(valid), now })).screen, "on");
+});
+
 test("an address that changed since apps were given one says so, from the stay-on status", () => {
   const stayOn = { state: "on", address: "https://new.example.test", changedFrom: "https://old.example.test", routeId: null } as const;
   const view = remoteAccessView(input({ state: stateOf(onAt("https://new.example.test"), { stayOn }) }));

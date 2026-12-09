@@ -80,6 +80,7 @@ export type WayRow = {
   name: string;
   description: string | null;
   needs: string | null;
+  readers: string;
   /** Said under a way whose address can change, for an assistant that keeps the address it was given. */
   note: string | null;
 };
@@ -146,6 +147,18 @@ function factValue(fact: RouteStep["facts"][number]): string {
   return typeof value === "boolean" ? (value ? "Yes" : "No") : value === null ? "None" : String(value);
 }
 
+function trafficReaders(disclosures: RouteWay["disclosures"] | undefined): string {
+  const readers = disclosures?.readers;
+  if (!readers) return "Not known";
+  const names = [...(readers.provider === true ? ["This service"] : []), ...readers.others];
+  const traffic = readers.provider === null
+    ? (names.length ? `${names.join("; ")}. Whether this service can read it is not known.` : "Not known")
+    : (names.length ? names.join("; ") : "No one else");
+  return readers.metadata.length
+    ? `${traffic}${traffic.endsWith(".") ? "" : "."} Connection details can be seen by: ${readers.metadata.join("; ")}`
+    : traffic;
+}
+
 /** One step, as the page draws it. Operational detail reaches the page only through an approval. */
 export function stepView(step: RouteStep): StepView {
   const approval = step.kind === "approve";
@@ -159,7 +172,12 @@ export function stepView(step: RouteStep): StepView {
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
     link: safeLink(step.link),
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
-    facts: approval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
+    facts: approval
+      ? [
+          ...step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })),
+          ...(step.disclosures !== undefined ? [{ label: "Who can read your traffic", value: trafficReaders(step.disclosures) }] : []),
+        ]
+      : [],
     target: approval ? text(step.target) : null,
     reach: approval ? place(step.reach) : null,
     checkedFrom: approval ? place(step.check?.vantage) : null,
@@ -197,6 +215,7 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
     name: way.words.name,
     description: text(way.words.description),
     needs: text(way.words.needs),
+    readers: trafficReaders(way.disclosures),
     note: forAssistant ? newAddressNote(assistant.name!) : null,
   };
 }
@@ -243,8 +262,10 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     case "needs-you":
       return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step) : null };
     case "on": {
-      const address = route.address;
-      if (!address) return { screen: "starting", headline: HEADLINE_TURNING_ON, words: null };
+      const address = provenAddress(state, input.now);
+      if (!address) {
+        return { screen: "down", headline: HEADLINE_DOWN, words: "DataConnect couldn't confirm the address still works.", retrying: true };
+      }
       const changed = state.stayOn?.state === "on" && state.stayOn.changedFrom ? NEW_ADDRESS_LEAD : null;
       return {
         screen: "on",

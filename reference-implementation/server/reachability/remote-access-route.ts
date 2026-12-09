@@ -50,6 +50,8 @@ export type WayList = { ways: ListedWay[]; absent: (RouteWayAbsence & { need: Wa
 
 /** The way the owner chose, and the address apps were last given through it. */
 type ChosenWay = { way: string; need: WayReach; address?: string | null };
+type OriginProof = Pick<OriginAcknowledgmentRequest, "handle" | "operationId" | "origin">;
+type AnsweringOrigin = { url: URL; proof: OriginProof | null };
 
 export type RemoteAccessRouteOptions = {
   owner: string;
@@ -70,6 +72,14 @@ const portOf = (target: string): number => {
 
 const isReach = (value: unknown): value is WayReach => (WAY_REACHES as readonly unknown[]).includes(value);
 
+const haltedRoute = (route: RouteSnapshot): boolean =>
+  route.intent === "on" && route.status === "down" && route.down?.retrying === false;
+
+function httpsOrigin(value: unknown): URL | null {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  return url?.protocol === "https:" && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash ? url : null;
+}
+
 /**
  * The one remote access route of this install. Created once per process; `boot` settles what an earlier
  * process left and brings back a route the owner left on.
@@ -80,6 +90,10 @@ export class RemoteAccessRoute {
   private settled: RouteSnapshot | null = null;
   private booted = false;
   private acknowledged = new Set<string>();
+  private routeTarget: string | null = null;
+  private suppliedOrigin: string | null = null;
+  private answeringOrigin: AnsweringOrigin | null = null;
+  private originProof: OriginProof | null = null;
   private exposureAtBoot: RouteExposure = "unknown";
   private unfollow: (() => void) | null = null;
   private memory: AddressMemory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
@@ -139,7 +153,7 @@ export class RemoteAccessRoute {
       }
     }
     // Left on, but it may not come back (no way saved, or a gate refuses now): take it down instead.
-    if (!open) await this.stopRoute().catch(() => undefined);
+    if (!open) await this.stopRoute();
     return this.snapshot();
   }
 
@@ -173,13 +187,15 @@ export class RemoteAccessRoute {
   /** Subscribe to every new status of the current route. */
   private follow(route: ManagedRoute): void {
     this.unfollow?.();
-    this.unfollow = route.on("snapshot", (snapshot) => {
+    let following = true;
+    const unsubscribe = route.on("snapshot", (snapshot) => {
+      if (!following || this.route !== route) return;
       if (snapshot.status !== this.lastStatus) {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
-      if (snapshot.status !== "on") return;
-      const url = new URL(snapshot.address!.url);
+      const url = provenOn(snapshot) ? httpsOrigin(snapshot.address?.url) : null;
+      if (!url) return;
       // The proven address is the one the server answers for from now on.
       this.acknowledged.add(url.host);
       if (this.memory.lastOn === url.origin) return;
@@ -192,6 +208,10 @@ export class RemoteAccessRoute {
         this.saving = this.saving.then(() => this.saveChosen(chosen)).catch(() => undefined);
       }
     });
+    this.unfollow = () => {
+      following = false;
+      unsubscribe();
+    };
   }
 
   /** The ways this install can be reached now, recommended first within each reach. Read-only. */
@@ -220,10 +240,33 @@ export class RemoteAccessRoute {
     return this.exclusive(async () => {
       await this.options.gate.prepare();
       const current = this.route?.snapshot();
-      if (current && current.intent === "on" && this.chosen?.way === way && current.status !== "off") return current;
+      if (current?.intent === "on" && this.chosen?.way === way && current.status !== "off") {
+        if (!haltedRoute(current)) return current;
+        return this.reopen({ ...this.chosen, need });
+      }
       if (this.route) await this.stopRoute();
       return this.open({ address: null, need, way });
     });
+  }
+
+  /** Retry only the route and revision the owner saw, using the way this install saved. */
+  async retry(revision: unknown): Promise<RouteSnapshot> {
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new ReachabilityError("invalid_input");
+    }
+    return this.exclusive(async () => {
+      await this.options.gate.prepare();
+      const current = this.route?.snapshot();
+      const chosen = this.chosen;
+      if (!current || !chosen) throw new ReachabilityError("route_not_found");
+      if (current.revision !== revision || !haltedRoute(current)) return current;
+      return this.reopen(chosen);
+    });
+  }
+
+  private async reopen(chosen: ChosenWay): Promise<RouteSnapshot> {
+    await this.stopRoute();
+    return this.open(chosen);
   }
 
   private async open(chosen: ChosenWay): Promise<RouteSnapshot> {
@@ -231,8 +274,12 @@ export class RemoteAccessRoute {
     await this.saveChosen(chosen);
     this.chosen = chosen;
     this.acknowledged.clear();
-    // An address the owner gave for their own way: the challenge answers for it while that address is proven.
-    this.acknowledgeOwnersAddress(chosen.address);
+    this.originProof = null;
+    this.answeringOrigin = null;
+    this.routeTarget = `127.0.0.1:${port}`;
+    const saved = httpsOrigin(chosen.address);
+    this.suppliedOrigin = saved?.origin ?? null;
+    if (saved) this.acknowledged.add(saved.host);
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       port,
@@ -256,15 +303,24 @@ export class RemoteAccessRoute {
       await this.options.gate.prepare();
       await this.options.gate.currentTarget();
       const step = route.snapshot().step;
-      // The owner types the address of their own way: it is theirs, so the challenge may answer for it.
-      if (step?.kind === "value" && step.id === input.stepId && step.format === "https-origin") this.acknowledgeOwnersAddress(input.value);
-      return route.answer(input as RouteAnswer);
+      const url =
+        step?.kind === "value" && step.format === "https-origin" && step.id === input.stepId &&
+        step.revision === input.stepRevision && step.generation === input.generation ? httpsOrigin(input.value) : null;
+      if (!url) return route.answer(input as RouteAnswer);
+      const pending: AnsweringOrigin = { url, proof: null };
+      this.answeringOrigin = pending;
+      try {
+        // The library can request its trusted proof callback before it returns the answer.
+        const answer = await route.answer(input as RouteAnswer);
+        this.suppliedOrigin = url.origin;
+        this.acknowledged.add(url.host);
+        if (pending.proof) this.originProof = pending.proof;
+        return answer;
+      } finally {
+        // A rejected answer must not leave its provisional proof or its host authorized.
+        this.answeringOrigin = null;
+      }
     });
-  }
-
-  private acknowledgeOwnersAddress(value: unknown): void {
-    const url = typeof value === "string" ? URL.parse(value) : null;
-    if (url?.protocol === "https:" && !url.username && !url.password) this.acknowledged.add(url.host);
   }
 
   /** The owner turned remote access off: the route is removed and the chosen way forgotten. */
@@ -274,6 +330,9 @@ export class RemoteAccessRoute {
 
   private async stopRoute(): Promise<RouteSnapshot> {
     const route = this.route;
+    this.unfollow?.();
+    this.unfollow = null;
+    await this.saving;
     await rm(this.options.wayFile, { force: true });
     this.chosen = null;
     this.memory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
@@ -287,6 +346,10 @@ export class RemoteAccessRoute {
     } finally {
       this.settled = route.snapshot();
       this.route = null;
+      this.routeTarget = null;
+      this.suppliedOrigin = null;
+      this.answeringOrigin = null;
+      this.originProof = null;
       this.acknowledged.clear();
     }
   }
@@ -325,7 +388,7 @@ export class RemoteAccessRoute {
    * the first settle, and whenever the library cannot rule a route out, it is true.
    */
   mayCarryOutsideRequests(): boolean {
-    if (!this.booted) return true;
+    if (!this.booted || this.bootFailed) return true;
     const snapshot = this.snapshot();
     return (snapshot?.exposure ?? this.exposureAtBoot) !== "none";
   }
@@ -336,18 +399,44 @@ export class RemoteAccessRoute {
    */
   async acknowledgeOrigin(request: OriginAcknowledgmentRequest): Promise<OriginAcknowledgmentReply> {
     const snapshot = this.route?.snapshot();
-    const origin = URL.parse(request.origin);
-    if (!snapshot || snapshot.intent !== "on" || request.owner !== this.options.owner || !origin || !request.attemptId ||
-        (snapshot.operationId !== null && request.operationId !== snapshot.operationId)) {
+    const origin = httpsOrigin(request.origin);
+    const { handle } = request;
+    if (
+      this.released || !snapshot || snapshot.intent !== "on" || request.owner !== this.options.owner || !origin || !request.attemptId ||
+      snapshot.operationId !== request.operationId || request.target !== this.routeTarget ||
+      this.chosen?.way !== `${request.providerId}:${handle.kind}` ||
+      !handle.id || !Number.isSafeInteger(handle.generation) || handle.generation < 1 ||
+      (handle.kind === "durable" && this.options.routeId && handle.id !== this.options.routeId) ||
+      (snapshot.status !== "starting" && snapshot.status !== "on" && snapshot.status !== "down" && snapshot.status !== "needs-you")
+    ) throw new ReachabilityError("origin_acknowledgment_scope_mismatch");
+
+    const pending = this.answeringOrigin?.url.origin === origin.origin ? this.answeringOrigin : null;
+    const prior = pending?.proof ?? this.originProof;
+    const bound = prior && (prior.operationId === request.operationId || request.operationId === null) ? prior : null;
+    if (bound && (bound.handle.id !== handle.id || bound.handle.kind !== handle.kind || bound.handle.generation !== handle.generation)) {
       throw new ReachabilityError("origin_acknowledgment_scope_mismatch");
     }
-    this.acknowledged.add(origin.host);
-    return { acknowledged: true, attemptId: request.attemptId, handle: { generation: request.handle.generation, id: request.handle.id }, origin: request.origin };
+    const current = httpsOrigin(snapshot.address?.url)?.origin;
+    const known = origin.origin === current || origin.origin === this.suppliedOrigin || pending || origin.origin === bound?.origin;
+    // Gozar's trusted callback is invoked before the initial proof can produce snapshot.address. The
+    // exact current allocation operation, way, listener, and handle fence that one new origin.
+    const allocating = !snapshot.address && !bound && snapshot.operationId !== null &&
+      (snapshot.status === "starting" || snapshot.status === "down");
+    if (!known && !allocating) throw new ReachabilityError("origin_acknowledgment_scope_mismatch");
+
+    const proof = { handle, operationId: request.operationId, origin: origin.origin };
+    if (pending) pending.proof = proof;
+    else {
+      this.originProof = proof;
+      this.acknowledged.add(origin.host);
+    }
+    return { acknowledged: true, attemptId: request.attemptId, handle: { generation: handle.generation, id: handle.id }, origin: request.origin };
   }
 
   /** Whether the service challenge may answer for this host: one the library asked about, or the proven address. */
   approvesChallengeAuthority(authority: string): boolean {
-    return this.acknowledged.has(authority);
+    const pending = this.answeringOrigin;
+    return this.acknowledged.has(authority) || (pending !== null && pending.proof !== null && pending.url.host === authority);
   }
 
   private async readChosen(): Promise<ChosenWay | null> {

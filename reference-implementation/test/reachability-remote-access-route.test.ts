@@ -79,6 +79,31 @@ test("Turn on asks the library for the chosen way, with sign-in required, on the
   assert.equal(world.routes[0]!.stopped, true);
 });
 
+test("same-way start retries a halted route after the provider recovers", async (t) => {
+  const url = "https://same-way.example.test";
+  let providerStatus = 200;
+  const world = routeOver(t, { started: () => providerStatus === 200 ? onAt(url) : snapshotOf({
+    down: { cause: "provider", retrying: false, since: null, words: "The provider returned 502." },
+    exposure: "unknown", intent: "on", status: "down",
+  }) });
+  const choice = { way: WAY, need: "internet" };
+  await world.route.boot();
+  const running = await world.route.start(choice);
+  assert.equal(running.address?.url, url);
+  assert.deepEqual(await world.route.start(choice), running, "already on stays idempotent");
+  providerStatus = 502;
+  world.last()!.set({ address: null, down: { cause: "provider", retrying: true, since: null, words: "Trying again." }, status: "down" });
+  assert.equal((await world.route.start(choice)).down?.retrying, true);
+  assert.equal(world.routes.length, 1, "automatic retries are not interrupted");
+  world.last()!.set({ down: { cause: "provider", retrying: false, since: null, words: "The provider returned 502." } });
+  assert.equal(world.route.snapshot()?.down?.retrying, false);
+  providerStatus = 200;
+  assert.equal((await world.route.start(choice)).address?.url, url, "same-way start recovers without a separate off request");
+  assert.equal(world.routes.length, 2);
+  assert.equal(world.last()?.request.way, WAY);
+  assert.equal(world.last()?.request.needs?.reach, "internet");
+});
+
 test("a restart brings back only what the owner left on, through the way they chose", async (t) => {
   const off = routeOver(t);
   assert.equal(off.route.stayOn().state, "off");
@@ -166,6 +191,7 @@ test("the challenge answers only for this route's own address, only while it is 
   await assert.rejects(world.route.acknowledgeOrigin({ ...request, owner: "someone-else" }), { code: "origin_acknowledgment_scope_mismatch" });
   await assert.rejects(world.route.acknowledgeOrigin({ ...request, operationId: "op-2" }), { code: "origin_acknowledgment_scope_mismatch" });
   assert.equal(world.route.approvesChallengeAuthority("on.example"), false);
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, target: "127.0.0.1:8766" }), { code: "origin_acknowledgment_scope_mismatch" });
   assert.deepEqual(await world.route.acknowledgeOrigin(request), {
     acknowledged: true,
     attemptId: "a-1",
@@ -173,6 +199,12 @@ test("the challenge answers only for this route's own address, only while it is 
     origin: "https://on.example",
   });
   assert.equal(world.route.approvesChallengeAuthority("on.example"), true);
+  world.last()!.set(onAt(request.origin));
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, origin: "https://unrelated.example.test" }), { code: "origin_acknowledgment_scope_mismatch" });
+  world.last()!.set(onAt(request.origin, { operationId: null }));
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, operationId: null, origin: "https://unrelated.example.test" }), { code: "origin_acknowledgment_scope_mismatch" });
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, operationId: null, handle: { ...request.handle, generation: 2 } }), { code: "origin_acknowledgment_scope_mismatch" });
+  assert.equal((await world.route.acknowledgeOrigin({ ...request, operationId: null })).acknowledged, true);
   await world.route.stop();
   assert.equal(world.route.approvesChallengeAuthority("on.example"), false);
 });
@@ -275,6 +307,17 @@ test("the owner routes: state, ways, start, answer and stop, each answered with 
   world.last()!.set(onAt("https://on.example"));
   const state = (await call("GET /v1/owner/reachability/state")).body.data as unknown as { stayOn: { state: string } };
   assert.equal(state.stayOn.state, "on");
+  world.last()!.set({ address: null, down: { cause: "provider", retrying: false, since: null, words: "The provider returned 502." }, status: "down" });
+  const failed = world.route.snapshot()!;
+  const stale = await call("POST /v1/owner/reachability/start", { retryRevision: failed.revision + 1 });
+  assert.equal(stale.status, 200);
+  assert.equal(world.routes.length, 1);
+  const retry = await call("POST /v1/owner/reachability/start", { retryRevision: failed.revision });
+  assert.equal(retry.status, 200);
+  assert.equal(world.routes.length, 2);
+  assert.equal(world.last()?.request.way, WAY);
+  assert.equal(world.last()?.request.needs?.reach, "internet");
+  world.last()!.set(onAt("https://on.example"));
 
   // The desktop's settings restart what serves the console: the owner must say they accept it.
   const change = { expectedRevision: "r1", mode: "lan", port: 7662 };
@@ -340,6 +383,23 @@ test("a settle that fails rules nothing out, and the next owner action settles a
   assert.equal(world.calls.filter(([name]) => name === "start").length, 1);
 });
 
+test("a boot cleanup failure stays unresolved and the next owner action settles again", async (t) => {
+  const world = routeOver(t);
+  let settleCalls = 0;
+  const leftover = snapshotOf({ exposure: "unknown", intent: "on" });
+  world.library.settle = async (request) => {
+    settleCalls++;
+    if (request.intent !== "off") return leftover;
+    if (settleCalls === 2) throw new ReachabilityError("cleanup_debt");
+    return snapshotOf();
+  };
+  await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
+  assert.equal(world.route.mayCarryOutsideRequests(), true);
+  assert.equal((await world.route.start({ need: "internet", way: WAY })).status, "starting");
+  assert.equal(settleCalls, 4);
+  assert.equal(world.routes.length, 1);
+});
+
 test("a saved choice that cannot be read starts nothing, and is never read as some other way", async (t) => {
   const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) });
   mkdirSync(join(world.file, ".."), { recursive: true });
@@ -352,13 +412,27 @@ test("a saved choice that cannot be read starts nothing, and is never read as so
 });
 
 test("the address of the owner's own way answers the challenge from the moment they give it", async (t) => {
-  const world = routeOver(t);
+  const chosenOrigin = "https://app.owner.example";
+  let proofAcknowledged = false;
+  const world = routeOver(t, {
+    onAnswer: async (_route, answer) => {
+      if (answer.stepRevision !== "r1") throw new ReachabilityError("step_changed");
+      const reply = await world.route.acknowledgeOrigin({
+        attemptId: "owner-proof", handle: { generation: 2, id: "configured-route", kind: "durable" }, home: "/h",
+        operationId: null, origin: chosenOrigin, owner: "fixture-owner", providerId: "own-address", target: "127.0.0.1:8765",
+      });
+      proofAcknowledged = reply.acknowledged && world.route.approvesChallengeAuthority("app.owner.example");
+    },
+  });
   await world.route.boot();
   await world.route.start({ need: "internet", way: "own-address:durable" });
   const step = { facts: [], format: "https-origin", generation: 1, id: "origin", kind: "value", reason: null, revision: "r1", words: { body: null, field: "HTTPS address", help: null, title: "Your address" } };
   world.last()!.set({ status: "needs-you", step: step as never });
   assert.equal(world.route.approvesChallengeAuthority("app.owner.example"), false);
-  await world.route.answer({ generation: 1, stepId: "origin", stepRevision: "r1", value: "https://app.owner.example" });
+  await assert.rejects(world.route.answer({ generation: 1, stepId: "origin", stepRevision: "old", value: "https://stale.example.test" }), { code: "step_changed" });
+  assert.equal(world.route.approvesChallengeAuthority("stale.example.test"), false);
+  await world.route.answer({ generation: 1, stepId: "origin", stepRevision: "r1", value: chosenOrigin });
+  assert.equal(proofAcknowledged, true);
   assert.equal(world.route.approvesChallengeAuthority("app.owner.example"), true, "the library proves the owner's address through the challenge");
   world.last()!.set(onAt("https://app.owner.example"));
   assert.deepEqual(world.route.publishedOrigins(), ["https://app.owner.example"]);

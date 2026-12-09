@@ -65,7 +65,7 @@ export function scriptedRouteLibrary(script: {
   /** The status a route starts in. Default: starting, intent on. */
   started?: (request: ManagedRouteRequest) => Partial<RouteSnapshot>;
   /** What an answer does to the route. Default: nothing. */
-  onAnswer?: (route: ScriptedRoute, answer: Record<string, unknown>) => void;
+  onAnswer?: (route: ScriptedRoute, answer: Record<string, unknown>) => void | Promise<void>;
 } = {}) {
   const calls: [string, unknown][] = [];
   const routes: ScriptedRoute[] = [];
@@ -81,7 +81,7 @@ export function scriptedRouteLibrary(script: {
         answer: async (answer) => {
           calls.push(["answer", answer]);
           scripted.answers.push(answer);
-          script.onAnswer?.(scripted, answer as Record<string, unknown>);
+          await script.onAnswer?.(scripted, answer as Record<string, unknown>);
           return structuredClone(current);
         },
         on: ((type: string, listener: (snapshot: RouteSnapshot) => void) => {
