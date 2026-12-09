@@ -92,12 +92,14 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # (@pdpp/polyfill-connectors is a devDependency pinned to a second, excluded
 # tarball -- see .dockerignore -- and is dropped below via --omit=dev.)
 COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference-implementation/vendor/
+# The reference implementation depends on @opendatalabs/data-connectors-tools
+# through a vendored tarball (see vendor/data-connectors-tools.md).
+COPY vendor/data-connectors-tools-*.tgz vendor/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records. --prod leaves
-# devDependencies (including the git-sourced @opendatalabs/data-connectors-tools
-# and the excluded polyfill-connectors tarball) out. --ignore-scripts here for
-# the same reason as the Patchright env vars: native rebuilds happen explicitly
-# below, not against a manifest-only skeleton.
+# devDependencies (including the excluded polyfill-connectors tarball) out.
+# --ignore-scripts here for the same reason as the Patchright env vars: native
+# rebuilds happen explicitly below, not against a manifest-only skeleton.
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
   && pnpm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
 
