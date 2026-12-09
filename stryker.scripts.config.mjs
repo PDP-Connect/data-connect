@@ -102,9 +102,6 @@ export default {
   // sandbox working directory. With the script excluded the step failed to start,
   // fell back to "reference_impacting=true", and the baseline rejected every run
   // whose selection included that test. The script imports only Node built-ins.
-  // The desktop design-token test (`src-tauri/desktop-ui-tokens.test.ts`) imports the token generator and reads
-  // the stylesheets it builds from, so it needs those three files. The run that selects the whole root suite
-  // rejected its baseline on "Cannot find module '../reference-implementation/scripts/generate-hosted-ui-tokens.ts'".
   // Also include the artifact receipt module that release-checkout-history.test.ts
   // imports for its fixed baseline commit. It depends only on Node built-ins.
   ignorePatterns: [
@@ -117,9 +114,6 @@ export default {
     "!reference-implementation/vendor/*/package.json",
     "!reference-implementation/scripts/run-tests-impact-paths.ts",
     "!reference-implementation/vendor/mcp-server/scripts/artifact-receipt.ts",
-    "!reference-implementation/scripts/generate-hosted-ui-tokens.ts",
-    "!reference-implementation/vendor/brand/styles/tokens/approval-type.css",
-    "!reference-implementation/vendor/brand-react/src/components.css",
     "src-tauri/target",
     "packages/*/dist",
     "reports",
