@@ -52,7 +52,6 @@ import {
   approvalNothingCopied,
   approvalSourceCount,
   approvalSourceMatchWords,
-  approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalSourceWords,
   approvalTypeCount,
