@@ -341,6 +341,22 @@ test("Turn off while a restart is opening the route opens nothing and forgets th
   assert.equal(world.route.stayOn().state, "off");
 });
 
+test("Turn off before the first check starts opens nothing and forgets the way, and the later boot opens nothing", async (t) => {
+  const world = leftOnWith(t, async () => "127.0.0.1:8765");
+  // The page already says "Checking" with Turn off shown: nothing has called boot yet.
+  assert.equal(world.route.stayOn().state, "checking");
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "busy" }, "a Turn on before the check is still refused");
+  const off = await world.route.stop();
+  assert.equal(off.intent, "off", "Turn off is not refused as busy");
+  assert.equal(world.routes.length, 0, "no route opened");
+  assert.equal(existsSync(world.file), false, "the owner turned it off: the choice is forgotten");
+  assert.equal(world.route.stayOn().state, "off");
+  // The server's own boot, called after the Turn off, finds no saved way and opens nothing.
+  await world.route.boot();
+  assert.equal(world.routes.length, 0, "the later boot opened nothing");
+  assert.equal(world.route.stayOn().state, "off");
+});
+
 test("a route that ended while what it left is unknown never says Off since", async (t) => {
   const world = routeOver(t);
   await world.route.boot();
