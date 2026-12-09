@@ -1776,8 +1776,9 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
-  async function readOpenPersonRole() {
-    const person = await openInstancePerson(people);
+  /** The open server's person and admin flag for this request: nobody unless it comes from this device. */
+  async function readOpenPersonRole(req: AuthRequest) {
+    const person = await openInstancePerson(people, isFromThisDevice(req));
     return { person, isAdmin: isLiveAdmin(person) };
   }
 
@@ -1968,7 +1969,7 @@ export function createOwnerAuthPlaceholder({
       if (typeof candidate === "string" && /^tok_[A-Za-z0-9_-]{43}$/u.test(candidate)) {
         const candidateSubject = enabled
           ? current?.sub ?? null
-          : (await openInstanceSession(people, () => {}))?.sub ?? null;
+          : (await openInstanceSession(people, isFromThisDevice(req), () => {}))?.sub ?? null;
         if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
           res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
         }
@@ -1985,7 +1986,7 @@ export function createOwnerAuthPlaceholder({
         await requireOwnerSession(req, res, () => { admitted = true; });
         if (!admitted) return;
 
-        const { person, isAdmin } = await readOpenPersonRole();
+        const { person, isAdmin } = await readOpenPersonRole(req);
         if (accountView && person) {
           res.status(200).json({
             object: "owner_account",
@@ -2113,8 +2114,8 @@ export function createOwnerAuthPlaceholder({
       // Only the two roster-page reads may use the open administrator.
       // Writes and invite acceptance still use the signed-in session reader.
       ...(!enabled && allowUnauthenticatedWhenDisabled ? {
-        readOpenAdministrator: async () => {
-          const { person, isAdmin } = await readOpenPersonRole();
+        readOpenAdministrator: async (req) => {
+          const { person, isAdmin } = await readOpenPersonRole(req as unknown as AuthRequest);
           return person && isAdmin ? { sub: person.subjectId } : null;
         },
       } : {}),

@@ -23,9 +23,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import test from "node:test";
+import type { RouteView } from "@tnunamak/gozar";
+import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { ReachabilityService } from "../server/reachability/service.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
@@ -226,7 +229,7 @@ async function mintOwnerToken(port: number, headers: Headers): Promise<{ steps: 
   return { steps, token: token ?? null };
 }
 
-test("with no owner password, a request from this device is the owner", async () => {
+test("with no owner password and nothing published, a request from this device is the owner", async () => {
   await withServer({}, async ({ asPort }) => {
     for (const { headers, name } of THIS_DEVICE) {
       const timeline = await send(asPort, "GET", "/_ref/records/timeline?limit=1", headers(asPort));
@@ -256,6 +259,72 @@ test("with no owner password, a request that does not come from this device gets
         );
         assert.ok(!steps.some((step) => step.body.includes("access_token")), "no step carries a token");
       });
+    }
+  });
+});
+
+/**
+ * A server that holds one published route, as the reachability service does once an address is on. The route's
+ * relay sits on this device: it connects from 127.0.0.1, replaces the client address with 127.0.0.1 and passes on
+ * whatever Host its caller sent.
+ */
+function serviceHoldingPublishedRoute(): { published: URL; service: ReachabilityService } {
+  const route = fakeRouteScenarios().find((candidate) => candidate.state === "usable" && candidate.published && candidate.cleanup.state === "none");
+  assert.ok(route?.published, "the route fixtures include a published route");
+  const service = new ReachabilityService(
+    {
+      closeRoute: async () => {
+        throw new Error("no route closes in this test");
+      },
+      expose: async () => {
+        throw new Error("no route opens in this test");
+      },
+      watchRoutes: async function* () {},
+    } as never,
+    { acknowledgeDisconnect: async () => undefined, identity: { bootId: "b", instanceId: "i" }, query: { home: "fixture-home" } } as never
+  );
+  (service as unknown as { routes: Map<string, RouteView> }).routes.set(route.handle.id, route);
+  return { published: new URL(route.published), service };
+}
+
+function relayed(host: string): Headers {
+  return { Host: host, "X-Forwarded-For": "127.0.0.1" };
+}
+
+test("with no owner password and a route still published, the relay's requests are refused whatever Host they carry", async (t) => {
+  // An address is turned on only with a password; a server restarted without one can still hold the route it
+  // published before. Nothing then proves a request came from this device.
+  const { published, service } = serviceHoldingPublishedRoute();
+  assert.equal(service.mayCarryOutsideRequests(), true);
+  await withServer(
+    { reachability: { passwordSet: async () => false, service, usage: () => ({ kind: "attached" }) } },
+    async ({ asPort }) => {
+      const cases = [
+        { headers: relayed(`127.0.0.1:${asPort}`), name: "a forged 127.0.0.1 Host" },
+        { headers: relayed(`localhost:${asPort}`), name: "a forged localhost Host" },
+        { headers: relayed(published.host), name: "the published address" },
+        { headers: relayed(`192.168.1.20:${asPort}`), name: "a LAN address" },
+        { headers: { Host: `localhost:${asPort}` }, name: "a plain request with no forwarded headers" },
+      ];
+      for (const { headers, name } of cases) {
+        await t.test(name, async () => {
+          for (const path of ["/_ref/records/timeline?limit=1", "/owner/people", "/owner/people/first-invite"]) {
+            const answer = await send(asPort, "GET", path, { Accept: "application/json", ...headers });
+            assert.ok([401, 403].includes(answer.status), `${path}: ${answer.status} ${answer.body.slice(0, 200)}`);
+          }
+          const { token } = await mintOwnerToken(asPort, headers);
+          assert.equal(token, null, "no owner token is issued");
+        });
+      }
+    }
+  );
+});
+
+test("with no owner password and nothing published, the same relay-shaped request from this device is the owner", async () => {
+  await withServer({}, async ({ asPort }) => {
+    for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+      const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", relayed(host));
+      assert.equal(answer.status, 200, `${host}: ${answer.body.slice(0, 200)}`);
     }
   });
 });

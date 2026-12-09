@@ -65,7 +65,7 @@ export function createInstallAdminGuard<Res>(deps: InstallAdminGuardDeps<Res>) {
 						readSession: (request) =>
 							auth.enabled
 								? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
-								: openInstanceSession(createPeopleStore(), () => undefined),
+								: openInstanceSession(createPeopleStore(), deps.isFromThisDevice(request as GuardRequest), () => undefined),
 					},
 					{
 						purpose,
