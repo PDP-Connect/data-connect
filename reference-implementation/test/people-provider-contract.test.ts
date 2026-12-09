@@ -2205,7 +2205,7 @@ peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write
 	assert.ok(revision);
 	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", ["token_maya_late", person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
 	const proof = {
-		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null },
+		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null, name: null, contact: null },
 		sessionHash: sessionHash(maya),
 	};
 	const replace = async (fence: ReturnType<typeof providerPasswordFence>) => createOwnerPasswordVerifierStore().writeAndRevokeAccess(
