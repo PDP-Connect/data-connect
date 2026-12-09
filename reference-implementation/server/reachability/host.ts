@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { HostCapabilities, Usage } from "@tnunamak/gozar";
 import { isLoopbackBindHost } from "../reachability-contract.ts";
@@ -10,6 +10,8 @@ import { ReachabilityError } from "./approvals.ts";
 import { startDesktopReachability, requireUsableSocketHome } from "./desktop-host.ts";
 import { createReachabilityService } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
+import { OPERATIONS_FOLDER } from "./operations.ts";
+import { HOME_RECORD, REACHABILITY_HOME_ENV } from "./socket-home.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
@@ -92,6 +94,33 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
     });
   }
   return input.profile === "server" ? startServerReachability(input) : undefined;
+}
+
+/**
+ * With no host selected for this process, whether a route an earlier run opened may still deliver requests
+ * here. No host can list or close such a route, so it is ruled out only when the data shows that remote access
+ * was never set up for it: no desktop row asked for, no chosen home, no host folder or home record, and an
+ * empty operation journal (every route start is journaled before it reaches the library). Anything else,
+ * including a folder that cannot be read, keeps the route possible. Synchronous: start-up reads it in one step.
+ */
+export function unhostedRouteMayRemain(input: { dataDir: string; env: NodeJS.ProcessEnv }): boolean {
+  // The desktop row was asked for but its supervisor evidence did not select it.
+  if (input.env.PDPP_MANAGED_DESKTOP_HOST === "1") return true;
+  if (input.env[REACHABILITY_HOME_ENV]?.trim()) return true;
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+  for (const name of ["reachability", "reachability-home", HOME_RECORD]) {
+    try {
+      lstatSync(join(input.dataDir, name));
+      return true;
+    } catch (error) {
+      if (!missing(error)) return true;
+    }
+  }
+  try {
+    return readdirSync(join(input.dataDir, OPERATIONS_FOLDER)).length > 0;
+  } catch (error) {
+    return !missing(error);
+  }
 }
 
 // Resolves the key on every call so a mount that returns unlocks the backend.
