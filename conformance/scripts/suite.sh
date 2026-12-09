@@ -12,6 +12,27 @@
 
 pnpm_cmd() { if command -v corepack > /dev/null; then corepack pnpm "$@"; else pnpm "$@"; fi; }
 
+# Make a new link beside the existing one and publish it with a single rename.
+# POSIX rename replaces the symlink itself (not the directory it points at);
+# readers with an existing link never see a remove/create gap on any platform.
+replace_suite_symlink() {
+  node - "$1" "$2" <<'NODE'
+const { randomUUID } = require("node:crypto");
+const { renameSync, symlinkSync, unlinkSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+
+const [target, destination] = process.argv.slice(2);
+const staged = join(dirname(destination), ".conformance-link-" + randomUUID());
+symlinkSync(target, staged, "dir");
+try {
+  renameSync(staged, destination);
+} catch (error) {
+  unlinkSync(staged);
+  throw error;
+}
+NODE
+}
+
 resolve_suite() {
   suite_root=$1
   local install=$2 cache_root
@@ -41,6 +62,6 @@ resolve_suite() {
     fi
     # The link is Git-ignored (.gitignore), so it never dirties the checkout under assessment.
     mkdir -p "$conformance/node_modules/@pdpp"
-    ln -sfn "$suite" "$conformance/node_modules/@pdpp/conformance-suite"
+    replace_suite_symlink "$suite" "$conformance/node_modules/@pdpp/conformance-suite"
   fi
 }
