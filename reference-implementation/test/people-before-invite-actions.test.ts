@@ -31,7 +31,7 @@ before(async () => {
 	consoleHarness = await startConsoleHarness(solo);
 	const now = "2026-01-01T00:00:00Z";
 	for (const id of ["doc_actions_1", "doc_actions_2"]) {
-		const sql = `INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', NULL, '${now}', '${now}')`;
+		const sql = `INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', 'owner_before_sign_in', '${now}', '${now}')`;
 		if (isPostgresStorageBackend()) await postgresQuery(sql);
 		else getDb().exec(sql);
 	}
@@ -69,7 +69,7 @@ test("the check answers with the stored names, and a claim after another page ch
 	assert.equal(stale.ok, false);
 	assert.deepEqual(stale.changed, { displayName: "Sam B", signInName: "sam" });
 	assert.deepEqual(await stored(), { name: "Sam B", sign_in_name: "sam" });
-	const owned = await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id IS NULL");
+	const owned = await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id = 'owner_before_sign_in'");
 	assert.equal(Number(owned[0]?.n), 2, "nothing was assigned");
 });
 

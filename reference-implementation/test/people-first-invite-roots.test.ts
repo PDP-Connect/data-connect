@@ -176,13 +176,13 @@ eachBackend(
 );
 
 eachBackend(
-	"an answered device approval with no subject counts as unowned and keeps inviting off",
+	"an answered device approval with no subject counts as unowned: on a server that has only had the admin, the check makes it theirs",
 	async () => {
 		const { outcome, people } = await deviceApprovalWithNoSubject("approved");
 		assert.ok(outcome.kind === "ok" && outcome.ownership);
-		assert.equal(outcome.ownership.passed, false);
-		assert.equal(outcome.ownership.unowned["device approvals"], 1);
-		assert.equal(await people.readInvitingAllowedAt(), null);
+		assert.equal(outcome.claimed, 1, "the approval was taken");
+		assert.equal(outcome.ownership.passed, true);
+		assert.ok(await people.readInvitingAllowedAt());
 	},
 );
 
@@ -201,6 +201,12 @@ eachBackend(
 	},
 );
 
+async function deviceApprovalOwner(code: string): Promise<string | null | undefined> {
+	const sql = "SELECT subject_id FROM owner_device_auth WHERE device_code = ?";
+	if (isPostgresStorageBackend()) return (await postgresQuery<{ subject_id: string | null }>(sql.replace("?", "$1"), [code])).rows[0]?.subject_id;
+	return getDb().prepare(sql).get<{ subject_id: string | null }>(code)?.subject_id;
+}
+
 const CLIENT_NO_ISSUER = `INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
   VALUES(?, 'dynamic', 'none', '{"client_name":"app"}', '2026-01-01', '2026-01-01')`;
 
@@ -214,18 +220,18 @@ async function inviteCheckAfter(seed: () => Promise<void>) {
 }
 
 eachBackend(
-	"an app registration with no issuer that a token names is in use and keeps inviting off",
+	"an app registration with no issuer that a token names is in use: counted, and taken by the check",
 	async () => {
-		const { ownership, people } = await inviteCheckAfter(async () => {
+		const { outcome, ownership, people } = await inviteCheckAfter(async () => {
 			await exec(CLIENT_NO_ISSUER, ["inuse-client"]);
 			await exec(
 				`INSERT INTO oauth_refresh_tokens(refresh_token_hash, family_id, generation, client_id, subject_id, status, created_at)
          VALUES('rt', 'family-1', 1, 'inuse-client', 'owner_local', 'active', '2026-01-01')`,
 			);
 		});
-		assert.equal(ownership.passed, false);
-		assert.equal(ownership.unowned["app registrations"], 1);
-		assert.equal(await people.readInvitingAllowedAt(), null);
+		assert.equal(outcome.claimed, 1, "the registration in use was taken");
+		assert.equal(ownership.passed, true);
+		assert.ok(await people.readInvitingAllowedAt());
 	},
 );
 
@@ -254,23 +260,24 @@ eachBackend(
 eachBackend(
 	"an unanswered device approval does not excuse the registration it names",
 	async () => {
-		const { ownership } = await inviteCheckAfter(async () => {
+		const { outcome, ownership } = await inviteCheckAfter(async () => {
 			await exec(CLIENT_NO_ISSUER, ["named-client"]);
 			await exec(
 				`INSERT INTO owner_device_auth(device_code, user_code, client_id, status, subject_id, created_at, expires_at)
          VALUES('c3', 'U-3', 'named-client', 'pending', NULL, '2026-01-01', '2026-01-02')`,
 			);
 		});
-		assert.equal(ownership.passed, false);
-		assert.equal(ownership.unowned["app registrations"], 1);
-		assert.equal(ownership.unowned["device approvals"] ?? 0, 0);
+		// Only the registration counts, so only it is taken; the unanswered approval stands without an owner.
+		assert.equal(outcome.claimed, 1);
+		assert.equal(ownership.passed, true);
+		assert.equal(await deviceApprovalOwner("c3"), null);
 	},
 );
 
 eachBackend(
 	"a pending consent that names a registration only inside its request keeps that registration counted as in use",
 	async () => {
-		const { ownership } = await inviteCheckAfter(async () => {
+		const { outcome, ownership } = await inviteCheckAfter(async () => {
 			await exec(CLIENT_NO_ISSUER, ["consent-client"]);
 			const params = isPostgresStorageBackend() ? "?::jsonb" : "?";
 			await exec(
@@ -279,9 +286,9 @@ eachBackend(
 				[JSON.stringify({ client: { client_id: "consent-client" } })],
 			);
 		});
-		assert.equal(ownership.passed, false);
-		assert.equal(ownership.unowned["app registrations"], 1);
-		assert.equal(ownership.unowned["pending consents"] ?? 0, 0);
+		// Only the registration counts and is taken; the unanswered consent stands without an owner.
+		assert.equal(outcome.claimed, 1);
+		assert.equal(ownership.passed, true);
 	},
 );
 

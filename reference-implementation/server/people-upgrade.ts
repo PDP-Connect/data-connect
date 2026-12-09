@@ -349,6 +349,8 @@ export interface FirstInviteResult {
 	readonly displayName: string;
 	readonly invitingAllowed: boolean;
 	readonly ownership: OwnershipCheck | null;
+	/** Rows with no owner the check made the admin's before it answered (see FIRST_OWNER_ONLY). */
+	readonly claimed: number;
 	readonly signInName: string;
 }
 
@@ -365,6 +367,13 @@ export interface FirstInviteOptions {
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/**
+ * True (a count of 1) on a server that has only ever had this one person: removed and purged people count. Only
+ * there can nobody but the admin own what the check finds, so only there is anything made theirs. The check runs
+ * only before inviting is allowed, and a second person can only join after it is.
+ */
+const FIRST_OWNER_ONLY = "SELECT COUNT(*) AS n FROM people";
 
 /** Record that inviting is allowed, once: the first pass's time is kept. Takes the time twice. */
 const MARK_INVITING_ALLOWED = `INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
@@ -398,19 +407,24 @@ export async function runFirstInviteCheck(
 			if (marked != null) {
 				if (actor.sign_in_name !== signInName) return { kind: "name_locked" };
 				// Already passed: nothing is written, so the stored name is the answer, not the one typed.
-				return { displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
+				return { claimed: 0, displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
 			}
 			if (actor.sign_in_name !== signInName) {
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
 			if (options.displayName) tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
-			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			let ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			let claimed = 0;
+			if (!ownership.passed && ownership.claimable > 0 && Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1) {
+				for (const root of ROOTS) claimed += tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
+				ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			}
 			if (ownership.passed) {
 				const now = nowSeconds();
 				tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 			}
-			return { displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			return { claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -429,7 +443,7 @@ export async function runFirstInviteCheck(
 		if (marked !== null && marked !== undefined) {
 			// Already passed. The name was fixed when it did.
 			if (current !== signInName) return { kind: "name_locked" } as const;
-			return { displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
+			return { claimed: 0, displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
 		}
 		if (current !== signInName) {
 			const taken = await tx.query(
@@ -446,13 +460,19 @@ export async function runFirstInviteCheck(
 			await tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
 		}
 		await checkpoint("name_saved");
-		const ownership = await checkOwnership(tx, admin.subjectId);
+		let ownership = await checkOwnership(tx, admin.subjectId);
+		let claimed = 0;
+		if (!ownership.passed && ownership.claimable > 0 && (await countRow(tx, FIRST_OWNER_ONLY, [])) === 1) {
+			for (const root of ROOTS) claimed += await tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
+			ownership = await checkOwnership(tx, admin.subjectId);
+		}
 		await checkpoint("checked");
 		if (ownership.passed) {
 			const now = nowSeconds();
 			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
 		return {
+			claimed,
 			displayName: options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
 			kind: "ok",
@@ -480,10 +500,16 @@ export type ClaimOutcome =
 	/** The server has had another person, or has already allowed inviting: unowned rows are no longer surely the admin's. */
 	| { readonly kind: "not_first_owner" };
 
-/** Set `adminSubject` as the owner of the rows of `root` that have none. Never touches a row that has an owner. */
-function claimStatement(root: Root): string {
+/**
+ * Set `adminSubject` as the owner of rows of `root`. "no owner": only rows with none; the check does this on its
+ * own. "no person": also rows whose owner id names no person here, not even a removed or purged one ("Make them
+ * mine", after the admin asked). Never touches a row a person owns.
+ */
+function claimStatement(root: Root, reach: "no owner" | "no person"): string {
 	const subject = subjectExpression(root);
-	const where = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})${claimableShape(root)}${root.live ? ` AND ${root.live}` : ""}`;
+	const empty = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})`;
+	const nobody = reach === "no person" ? ` OR (${subject} IS NOT NULL AND ${subject} NOT IN (SELECT subject_id FROM people))` : "";
+	const where = `((${empty})${nobody})${claimableShape(root)}${root.live ? ` AND ${root.live}` : ""}`;
 	if (typeof root.subject === "string") {
 		return `UPDATE ${root.table} SET ${root.subject} = ? WHERE ${where}`;
 	}
@@ -498,12 +524,44 @@ function claimStatement(root: Root): string {
 }
 
 /**
- * "Make them mine": on a server that has had one owner, rows with no owner can only be that owner's
- * (they were copied in before the server had people). One transaction that excludes every other
- * writer of the tables the check reads. It re-checks inside the transaction that the caller is an
- * active admin and the install has exactly one person, sets the owner only where none is set, and
- * deletes nothing. Running it again changes nothing. It also refuses on a server that has ever had a second
- * person (removed or purged ones count) or has already allowed inviting.
+ * Records whose data source row is gone (removed before this server had people) belong to no one, and the check
+ * counts them. Give each such source back a row under its old id, owned by the admin and already removed
+ * (revoked), as a removed connection whose records are kept: it never syncs and reads as not connected. The
+ * records themselves are not touched. A source whose connector is no longer installed is left, and still counted.
+ */
+async function adoptRecordsWithoutSource(tx: FenceTransaction, adminSubject: string): Promise<number> {
+	const known = new Set(
+		(await tx.query<{ id: string }>("SELECT connector_instance_id AS id FROM connector_instances")).map((row) => row.id),
+	);
+	const at = new Date().toISOString();
+	let adopted = 0;
+	for (const { id } of await tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES)) {
+		if (known.has(id)) continue;
+		const connector = (
+			await tx.query<{ connector_id: string }>(
+				"SELECT r.connector_id FROM records r JOIN connectors c ON c.connector_id = r.connector_id WHERE r.connector_instance_id = ? LIMIT 1",
+				[id],
+			)
+		)[0]?.connector_id;
+		if (!connector) continue;
+		adopted += await tx.exec(
+			`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+			   source_binding_key, source_binding_json, created_at, updated_at, revoked_at)
+			 VALUES(?, ?, ?, ?, 'revoked', 'account', ?, '{}', ?, ?, ?)`,
+			[id, adminSubject, connector, connector, `removed:${id}`, at, at, at],
+		);
+	}
+	return adopted;
+}
+
+/**
+ * "Make them mine": on a server that has only ever had one person, what the check finds that is not theirs can
+ * only be theirs: rows under an owner id that names no person (saved before their sign-in was set up), and
+ * records whose data source row is gone. Rows with no owner at all the check has already taken. One transaction
+ * that excludes every other writer of the tables the check reads. It re-checks inside the transaction that the
+ * caller is an active admin and the server has only ever had them, sets the owner only on those rows, and
+ * deletes nothing and changes no record. Running it again changes nothing. It refuses on a server that has ever
+ * had a second person or has already allowed inviting.
  *
  * TODO(person-scope): annotate with `scope: SystemScope` and a purpose once server/person-scope.ts
  * lands on this branch (people-scope/person-scope-1204). It is an install-wide write by design.
@@ -521,7 +579,7 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 		// Exactly one person now is not enough: if another person ever joined and was removed or purged, the rows
 		// with no owner may be theirs. Only a server that has only ever had this one person, and has not yet
 		// allowed inviting, can say they are the admin's.
-		const everHad = await countRow(tx, "SELECT COUNT(*) AS n FROM people", []);
+		const everHad = await countRow(tx, FIRST_OWNER_ONLY, []);
 		const marked = (await tx.query<{ inviting_allowed_at: number | string | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1"))[0]?.inviting_allowed_at;
 		if (everHad !== 1 || (marked !== null && marked !== undefined)) return { kind: "not_first_owner" };
 		// The names the caller checked must still be the stored ones: a page that is out of date must check again.
@@ -532,8 +590,9 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 		}
 		let claimed = 0;
 		for (const root of ROOTS) {
-			claimed += await tx.exec(claimStatement(root), [adminSubject]);
+			claimed += await tx.exec(claimStatement(root, "no person"), [adminSubject]);
 		}
+		claimed += await adoptRecordsWithoutSource(tx, adminSubject);
 		// The check runs again inside the same locked step, under the names just compared: no other page can
 		// change them, or pass the check, between the claim and its result. Nothing here writes a name.
 		const ownership = await checkOwnership(tx, adminSubject);

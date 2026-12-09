@@ -35,7 +35,7 @@ before(async () => {
 	const now = "2026-01-01T00:00:00Z";
 	for (const id of ["doc_two_pages_1", "doc_two_pages_2"]) {
 		await change(
-			`INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', NULL, '${now}', '${now}')`,
+			`INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', 'owner_before_sign_in', '${now}', '${now}')`,
 		);
 	}
 });
@@ -59,7 +59,7 @@ const claim = (name: string, signInName: string) => call("/owner/people/claim-un
 
 // PostgreSQL returns a count as text.
 const unowned = async () =>
-	Number((await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id IS NULL"))[0]?.n);
+	Number((await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM cimd_client_documents WHERE owner_subject_id = 'owner_before_sign_in'"))[0]?.n);
 const stored = async () => (await rows<{ name: string; sign_in_name: string }>("SELECT name, sign_in_name FROM people"))[0];
 const rosterName = async () => (await call("/owner/people?view=management")).body.people[0].name;
 
@@ -67,7 +67,7 @@ test("a claim from a page that has not seen another page's new name is refused, 
 	const pageA = await check("Sam A", "sam");
 	assert.equal(pageA.status, 200);
 	assert.equal(pageA.body.claimOffered, true, "set-up: the only person is offered the claim");
-	assert.equal(pageA.body.ownership.claimable, 2);
+	assert.equal(pageA.body.ownership.unowned["client metadata documents"], 2, "set-up: two documents under no person");
 
 	// Another page saves a new display name on its own failed check.
 	const pageB = await check("Sam B", "sam");

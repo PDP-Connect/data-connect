@@ -12,7 +12,7 @@
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
- *   POST /owner/people/claim-unowned       "Make them mine": give the only person the rows that have no owner, then check again
+ *   POST /owner/people/claim-unowned       "Make them mine": give the only person ever here what names no person, then check again
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
@@ -658,6 +658,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimOffered: !outcome.invitingAllowed && (await onlyPerson()),
+				// Rows with no owner the check made the admin's on its own (a server that has only ever had them).
+				claimed: outcome.claimed,
 				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",

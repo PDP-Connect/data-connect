@@ -2,21 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Make them mine" on an install that was set up before several people could share it.
- * Risk: the claim gives away or removes something that already had an owner, runs for someone
- * who is not the admin, or runs once a second person exists. Oracle: row counts and the owner
- * of every row that had one are unchanged; the stray row owned by someone else stays theirs;
- * a repeat changes nothing; the check passes afterwards.
+ * "Make them mine" on a server that has only ever had its admin, holding things saved before their sign-in was
+ * set up: rows under an owner id that names no person, and records whose data source row is gone. Risk: the
+ * claim takes something a person owns, deletes or rewrites anything (records above all), makes a gone data
+ * source sync again or look connected, or runs for someone who is not the admin. Oracle: row counts, every
+ * person-owned row's owner, and every record's content are unchanged; the gone source comes back removed, and
+ * a sync of it is refused; the check passes afterwards and a repeat is refused with nothing changed.
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { getDb } from "../server/db.ts";
 import { claimUnassigned } from "../server/people-upgrade.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
-import { OWNER_PASSWORD, type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
+import { actAs, personActor } from "./helpers/people/actors.ts";
+import { OWNER_PASSWORD, type PeopleWorld, type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 async function rows<T extends Record<string, unknown>>(sql: string): Promise<T[]> {
 	if (isPostgresStorageBackend()) return (await postgresQuery<T>(sql)).rows;
@@ -72,65 +75,83 @@ async function post(path: string, body: unknown = {}, session = cookie) {
 	return { body: (await response.json().catch(() => null)) as any, status: response.status };
 }
 
-test("the claim assigns only rows with no owner, deletes nothing, and the check then passes; a repeat changes nothing", async () => {
+/** Every record's identity and content, as one digest: any record added, removed or rewritten changes it. */
+async function recordsDigest() {
+	const all = await rows<Record<string, unknown>>(
+		"SELECT connector_instance_id, stream, record_key, record_json, version, deleted FROM records ORDER BY connector_instance_id, stream, record_key",
+	);
+	return { count: all.length, digest: createHash("sha256").update(JSON.stringify(all.map((row) => Object.values(row).map(String)))).digest("hex") };
+}
+
+test("Make them mine takes what names no person and gives a gone data source back as removed; it deletes nothing and changes no record", async () => {
+	const A = solo.people.A;
 	const first = await snapshot();
 	assert.ok(Object.keys(first.owners.connector_instances ?? {}).length > 0, "set-up: the install has a source");
 	const [grant] = await rows<{ client_id: string }>("SELECT client_id FROM grants LIMIT 1");
 	assert.ok(grant, "set-up: the install has an app");
 	const now = "2026-01-01T00:00:00Z";
-	const insert = (id: string, owner: string | null) =>
-		change(
-			`INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', ${owner === null ? "NULL" : `'${owner}'`}, '${now}', '${now}')`,
-		);
-	// Two documents copied in with no owner, one the admin's, one owned by someone the install does not know.
-	await insert("doc_no_owner_1", null);
-	await insert("doc_no_owner_2", null);
-	await insert("doc_admin", "owner_local");
-	await insert("doc_stranger", "a_subject_nobody_knows");
-	// An app registration that was used before the server had people: its issuer is missing.
+	const insert = (id: string, owner: string) =>
+		change(`INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('${id}', '${owner}', '${now}', '${now}')`);
+	// Saved before the admin's sign-in was set up: under an owner id no person here has.
+	await insert("doc_before_1", "owner_before_sign_in");
+	await insert("doc_before_2", "owner_before_sign_in");
+	await insert("doc_admin", A.subject);
 	await change(
 		isPostgresStorageBackend()
-			? `UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = metadata_json - 'issuer_subject_id' WHERE client_id = '${grant.client_id}'`
-			: `UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = json_remove(metadata_json, '$.issuer_subject_id') WHERE client_id = '${grant.client_id}'`,
+			? `UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = jsonb_set(metadata_json::jsonb, '{issuer_subject_id}', '"owner_before_sign_in"') WHERE client_id = '${grant.client_id}'`
+			: `UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = json_set(metadata_json, '$.issuer_subject_id', 'owner_before_sign_in') WHERE client_id = '${grant.client_id}'`,
 	);
+	// Records whose data source row is gone: the source was removed before the server had people.
+	for (const key of ["gone-1", "gone-2"]) {
+		await change(
+			`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('${A.connectorId}', 'cin_gone_source', 'messages', '${key}', '{"text":"kept as it is"}', '${now}')`,
+		);
+	}
 	const before = await snapshot();
-	const clientRows = await rows<{ client_id: string; metadata_json: unknown }>("SELECT client_id, metadata_json FROM oauth_clients ORDER BY client_id");
+	const recordsBefore = await recordsDigest();
 
 	const checked = await post("/owner/people/first-invite", { signInName: "ada" });
 	assert.equal(checked.status, 200);
+	assert.equal(checked.body.claimed, 0, "the check takes only what has no owner, and there is none");
 	assert.equal(checked.body.invitingAllowed, false);
-	assert.equal(checked.body.claimOffered, true, "the only person is offered the claim");
-	assert.equal(checked.body.ownership.claimable, 3, "two documents and one app registration have no owner");
+	assert.equal(checked.body.claimOffered, true, "the only person ever here is offered the claim");
 
 	const claimed = await post("/owner/people/claim-unowned", checkedNames(checked.body));
 	assert.equal(claimed.status, 200);
-	assert.equal(claimed.body.claimed, 3);
-	assert.equal(claimed.body.invitingAllowed, false, "the document owned by someone else still keeps inviting off");
+	assert.equal(claimed.body.claimed, 4, "two documents, the app's registration and the gone data source");
+	assert.equal(claimed.body.invitingAllowed, true, "nothing is left that is not theirs");
 
 	const after = await snapshot();
-	assert.deepEqual(after.counts, before.counts, "no row was added or removed");
+	assert.deepEqual(
+		{ ...after.counts, connector_instances: (after.counts.connector_instances ?? 0) - 1 },
+		before.counts,
+		"nothing was removed, and the only row added is the gone data source",
+	);
 	for (const [table, owners] of Object.entries(before.owners)) {
 		for (const [key, owner] of Object.entries(owners)) {
-			if (owner !== null) assert.equal(after.owners[table]?.[key], owner, `${table} ${key} kept its owner`);
+			const expected = owner === "owner_before_sign_in" ? A.subject : owner;
+			assert.equal(after.owners[table]?.[key], expected, `${table} ${key}: a person's row keeps its owner; one under no person becomes the admin's`);
 		}
 	}
-	assert.equal(after.owners.cimd_client_documents?.doc_stranger, "a_subject_nobody_knows", "someone else's row is not taken");
-	assert.equal(after.owners.cimd_client_documents?.doc_no_owner_1, "owner_local");
-	assert.equal(after.owners.cimd_client_documents?.doc_no_owner_2, "owner_local");
-	const issuers = await rows<{ client_id: string; issuer: string | null }>(
-		isPostgresStorageBackend()
-			? "SELECT client_id, metadata_json->>'issuer_subject_id' AS issuer FROM oauth_clients ORDER BY client_id"
-			: "SELECT client_id, json_extract(metadata_json, '$.issuer_subject_id') AS issuer FROM oauth_clients ORDER BY client_id",
-	);
-	assert.equal(issuers.find((row) => row.client_id === grant.client_id)?.issuer, "owner_local");
-	assert.equal(issuers.length, clientRows.length, "no registration was added or removed");
+	assert.deepEqual(await recordsDigest(), recordsBefore, "every record is still there, unchanged");
 
-	// With the stranger's document gone the check passes, and nothing more is claimed.
-	await change("DELETE FROM cimd_client_documents WHERE document_id = 'doc_stranger'");
+	const [gone] = await rows<{ owner_subject_id: string; status: string; revoked_at: string | null }>(
+		"SELECT owner_subject_id, status, revoked_at FROM connector_instances WHERE connector_instance_id = 'cin_gone_source'",
+	);
+	assert.deepEqual({ owner: gone?.owner_subject_id, status: gone?.status, removed: Boolean(gone?.revoked_at) }, { owner: A.subject, status: "revoked", removed: true });
+	const me = actAs(solo as unknown as PeopleWorld, personActor(solo as unknown as PeopleWorld, "A"));
+	const summary = await me.as("/_ref/connectors?connection=cin_gone_source");
+	assert.equal(summary.status, 200);
+	const [row] = (summary.body as { data: { status?: string; revoked_at?: string | null }[] }).data;
+	assert.ok(row && (row.status === "revoked" || row.revoked_at), "the data sources page reads it as removed, not connected");
+	const sync = await me.as("/_ref/connections/cin_gone_source/run", { body: {}, method: "POST" });
+	assert.ok(sync.status >= 400 && sync.status < 500, `a sync of it is refused (${sync.status})`);
+	const runs = await rows<{ n: number | string }>("SELECT COUNT(*) AS n FROM run_history WHERE connector_instance_id = 'cin_gone_source'");
+	assert.equal(Number(runs[0]?.n ?? 0), 0, "and no run of it was started");
+
 	const again = await post("/owner/people/claim-unowned", checkedNames(claimed.body));
-	assert.equal(again.status, 200);
-	assert.equal(again.body.claimed, 0, "running it again changes nothing");
-	assert.equal(again.body.invitingAllowed, true);
+	assert.equal(again.status, 409, "once inviting is allowed the claim is refused");
+	assert.deepEqual(await snapshot(), after, "and changes nothing");
 	assert.ok(await createPeopleStore().readInvitingAllowedAt(), "inviting is recorded as allowed");
 });
 
