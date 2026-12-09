@@ -18,7 +18,7 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
-import { helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
+import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
 import type { HelpSignInResult, PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
@@ -149,7 +149,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
     try {
       result = await action();
     } catch {
-      result = { ok: false, message: "That change couldn’t be saved. Try again." };
+      result = { ok: false, message: CHANGE_NOT_SAVED };
     }
     setPending(false);
     if (result.ok) {
@@ -174,7 +174,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
         setFailure(result.message);
       }
     } catch {
-      setFailure("Could not make a link for this person. Try again.");
+      setFailure(HELP_LINK_FAILED);
     } finally {
       setPending(false);
     }

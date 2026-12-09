@@ -10,6 +10,10 @@ import { z } from "zod";
 
 export const SIGN_IN_HELP_PATH = "/settings/password-and-sign-in";
 
+/** A change that did not save, here and on the People page. */
+export const CHANGE_NOT_SAVED = "That change couldn’t be saved. Try again.";
+export const HELP_LINK_FAILED = "Could not make a link for this person. Try again.";
+
 /** The recovery-code step while joining. */
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;

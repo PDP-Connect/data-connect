@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
 import type { SignInHelpActionResult } from "./sign-in-help-actions.ts";
-import { SETTING_LABEL, SETTING_OFF, SETTING_ON, SETTING_PASSWORD_PROMPT } from "./sign-in-help-words.ts";
+import { CHANGE_NOT_SAVED, SETTING_LABEL, SETTING_OFF, SETTING_ON, SETTING_PASSWORD_PROMPT } from "./sign-in-help-words.ts";
 
 /** Settings › Password and sign-in › "Let an admin help me get back in". Only shown to a person with their own password. */
 export function SignInHelpSetting({
@@ -36,7 +36,7 @@ export function SignInHelpSetting({
         setProblem(result.message);
       }
     } catch {
-      setProblem("That change couldn’t be saved. Try again.");
+      setProblem(CHANGE_NOT_SAVED);
     } finally {
       setBusy(false);
     }
@@ -64,7 +64,7 @@ export function SignInHelpSetting({
             <input autoComplete="current-password" id="sign-in-help-password" name="currentPassword" required type="password" />
           </Field>
           <div className="rr-g-buttons">
-            <Button disabled={busy} type="submit">
+            <Button disabled={busy} tone="outlined" type="submit">
               {busy ? "Turning on…" : "Turn on"}
             </Button>
             <Button disabled={busy} onClick={() => setAsking(false)} tone="outlined" type="button">

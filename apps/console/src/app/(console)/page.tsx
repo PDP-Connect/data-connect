@@ -317,6 +317,14 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock }: {
   return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock })}</>;
 }
 
+/** "Sam reset your sign-in on 3 Dec…": shown after an admin's link was used, until dismissed. Home does not wait for it. */
+async function HomeSignInHelpNotice() {
+  const [signInHelp, dateSettings] = await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
+  if (!signInHelp?.notice) return null;
+  const date = personDate(signInHelp.notice.usedAt * 1000, dateSettings.zone, dateSettings.language);
+  return <SignInHelpNotice dismiss={dismissSignInHelpNoticeAction} sentence={noticeSentence(signInHelp.notice.helperName, date)} />;
+}
+
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   contextRead: Promise<HomeContext>;
   timeline: Promise<HomeTimeline>;
@@ -359,7 +367,10 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     </Suspense>
   );
   return <>
-    <DayCut />
+    <>
+      <DayCut />
+      {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
+    </>
     {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
@@ -384,12 +395,7 @@ export default async function DashboardPage({
     return { ...(await loadHomeInputs(params)), notice: undefined };
   })() as Promise<HomeContext>;
   const cookieStore = await cookies();
-  const [signInHelp, dateSettings] = demo ? [null, null] : await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
   return <RecordroomShellWithPalette>
-    {signInHelp?.notice && dateSettings ? <SignInHelpNotice
-      dismiss={dismissSignInHelpNoticeAction}
-      sentence={noticeSentence(signInHelp.notice.helperName, personDate(signInHelp.notice.usedAt * 1000, dateSettings.zone, dateSettings.language))}
-    /> : null}
     <Suspense fallback={<HomePending />}>
       <HomeBody
         contextRead={contextRead}

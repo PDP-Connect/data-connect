@@ -278,6 +278,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
   "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
   "invite/page.tsx": [0, 0, 0, 0, 1],
+  // One primary action on each step, like the invitation page.
+  "sign-in-help/page.tsx": [0, 0, 0, 0, 1],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],

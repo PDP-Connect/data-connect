@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
+import { HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
 import { peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
@@ -122,7 +123,7 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
   }
   const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, {});
   if (response.status !== 201) {
-    return failure(response, "Could not make a link for this person. Try again.");
+    return failure(response, HELP_LINK_FAILED);
   }
   const made = signInHelpLink.safeParse(await response.json().catch(() => null));
   if (!made.success) {

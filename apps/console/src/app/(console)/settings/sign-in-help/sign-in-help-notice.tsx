@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "../../components/button.tsx";
 import type { SignInHelpActionResult } from "./sign-in-help-actions.ts";
-import { SIGN_IN_HELP_PATH } from "./sign-in-help-words.ts";
+import { CHANGE_NOT_SAVED, SIGN_IN_HELP_PATH } from "./sign-in-help-words.ts";
 
 /** The notice at the top of Home after an admin's link was used. It stays until the person dismisses it. */
 export function SignInHelpNotice({
@@ -29,7 +29,7 @@ export function SignInHelpNotice({
       if (result.ok) { router.refresh(); }
       else { setProblem(result.message); }
     } catch {
-      setProblem("That change couldn’t be saved. Try again.");
+      setProblem(CHANGE_NOT_SAVED);
     } finally {
       setBusy(false);
     }
