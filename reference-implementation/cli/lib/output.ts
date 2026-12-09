@@ -19,8 +19,8 @@ export function resolveFormat(
   defaultWhenPipe: OutputFormat = "json"
 ): OutputFormat {
   const requested = flags.format;
-  if (requested && requested !== true) {
-    return requireOutputFormat(requested);
+  if (requested !== undefined) {
+    return requireOutputFormat(typeof requested === "string" ? requested : "");
   }
   return process.stdout.isTTY ? defaultWhenTty : defaultWhenPipe;
 }

@@ -127,8 +127,28 @@ test("unsupported output format is rejected before a registration request", asyn
   for (const format of ["json", "jsonl", "table"]) {
     assert.equal(parseArgs([`--format=${format}`]).flags.format, format);
   }
-  assert.equal(parseArgs(["--format"]).flags.format, true);
+  for (const formatFlag of ["--format=", "--format"]) {
+    assert.throws(() => parseArgs([formatFlag]), {
+      name: "PdppUsageError",
+      message: "Unsupported format: ",
+      exitCode: 2,
+    });
+  }
 });
+
+for (const formatFlag of ["--format=", "--format"]) {
+  test(`empty or bare ${formatFlag} is rejected before a registration request`, async (t) => {
+    const request = t.mock.method(globalThis, "fetch", async () => {
+      throw new Error("registration must not start");
+    });
+    await assert.rejects(runProvider(["register", "-", "--rs-url", "https://reference.invalid", formatFlag]), {
+      name: "PdppUsageError",
+      message: "Unsupported format: ",
+      exitCode: 2,
+    });
+    assert.equal(request.mock.callCount(), 0);
+  });
+}
 
 test("a successful response whose body stops arriving reports a typed network error", async (t) => {
   t.mock.method(globalThis, "fetch", async () => unfinishedResponse(200));

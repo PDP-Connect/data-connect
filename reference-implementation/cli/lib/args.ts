@@ -58,9 +58,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
     flags[rawKey] = true;
   }
 
-  // Validate before a command starts a request or writes local state.
-  if (typeof flags.format === "string" && flags.format) {
-    requireOutputFormat(flags.format);
+  // Validate before a command starts a request or writes local state. A
+  // present but empty or bare --format is a usage error, not the default.
+  if (flags.format !== undefined) {
+    requireOutputFormat(typeof flags.format === "string" ? flags.format : "");
   }
   return { flags, positionals };
 }
