@@ -121,7 +121,11 @@ for (const sourcePresent of [true, false])
         handleError: (res, err) => {
           ;(res as { status: (status: number) => { json: (body: unknown) => void } }).status(500).json({ error: String(err) })
         },
-        introspect,
+        // Real introspection; only its nullable grant_id becomes the route's optional one.
+        introspect: async token => {
+          const { grant_id: grantId, ...info } = await introspect(token)
+          return grantId == null ? info : { ...info, grant_id: grantId }
+        },
         pdppError: (res, status, code, message) =>
           (res as { status: (status: number) => { json: (body: unknown) => void } }).status(status).json({ code, message }),
         revokeGrant,
