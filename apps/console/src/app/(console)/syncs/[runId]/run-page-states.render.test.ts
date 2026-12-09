@@ -365,6 +365,7 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
       searchParams: Promise.resolve({}),
     });
     const { document } = new JSDOM(renderToStaticMarkup(element)).window;
+    assert.match(document.querySelector("header")?.textContent ?? "", /Started 2 minutes ago\./);
     const details = document.querySelector('[data-testid="sync-details"]');
     assert.ok(details, `${name}: the page has one folded Details`);
     const detailsText = details.textContent ?? "";
@@ -385,7 +386,6 @@ for (const name of Object.keys(scenarios)) {
       assert.match(visible, pattern, `${name}: expected ${pattern}`);
     }
     assert.match(visible, /Strava sync/);
-    assert.match(visible, /Started 2 minutes ago\./);
     const hits = BANNED.filter(([, pattern]) => pattern.test(visible)).map(([word]) => word);
     assert.deepEqual(hits, [], `${name} shows ${hits.join(", ")} outside Details:\n${visible}`);
     // The technical facts are folded, not removed.

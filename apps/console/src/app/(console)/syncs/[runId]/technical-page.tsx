@@ -10,7 +10,7 @@ import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/time
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { startedAgo } from "../../history/day-cut.ts";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../history/server-day.ts";
 import Link from "next/link";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
@@ -248,6 +248,8 @@ export default async function RunDetailPage({
     </>
   );
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
+  const readAt = Date.now();
+  const started = relativeTime(startedAt, { now: readAt, language, zone });
   const stateSentence = describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
@@ -257,7 +259,7 @@ export default async function RunDetailPage({
   const page = (
       <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {startedAt ? <>Started {startedAgo(startedAt, undefined, zone, language)}.</> : `${TIME_NOT_AVAILABLE}.`}
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {started === TIME_NOT_AVAILABLE ? `${started}.` : `Started ${started}.`}
           </>
         }>
       <CurrentAssistanceSection
@@ -323,7 +325,7 @@ export default async function RunDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
+      <RunDetailPoller enabled={active && !sample} readAt={readAt}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }
