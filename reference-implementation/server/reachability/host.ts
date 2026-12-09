@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { HostCapabilities, Usage } from "@tnunamak/gozar";
 import { isLoopbackBindHost } from "../reachability-contract.ts";
@@ -10,15 +10,23 @@ import { ReachabilityError } from "./approvals.ts";
 import { startDesktopReachability, requireUsableSocketHome } from "./desktop-host.ts";
 import { createReachabilityService } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
+import { OPERATIONS_FOLDER } from "./operations.ts";
+import { HOME_RECORD, REACHABILITY_HOME_ENV } from "./socket-home.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
-/** What the process that hosts remote access injects into the server. */
-export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> & {
+/**
+ * What the process that hosts remote access injects into the server. It has a service, or says why it has none:
+ * a context with neither would leave the server unable to tell whether an earlier route is still live.
+ */
+export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "statePaths" | "usage"> & {
   /** Answers the service challenge on the resource-server listener. Absent where another process answers it. */
   serviceVerifier?: (req: unknown, res: unknown) => boolean;
-};
+} & (
+    | { service: NonNullable<OwnerReachabilityContext["service"]>; unavailable?: undefined }
+    | { service: null; unavailable: NonNullable<OwnerReachabilityContext["unavailable"]> }
+  );
 
 type Row = {
   capabilities: Record<
@@ -92,6 +100,32 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
     });
   }
   return input.profile === "server" ? startServerReachability(input) : undefined;
+}
+
+/**
+ * With no host selected for this process, whether a route an earlier run opened may still deliver requests
+ * here. No host can list or close such a route, so it is ruled out only when the data shows that remote access
+ * was never set up for it: no chosen home, no host folder or home record, and an empty operation journal. Every
+ * route start is journaled in this folder before it reaches the library, whichever row started it, so a desktop
+ * launch whose supervisor evidence did not select the desktop row is judged by the same data. Anything else,
+ * including a folder that cannot be read, keeps the route possible. Synchronous: start-up reads it in one step.
+ */
+export function unhostedRouteMayRemain(input: { dataDir: string; env: NodeJS.ProcessEnv }): boolean {
+  if (input.env[REACHABILITY_HOME_ENV]?.trim()) return true;
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+  for (const name of ["reachability", "reachability-home", HOME_RECORD]) {
+    try {
+      lstatSync(join(input.dataDir, name));
+      return true;
+    } catch (error) {
+      if (!missing(error)) return true;
+    }
+  }
+  try {
+    return readdirSync(join(input.dataDir, OPERATIONS_FOLDER)).length > 0;
+  } catch (error) {
+    return !missing(error);
+  }
 }
 
 // Resolves the key on every call so a mount that returns unlocks the backend.

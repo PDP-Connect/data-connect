@@ -479,8 +479,8 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
-import { type StartedReachability, startHostReachability } from "./reachability/host.ts";
-import { ReachabilityOperations } from "./reachability/operations.ts";
+import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
+import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
 import {
   REACHABILITY_RESTART_RECONCILE_DEADLINE_MS,
@@ -1826,7 +1826,8 @@ function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
 /**
  * Whether `startServer`'s server may be reachable from outside right now. Unknown is never "nothing published":
  * before the reachability host has settled, after it failed to start or reported itself unavailable, while its
- * service may carry outside requests, or while the saved remote-access posture is on.
+ * service may carry outside requests, while the saved remote-access posture is on, or when no host was
+ * selected for data on which remote access was set up before.
  */
 export function serverMayBeReachableFromOutside(state: {
   readonly hostFailed: boolean;
@@ -1834,8 +1835,17 @@ export function serverMayBeReachableFromOutside(state: {
   readonly postureOn: boolean;
   readonly serviceMayCarry: boolean;
   readonly settled: boolean;
+  /** No host was selected, and the data does not show that remote access was never set up for it. */
+  readonly unhostedRouteMayRemain: boolean;
 }): boolean {
-  return !state.settled || state.hostFailed || state.hostUnavailable || state.serviceMayCarry || state.postureOn;
+  return (
+    !state.settled ||
+    state.hostFailed ||
+    state.hostUnavailable ||
+    state.serviceMayCarry ||
+    state.postureOn ||
+    state.unhostedRouteMayRemain
+  );
 }
 
 function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
@@ -8817,7 +8827,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
-    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
+    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
     requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
@@ -10032,6 +10042,12 @@ async function startServerOwned(
   // A host that failed to start cannot list or close what an earlier run left, so that stays unknown.
   let reachabilityHostFailed = false;
   const remoteAccessPosture = remoteAccessPostureOnReader(runtimeDataDir);
+  // Read before any host starts, as an earlier run left the data. It counts only if no host is selected:
+  // nothing here can then list or close a route that run opened.
+  // An injected context without a service is read the same way: its type requires a reason, but a caller
+  // outside the type checker may still pass neither.
+  const unhostedRouteMayRemainAtStart =
+    !opts.reachability?.service && unhostedRouteMayRemain({ dataDir: runtimeDataDir, env: process.env });
   await remoteAccessPosture.ready;
   const reachableFromOutside =
     opts.reachableFromOutside ??
@@ -10042,6 +10058,7 @@ async function startServerOwned(
         postureOn: remoteAccessPosture.isOn(),
         serviceMayCarry: reachability?.service?.mayCarryOutsideRequests() === true,
         settled: reachabilitySettled,
+        unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
   const asApp = buildAsApp({
     publishedOrigins,
@@ -10239,7 +10256,7 @@ async function startServerOwned(
     return undefined;
   });
   const reachabilityOperations = new ReachabilityOperations(
-    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
+    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER),
     !!reachability?.service
   );
   // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
