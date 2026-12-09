@@ -40,7 +40,6 @@ interface TestServer {
 }
 
 const CLIENT_ID = "concert_recommendation_app";
-const OWNER_CLIENT_ID = "cli_longview";
 const OWNER_ID = "source_grant_search_owner";
 const SEARCHES = [
   { name: "words", path: "/v1/search?q=Alpine" },
