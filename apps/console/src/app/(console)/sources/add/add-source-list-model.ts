@@ -3,6 +3,7 @@
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import { isUncheckedDefinition, type ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
@@ -25,6 +26,7 @@ export interface AddSourceRow {
   readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
+  readonly definition?: ConnectorDefinition | undefined;
   readonly collisionWay?: {
     readonly title: string;
     readonly accessibleName: string;
@@ -287,6 +289,9 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
     const visibleAliases = publicAliases.length ? publicAliases : aliases;
     const entry = selectCatalogAlias(visibleAliases, input)!;
+    // If one source identity has several catalog faces, no face gets to imply that an unchecked definition shipped.
+    const definition = isUncheckedDefinition(entry.definition?.origin) ? entry.definition
+      : aliases.find((alias) => isUncheckedDefinition(alias.definition?.origin))?.definition ?? entry.definition;
     // Setup readiness selects the actionable variant, not the service identity.
     // A registry/bundled variant may omit metadata known by its catalog alias.
     const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
@@ -316,6 +321,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       block,
       catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
+      definition,
       displayName,
       ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
       group,

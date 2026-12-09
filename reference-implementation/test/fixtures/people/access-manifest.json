@@ -2016,6 +2016,14 @@
 			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder). Install-wide: Install-wide: the connector packages this install offers, the same for every person.",
 			"readAuthority": "pending:S2"
 		},
+		"RS GET /v1/owner/connector-install/definitions/activity": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
+		},
 		"RS GET /v1/owner/connector-install/local-sources": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -2465,6 +2473,14 @@
 			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/select": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
+		"RS POST /v1/owner/connector-install/definitions/remove": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",

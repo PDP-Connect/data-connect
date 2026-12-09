@@ -103,6 +103,7 @@ import {
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
@@ -216,7 +217,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createResumableConnectorMaintenanceSweep,
@@ -3129,15 +3130,6 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     });
   }
   return out;
-}
-
-function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | null {
-  const raw = (
-    manifest as unknown as {
-      capabilities?: { auth?: { provider_identity_group?: unknown } | null };
-    }
-  ).capabilities?.auth?.provider_identity_group;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 /**
@@ -8623,6 +8615,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
+    listConnectorDefinitionFacts: async (subjectId: string) =>
+      listConnectorDefinitionFacts(isLiveAdmin(await createPeopleStore().findBySubject(subjectId))),
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
@@ -8678,6 +8672,15 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    removeDefinition: (value: string, req: unknown) => {
+      const connectorId = canonicalConnectorKey(value);
+      const subjectId = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
+      return connectorId && isConnectorKey(connectorId) && subjectId
+        ? removeConnectorDefinition(connectorId, subjectId)
+        : Promise.resolve({ kind: subjectId ? "not_found" : "not_admin" } as const);
+    },
+    listDefinitionRemovals: listConnectorDefinitionRemovals,
+    requireAdminBearer: requireInstallAdminBearer,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,

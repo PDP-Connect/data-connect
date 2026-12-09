@@ -32,6 +32,7 @@ import {
   type StaticSecretSetupFieldLike,
   staticSecretCredentialCaptureFromManifest,
 } from "pdpp-reference-implementation/connection-setup-plan";
+import type { ConnectorDefinition, ConnectorDefinitionOrigin } from "./connector-definition.ts";
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
 import { isSinglePastedKey } from "./credential-setup-kind.ts";
@@ -201,6 +202,8 @@ export interface OwnerConnectorTemplateLike {
     tier?: "supported" | "preview" | "development" | null;
   } | null;
   registration_status?: string | null;
+  definition_origin?: ConnectorDefinitionOrigin | null;
+  definition_removal?: ConnectorDefinition["removal"] | null;
   setup_plan?: {
     catalog_disposition?: string | null;
     deployment_readiness?: ConnectorSetupDeploymentReadiness | null;
@@ -340,6 +343,7 @@ export interface ConnectorCatalogEntry {
   refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
+  definition?: ConnectorDefinition | undefined;
   /** Some browser services require saved sign-in details to start. */
   requiresCredentialStorage?: true;
   /** The declared sign-in details consist of one key or token. */
@@ -619,6 +623,27 @@ function actionableOwnerActionFromTemplate(
   return { actionable: ownerAgentActionable || ownerSessionBrowserActionable, method, url };
 }
 
+export function connectorDefinitionKey(id: string): string {
+  return canonicalConnectorKey(id);
+}
+
+/** An absent origin on a registered definition is unknown, not built in. */
+export function connectorDefinitionsByKey(templates: readonly OwnerConnectorTemplateLike[]): ReadonlyMap<string, ConnectorDefinition> {
+  const definitions = new Map<string, ConnectorDefinition>();
+  for (const template of templates) {
+    const id = cleanManifestText(template.connector_key) ?? cleanManifestText(template.connector_id);
+    if (!id || template.registration_status !== "registered") continue;
+    const origin = template.definition_origin === "shipped" || template.definition_origin === "added_on_server" ? template.definition_origin : "unknown";
+    const removal = template.definition_removal;
+    definitions.set(connectorDefinitionKey(id), {
+      connectorId: id,
+      origin,
+      ...(origin !== "shipped" && (removal === "available" || removal === "in_use") ? { removal } : {}),
+    });
+  }
+  return definitions;
+}
+
 /**
  * Build the live catalog from the authenticated server projection. A template
  * with missing authority fields is dropped rather than reconstructed from a
@@ -643,8 +668,15 @@ export function buildOwnerConnectorCatalog(
     }
   }
 
+  const definitions = connectorDefinitionsByKey(templates);
+  const registered = new Set(manifests.map((manifest) => connectorDefinitionKey(manifest.connector_key ?? manifest.connector_id)));
+  function withRegisteredDefinition(entry: ConnectorCatalogEntry): ConnectorCatalogEntry {
+    const key = connectorDefinitionKey(entry.connectorKey);
+    const definition = definitions.get(key) ?? (registered.has(key) ? { connectorId: entry.connectorKey, origin: "unknown" as const } : undefined);
+    return definition ? { ...entry, definition } : entry;
+  }
   if (templates.length === 0) {
-    return buildConnectorCatalog(availabilityManifests);
+    return buildConnectorCatalog(availabilityManifests).map(withRegisteredDefinition);
   }
 
   const entries: ConnectorCatalogEntry[] = [];
@@ -723,6 +755,7 @@ export function buildOwnerConnectorCatalog(
       readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
+      definition: definitions.get(connectorDefinitionKey(templateIdentity)),
       ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
         ? { requiresCredentialStorage: true }
         : {}),
@@ -762,7 +795,7 @@ export function buildOwnerConnectorCatalog(
     if (identities.some((identity) => coveredKeys.has(identity))) {
       continue;
     }
-    entries.push(manifestOnlyEntry);
+    entries.push(withRegisteredDefinition(manifestOnlyEntry));
   }
   entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
   return entries;

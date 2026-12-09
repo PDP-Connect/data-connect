@@ -22,6 +22,7 @@ import {
   type BrowserEnrollmentReadinessResolver,
   toReadinessWire,
 } from "../connector-readiness.ts";
+import type { ConnectorDefinitionFacts } from "../connector-definition-store.ts";
 import type { OwnerAgentControlAction } from "../metadata.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
@@ -93,6 +94,7 @@ export interface MountOwnerConnectorTemplatesContext {
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   listRegisteredConnectorIds: () => Promise<readonly string[]> | readonly string[];
+  listConnectorDefinitionFacts?: (subjectId: string) => Promise<ReadonlyMap<string, ConnectorDefinitionFacts>>;
   projectStorageDisplayName: (
     displayName: string | null | undefined,
     options: { connectorId?: string | null; connectorInstanceId?: string | null }
@@ -349,7 +351,8 @@ function projectTemplate(
   connectionsByConnector: ReadonlyMap<string, readonly ConnectorInstanceRow[]>,
   resource: string,
   readiness: BrowserEnrollmentReadiness | null,
-  deploymentEnv: Readonly<Record<string, string | undefined>> | null
+  deploymentEnv: Readonly<Record<string, string | undefined>> | null,
+  definition: ConnectorDefinitionFacts | undefined,
 ): Record<string, unknown> | null {
   const connectorKey = connectorKeyFromManifest(ctx, manifest);
   if (!connectorKey) {
@@ -393,6 +396,8 @@ function projectTemplate(
     // The server-owned browser-setup verdict (connector-readiness.ts). Null for
     // a template that is not browser-bound.
     connector_readiness: readiness ? toReadinessWire(readiness) : null,
+    definition_origin: definition?.origin ?? "unknown",
+    ...(definition?.removal ? { definition_removal: definition.removal } : {}),
     display_name: displayNameForTemplate(connectorKey, manifest),
     icon: manifest.icon ?? null,
     object: "owner_connector_template",
@@ -477,9 +482,10 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
       try {
         const resource = ctx.resolveResource(req);
         const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
-        const [templates, connections] = await Promise.all([
+        const [templates, connections, definitions] = await Promise.all([
           collectConnectorTemplates(ctx),
           connectionsByConnectorKey(ctx, ownerSubjectId),
+          ctx.listConnectorDefinitionFacts?.(ownerSubjectId),
         ]);
         const readiness = await readinessByConnectorKey(ctx, templates);
         const resolved = await Promise.all(
@@ -505,7 +511,8 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
                   connections,
                   resource,
                   (key && readiness.get(key)) || null,
-                  deploymentEnv
+                  deploymentEnv,
+                  key ? definitions?.get(key) : undefined
                 );
               } catch {
                 return null;

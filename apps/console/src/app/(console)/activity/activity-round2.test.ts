@@ -179,3 +179,16 @@ test("an empty earlier group leaves pagination available", () => {
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
   assert.match(html, />Earlier<\/button>/);
 });
+
+test("Activity says who removed a source from the choices, without adding an app or access entry", () => {
+ const props = {
+   language: "en-US", apps: [], rows: [], changes: [], sources: [], offset: 0,
+   now: Date.parse("2026-12-09T10:00:00Z"),
+   removals: [{ id: "event", actor: "Sam", source: "Example & notes", at: "2026-12-09T09:55:00Z", day: "2026-12-09" }],
+ };
+ const html = renderToStaticMarkup(React.createElement(ActivityView, props));
+ assert.match(html, /Sam removed Example &amp; notes from the data sources you can add/);
+ assert.doesNotMatch(html, /No app has read your data yet|Nothing matches\./);
+ const filtered = renderToStaticMarkup(React.createElement(ActivityView, { ...props, params: { only_access: "true" } }));
+ assert.doesNotMatch(filtered, /removed Example/);
+});

@@ -39,6 +39,30 @@ mock.module("../../lib/owner-token.ts", {
   },
 });
 const actions = import("./connector-install-actions.ts");
+const definitionActions = import("./connector-definition-actions.ts");
+
+test("remove definition sends the browser admin session and only the source id", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async (_url: string | Request | URL, _init?: RequestInit) =>
+    Response.json({ object: "connector_definition_removal", data: { connector_id: "practice" } }));
+  const { removeConnectorDefinitionAction } = await definitionActions;
+  assert.deepEqual(await removeConnectorDefinitionAction("practice", null, new FormData()), { ok: true });
+  const [url, init] = request.mock.calls[0]!.arguments;
+  assert.ok(init);
+  assert.equal(url, "http://rs.invalid/v1/owner/connector-install/definitions/remove");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(JSON.parse(String(init.body)), { connector_id: "practice" });
+  const headers = new Headers(init.headers);
+  assert.equal(headers.get("authorization"), null);
+  assert.equal(headers.get("x-pdpp-csrf"), "fixture-csrf");
+  assert.equal(headers.get("cookie"), "pdpp_owner_session=fixture-session; pdpp_owner_csrf=fixture-csrf");
+});
+
+test("remove definition reports when a data source began using it", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { code: "connector_definition_in_use", message: "Fixture refusal." } }, { status: 409 }));
+  const { removeConnectorDefinitionAction } = await definitionActions;
+  assert.deepEqual(await removeConnectorDefinitionAction("practice", null, new FormData()), { ok: false, reason: "in_use" });
+});
 
 test("the Add action sends only the chosen digest to the guarded install operation", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () =>

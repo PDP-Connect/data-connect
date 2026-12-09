@@ -21,6 +21,8 @@ import { Button } from "../../components/button.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
+import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
+import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
@@ -38,7 +40,7 @@ function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={row.displayName}
         prefetch={false}
-        second={collisionWay || row.method || wayTitle || extraLabel || row.accountCount > 0 ? (
+        second={collisionWay || row.method || wayTitle || extraLabel || row.accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (
           <>
             {collisionWay ? <>
               <span className="block">{collisionWay.title}</span>
@@ -48,6 +50,7 @@ function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
             {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
+            <DefinitionOriginNote origin={row.definition?.origin} />
           </>
         ) : undefined}
       >
@@ -63,6 +66,7 @@ function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle
           </div>
         ) : null}
       </Row>
+      <DefinitionRemoval definition={row.definition} name={row.displayName} />
     </li>
   );
 }
@@ -103,7 +107,9 @@ function ServiceWays({ name, ways, search, extraLabels }: {
                 href={way.action && !way.block ? way.action.href : undefined}
                 name={title}
                 prefetch={false}
-                second={extraLabel ? <>{second}<span className="block">{extraLabel}</span></> : second}
+                second={extraLabel || isUncheckedDefinition(way.definition?.origin) ? (
+                  <>{second}{extraLabel ? <span className="block">{extraLabel}</span> : null}<DefinitionOriginNote origin={way.definition?.origin} /></>
+                ) : second}
               >
                 {blockLinks.length || way.block?.checkAgain ? (
                   <div className="rr-g-stack">
@@ -112,6 +118,7 @@ function ServiceWays({ name, ways, search, extraLabels }: {
                   </div>
                 ) : null}
               </Row>
+              <DefinitionRemoval definition={way.definition} name={way.displayName} />
             </li>
           );
         })}

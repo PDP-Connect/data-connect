@@ -5,6 +5,7 @@ import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
 import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
@@ -41,6 +42,7 @@ export function oneSentencePerLine(step: string): string[] {
 interface ServiceFacts {
   readonly accounts: readonly ExistingAccount[];
   readonly connectorKey: string;
+  readonly definition?: ConnectorDefinition | undefined;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly name: string;
   /** The service's own name, for sentences; `name` is the connector's label, for the title. */
@@ -76,12 +78,13 @@ export function SignInConnectBody({
   const repairMode = Boolean(repairConnectionId);
   if (!(repairMode || canConnect)) {
     const block = browserSetupBlock(name, blockedReason ?? null);
-    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} icon={service.icon} name={name} />;
+    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} definition={service.definition} icon={service.icon} name={name} />;
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={savesDataLine(name, dataHome())}
@@ -183,6 +186,7 @@ export function KeyConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
@@ -278,6 +282,7 @@ export function FileConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         description={fileCopy.lead(words)}
         icon={service.icon}
         name={name}

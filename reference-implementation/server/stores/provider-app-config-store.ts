@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { allowUnboundedReadAcknowledged, exec, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
-import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { exclusiveProviderDefinition, lockConnectorDefinitionOwnership } from "../connector-definition-store.ts";
+import { getDb } from "../db.ts";
+import { type PostgresTransactionClient, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { createConfigPrecedenceResolver } from "./config-precedence-resolver.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 
@@ -11,10 +13,6 @@ interface ProviderAppConfigRow {
   logical_key: string;
   sealed_value: string;
   updated_at: string;
-}
-
-interface PostgresTransactionClient {
-  query: (sql: string, params: readonly unknown[]) => Promise<unknown>;
 }
 
 interface ProviderAppConfigStoreRead {
@@ -275,12 +273,11 @@ export function createSqliteProviderAppConfigStore({
         return Promise.resolve();
       },
       upsert(row: ProviderAppConfigRow) {
-        exec(referenceQueries.providerAppConfigUpsert, [
-          row.identity_group,
-          row.logical_key,
-          row.sealed_value,
-          row.updated_at,
-        ]);
+        writeTransaction(() => {
+          exec(referenceQueries.providerAppConfigUpsert, [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]);
+          getDb().prepare("DELETE FROM connector_definition_app_settings WHERE identity_group=? AND logical_key=?")
+            .run(row.identity_group, row.logical_key);
+        });
         return Promise.resolve();
       },
       upsertMany(rows: readonly ProviderAppConfigRow[]) {
@@ -289,6 +286,11 @@ export function createSqliteProviderAppConfigStore({
         // so either every row in the batch lands or (on any exec failure) the
         // whole transaction rolls back and none do.
         writeTransaction(() => {
+          const group = rows[0]?.identity_group;
+          if (!group) return;
+          const db = getDb();
+          const owner = exclusiveProviderDefinition(db.prepare("SELECT connector_id, manifest FROM connectors")
+            .all<{ connector_id: string; manifest: unknown }>(), group);
           let written = 0;
           for (const row of rows) {
             exec(referenceQueries.providerAppConfigUpsert, [
@@ -297,6 +299,10 @@ export function createSqliteProviderAppConfigStore({
               row.sealed_value,
               row.updated_at,
             ]);
+            db.prepare("DELETE FROM connector_definition_app_settings WHERE identity_group=? AND logical_key=?")
+              .run(row.identity_group, row.logical_key);
+            if (owner) db.prepare("INSERT INTO connector_definition_app_settings(identity_group, logical_key, connector_id) VALUES(?, ?, ?)")
+              .run(row.identity_group, row.logical_key, owner);
             written += 1;
             maybeSetManyFault(written);
           }
@@ -349,14 +355,18 @@ export function createPostgresProviderAppConfigStore({
         ]);
       },
       async upsert(row: ProviderAppConfigRow): Promise<void> {
-        await postgresQuery(
-          `INSERT INTO provider_app_config(identity_group, logical_key, sealed_value, updated_at)
-           VALUES($1, $2, $3, $4)
-           ON CONFLICT(identity_group, logical_key) DO UPDATE SET
-             sealed_value = excluded.sealed_value,
-             updated_at = excluded.updated_at`,
-          [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
-        );
+        await withPostgresTransaction(async (client) => {
+          await lockConnectorDefinitionOwnership(client);
+          await client.query(
+            `INSERT INTO provider_app_config(identity_group, logical_key, sealed_value, updated_at)
+             VALUES($1, $2, $3, $4)
+             ON CONFLICT(identity_group, logical_key) DO UPDATE SET
+               sealed_value = excluded.sealed_value,
+               updated_at = excluded.updated_at`,
+            [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
+          );
+          await client.query("DELETE FROM connector_definition_app_settings WHERE identity_group=$1 AND logical_key=$2", [row.identity_group, row.logical_key]);
+        });
       },
       async upsertMany(rows: readonly ProviderAppConfigRow[]): Promise<void> {
         // withPostgresTransaction issues BEGIN before the callback and
@@ -364,6 +374,12 @@ export function createPostgresProviderAppConfigStore({
         // mid-batch error (e.g. a connection drop) leaves zero rows
         // committed, not a partial write.
         await withPostgresTransaction(async (client: PostgresTransactionClient) => {
+          const group = rows[0]?.identity_group;
+          if (!group) return;
+          await lockConnectorDefinitionOwnership(client);
+          const owner = exclusiveProviderDefinition((await client.query<{ connector_id: string; manifest: unknown }>(
+            "SELECT connector_id, manifest FROM connectors"
+          )).rows, group);
           let written = 0;
           for (const row of rows) {
             // biome-ignore lint/performance/noAwaitInLoops: sequential writes inside one transaction; ordering does not matter for correctness but a single shared client cannot run concurrent queries.
@@ -375,6 +391,12 @@ export function createPostgresProviderAppConfigStore({
                  updated_at = excluded.updated_at`,
               [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
             );
+            // biome-ignore lint/performance/noAwaitInLoops: ownership and encrypted settings commit together.
+            await client.query("DELETE FROM connector_definition_app_settings WHERE identity_group=$1 AND logical_key=$2", [row.identity_group, row.logical_key]);
+            if (owner) {
+              // biome-ignore lint/performance/noAwaitInLoops: the setting row precedes its ownership marker.
+              await client.query("INSERT INTO connector_definition_app_settings(identity_group, logical_key, connector_id) VALUES($1, $2, $3)", [row.identity_group, row.logical_key, owner]);
+            }
             written += 1;
             maybeSetManyFault(written);
           }

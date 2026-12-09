@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
+import { connectorDefinitionWords } from "./connector-definition.ts";
 import type { CatalogPublicTier, ConnectorCatalogEntry } from "./connection-catalog.ts";
 import {
   ConnectorInstallContractError,
@@ -204,11 +205,11 @@ export function connectorInstallRowModel(
   const digest = targetDigest(lifecycle);
   const hostBlockReason = connectorInstallHostBlock(lifecycle)?.reason ?? null;
   let activationState: ConnectorInstallActivationState = "not_listed";
-  // "not_listed" means the OCI catalog has never carried an artifact for
-  // this connector, so there is nothing to install. A registered connector in
-  // this state came with the app; an unregistered one is hidden from the
-  // Add data list (see `isUninstallableCatalogEntry`).
-  let activationLabel = entry.registrationStatus === "registered" ? "Included" : "Not available in this app";
+  // A definition can be registered without coming from a trusted package.
+  // Absence from the package catalogue is not evidence that it shipped.
+  let activationLabel = entry.definition?.origin === "shipped" ? "Included"
+    : entry.definition || entry.registrationStatus === "registered" ? connectorDefinitionWords.unchecked
+    : "Not available in this app";
   let action: ConnectorInstallAction | null = null;
 
   if (installed) {
