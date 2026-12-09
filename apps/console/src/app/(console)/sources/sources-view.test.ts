@@ -377,23 +377,37 @@ test("unfinished setup is not shown in data sources", () => {
   assert.doesNotMatch(html, /Setup unfinished|No records were collected\./);
 });
 
-test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {
+test("only disconnected data sources: they are the list, with no sentence saying nothing is connected", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
   assert.ok(base);
   const one = renderSourcesView([{ ...base, id: "gone", revoked: true }]);
-  assert.match(one, /No data sources are connected\./);
-  assert.match(one, /Your records are kept\./);
-  // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
-  assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
+  // Row 23: the sentence is for an empty list; a list with a Disconnected group is not empty.
+  assert.doesNotMatch(one, /No data sources are connected\./);
   assert.doesNotMatch(one, /No data sources on this page/);
+  assert.match(one, /Your records are kept\./);
   // message-order-3: disconnected rows are visible in a plain group.
   assert.match(one, /<h2[^>]*>Disconnected<\/h2>/);
   assert.doesNotMatch(one, /<details/);
+  // The group says "Disconnected"; its row does not say it again, and it offers the way back.
+  const row = new JSDOM(one).window.document.querySelector('[data-source-row="gone"]');
+  assert.ok(row, "the disconnected row is drawn");
+  assert.doesNotMatch(row.textContent ?? "", /Disconnected/);
+  assert.ok([...row.querySelectorAll("a")].some((link) => link.textContent === "Set up again"), "the row offers Set up again");
   const two = renderSourcesView([{ ...base, id: "gone", revoked: true }, { ...base, id: "gone-2", revoked: true }]);
-  assert.match(two, /No data sources are connected\./);
+  assert.doesNotMatch(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
   assert.doesNotMatch(renderSourcesView([base, { ...base, id: "gone", revoked: true }]), /<details[^>]*\bopen\b/);
+});
+
+test("a paused row says Paused with its last sync and offers Resume on the row", () => {
+  const paused = seededViews("mixed").instances.find((instance) => instance.statusWords.row === 10 && instance.statusWords.action?.kind === "resume");
+  assert.ok(paused, "the sample list has a paused source with a resume");
+  const row = new JSDOM(renderSourcesView([paused])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  assert.ok(row);
+  assert.match(row.textContent ?? "", /Paused/);
+  assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
+  assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
 });
 
 test("a source waiting for a security code leads to the sync where the code is entered", () => {

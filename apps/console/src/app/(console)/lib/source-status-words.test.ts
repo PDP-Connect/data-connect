@@ -223,7 +223,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
     rendered_verdict: verdict("Can't collect", [requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]),
   }), { now: NOW });
-  assert.deepEqual(result, { row: 10, words: "Paused", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
+  assert.deepEqual(result, { row: 10, words: "Paused · last synced 2 hours ago", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
 test("an automatic schedule paused by its owner uses the server action, not lifecycle resume", () => {
   const schedule = fixture(12).schedule;
@@ -254,7 +254,11 @@ test("an automatic schedule paused by its owner uses the server action, not life
   assert.equal(sourceStateSentence(noSuccess, { now: NOW, name: "Example source" }).text, "Automatic sync is off.");
 });
 test("row 9 words setup in progress", () => assertRow(9, "Setup in progress", "attention", { kind: "continue_setup", label: "Continue setup", filled: true }));
-test("row 10 words a paused source", () => assertRow(10, "Paused", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("row 10 words a paused source with the time it last synced", () => assertRow(10, "Paused · last synced 2 hours ago", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("a paused source that never synced says Paused alone", () => {
+  const never = source({ ...fixture(10), connection_health: health({ last_success_at: null }), last_successful_run: null });
+  assert.equal(sourceStatusWords(never, { now: NOW }).words, "Paused");
+});
 test("a paused archive sentence mentions sign-in only when repair is available", () => {
   // Round 2 sources brief P2: claim that sign-in is kept only when one exists.
   const archive = source({ ...fixture(10), source_binding_kind: "historical_archive" });

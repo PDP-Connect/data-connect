@@ -631,9 +631,16 @@ test("the unmeasured-completeness practice state uses the shared plain sentence 
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
-  const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
-  assert.ok(sync?.closest("section")?.textContent?.includes("Manage"));
-  assert.equal(document.querySelector('[data-testid="source-actions"]')?.textContent?.includes("Sync now") ?? false, false);
+  const syncs = [...document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Sync now");
+  assert.equal(syncs.length, 1, "Sync now is offered once");
+  // The sync status and the button that acts on it sit together at the top, before the sections and the Manage rows.
+  const actions = document.querySelector('[data-testid="source-actions"]');
+  assert.ok(actions?.contains(syncs[0] ?? null), "Sync now sits with the sync status");
+  const sentence = document.querySelector('[data-testid="source-state-sentence"]');
+  assert.ok(sentence && sentence.compareDocumentPosition(actions) & 4, "the button follows the sentence");
+  const manage = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Manage");
+  assert.ok(manage && actions.compareDocumentPosition(manage) & 4, "the button comes before Manage");
+  assert.equal(manage.textContent?.includes("Sync now"), false, "Manage does not repeat it");
 });
 
 
@@ -1022,7 +1029,8 @@ test("the source page gives the status words and the state sentence the same opt
 test("newest records distinguish an unavailable feed from a confirmed empty feed", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   for (const failed of [true, false]) {
-    const model = { ...buildRecoveryDemoModel(19), newestRecords: [], newestRecordsFailed: failed };
+    const base = buildRecoveryDemoModel(19);
+    const model = { ...base, source: { ...base.source, stream_records: base.streams.map((stream) => ({ stream: stream.name, record_count: 0, count_state: "known_zero" as const, last_updated: null })) }, newestRecords: [], newestRecordsFailed: failed };
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
@@ -1179,4 +1187,54 @@ test("a source's page keeps its last count and words it as being recounted while
   assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
   assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
   assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
+});
+
+
+// Row 33: "No records yet." is a claim about every kind, so it is made only when every kind has a measured zero.
+test("the source page says No records yet only when every count on the page is a measured zero", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(19);
+  const [first, second] = base.streams;
+  assert.ok(first && second);
+  const record = (stream: string, record_count: number | null, count_state: "known" | "known_zero" | "unknown") => ({ stream, record_count, count_state, last_updated: null });
+  const states = [
+    { name: "one kind holds a record, the other is zero", records: [record(first.name, 1, "known"), record(second.name, 0, "known_zero")], says: false },
+    { name: "one kind is zero, the other has no count yet", records: [record(first.name, 0, "known_zero")], says: false },
+    { name: "no kind has a count yet", records: [], says: false },
+    { name: "a kind's count is not known", records: [record(first.name, null, "unknown"), record(second.name, 0, "known_zero")], says: false },
+    { name: "every kind is a measured zero", records: [record(first.name, 0, "known_zero"), record(second.name, 0, "known_zero")], says: true },
+  ];
+  for (const state of states) {
+    const model = { ...base, source: { ...base.source, stream_records: state.records as never }, newestRecords: [], newestRecordsFailed: false };
+    const text = (new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document.body.textContent ?? "").replace(/\s+/gu, " ");
+    assert.equal(/No records yet/.test(text), state.says, state.name);
+    // A heading never stands over nothing: with no sentence to say, "Newest records" is not drawn.
+    assert.equal(/Newest records/.test(text), state.says, `${state.name}: the Newest records heading`);
+  }
+});
+
+// Row 36: one place to open the history of syncs, whether or not a sync is running.
+test("Recent syncs appears once on the source page, running or not", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  for (const demo of ["status-11", "status-17", "status-16"]) {
+    const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
+    assert.ok((text.match(/Recent syncs/g) ?? []).length <= 1, `${demo}: Recent syncs is said at most once`);
+  }
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a source with past syncs offers the history once");
+});
+
+// Row 37: the panel's heading is the row's own name; the question under it is a different sentence.
+test("the remove panel is headed Remove <name> and asks what happens to the saved records", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(19);
+  const model = { ...base, initialDialog: "disconnect" as const };
+  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+  const panel = doc.querySelector('[role="alertdialog"]:has(input[name="remove_choice"])');
+  assert.ok(panel, "the remove panel is open");
+  const text = panel.textContent ?? "";
+  assert.match(text, /What should happen to its saved records\?/);
+  const heading = panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]')?.textContent ?? "";
+  assert.match(heading, /^Remove /);
+  assert.doesNotMatch(text, /Remove [^?]*\?/, "the heading is not asked again as a question");
 });
