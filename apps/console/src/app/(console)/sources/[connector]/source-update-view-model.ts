@@ -3,6 +3,7 @@ import { readServerData } from "../../lib/server-read.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
+import { autoUpdateFor, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
@@ -16,7 +17,7 @@ export async function buildSourceUpdateModel(
 ): Promise<SourceUpdateModel | null | "unavailable"> {
   const result = await readServerData(Promise.resolve().then(read));
   if (!result.available) return "unavailable";
-  const { existingSources, snapshot } = result.data;
+  const { autoUpdate = null, existingSources, snapshot } = result.data;
   if (!snapshot || existingSources.truncated) return null;
 
   const identity = connectorLookupKey(connectorId);
@@ -25,12 +26,16 @@ export async function buildSourceUpdateModel(
     entry.latest && [entry.connector_id, entry.connector_key, entry.catalog_connector_id].some(matches)
   );
   const installed = snapshot.status.filter((entry) => matches(entry.connector_id));
-  if (targets.length === 0 || installed.length !== 1) return null;
-  if (new Set(targets.map((entry) => entry.digest)).size !== 1) return null;
-
   const target = targets[0];
-  const current = installed[0];
-  if (!target || !current || target.digest === current.digest) return null;
+  const current = installed.length === 1 ? installed[0] : undefined;
+  const auto = autoUpdateFor(autoUpdate, connectorId, target?.connector_key, current?.connector_id);
+  // A blocked source with no newer release has nothing to review and nothing to press, so the page says nothing.
+  if (!target || !current || target.digest === current.digest ||
+      new Set(targets.map((entry) => entry.digest)).size !== 1 || isSkippedRelease(auto, target.digest)) return null;
+
+  // The same rule as the Settings row: an update that installs on its own shows nothing here.
+  const { held, waits } = updateWaitsForPerson(autoUpdate, auto, target.digest);
+  if (!waits) return null;
 
   const otherSources = Object.entries(existingSources.byConnector)
     .filter(([key]) => matches(key))
@@ -42,6 +47,8 @@ export async function buildSourceUpdateModel(
     confirmed: !snapshot.catalogNotFresh,
     connectorKey: target.connector_key,
     currentVersion: current.version,
+    held,
+    ...(auto?.blocked ? { blocked: true } : {}),
     otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
     targetDigest: target.digest,
     targetVersion: target.version,

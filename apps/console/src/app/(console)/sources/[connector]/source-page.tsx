@@ -141,6 +141,7 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
+import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
@@ -520,7 +521,8 @@ export default async function ConnectorPage({
       model.newestRecordsFailed = true;
     }
   }
-  const updates = practiceModel
+  // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
+  const updates = practiceModel || !(await personMayChangeInstall())
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
