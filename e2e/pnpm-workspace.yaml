@@ -5,5 +5,4 @@ allowBuilds:
   esbuild: false
 
 minimumReleaseAgeExclude:
-  - "@tnunamak/gozar@0.5.12"
-  - "@tnunamak/gozar@0.6.0-next.2"
+  - "@tnunamak/gozar@0.6.0"
