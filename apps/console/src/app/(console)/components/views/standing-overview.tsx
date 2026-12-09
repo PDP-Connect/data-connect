@@ -99,7 +99,21 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
   );
 }
 
-function homeNeedEntry(need: HomeNeedRow): NeedEntry {
+function HomeNeedSummary({ need, language }: { need: Extract<HomeNeedRow, { kind: "group" }>; language: string }) {
+  const shown = need.items.slice(0, 3);
+  const more = need.items.length - shown.length;
+  return (
+    <div className="rr-g-second rr-g-home-need-summary">
+      <ul className="rr-g-home-need-names">
+        {shown.map((item) => <li key={item.id}><Link href={item.href}>{item.name}</Link></li>)}
+        {more > 0 ? <li>and {formatCount(more, language)} more</li> : null}
+      </ul>
+      {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}
+    </div>
+  );
+}
+
+function homeNeedEntry(need: HomeNeedRow, language: string): NeedEntry {
   if (need.kind !== "group") {
     return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
   }
@@ -108,16 +122,17 @@ function homeNeedEntry(need: HomeNeedRow): NeedEntry {
     kind: need.needKind,
     name: need.name,
     names: need.detail,
+    groupSummary: <HomeNeedSummary need={need} language={language} />,
     note: need.syncNote,
     items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
   };
 }
 
-export function NeedsBlock({ data }: { data: HomeData }) {
+export function NeedsBlock({ data, language = "en-US" }: { data: HomeData; language?: string }) {
   if (!data.needsVisible) return null;
 
   return (
-    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, language))} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -314,7 +329,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       {/* One column on a phone, in this order: what needs you, new records, apps, the quiet line, data sources. */}
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
-          <NeedsBlock data={data} />
+          <NeedsBlock data={data} language={language} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
           {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>

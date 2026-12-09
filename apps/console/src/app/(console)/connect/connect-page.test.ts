@@ -441,7 +441,9 @@ const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/
 for (const [count, expected] of [
   [1, "Steam"],
   [2, "Steam and Gmail"],
-  [5, "Steam, Gmail, and 3 more data sources"],
+  [3, "Steam, Gmail and Calendar"],
+  [4, "Steam, Gmail and 2 more"],
+  [5, "Steam, Gmail and 3 more"],
 ] as const) {
   test(`the approved access row shows "${expected}"`, () => {
     const app = {
@@ -456,12 +458,15 @@ for (const [count, expected] of [
   });
 }
 
-test("listed and recently approved grants show the same capped source summary", () => {
+test("only the completion row changes the scope summary; both rows keep the same access page", () => {
   const app = { ...access, name: "ChatGPT", hrefId: "grant-summary", place: "example.com", verified: false,
     sources: ["Steam", "Gmail", "Calendar", "Photos"] };
   const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
-  for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
-    assert.ok(html.includes("Steam, Gmail, and 2 more data sources"));
+  const listed = render(props);
+  assert.ok(listed.includes("Steam, Gmail, and 2 more data sources"));
+  const completed = render({ ...props, waited: app.clientIds });
+  assert.equal(completed.match(approvedAccessSecondLine)?.[1], "Steam, Gmail and 2 more");
+  for (const html of [listed, completed]) {
     assert.ok(!html.includes("Calendar, Photos"));
     assert.ok(html.includes('href="/apps/grant-summary"'));
   }

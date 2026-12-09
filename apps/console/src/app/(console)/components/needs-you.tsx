@@ -15,6 +15,8 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
   name: string;
   names: string;
   note?: string | null;
+  /** Home uses an independently linked summary; other pages keep the ordinary row subtitle. */
+  groupSummary?: ReactNode;
   items: readonly NeedItem[];
 };
 
@@ -62,15 +64,24 @@ export function NeedsYou({ entries, label, id, children }: {
               const expanded = open === entry.id;
               const toggle = () => setOpen(expanded ? null : entry.id);
               const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
+              const hasSummary = entry.groupSummary !== undefined;
+              const heading = (
+                <Row
+                  expanded={expanded}
+                  name={entry.name}
+                  onClick={toggle}
+                  showChevron={false}
+                  second={hasSummary && !expanded ? undefined : <>{hasSummary ? null : entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
+                />
+              );
               return (
                 <li className="rr-g-need-row" data-need-kind={entry.kind} key={entry.id}>
-                  <Row
-                    expanded={expanded}
-                    name={entry.name}
-                    onClick={toggle}
-                    showChevron={false}
-                    second={<>{entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
-                  />
+                  {hasSummary ? (
+                    <div className="rr-g-home-need-copy">
+                      {heading}
+                      {expanded ? null : entry.groupSummary}
+                    </div>
+                  ) : heading}
                   <Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} className="rr-g-need-action" onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>
                   {expanded ? (
                     <ul className="rr-g-needs-list rr-g-need-more">

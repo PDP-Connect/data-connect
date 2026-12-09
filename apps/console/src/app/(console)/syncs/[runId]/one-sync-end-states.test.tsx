@@ -18,11 +18,11 @@ mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () =>
  */
 type Model = Parameters<typeof import("./one-sync-view.tsx").OneSyncView>[0]["model"];
 
-async function render(overrides: Record<string, unknown>) {
+async function render(overrides: Record<string, unknown>, practice = true) {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const model = { ...oneSyncPractice("failed", Date.now()), viewerIsRunOwner: true, trigger: "scheduled", ...overrides } as unknown as Model;
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice }));
   const { window } = new JSDOM(html);
   const document = window.document;
   const text = (node: Element | null | undefined) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -55,6 +55,22 @@ test("finished: who started it and that it finished, what it copied, and one lin
   assert.deepEqual(page.steps, [], "a finished sync has no next step");
   assert.deepEqual(page.foot, ["Open Northwind"]);
   assertQuiet(page, "finished");
+});
+
+test("the only breadcrumb is Sync history; the open-source link still goes to the scoped account", async () => {
+  const source = { id: "work account", connector: "northwind", name: "Northwind - Work" };
+  const finished = { outcome: "finished", trigger: "scheduled", missing: [], kinds: KINDS, total: 3, name: source.name, connector: source.connector, connection: source.id };
+  const page = await render({ ...finished, currentSource: source }, false);
+  const trail = page.document.querySelector('nav[aria-label="Breadcrumb"]');
+  assert.ok(trail);
+  assert.equal(page.text(trail), "Sync history");
+  assert.deepEqual([...trail.querySelectorAll("a")].map(link => link.getAttribute("href")), ["/sync-history"]);
+  const sourceLinks = [...page.document.querySelectorAll("a")].filter(link => page.text(link) === "Open Northwind - Work");
+  assert.deepEqual(sourceLinks.map(link => link.getAttribute("href")), ["/data-sources/work%20account"]);
+
+  const noSource = await render({ ...finished, currentSource: undefined }, false);
+  assert.equal(noSource.text(noSource.document.querySelector('nav[aria-label="Breadcrumb"]')), "Sync history");
+  assert.deepEqual(noSource.foot, []);
 });
 
 test("finished with some kinds not copied: each kind says why, or says DataConnect does not know", async () => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
@@ -27,7 +28,6 @@ const HREFS = {
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
 
 Object.assign(globalThis, { React });
 
@@ -102,16 +102,35 @@ test("Home shows three app names and reading times, then links to the remaining 
   assert.match(html, /rr-g-group[\s\S]*New in your data[\s\S]*rr-g-group[\s\S]*Data sources/);
 });
 
-test("a grouped action row puts the oldest age below its source names", () => {
-  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
-  data.needsVisible = true;
-  data.needs = [{
-    detail: "Library and Photos", items: [],
-    id: "group:install", kind: "group", needKind: "install",
-    name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
-  }];
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-  assert.match(html, AGE_ON_OWN_LINE);
+test("Home gives each of the first three grouped sources its own link, with overflow and age on separate lines", () => {
+  const names = ["Library", "Photos", "Field notes", "Music"];
+  for (const count of [2, 3, 4]) {
+    const data = buildHomeViewModel({ ...buildDemoInputs("calm", HREFS), language: "en-US" });
+    data.needsVisible = true;
+    const items = names.slice(0, count).map((name, index) => ({
+      actionHref: `/sources/repair-${index}`, actionLabel: "Set up again", detail: null,
+      href: `/data-sources/source-${index}`, iconId: name, id: name, kind: "source" as const, name, syncNote: null,
+    }));
+    data.needs = [{
+      detail: "Library and Photos", items,
+      id: "group:install", kind: "group", needKind: "install",
+      name: `${count} data sources need installing again.`, syncNote: "Oldest: 100 days ago",
+    }];
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    const { window } = new JSDOM(html);
+    try {
+      const list = window.document.querySelector(".rr-g-home-need-names");
+      assert.ok(list);
+      const rows = [...list.querySelectorAll(":scope > li")];
+      assert.deepEqual(rows.map((row) => row.textContent), [...names.slice(0, Math.min(count, 3)), ...(count > 3 ? ["and 1 more"] : [])]);
+      assert.deepEqual(rows.flatMap((row) => Array.from(row.querySelectorAll("a"), (link) => link.getAttribute("href"))),
+        items.slice(0, 3).map((item) => item.href));
+      assert.equal(list.nextElementSibling?.className, "rr-g-need-note");
+      assert.equal(list.nextElementSibling?.textContent, "Oldest: 100 days ago");
+    } finally {
+      window.close();
+    }
+  }
 });
 
 test("only the first row in Needs you has a filled button", () => {

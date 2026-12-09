@@ -119,7 +119,9 @@ export type SceneStep =
    * request, no review. `as` names it for `{request:<as>}` (the request URI the consent page takes)
    * and `{approval:<as>}` (the pending approval's id).
    */
-  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean } }
+  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean; readonly verifiedDomain?: true } }
+  /** Review and allow an earlier request through the server before opening its return page. */
+  | { readonly approveRequest: string }
   /** A registered app starts the OAuth account picker. */
   | { readonly picker: { readonly client: string; readonly as: string } }
   /**
