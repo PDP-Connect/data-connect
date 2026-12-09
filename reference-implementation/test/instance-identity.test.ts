@@ -82,3 +82,17 @@ test("instance identity: an unparseable file is an error and is left untouched",
     assert.equal(await readFile(file, "utf8"), "not json");
   });
 });
+
+test("the invitation-link key is derived from the identity file: 32 bytes, stable across loads, different per install, and the only key the identity hands out", async () => {
+  await withDir(async (dir) => {
+    const first = loadOrCreateInstanceIdentity(join(dir, "a"));
+    const key = first.peopleInviteKey();
+    assert.equal(key.length, 32);
+    assert.deepEqual(loadOrCreateInstanceIdentity(join(dir, "a")).peopleInviteKey(), key);
+    assert.notDeepEqual(loadOrCreateInstanceIdentity(join(dir, "b")).peopleInviteKey(), key);
+    // No open "derive a key for any label" capability: a later caller cannot reuse the invitation label
+    // or mint a key under a label of its own.
+    assert.equal("deriveKey" in first, false);
+    assert.deepEqual(Object.keys(first).sort(), ["fingerprint", "peopleInviteKey", "publicKey", "sign"]);
+  });
+});

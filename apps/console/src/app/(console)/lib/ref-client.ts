@@ -1953,6 +1953,8 @@ export interface RefConnectorRetainedCountSummary {
   connector_instance_id: string;
   display_name: string;
   revoked_at: string | null;
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  source_visibility?: "active" | "archived" | "setup_failed";
   status: string;
   total_records: number;
   total_records_state: RefCountState;

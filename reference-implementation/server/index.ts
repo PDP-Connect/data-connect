@@ -125,6 +125,7 @@ import {
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
+import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
   createEscalationDelivery,
@@ -1029,6 +1030,8 @@ interface ServerOpts {
   hasOtherPersonPassword?: boolean;
   hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+  /** The server's identity; `startServer` passes the one it has checked against the database. */
+  instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -4961,6 +4964,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // Invitation links and desktop pairing are made from this identity (`<PDPP_DATA_DIR>/instance-identity.json`,
+  // outside the database). Load it now, so a data directory that cannot keep it, or a file that does not
+  // parse, stops the boot instead of failing the first admin who asks for a link. First boot creates it.
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
+  instanceIdentity();
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -5001,8 +5009,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
-    // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
-    instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
+    instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -9287,6 +9294,15 @@ async function startServerOwned(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  // The identity file and this database must agree, before anything is made from the identity.
+  const identityDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
+  const instanceIdentity = createInstanceIdentityProvider(identityDataDir);
+  await enforceInstanceIdentityPin({
+    acceptReplacing: process.env[ACCEPT_NEW_IDENTITY_ENV]?.trim() || undefined,
+    dataDir: identityDataDir,
+    identity: instanceIdentity,
+    warn: (message) => logger.warn(message),
+  });
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
@@ -10075,6 +10091,7 @@ async function startServerOwned(
         unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
   const asApp = buildAsApp({
+    instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
