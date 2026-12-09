@@ -878,19 +878,17 @@ function timelineRecordToEntry(
   const displayValue = serverSemanticTime ?? localDisplay.value;
   const eventAt = recordEventTime(displayValue, data, droles);
   // Resolve connection identity from the known summaries (best-effort).
-  // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
-  // record whose connector_id (type) is "amazon" resolves to the specific Amazon
-  // connection — not just any connection of the same type. Fall back to
-  // connector_id match only when connector_instance_id is absent/unrecognized
-  // (e.g. older RS builds that do not emit the field).
-  const summary =
-    filteredSummaries.find(
-      (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
-    ) ??
-    // Fallback: match by connector type (correct only when there is exactly
-    // one connection of that type visible to this owner).
-    filteredSummaries.find((s) => s.connector_id === rec.connector_id) ??
-    null;
+  // F3 fix: match by connector_instance_id (connection INSTANCE) so a record whose connector_id (type) is "amazon"
+  // resolves to the specific Amazon connection, not just any connection of the same type. A record that names its
+  // connection keeps that id even when the connection is not among these summaries (the rail shows one page of
+  // them; the timeline is not limited to it): its facts are looked up by that id, never borrowed from another
+  // connection of the same service. Only a record with no connection id at all (older RS builds) falls back to the
+  // connector type.
+  const summary = rec.connector_instance_id
+    ? filteredSummaries.find(
+        (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
+      ) ?? null
+    : filteredSummaries.find((s) => s.connector_id === rec.connector_id) ?? null;
   // connectionId must be the INSTANCE id for per-connection API reads and URLs.
   const connectionId = summary?.connection_id ?? rec.connector_instance_id;
   const connectionDisplayName = summary
@@ -3071,8 +3069,13 @@ function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries
     if (summary.connector_instance_id) byId.set(summary.connector_instance_id, summary);
   }
   return entries.map((entry) => {
-    const summary = entry.connectionId ? byId.get(entry.connectionId) : undefined;
-    if (!summary) return entry;
+    if (!entry.connectionId) return entry;
+    const summary = byId.get(entry.connectionId);
+    if (!summary) {
+      // The connection's facts could not be read: name the service only. Never decide from the service whether it
+      // was removed, and never borrow another connection's account.
+      return { ...entry, accountLabel: "", connectionDisplayName: entry.sourceName ?? formatConnectionDisplayName(null, null, entry.connectorId) };
+    }
     const name = connectorSummaryDisplayName(summary);
     if (isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
       return { ...entry, accountLabel: "", connectionDisplayName: name, sourceName: name };
@@ -3080,6 +3083,21 @@ function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries
     const service = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id);
     return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), sourceName: entry.sourceName ?? service };
   });
+}
+
+/**
+ * `summaries` plus the exact summary of every other connection `entries` name, read by id (one read per id). A
+ * connection whose read fails stays unknown, and its rows name the service only (see `withConnectionIdentity`).
+ */
+async function withShownConnectionFacts(
+  summaries: readonly RefConnectorIdentitySummary[],
+  entries: readonly ExplorerFeedEntry[],
+  dataSource: DashboardDataSource,
+): Promise<RefConnectorIdentitySummary[]> {
+  const known = new Set(summaries.flatMap((summary) => [summary.connection_id, summary.connector_instance_id]));
+  const missing = [...new Set(entries.flatMap((entry) => (entry.connectionId && !known.has(entry.connectionId) ? [entry.connectionId] : [])))];
+  const read = await Promise.all(missing.map((id) => resolveExactSelectedSummaries([id], dataSource).catch(() => [])));
+  return [...summaries, ...read.flat()];
 }
 
 /** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
@@ -3666,6 +3684,9 @@ export async function assembleExplorerData(
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
+  // The rail's summaries are one page; the feed and Upcoming are not limited to it. Read the exact facts of every
+  // other connection this page shows, once per id, so each row is named from its own connection.
+  const identities = await withShownConnectionFacts(summaries, [...feedResult.entries, ...(feedResult.upcoming ?? [])], dataSource);
   // Search snapshots carry excerpts, not bodies. Read only this bounded page's
   // attributed records so their names use the same declared roles as the feed.
   if (feedResult.fromSearch) {
@@ -3778,7 +3799,7 @@ export async function assembleExplorerData(
     excludeConnectionIds,
     excludeStreams,
     feed: await nameEntriesFromFirstChild(
-      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), summaries),
+      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities),
       manifestMetadata,
       dataSource,
     ),
@@ -3809,7 +3830,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: feedResult.upcoming ?? [],
+    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,
