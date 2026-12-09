@@ -31,7 +31,7 @@ export function WhoCanJoin() {
     );
   }
   if (!admission) {
-    return <p role="status">Loading who can join…</p>;
+    return <p>Loading who can join…</p>;
   }
   const service = admission.label;
   const groupsUsable = admission.groupsSent === "sent";

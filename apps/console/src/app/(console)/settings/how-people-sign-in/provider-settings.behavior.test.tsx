@@ -101,8 +101,11 @@ function password(container: HTMLElement) {
   return input;
 }
 
+/** A button of the sign-in settings themselves; "Who can join" has its own Save and its own tests. */
 function button(container: HTMLElement, label: string) {
-  const element = Array.from(container.querySelectorAll("button")).find((candidate) => candidate.textContent === label);
+  const element = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === label && !candidate.closest('[aria-label="Who can join"]')
+  );
   assert.ok(element, `Expected the ${label} button`);
   return element;
 }

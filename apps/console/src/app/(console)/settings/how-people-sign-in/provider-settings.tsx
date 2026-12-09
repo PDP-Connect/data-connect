@@ -203,7 +203,7 @@ function SetupScreen({
     <div className="rr-g-stack">
       {active ? (
         <>
-          <p role="status">{active.label} is on.</p>
+          <p>{active.label} is on.</p>
           <WhoCanJoin />
           <section aria-label="Turn off" className="rr-g-prose">
             <p>Passwords remain available.</p>
