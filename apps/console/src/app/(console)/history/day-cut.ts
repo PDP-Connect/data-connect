@@ -20,7 +20,7 @@ import { formatReadRelativeTime, relativeDayWord } from "@pdpp/display/relative-
 
 export type { PersonZone } from "@pdpp/display/date-words";
 export { relativeDayWord } from "@pdpp/display/relative-time";
-export { personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
+export { dayAtTime, personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
 
 export const DAY_COOKIE = "dc-day-offset";
 export const TIME_ZONE_COOKIE = "dc-time-zone";

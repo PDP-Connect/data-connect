@@ -55,6 +55,8 @@ test("a live permission names its actual deadline in the reader's time", async (
   assert.equal(plain(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, "en-US", now)), "Ends Dec 3 at 8:00 PM");
   // The reader's time settings: a 24-hour language says the same moment its own way.
   assert.equal(plain(appAccessEndLine("2026-12-02T22:40:00Z", { offset: -360 }, "en-GB", now)), "Ends today at 16:40");
+  assert.equal(appAccessEndLine("2026-12-02T22:40:00Z", { offset: -360 }, "en-US", now), "Ends today\u00a0at\u00a04:40\u00a0PM");
+  assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, "en-US", now), "Ends Dec\u00a03\u00a0at\u00a08:00\u00a0PM");
   assert.equal(appAccessEndLine(null, { offset: -360 }, "en-US", now), "No scheduled end date");
 });
 

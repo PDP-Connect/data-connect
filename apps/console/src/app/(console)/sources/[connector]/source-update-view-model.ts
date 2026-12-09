@@ -2,6 +2,8 @@ import { readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { compareNames } from "@pdpp/display/plain-words";
+
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import { autoUpdateFor, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
@@ -49,7 +51,7 @@ export async function buildSourceUpdateModel(
     currentVersion: current.version,
     held,
     ...(auto?.blocked ? { blocked: true } : {}),
-    otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
+    otherSources: [...new Set(otherSources)].sort(compareNames),
     targetDigest: target.digest,
     targetVersion: target.version,
   };

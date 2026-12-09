@@ -6,14 +6,14 @@ import test from "node:test";
 import * as history from "./day-cut.ts";
 
 const zoneCases = [
-  ["America/Los_Angeles", "23:30", "11:30 PM", "Yesterday", "yesterday", "01:58", "03:00"],
-  ["Asia/Tokyo", "16:30", "4:30 PM", "Today", "today", "18:58", "19:00"],
+  ["America/Los_Angeles", "23:30", "11:30\u00a0PM", "Yesterday", "yesterday", "01:58", "03:00"],
+  ["Asia/Tokyo", "16:30", "4:30\u00a0PM", "Today", "today", "18:58", "19:00"],
 ] as const;
 const clocks = ["2026-03-08T09:59:30Z", "2026-03-08T10:01:30Z"] as const;
 
 for (const [zone, previousClock, previousTime, previousHeading, previousDay, beforeClock, afterClock] of zoneCases) {
   for (const [clock, beforeRelative, afterRelative] of [
-    [clocks[0], "1 minute ago", "Mar 8"],
+    [clocks[0], "1 minute ago", "Mar\u00a08"],
     [clocks[1], "3 minutes ago", "1 minute ago"],
   ] as const) test(`R20a console date words in ${zone} at ${clock}`, () => {
     const now = Date.parse(clock);
@@ -21,15 +21,15 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
     const unavailable = "Time not available";
     const rejected = [unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
     const missing = [unavailable, "", unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
-    const day = ["", "", "Today", "today", "Mar 8", "Mar 8", "Mar 8, 2026", "Sunday, March 8", ""];
-    const wall = ["02:30", "Mar 8, 2:30 AM", "Today", "today", "Mar 8", "Mar 8, 2:30 AM", unavailable, unavailable, "2:30 AM"];
+    const day = ["", "", "Today", "today", "Mar\u00a08", "Mar\u00a08", "Mar\u00a08,\u00a02026", "Sunday, March\u00a08", ""];
+    const wall = ["02:30", "Mar\u00a08, 2:30\u00a0AM", "Today", "today", "Mar\u00a08", "Mar\u00a08, 2:30\u00a0AM", unavailable, unavailable, "2:30\u00a0AM"];
     // dayLabel takes a day key and falls back for older instants and wall times.
     const isLosAngeles = zone === "America/Los_Angeles";
-    const before = [beforeClock, beforeRelative, "Today", "today", "Mar 8",
-      isLosAngeles ? "Mar 8, 1:58 AM" : "Mar 8, 6:58 PM", unavailable, unavailable, isLosAngeles ? "1:58 AM" : "6:58 PM"];
-    const after = [afterClock, afterRelative, "Today", "today", "Mar 8",
-      isLosAngeles ? "Mar 8, 3:00 AM" : "Mar 8, 7:00 PM", unavailable, unavailable, isLosAngeles ? "3:00 AM" : "7:00 PM"];
-    const previousDate = isLosAngeles ? "Mar 7" : "Mar 8";
+    const before = [beforeClock, beforeRelative, "Today", "today", "Mar\u00a08",
+      isLosAngeles ? "Mar\u00a08, 1:58\u00a0AM" : "Mar\u00a08, 6:58\u00a0PM", unavailable, unavailable, isLosAngeles ? "1:58\u00a0AM" : "6:58\u00a0PM"];
+    const after = [afterClock, afterRelative, "Today", "today", "Mar\u00a08",
+      isLosAngeles ? "Mar\u00a08, 3:00\u00a0AM" : "Mar\u00a08, 7:00\u00a0PM", unavailable, unavailable, isLosAngeles ? "3:00\u00a0AM" : "7:00\u00a0PM"];
+    const previousDate = isLosAngeles ? "Mar\u00a07" : "Mar\u00a08";
     const previous = [previousClock, isLosAngeles ? "yesterday" : "2 hours ago", previousHeading, previousDay,
       previousDate, `${previousDate}, ${previousTime}`, unavailable, unavailable, previousTime];
     const cases = [
@@ -74,7 +74,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
         "DAY_COOKIE", "TIME_ZONE_COOKIE", "DEFAULT_LANGUAGE", "personTimeZone", "personOffsetAt",
         "reportedPersonOffset", "reportedPersonClock", "personOffset", "personDay", "zoneOfClock",
         "zoneName", "historyQueryZone", "historyRange", "visibleDays", "historyDayCount", "historyHref",
-        "personLanguage", "personDateSettings",
+        "personLanguage", "personDateSettings", "dayAtTime",
       ].sort());
       assert.deepEqual(Object.values(actual), words, `value ${JSON.stringify(raw)}; writers ${Object.keys(actual).join(", ")}`);
     }

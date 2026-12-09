@@ -20,6 +20,7 @@
 //     page.
 
 import { formatStorageBytes } from "./storage-footprint.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 export interface DatasetStreamSizeInput {
   readonly blob_bytes?: number | null;
@@ -143,7 +144,7 @@ export function buildDatasetStreamSizeModel(
   // `buildSourceStorageModel`.
   withBytes.sort((a, b) => {
     if (a.bytes === null && b.bytes === null) {
-      return a.label.localeCompare(b.label);
+      return compareNames(a.label, b.label);
     }
     if (a.bytes === null) {
       return 1;
@@ -151,7 +152,7 @@ export function buildDatasetStreamSizeModel(
     if (b.bytes === null) {
       return -1;
     }
-    return b.bytes - a.bytes || a.label.localeCompare(b.label);
+    return b.bytes - a.bytes || compareNames(a.label, b.label);
   });
 
   const built: DatasetStreamSizeRow[] = withBytes.map((row) => ({
