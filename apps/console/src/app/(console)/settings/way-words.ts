@@ -87,6 +87,10 @@ export function addressPortNote(hasPort: boolean | undefined, note?: string | nu
 }
 
 export const SETUP_APPROVAL_DETAILS = "Everything this approval covers";
+export const PARTIAL_SETUP_APPROVAL_DETAILS = "What is known so far about this approval";
+export const READER_UNSTATED = "This way does not say who can read what passes through.";
+/** Link text for a step's address when the library sends no words for it. */
+export const SETUP_INPUT_SOURCE = "Where to get it";
 
 /** What a setup step or its input says in the library's words for a person. Absent when the library sends none. */
 export type StepFacts = { person?: { title: string; obtainHelp: string | null; fieldLabel: string | null } };

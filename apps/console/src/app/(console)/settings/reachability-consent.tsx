@@ -218,7 +218,7 @@ export function ApprovalDisclosure({
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />
       {consent.facts ? <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} /> : null}
-      <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />
+      {consent.disclosures == null ? null : <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />}
     </>
   );
 }
