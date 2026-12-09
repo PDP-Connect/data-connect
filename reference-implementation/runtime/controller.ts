@@ -126,7 +126,13 @@ import {
   type RunAutomationMode,
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
-import { MANUAL_START_ADMITTED, type ManualStartAdmission, manualStartRefusal } from "./manual-start-admission.ts";
+import {
+  CONNECTOR_NOT_INSTALLED_REFUSAL,
+  decideManualStart,
+  type ManualStartAdmission,
+  PROVIDER_PRESSURE_COOLDOWN_REFUSAL,
+  RUN_ALREADY_ACTIVE_REFUSAL,
+} from "./manual-start-admission.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
 import { admitAutomaticStart } from "./scheduler/admission.ts";
@@ -540,6 +546,9 @@ export interface BrowserSurfaceRunProjection extends BrowserSurfaceProjection {
  */
 export type ConnectorImplementationState =
   | "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable";
+
+/** The states in which `runNow` finds code to run; every other state ends in `connector_not_installed`. */
+const RUNNABLE_IMPLEMENTATION_STATES: ReadonlySet<ConnectorImplementationState> = new Set(["built_in", "installed", "local_source"]);
 
 export type ConnectorPathResolver = (
   connectorId: string,
@@ -1015,10 +1024,13 @@ export interface Controller {
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
   ) => Promise<ReadonlyMap<string, ConnectorImplementationState>>;
   /**
-   * Whether an ordinary manual start of one connection would be admitted now, from the same preconditions
-   * `runNow` runs, without starting or writing anything. See `ManualStartAdmission`.
+   * Whether an ordinary manual start of each listed connection would be admitted now, decided as `runNow` decides
+   * it, without starting or writing anything. Keyed by connection id; `null` means the facts could not be read.
+   * See `ManualStartAdmission`.
    */
-  manualStartAdmission?: (connectorId: string, connectorInstanceId: string) => Promise<ManualStartAdmission>;
+  manualStartAdmissions?: (
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+  ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   respondToInteraction: (runId: string, input?: RunInteractionResponseInput) => RunInteractionAck;
   runNow: (connectorId: string, options?: RunNowOptions) => Promise<RunNowResult>;
   setScheduleEnabled: (
@@ -1640,6 +1652,11 @@ interface ConnectorDetailGapReadStore {
     connectorInstanceId: string,
     options?: ConnectorDetailGapReadOptions
   ) => Promise<readonly PendingDetailGapRow[]> | readonly PendingDetailGapRow[];
+  /** Per connection, how many gaps have this status (and, when given, one of these reasons), in one read. */
+  countGapsByStatusForConnectorInstanceIds?: (
+    connectorInstanceIds: readonly string[],
+    options: { status: string; reasons?: readonly string[] | null }
+  ) => Promise<Map<string, number>> | Map<string, number>;
 }
 
 /** `next` is strictly after `previous` in the stable (`created_at`, `gap_id`) read order. */
@@ -3735,20 +3752,20 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * run_id appears in `settledRunIds` (marked by finalizeRunCleanup) or when
    * there is no corresponding `activeRunPromises` entry (promise already gone).
    *
-   * - If stale: clears the orphaned map entries and returns (allows new run).
-   * - If live: throws 409 run_already_active.
-   * - If absent: returns (no conflict).
+   * - If stale: clears the orphaned map entries and returns null (allows new run).
+   * - If live: returns its run id, and `runNow` refuses with 409 run_already_active.
+   * - If absent: returns null (no conflict).
    */
-  function assertNoConflictingActiveRun(key: string, inspect = false): void {
+  function liveActiveRunId(key: string, inspect = false): string | null {
     const existing = activeRuns.get(key);
     if (!existing) {
-      return;
+      return null;
     }
     const isStale = settledRunIds.has(existing.run_id) || !activeRunPromises.has(existing.run_id);
     if (isStale) {
       // An inspection reads the answer `runNow` would reach; reclaiming the entry is `runNow`'s own write.
       if (inspect) {
-        return;
+        return null;
       }
       log.warn?.(
         `[controller] reclaiming stale activeRuns entry for ${existing.connector_id} (run_id=${existing.run_id}); allowing new run`
@@ -3756,18 +3773,16 @@ export function createController(opts: ControllerOptions = {}): Controller {
       activeRuns.delete(key);
       activeRunPromises.delete(existing.run_id);
       settledRunIds.delete(existing.run_id);
-    } else {
-      throw new ControllerError(`Connector already has an active run: ${existing.run_id}`, "run_already_active", {
-        runId: existing.run_id,
-      });
+      return null;
     }
+    return existing.run_id;
   }
 
   /**
    * Guards the durable 409 run_already_active check against a stale
    * `controller_active_runs` row.
    *
-   * Unlike its in-memory sibling `assertNoConflictingActiveRun`, this check
+   * Unlike its in-memory sibling `liveActiveRunId`, this check
    * used to trust the row unconditionally: any row meant "blocked," forever,
    * with no way to self-heal short of a process restart reaching the boot
    * reconciler (`reconcileOrphanedRunsAtBoot`, `lib/controller-boot.ts`).
@@ -3787,22 +3802,27 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * allow the new run, mirroring the in-memory reclamation above.
    *
    * - If stale (the row's full runtime identity has a terminal spine event): clears the orphaned
-   *   row and returns (allows new run).
-   * - If live (no terminal event yet): throws 409 run_already_active. This
-   *   is the fail-closed default — a run with no observed terminal event is
+   *   row and returns null (allows new run).
+   * - If live (no terminal event yet): returns its run id, and `runNow` refuses with 409 run_already_active.
+   *   This is the fail-closed default — a run with no observed terminal event is
    *   presumed live, so two genuinely concurrent runs on one connector are
    *   still impossible.
-   * - If absent: returns (no conflict).
+   * - If absent: returns null (no conflict).
    */
-  async function assertNoConflictingDurableActiveRun(connectorInstanceId: string, inspect = false): Promise<void> {
-    const existing = await getPersistedActiveRun(connectorInstanceId);
+  async function liveDurableActiveRunId(
+    connectorInstanceId: string,
+    inspect = false,
+    // A caller that already listed the stored active runs passes the row (or null) instead of reading it again.
+    prefetched?: PersistedActiveRun | null
+  ): Promise<string | null> {
+    const existing = prefetched === undefined ? await getPersistedActiveRun(connectorInstanceId) : prefetched;
     if (!existing) {
-      return;
+      return null;
     }
     const existingConnectorInstanceId = existing.connector_instance_id ?? existing.connector_id;
     if (await runAlreadyTerminal(existing.run_id, existingConnectorInstanceId)) {
       if (inspect) {
-        return;
+        return null;
       }
       log.warn?.(
         `[controller] reclaiming stale controller_active_runs row for ${existing.connector_id} ` +
@@ -3810,11 +3830,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           "its run already reached a terminal state — allowing new run"
       );
       await clearPersistedActiveRun(existingConnectorInstanceId, existing.run_id);
-      return;
+      return null;
     }
-    throw new ControllerError(`Connector already has an active run: ${existing.run_id}`, "run_already_active", {
-      runId: existing.run_id,
-    });
+    return existing.run_id;
   }
 
   // Collect the connector's pending source-pressure gaps for the requested
@@ -4247,12 +4265,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   // Provider-pressure cooldown gate. Ordinary manual runs respect the same
-  // cross-run cooldown the scheduler uses; throws `provider_pressure_cooldown`
-  // when the connector is still cooling off. An explicit `force: true` skips the
+  // cross-run cooldown the scheduler uses; `runNow` refuses with `provider_pressure_cooldown`
+  // while the connector is still cooling off. An explicit `force: true` skips the
   // gate entirely (a separately-named action, never the default "Sync now" button).
-  async function assertNotSourcePressureCoolingOff(connectorId: string, options: RunNowOptions): Promise<void> {
+  async function sourcePressureCooldown(
+    connectorId: string,
+    options: RunNowOptions
+  ): Promise<{ readonly nextRunAt: string; readonly pendingPressureGapCount: number } | null> {
     if (options.force) {
-      return;
+      return null;
     }
     const { connectorInstanceId } = options;
     if (!connectorInstanceId) {
@@ -4260,7 +4281,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
     const pendingPressureGaps = await collectPendingPressureGaps(connectorId, connectorInstanceId);
     if (pendingPressureGaps.length === 0) {
-      return;
+      return null;
     }
     // Use base interval 0 when no schedule is known — the cooldown still
     // computes a valid decision and any connector-authored
@@ -4280,35 +4301,83 @@ export function createController(opts: ControllerOptions = {}): Controller {
       lastRunTimeMs,
       { consecutiveCooldownCycles: maxPressureGapAttemptCount(pendingPressureGaps) }
     );
-    if (isSourcePressureCooldownDeferring(cooldown)) {
-      throw new ControllerError(
-        `Provider pressure cooldown active — next eligible retry at ${cooldown.nextRunAt}. ` +
-          `Use force: true to override. Pending pressure gaps: ${cooldown.pendingPressureGapCount}.`,
-        "provider_pressure_cooldown",
-        {
-          nextEligibleAt: cooldown.nextRunAt,
-          pendingPressureGapCount: cooldown.pendingPressureGapCount,
-          recoveryAdmissionReason: "cooldown",
-        }
-      );
-    }
+    return isSourcePressureCooldownDeferring(cooldown)
+      ? { nextRunAt: cooldown.nextRunAt, pendingPressureGapCount: cooldown.pendingPressureGapCount }
+      : null;
+  }
+
+  function sourcePressureCooldownError(cooldown: { readonly nextRunAt: string; readonly pendingPressureGapCount: number }): ControllerError {
+    return new ControllerError(
+      `Provider pressure cooldown active — next eligible retry at ${cooldown.nextRunAt}. ` +
+        `Use force: true to override. Pending pressure gaps: ${cooldown.pendingPressureGapCount}.`,
+      PROVIDER_PRESSURE_COOLDOWN_REFUSAL,
+      {
+        nextEligibleAt: cooldown.nextRunAt,
+        pendingPressureGapCount: cooldown.pendingPressureGapCount,
+        recoveryAdmissionReason: "cooldown",
+      }
+    );
   }
 
   /**
-   * Whether an ordinary manual start of this connection would be admitted now: `runNow`'s own preconditions
-   * (provider-pressure cooldown, a runnable implementation, no active run), run in inspect mode. The refusal is
-   * the one `runNow` would throw. Anything else that throws is not an answer and is left to the caller.
+   * Whether an ordinary manual start of each connection would be admitted now, as `runNow` would decide it:
+   * the same facts, in the same order, through `decideManualStart`. The facts are read for all the connections
+   * at once, so a page of many costs a constant number of reads: the pending source-pressure gaps (the
+   * cooldown itself is computed only for a connection that has one), the stored active runs, and which
+   * connectors have an implementation to run. Nothing is written: a stale active-run entry is not reclaimed.
+   * A connection whose facts cannot be read has no answer (`null`), never "admitted" and never "refused".
    */
-  async function manualStartAdmission(connectorId: string, connectorInstanceId: string): Promise<ManualStartAdmission> {
-    try {
-      await validateRunNowPreconditions(connectorId, { connectorInstanceId }, runtimeKey(connectorId, connectorInstanceId), true);
-      return MANUAL_START_ADMITTED;
-    } catch (err) {
-      if (err instanceof ControllerError) {
-        return manualStartRefusal(err.code, err.nextEligibleAt);
-      }
-      throw err;
+  async function manualStartAdmissions(
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+  ): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
+    const answers = new Map<string, ManualStartAdmission | null>();
+    if (items.length === 0) {
+      return answers;
     }
+    const instanceIds = items.map((item) => item.connectorInstanceId);
+    const [pressureCounts, implementations, storedRuns] = await Promise.all([
+      Promise.resolve(
+        detailGapStore.countGapsByStatusForConnectorInstanceIds?.(instanceIds, {
+          reasons: [...SOURCE_PRESSURE_GAP_REASONS],
+          status: "pending",
+        })
+      ).catch(() => null),
+      inspectConnectorImplementations(
+        items.map((item) => (item.manifest ? { connectorId: item.connectorId, manifest: item.manifest } : { connectorId: item.connectorId }))
+      ).catch(() => null),
+      listPersistedActiveRuns().catch(() => null),
+    ]);
+    const storedRunByInstanceId = new Map<string, PersistedActiveRun>();
+    for (const run of storedRuns ?? []) {
+      storedRunByInstanceId.set(run.connector_instance_id ?? run.connector_id, run);
+    }
+    await Promise.all(
+      items.map(async ({ connectorId, connectorInstanceId }) => {
+        try {
+          // A store that cannot count asks the exact reader for every connection; a count of zero cannot be cooling off.
+          const mayBeCoolingOff = pressureCounts === undefined || pressureCounts === null || (pressureCounts.get(connectorInstanceId) ?? 0) > 0;
+          const cooldown = mayBeCoolingOff ? await sourcePressureCooldown(connectorId, { connectorInstanceId }) : null;
+          const early = decideManualStart({ cooldown: cooldown ? { until: cooldown.nextRunAt } : null });
+          if (!early.admitted) {
+            answers.set(connectorInstanceId, early);
+            return;
+          }
+          const state = implementations?.get(connectorId);
+          const stored = storedRuns === null ? undefined : (storedRunByInstanceId.get(connectorInstanceId) ?? null);
+          if (state === undefined || stored === undefined) {
+            answers.set(connectorInstanceId, null);
+            return;
+          }
+          const activeRun =
+            liveActiveRunId(runtimeKey(connectorId, connectorInstanceId), true) !== null ||
+            (await liveDurableActiveRunId(connectorInstanceId, true, stored)) !== null;
+          answers.set(connectorInstanceId, decideManualStart({ activeRun, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) }));
+        } catch {
+          answers.set(connectorInstanceId, null);
+        }
+      })
+    );
+    return answers;
   }
 
   async function inspectConnectorImplementations(
@@ -4362,28 +4431,29 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function validateRunNowPreconditions(
     connectorId: string,
     options: RunNowOptions,
-    key: string,
-    // An inspection runs the same checks in the same order and reaches the same refusal, but writes nothing:
-    // it does not record the manifest and does not reclaim a stale active-run entry.
-    inspect = false
+    key: string
   ): Promise<{ readonly connectorPath: string; readonly manifest: ConnectorManifest; readonly runSource?: ConnectorRunSource }> {
-    await assertNotSourcePressureCoolingOff(connectorId, options);
+    const cooldown = await sourcePressureCooldown(connectorId, options);
+    if (cooldown && !decideManualStart({ cooldown: { until: cooldown.nextRunAt } }).admitted) {
+      throw sourcePressureCooldownError(cooldown);
+    }
 
     const { connectorPath, manifest, runSource } = await resolveRunImplementation(connectorId, options);
     if (!manifest) {
       throw new ControllerError(`Unknown connector: ${connectorId}`, "not_found");
     }
-    if (!inspect) {
-      opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
+    opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
+    const activeRunId = options.sourceWebhookEvent ? null : (liveActiveRunId(key) ?? (await liveDurableActiveRunId(key)));
+    const refusal = decideManualStart({ activeRun: activeRunId !== null, runnable: Boolean(connectorPath) });
+    if (!refusal.admitted && refusal.reason === RUN_ALREADY_ACTIVE_REFUSAL && activeRunId !== null) {
+      throw new ControllerError(`Connector already has an active run: ${activeRunId}`, RUN_ALREADY_ACTIVE_REFUSAL, {
+        runId: activeRunId,
+      });
     }
-    if (!options.sourceWebhookEvent) {
-      assertNoConflictingActiveRun(key, inspect);
-      await assertNoConflictingDurableActiveRun(key, inspect);
-    }
-    if (!connectorPath) {
+    if (!refusal.admitted || !connectorPath) {
       throw new ControllerError(
         `No runnable connector implementation is available for ${connectorId}: no verified install is active, and its manifest is not a reference fixture`,
-        "connector_not_installed",
+        CONNECTOR_NOT_INSTALLED_REFUSAL,
         { connectorId }
       );
     }
@@ -5473,7 +5543,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     isNeedsHuman: (connectorId: string, options: ConnectorInstanceOptions = {}) =>
       needsHumanAttention.has(runtimeKey(connectorId, options.connectorInstanceId)),
     inspectConnectorImplementations,
-    manualStartAdmission,
+    manualStartAdmissions,
     issueRuntimeOwnerToken,
     listBrowserSurfaceRunProjections,
     listSchedules,

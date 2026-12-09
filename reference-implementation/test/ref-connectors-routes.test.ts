@@ -480,12 +480,19 @@ test("POST /_ref/connections/:connectorInstanceId/run refuses an uninstalled con
 // `manual_start` is the server's one answer to "would a manual start be admitted now?", computed by the controller from the
 // same preconditions `runNow` runs. Each test reads it through the real list route and then presses Sync now through the
 // real run route, so the two can only agree.
+// The page of connections skips the controller's per-connection check where batched reads show nothing in the way,
+// and the single-connection read always asks the controller: both must give the same answer in every state.
 async function manualStartOf(asUrl: string): Promise<RefSourceRow["manual_start"]> {
-  const { status, body } = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?connection=${SPOTIFY_INSTANCE_ID}`);
-  assert.equal(status, 200);
-  const row = body.data?.find((candidate) => candidate.connector_instance_id === SPOTIFY_INSTANCE_ID);
-  assert.ok(row, "the seeded connection is listed");
-  return row.manual_start;
+  const answers: Array<RefSourceRow["manual_start"]> = [];
+  for (const query of [`connection=${SPOTIFY_INSTANCE_ID}`, "limit=50"]) {
+    const { status, body } = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?${query}`);
+    assert.equal(status, 200, query);
+    const row = body.data?.find((candidate) => candidate.connector_instance_id === SPOTIFY_INSTANCE_ID);
+    assert.ok(row, `the seeded connection is listed (${query})`);
+    answers.push(row.manual_start);
+  }
+  assert.deepEqual(answers[1], answers[0], "the page of connections and the single-connection read give one answer");
+  return answers[0];
 }
 
 async function failedRunWithoutSchedule(connectorId: string): Promise<void> {
