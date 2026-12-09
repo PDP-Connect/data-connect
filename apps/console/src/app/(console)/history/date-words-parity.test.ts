@@ -74,7 +74,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
         "DAY_COOKIE", "TIME_ZONE_COOKIE", "DEFAULT_LANGUAGE", "personTimeZone", "personOffsetAt",
         "reportedPersonOffset", "reportedPersonClock", "personOffset", "personDay", "zoneOfClock",
         "zoneName", "historyQueryZone", "historyRange", "visibleDays", "historyDayCount", "historyHref",
-        "personLanguage", "personDateSettings",
+        "personLanguage", "personDateSettings", "dayAtTime",
       ].sort());
       assert.deepEqual(Object.values(actual), words, `value ${JSON.stringify(raw)}; writers ${Object.keys(actual).join(", ")}`);
     }

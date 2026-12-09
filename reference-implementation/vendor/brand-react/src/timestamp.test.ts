@@ -20,9 +20,9 @@ const TIME_EL = /<time[^>]*class="[^"]*pdpp-timestamp/;
 const DATETIME_ATTR = /datetime="2024-01-02T03:04:05\.000Z"/i;
 const TITLE_ATTR = /title="/;
 const EM_DASH_SPAN = /<span class="pdpp-timestamp pdpp-timestamp--empty"[^>]*>—<\/span>/;
-const CALENDAR_TIME = /<time[^>]*datetime="2024-03-15"[^>]*>Mar 15, 2024<\/time>/i;
+const CALENDAR_TIME = /<time[^>]*datetime="2024-03-15"[^>]*>Mar\u00a015,\u00a02024<\/time>/i;
 const MERGED_CLASS = /class="pdpp-timestamp text-right"/;
-const ABSOLUTE_LABEL = /Jan 2, 2024/;
+const ABSOLUTE_LABEL = /Jan\u00a02,\u00a02024/;
 
 test("IcTimestamp renders an SSR-stable <time> with the token class and absolute label", () => {
   const html = renderToStaticMarkup(createElement(IcTimestamp, { value: "2024-01-02T03:04:05Z" }));
