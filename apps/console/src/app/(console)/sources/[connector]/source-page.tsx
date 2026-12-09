@@ -143,7 +143,7 @@ import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
-import { connectionDisplayName } from "../../lib/connection-display-name.ts";
+import { connectionDisplayName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
@@ -940,8 +940,11 @@ export function ConnectorPageView({
           />
   );
 
-  // The title is the source's name; the account goes under it only when two connections of this source exist.
-  const header = sourceHeaderLines({ displayName, serviceName, sameSourceConnections: sourceInstances.length });
+  // The title is the source's name; the account goes under it only when two connections of this source exist. An
+  // archived entry's account, when it had one, is always under it: it is what names the entry apart from the service.
+  const header = archived
+    ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
+    : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: sourceInstances.length });
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
