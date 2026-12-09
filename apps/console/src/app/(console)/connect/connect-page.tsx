@@ -28,6 +28,7 @@ import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
@@ -376,6 +377,7 @@ export function ConnectView({
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
+      <StayOnNotice />
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>

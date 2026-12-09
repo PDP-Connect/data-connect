@@ -37,6 +37,7 @@ import {
 } from "./components/views/standing-view-model.ts";
 import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
+import { StayOnNotice } from "./settings/stay-on-notice.tsx";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
@@ -357,6 +358,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   );
   return <>
     <DayCut />
+    <StayOnNotice />
     {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }

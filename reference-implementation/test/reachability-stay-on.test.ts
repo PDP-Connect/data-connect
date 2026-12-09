@@ -402,7 +402,7 @@ async function serviceBoot(t: TestContext, dirs: Dirs, target: string) {
     await stayOn.shutdown(3000).catch(() => undefined);
     await world.dispose(port);
   });
-  return { service, world, ticks };
+  return { service, world, ticks, stayOn };
 }
 
 /** The owner's Turn on, through the service: choose the way, review it, approve it. */
@@ -511,5 +511,61 @@ test(
     };
     await assert.rejects(world.service.acknowledgeOrigin(request), /origin_acknowledgment_scope_mismatch/u);
     assert.equal(world.service.approvesChallengeAuthority("other.invalid"), false);
+  }
+);
+
+test(
+  "through the page's /state: a failing check reads Off since at once, and a passing one reads On again",
+  realLibrary,
+  async (t) => {
+    // Home, Settings and Connect all read this one answer (apps/console stay-on-status.ts turns it
+    // into words; its tests start from this exact shape).
+    const { mountOwnerReachability } = await import("../server/routes/owner-reachability.ts");
+    type Context = Parameters<typeof mountOwnerReachability>[1];
+    const dirs = await scratch(t);
+    const target = await listener(t);
+    const world = await serviceBoot(t, dirs, target);
+    const { route } = await ownerTurnsOn(world.service);
+    const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+    const app = { get: (path: string, ...args: unknown[]) => handlers.set(path, args.at(-1) as never), post() {} };
+    const allow = () => undefined;
+    mountOwnerReachability(app as never, {
+      operations: { scan: async () => ({ records: [], unreadable: 0 }), read: async () => null } as unknown as Context["operations"],
+      service: world.service,
+      setups: { list: async () => [] } as unknown as Context["setups"],
+      requireToken: allow,
+      requireOwner: allow,
+      requireAdmin: allow,
+      requireAdminBearer: allow,
+      usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
+    });
+    const read = async () => {
+      let body: { data: { stayOn: StayOnStatus & { routeId: string | null } } } | undefined;
+      const res = { setHeader() {}, status: () => res, json: (value: never) => void (body = value) };
+      await handlers.get("/v1/owner/reachability/state")!({ params: {}, query: {} }, res);
+      return body!.data.stayOn;
+    };
+    assert.deepEqual(await read(), {
+      state: "on",
+      address: route.published,
+      changedFrom: null,
+      routeId: route.handle.id,
+    });
+    // A check that fails through the library (the same path as a 502; see the test above for the
+    // 502 itself), then passes again.
+    const realStatus = world.world.api.routeStatus;
+    world.world.api.routeStatus = async () => {
+      throw Object.assign(new Error("gone"), { code: "provider_unavailable" });
+    };
+    const failedAt = Date.now();
+    await world.ticks.tick();
+    const off = await read();
+    assert.equal(off.state, "off-since");
+    assert.equal((off as { cause: string }).cause, "address_stopped");
+    assert.ok(Date.parse((off as { since: string }).since) >= failedAt);
+    assert.equal(off.routeId, route.handle.id);
+    world.world.api.routeStatus = realStatus;
+    await world.ticks.tick();
+    assert.equal((await read()).state, "on");
   }
 );

@@ -313,7 +313,8 @@ export class ReachabilityService {
       reconciling: this.restartPending,
       routes: [...this.routes.values(), ...carried],
       starting: this.starting,
-      stayOn: this.host.stayOn?.status() ?? null,
+      // The one status every page reads for a carried address, and which listed route it is.
+      stayOn: this.host.stayOn ? { ...this.host.stayOn.status(), routeId: carriedRoute?.handle.id ?? null } : null,
     };
   }
   capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {
