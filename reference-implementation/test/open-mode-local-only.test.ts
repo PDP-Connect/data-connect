@@ -395,11 +395,17 @@ test("with no owner password, every owner write refuses a request that does not 
 });
 
 /**
- * Routes on the resource server that answer without the owner: discovery documents, the service check a
- * published address runs, and health. Every other route needs a bearer or, for the console's cookie routes,
- * the owner; with no password, a request that does not come from this device is not the owner.
+ * Reads on the resource server that answer anyone: the API index and the protected-resource documents (which
+ * answer 421 to a host they cannot vouch for). The shared page stylesheet and fonts under /__pdpp/ also answer
+ * anyone. Every other route needs a bearer or, for the console's cookie routes, the owner; with no password, a
+ * request that does not come from this device is not the owner.
  */
-const RS_OPEN = new Set<string>([]);
+const RS_OPEN = new Set<string>([
+  "GET /",
+  "GET /.well-known/oauth-protected-resource",
+  "GET /.well-known/oauth-protected-resource/mcp",
+]);
+const isSharedAsset = ({ method, url }: RegisteredRoute) => method === "GET" && url.startsWith("/__pdpp/");
 
 test("with no owner password, every resource server route refuses a request that does not come from this device", async (t) => {
   const server = await startServer({
@@ -414,19 +420,24 @@ test("with no owner password, every resource server route refuses a request that
   });
   try {
     const routes = (server.rsServer as unknown as { __pdppRegisteredRoutes: RegisteredRoute[] }).__pdppRegisteredRoutes;
-    const owned = routes.filter(({ method, url }) => !RS_OPEN.has(`${method} ${url}`));
+    const owned = routes.filter((route) => !(RS_OPEN.has(`${route.method} ${route.url}`) || isSharedAsset(route)));
     assert.ok(owned.length > 0, "the route table lists the resource server's routes");
     for (const { headers, name } of sweepCallers(server.rsPort)) {
       await t.test(name, async () => {
         const passed: string[] = [];
         for (const { method, url } of owned) {
+          // A link from another site still opens a page; only its forms and fetches that write are refused.
+          if (name === "cross-site form" && ["GET", "HEAD", "OPTIONS"].includes(method)) {
+            continue;
+          }
           const path = url.replace(/:[A-Za-z_]+/g, "x").replace(/\*/g, "x");
           const sent = { ...headers, "X-PDPP-Collector-Protocol": "1" };
           const answer =
             method === "GET" || method === "DELETE" || method === "HEAD"
               ? await send(server.rsPort, method, path, sent)
               : await send(server.rsPort, method, path, { "Content-Type": "application/json", ...sent }, "{}");
-          if (![401, 403, 404].includes(answer.status)) {
+          // 421: the server will not answer for a host it does not serve.
+          if (![401, 403, 404, 421].includes(answer.status)) {
             passed.push(`${method} ${url} -> ${answer.status} ${answer.body.slice(0, 80)}`);
           }
         }
