@@ -64,6 +64,13 @@ describe("scripts cohort sandbox", () => {
   // The release checkout test imports the receipt's fixed provenance baseline.
   const ARTIFACT_RECEIPT = "reference-implementation/vendor/mcp-server/scripts/artifact-receipt.ts"
 
+  // The desktop design-token test imports the token generator and reads the stylesheets it builds from.
+  const TOKEN_FILES = [
+    "reference-implementation/scripts/generate-hosted-ui-tokens.ts",
+    "reference-implementation/vendor/brand/styles/tokens/approval-type.css",
+    "reference-implementation/vendor/brand-react/src/components.css",
+  ]
+
   // The release scripts read each lockstep package's manifest.
   const VENDORED_MANIFEST =
     /^reference-implementation\/vendor\/[^/]+\/package\.json$/
@@ -85,6 +92,9 @@ describe("scripts cohort sandbox", () => {
     }
     expect(reference).toContain(CLASSIFIER)
     expect(reference).toContain(ARTIFACT_RECEIPT)
+    for (const file of TOKEN_FILES) {
+      expect(reference).toContain(file)
+    }
     expect(lockstepManifests.length).toBeGreaterThan(0)
     for (const manifest of lockstepManifests) {
       expect(reference).toContain(manifest)
@@ -96,6 +106,7 @@ describe("scripts cohort sandbox", () => {
         !LOADER_FILES.includes(file) &&
         file !== CLASSIFIER &&
         file !== ARTIFACT_RECEIPT &&
+        !TOKEN_FILES.includes(file) &&
         !VENDORED_MANIFEST.test(file) &&
         !file.startsWith("reference-implementation/test/")
     )
