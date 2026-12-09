@@ -11,3 +11,6 @@ WHERE connector_instance_id = ?
   AND stream = ?
   AND record_key = ?
   AND deleted = 0
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )

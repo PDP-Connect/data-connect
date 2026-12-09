@@ -19,6 +19,7 @@
  */
 
 import { getMany, getOne, referenceQueries } from "../../lib/db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import {
   postgresListBlobBindings,
   postgresLoadBlobSize,
@@ -62,7 +63,7 @@ export interface BlobBinding extends Record<string, unknown> {
 type MaybeAsync<T> = T | Promise<T>;
 
 export interface BlobStore {
-  listBlobBindings: (blobId: string, opts?: { limit?: number }) => MaybeAsync<readonly BlobBinding[]>;
+  listBlobBindings: (scope: PersonScope, blobId: string, opts?: { limit?: number }) => MaybeAsync<readonly BlobBinding[]>;
   /**
    * Single indexed point lookup for just `size_bytes`, keyed by `blob_id`
    * (primary key). Distinct from `loadContentAddressedBlob`, which also
@@ -71,7 +72,7 @@ export interface BlobStore {
    * `null` when the blob row does not exist.
    */
   loadBlobSize: (blobId: string) => MaybeAsync<number | null>;
-  loadContentAddressedBlob: (blobId: string) => MaybeAsync<BlobRow | null>;
+  loadContentAddressedBlob: (scope: PersonScope, blobId: string) => MaybeAsync<BlobRow | null>;
 }
 
 /**
@@ -96,34 +97,38 @@ export function createBlobStore(): BlobStore {
   if (isPostgresStorageBackend()) {
     return {
       listBlobBindings(
+        scope: PersonScope,
         blobId: string,
         { limit = DEFAULT_BINDING_LIMIT }: { limit?: number } = {}
       ): MaybeAsync<readonly BlobBinding[]> {
-        return postgresListBlobBindings(blobId, { limit }) as unknown as Promise<readonly BlobBinding[]>;
+        return postgresListBlobBindings(scope, blobId, { limit }) as unknown as Promise<readonly BlobBinding[]>;
       },
       loadBlobSize(blobId: string): MaybeAsync<number | null> {
         return postgresLoadBlobSize(blobId);
       },
-      loadContentAddressedBlob(blobId: string): MaybeAsync<BlobRow | null> {
-        return postgresLoadContentAddressedBlob(blobId) as unknown as Promise<BlobRow | null>;
+      loadContentAddressedBlob(scope: PersonScope, blobId: string): MaybeAsync<BlobRow | null> {
+        return postgresLoadContentAddressedBlob(scope, blobId) as unknown as Promise<BlobRow | null>;
       },
     };
   }
 
   return {
     listBlobBindings(
+      scope: PersonScope,
       blobId: string,
       { limit = DEFAULT_BINDING_LIMIT }: { limit?: number } = {}
     ): readonly BlobBinding[] {
-      const { rows } = getMany<BlobBinding>(referenceQueries.blobsListBindingsById, [blobId, blobId], { limit });
+      const { personId } = requirePersonScope(scope);
+      const { rows } = getMany<BlobBinding>(referenceQueries.blobsListBindingsById, [blobId, blobId, personId], { limit });
       return rows;
     },
     loadBlobSize(blobId: string): number | null {
       const row = getOne<{ size_bytes: number }>(referenceQueries.blobsGetSizeById, [blobId]);
       return row ? row.size_bytes : null;
     },
-    loadContentAddressedBlob(blobId: string): BlobRow | null {
-      const row = getOne<BlobRow>(referenceQueries.blobsGetRowById, [blobId]);
+    loadContentAddressedBlob(scope: PersonScope, blobId: string): BlobRow | null {
+      const { personId } = requirePersonScope(scope);
+      const row = getOne<BlobRow>(referenceQueries.blobsGetRowById, [blobId, personId, personId]);
       return row ?? null;
     },
   };

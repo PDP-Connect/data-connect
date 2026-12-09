@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -5666,9 +5666,9 @@ function attachRequestWarningsToResponse(
   };
 }
 
-export function listRowsForAggregation(connectorInstanceId: string, stream: string) {
+export function listRowsForAggregation(scope: PersonScope, connectorInstanceId: string, stream: string) {
   const backend = createStorageBackend();
-  return backend.listRowsForAggregation({ connectorInstanceId, stream });
+  return backend.listRowsForAggregation(scope, { connectorInstanceId, stream });
 }
 
 interface LocalAggregateAccumulator {
@@ -5785,12 +5785,14 @@ function aggregateScalarValue(
  * in-process instead of adding aggregate indexes; it is a semantic floor.
  */
 export async function aggregateRecords(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   stream: string,
   grant: ReadGrant,
   requestParams: RequestParams = {},
   manifest: ReadManifest | null = null
 ) {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
@@ -5811,7 +5813,7 @@ export async function aggregateRecords(
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream);
   const effective = buildEffectiveReadScope(streamGrant, {});
 
-  const rows = await listRowsForAggregation(connectorInstanceId, stream);
+  const rows = await listRowsForAggregation(scope, connectorInstanceId, stream);
 
   const acc: LocalAggregateAccumulator = {
     bestComparable: null,
@@ -5869,6 +5871,7 @@ export async function aggregateRecords(
  * Get a single record by key, under grant enforcement
  */
 export async function getRecord(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   stream: string,
   recordId: string,
@@ -5876,10 +5879,12 @@ export async function getRecord(
   manifest: ReadManifest | null = null,
   requestParams: RequestParams = {}
 ): Promise<ResponseRecord> {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   if (isPostgresStorageBackend()) {
     return requireResponseRecord(
       await Reflect.apply(postgresGetRecord, undefined, [
+        scope,
         storageTarget,
         stream,
         recordId,
@@ -5907,6 +5912,7 @@ export async function getRecord(
     connectorInstanceId,
     stream,
     recordId,
+    scope.personId,
   ]);
 
   if (!row) {
@@ -6019,6 +6025,7 @@ function assertFieldWindowRecordVisible(
 }
 
 function buildFieldWindowBinds(
+  scope: PersonScope,
   fieldPathExpr: string,
   consentPathExpr: string | null,
   connectorInstanceId: string,
@@ -6034,6 +6041,7 @@ function buildFieldWindowBinds(
     connectorInstanceId,
     stream,
     recordId,
+    scope.personId,
     isQuery ? selector.query : null,
     isQuery ? selector.query : null,
     isQuery ? selector.query : null,
@@ -6060,6 +6068,7 @@ function resolveFieldWindowOffset(
 }
 
 export async function getRecordFieldWindow(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   stream: string,
   recordId: string,
@@ -6068,9 +6077,11 @@ export async function getRecordFieldWindow(
   manifest: ReadManifest | null = null,
   requestParams: RequestParams = {}
 ) {
+  requirePersonScope(scope);
   assertFieldWindowManifestAuthority(manifest, stream);
   if (isPostgresStorageBackend()) {
     return await Reflect.apply(postgresGetRecordFieldWindow, undefined, [
+      scope,
       storageTarget,
       stream,
       recordId,
@@ -6106,7 +6117,7 @@ export async function getRecordFieldWindow(
 
   const row = getOne<RecordFieldWindowRow>(
     referenceQueries.recordsGetFieldWindow,
-    buildFieldWindowBinds(fieldPathExpr, constraintPathExpr, connectorInstanceId, stream, recordId, selector)
+    buildFieldWindowBinds(scope, fieldPathExpr, constraintPathExpr, connectorInstanceId, stream, recordId, selector)
   );
 
   if (!row) {
@@ -8226,6 +8237,7 @@ export async function queryRecordsAcrossBindings(
  * to a normal `not_found` when no binding holds the identifier.
  */
 export async function getRecordAcrossBindings(
+  scope: PersonScope,
   bindings: readonly ReadBinding[],
   stream: string,
   recordId: string,
@@ -8234,6 +8246,7 @@ export async function getRecordAcrossBindings(
   requestParams: RequestParams = {},
   opts: FanInOptions = {}
 ): Promise<ResponseRecord> {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
 
@@ -8256,6 +8269,7 @@ export async function getRecordAcrossBindings(
 
   if (bindings.length === 1) {
     const single = await getRecord(
+      scope,
       buildBindingStorageTarget(
         requireSingleBinding(bindings).connectorId,
         requireSingleBinding(bindings).connectorInstanceId
@@ -8279,7 +8293,7 @@ export async function getRecordAcrossBindings(
     async (binding) => {
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
       try {
-        const record = await getRecord(target, stream, recordId, grant, manifest, perBindingParams);
+        const record = await getRecord(scope, target, stream, recordId, grant, manifest, perBindingParams);
         return { binding, record } as { binding: ReadBinding; record: ResponseRecord };
       } catch (err) {
         if (err instanceof Error && "code" in err && err.code === "not_found") {
@@ -8312,6 +8326,7 @@ export async function getRecordAcrossBindings(
 }
 
 export async function getRecordFieldWindowAcrossBindings(
+  scope: PersonScope,
   bindings: readonly ReadBinding[],
   stream: string,
   recordId: string,
@@ -8321,6 +8336,7 @@ export async function getRecordFieldWindowAcrossBindings(
   requestParams: RequestParams = {},
   opts: FanInOptions = {}
 ): Promise<FieldWindowResponse> {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   ensureBindingsOrThrow(bindings, {
     connectorId: bindings?.[0]?.connectorId,
@@ -8340,6 +8356,7 @@ export async function getRecordFieldWindowAcrossBindings(
   if (bindings.length === 1) {
     const binding = requireSingleBinding(bindings);
     const single = await getRecordFieldWindow(
+      scope,
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
       stream,
       recordId,
@@ -8362,7 +8379,7 @@ export async function getRecordFieldWindowAcrossBindings(
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
       try {
         const result = await Promise.resolve(
-          getRecordFieldWindow(target, stream, recordId, fieldPath, grant, manifest, perBindingParams)
+          getRecordFieldWindow(scope, target, stream, recordId, fieldPath, grant, manifest, perBindingParams)
         );
         return { binding, result } as { binding: ReadBinding; result: FieldWindowResponse };
       } catch (err) {
@@ -8404,6 +8421,7 @@ export async function getRecordFieldWindowAcrossBindings(
  * disjoint connection partitions.
  */
 export async function aggregateRecordsAcrossBindings(
+  scope: PersonScope,
   bindings: readonly ReadBinding[],
   stream: string,
   grant: ReadGrant,
@@ -8411,6 +8429,7 @@ export async function aggregateRecordsAcrossBindings(
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<AggregateResponse> {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
 
@@ -8419,6 +8438,7 @@ export async function aggregateRecordsAcrossBindings(
   if (bindings.length === 1) {
     const binding = requireSingleBinding(bindings);
     const single = await aggregateRecords(
+      scope,
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
       stream,
       grant,
@@ -8473,7 +8493,7 @@ export async function aggregateRecordsAcrossBindings(
     fanInReadConcurrency(opts),
     (binding) => {
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      return aggregateRecords(target, stream, grant, perBindingParams, manifest);
+      return aggregateRecords(scope, target, stream, grant, perBindingParams, manifest);
     },
     fanInMapOptions(opts)
   );
@@ -8966,7 +8986,7 @@ export async function putSyncState(
  * - `record_changes_json_bytes` sums the `record_changes` table — historical
  *   versions retained by design for change tracking. Included in
  *   `total_retained_bytes` because the substrate is honestly holding them.
- * - `blob_bytes` sums the whole `blobs` table (blobs are not soft-deleted).
+ * - `blob_bytes` sums blobs originating from the person's connections (blobs are not soft-deleted).
  * - Byte fields use `LENGTH(CAST(... AS BLOB))` so multibyte JSON counts real
  *   bytes, not codepoints.
  * - `record_json_bytes` is an adapter-native operator diagnostic per
@@ -8990,12 +9010,13 @@ export async function putSyncState(
  * substrate's own ingest-time bounds. Coerces nullable / `BigInt`-shaped
  * SQLite outputs into the plain numbers the operation expects.
  */
-export function getDatasetRecordsAggregate() {
+export function getDatasetRecordsAggregate(scope: PersonScope) {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
-    return postgresGetDatasetRecordsAggregate();
+    return postgresGetDatasetRecordsAggregate(scope);
   }
 
-  const recordAgg = getOne<DatasetAggregateRow>(referenceQueries.recordsDatasetGetRecordsAggregate);
+  const recordAgg = getOne<DatasetAggregateRow>(referenceQueries.recordsDatasetGetRecordsAggregate, [scope.personId]);
   return {
     connector_count: Number(recordAgg?.connector_count || 0),
     earliest_ingested_at: typeof recordAgg?.earliest_ingested_at === "string" ? recordAgg.earliest_ingested_at : null,
@@ -9007,33 +9028,23 @@ export function getDatasetRecordsAggregate() {
 }
 
 /** Sum of `record_changes` JSON bytes (historical versions). */
-export function getDatasetRecordChangesBytes() {
+export function getDatasetRecordChangesBytes(scope: PersonScope) {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
-    return postgresGetDatasetRecordChangesBytes();
+    return postgresGetDatasetRecordChangesBytes(scope);
   }
 
-  const changeAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetRecordChangesBytes);
+  const changeAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetRecordChangesBytes, [scope.personId]);
   return Number(changeAgg?.record_changes_json_bytes || 0);
 }
 
 /** Sum of `blobs` table bytes. */
-export function getDatasetBlobBytes(subjectId?: string) {
-  const postgres = isPostgresStorageBackend();
-  if (subjectId) {
-    const owner = postgres ? "$1" : "?";
-    const sql = `SELECT COALESCE(SUM(size_bytes), 0) AS blob_bytes FROM blobs
-        WHERE connector_instance_id IN (
-          SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${owner}
-        )`;
-    if (postgres) {
-      return postgresQuery<DatasetBytesRow>(sql, [subjectId]).then(({ rows }) => Number(rows.at(0)?.blob_bytes ?? 0));
-    }
-    return Number(getDb().prepare(sql).get<DatasetBytesRow>(subjectId)?.blob_bytes ?? 0);
+export function getDatasetBlobBytes(scope: PersonScope) {
+  requirePersonScope(scope);
+  if (isPostgresStorageBackend()) {
+    return postgresGetDatasetBlobBytes(scope);
   }
-  if (postgres) {
-    return postgresGetDatasetBlobBytes();
-  }
-  const blobAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetBlobBytes);
+  const blobAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetBlobBytes, [scope.personId]);
   return Number(blobAgg?.blob_bytes || 0);
 }
 
@@ -9043,12 +9054,13 @@ export function getDatasetBlobBytes(subjectId?: string) {
  * `ref.dataset.summary` operation's `getRecordTimeBounds` dependency can
  * call it on the native side.
  */
-export function getDatasetRecordTimeBounds() {
+export function getDatasetRecordTimeBounds(scope: PersonScope) {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
-    return postgresGetDatasetRecordTimeBounds();
+    return postgresGetDatasetRecordTimeBounds(scope);
   }
 
-  return getRealWorldTimeBounds();
+  return getRealWorldTimeBounds(scope);
 }
 
 /**
@@ -9058,9 +9070,10 @@ export function getDatasetRecordTimeBounds() {
  * (the connector corpus is small — tens of entries at most, well under the
  * registry's bounded-row cap) and let the operation own the limit.
  */
-export function listDatasetTopConnectorCandidates() {
+export function listDatasetTopConnectorCandidates(scope: SystemScope) {
+  requireSystemScope(scope);
   if (isPostgresStorageBackend()) {
-    return postgresListDatasetTopConnectorCandidates();
+    return postgresListDatasetTopConnectorCandidates(scope);
   }
 
   const candidates: Array<{ connector_id: string; record_count: number }> = [];
@@ -9086,6 +9099,7 @@ export function listDatasetTopConnectorCandidates() {
  * time. Measured at ~210ms for the largest populated stream on a 772k-row DB.
  */
 function recordTimeBoundsForManifest(
+  scope: PersonScope,
   connectorId: string,
   manifest: StoredManifest
 ): { earliest: string | null; latest: string | null } {
@@ -9105,8 +9119,7 @@ function recordTimeBoundsForManifest(
       jsonPathForTopLevelField(field),
       connectorId,
       streamName,
-      null,
-      null,
+      scope.personId,
     ]);
     if (!result) {
       continue;
@@ -9123,7 +9136,7 @@ function recordTimeBoundsForManifest(
   return { earliest, latest };
 }
 
-function getRealWorldTimeBounds() {
+function getRealWorldTimeBounds(scope: PersonScope) {
   // REVIEWED-BOUNDED: rows are one per registered connector; the corpus is
   // tens of connectors at most, well under the registry's @max_rows=256
   // cap on the connectors table.
@@ -9139,7 +9152,7 @@ function getRealWorldTimeBounds() {
     } catch {
       continue;
     }
-    const bounds = recordTimeBoundsForManifest(row.connector_id, manifest);
+    const bounds = recordTimeBoundsForManifest(scope, row.connector_id, manifest);
     const { earliest: boundsEarliest, latest: boundsLatest } = bounds;
     if (boundsEarliest && (earliest === null || boundsEarliest < earliest)) {
       earliest = boundsEarliest;

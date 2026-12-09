@@ -4,3 +4,6 @@
 SELECT COALESCE(SUM(LENGTH(CAST(record_json AS BLOB))), 0) AS record_changes_json_bytes
 FROM record_changes
 WHERE record_json IS NOT NULL
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )

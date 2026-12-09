@@ -30,6 +30,7 @@
  * Spec: openspec/changes/pilot-storage-backend-interface/
  */
 
+import { scopeFor } from "./scope-for.ts";
 import { registerConnector } from "../../server/auth.ts";
 import { closeDb, initDb } from "../../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../../server/postgres-storage.ts";
@@ -74,7 +75,7 @@ export function createPostgresAggregationRowsDriver({ connectionString }: { conn
      * @returns {Promise<Array<{record_key: string, record_json: string}>>}
      */
     async listRows(connectorInstanceId: string, stream: string) {
-      return Array.from(await listRowsForAggregation(connectorInstanceId, stream));
+      return Array.from(await listRowsForAggregation(scopeFor("owner_local"), connectorInstanceId, stream));
     },
 
     /**

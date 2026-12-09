@@ -409,6 +409,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordRejectionsSumPayloadBytesForConnection: ReadOneQuery;
   readonly recordRejectionsUpdateReplay: MutationQuery;
   // Records — streaming aggregate scan over a single (connector, stream).
+  readonly recordsAggregateIteratePersonStreamRecordsForAggregation: IterateQuery;
   readonly recordsAggregateIterateStreamRecordsForAggregation: IterateQuery;
   // Records — per-connector stream aggregate for `/_ref/connectors`.
   readonly recordsAggregateStreamsByConnectorInstance: SmallEnumerationQuery;
@@ -931,6 +932,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDatasetGetTopConnectorsByRecordCount",
     "recordsListStreamVisibleCandidates",
     // Records — streaming aggregate.
+    "recordsAggregateIteratePersonStreamRecordsForAggregation",
     "recordsAggregateIterateStreamRecordsForAggregation",
     // Controller — schedule + active-run persistence.
     "controllerListActiveRuns",

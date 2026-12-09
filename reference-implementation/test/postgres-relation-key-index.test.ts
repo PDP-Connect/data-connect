@@ -19,6 +19,7 @@
  * changes, and never past a stop.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
@@ -2886,6 +2887,7 @@ if (POSTGRES_URL) {
 
 		await t.test("the record read returns the same child as before the index existed", async () => {
 			const record = (await _getRecord(
+				scopeFor("owner_local"),
 				connectorId,
 				parentStream,
 				"m_target",

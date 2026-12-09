@@ -15,11 +15,13 @@
 -- The wrapper's `LIMIT ?` placeholder caps the read defensively;
 -- the caller passes a domain-appropriate limit.
 SELECT 0 AS id, connector_id, connector_instance_id, stream, record_key
-FROM blob_bindings
-WHERE blob_id = ?
-UNION
-SELECT 0 AS id, connector_id, connector_instance_id, stream, record_key
-FROM blobs
-WHERE blob_id = ?
+FROM (
+  SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings WHERE blob_id = ?
+  UNION
+  SELECT connector_id, connector_instance_id, stream, record_key FROM blobs WHERE blob_id = ?
+) AS bindings
+WHERE connector_instance_id NOT IN (
+  SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+)
 ORDER BY connector_id, connector_instance_id, stream, record_key
 LIMIT ?

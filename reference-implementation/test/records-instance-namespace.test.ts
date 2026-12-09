@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -42,6 +43,7 @@ interface GetRecordResult {
 }
 
 type GetRecordFn = (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: unknown,
   stream: string,
   recordId: string,
@@ -221,8 +223,8 @@ test("records with the same connector type, stream, and key are isolated by conn
     );
     assert.notEqual(workChanges.next_changes_since, personalChanges.next_changes_since);
 
-    const workRecord = await getRecord(work, STREAM, "same-key", grant, manifest);
-    const personalRecord = await getRecord(personal, STREAM, "same-key", grant, manifest);
+    const workRecord = await getRecord(scopeFor("owner_local"), work, STREAM, "same-key", grant, manifest);
+    const personalRecord = await getRecord(scopeFor("owner_local"), personal, STREAM, "same-key", grant, manifest);
 
     assert.equal(workRecord.data.subject, "work account updated");
     assert.equal(personalRecord.data.subject, "personal account");

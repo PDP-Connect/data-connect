@@ -330,8 +330,8 @@ interface BlobRow {
 }
 
 interface BlobStoreLike {
-  listBlobBindings: (blobId: string) => Promise<BlobBindingRow[]>;
-  loadContentAddressedBlob: (blobId: string) => Promise<BlobRow | null>;
+  listBlobBindings: (scope: PersonScope, blobId: string) => Promise<BlobBindingRow[]>;
+  loadContentAddressedBlob: (scope: PersonScope, blobId: string) => Promise<BlobRow | null>;
 }
 
 interface AmbiguousConnectionErrorCtor {
@@ -355,6 +355,7 @@ type QueryContext = Record<string, unknown> & {
 export interface MountRsReadContext {
   AmbiguousConnectionError: AmbiguousConnectionErrorCtor;
   aggregateRecordsAcrossBindings: (
+    scope: PersonScope,
     bindings: ReadRequestBinding[],
     stream: string,
     grant: GrantLike | null,
@@ -421,6 +422,7 @@ export interface MountRsReadContext {
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
+    scope: PersonScope,
     storageTarget: StorageBindingLike,
     stream: string,
     recordKey: string,
@@ -428,6 +430,7 @@ export interface MountRsReadContext {
     manifest: ManifestLike
   ) => Promise<{ data?: { blob_ref?: { blob_id?: string } } } | null>;
   getRecordAcrossBindings: (
+    scope: PersonScope,
     bindings: ReadRequestBinding[],
     stream: string,
     recordId: string,
@@ -437,6 +440,7 @@ export interface MountRsReadContext {
     options: { extraWarnings: ResolverWarning[] }
   ) => Promise<unknown>;
   getRecordFieldWindowAcrossBindings: (
+    scope: PersonScope,
     bindings: ReadRequestBinding[],
     stream: string,
     recordId: string,
@@ -2011,10 +2015,11 @@ function buildStreamAggregateDeps(
   const { streamName, manifest, storageBinding, sourceDescriptor, grant } = refs;
   return {
     aggregate: async (params: Record<string, unknown>) => {
+      const person = personScopeFromBearer(tokenInfo);
       const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: tokenInfo.pdpp_token_kind === "owner",
-        person: personScopeFromBearer(tokenInfo),
+        person,
         requestParams: params,
         storageBinding,
         streamName,
@@ -2023,7 +2028,7 @@ function buildStreamAggregateDeps(
       // multi-binding aggregate envelope. The helper folds them into
       // `meta.warnings[]` whether the dispatch hits the single-binding fast
       // path or the multi-binding fan-in path.
-      return await ctx.aggregateRecordsAcrossBindings(bindings, streamName, grant, params, manifest, {
+      return await ctx.aggregateRecordsAcrossBindings(person, bindings, streamName, grant, params, manifest, {
         extraWarnings: resolverWarnings || [],
       });
     },
@@ -2490,7 +2495,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
               storageBinding: storageBinding as StorageBindingLike,
               streamName: stream,
             });
-            return await ctx.getRecordAcrossBindings(bindings, stream, recordId, grant, m, mergedParams, {
+            return await ctx.getRecordAcrossBindings(person, bindings, stream, recordId, grant, m, mergedParams, {
               extraWarnings: resolverWarnings || [],
             });
           },
@@ -2678,6 +2683,7 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         });
 
         const windowResult = (await ctx.getRecordFieldWindowAcrossBindings(
+          person,
           bindings,
           streamName,
           requestedRecordId,
@@ -2975,6 +2981,7 @@ async function resolveBlobActorScope(
 // closure.
 async function scanBlobBindingMatches(
   ctx: MountRsReadContext,
+  person: PersonScope,
   args: {
     req: RouteRequest;
     tokenInfo: TokenInfo;
@@ -3018,7 +3025,7 @@ async function scanBlobBindingMatches(
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant: tokenInfo.grant || { streams: [] },
         ownerRead: ownerMode,
-        person: personScopeFromBearer(tokenInfo),
+        person,
         requestParams,
         storageBinding,
         streamName,
@@ -3064,7 +3071,7 @@ async function scanBlobBindingMatches(
       : storageBinding;
     let record: { data?: { blob_ref?: { blob_id?: string } } } | null;
     try {
-      record = await ctx.getRecord(bindingStorageTarget, binding.stream, binding.record_key, grant ?? null, manifest);
+      record = await ctx.getRecord(person, bindingStorageTarget, binding.stream, binding.record_key, grant ?? null, manifest);
     } catch (err) {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       if ((err as { code?: string })?.code === "not_found") {
@@ -3211,6 +3218,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const blobId = decodeURIComponent(req.params.blob_id as string);
         const { tokenInfo } = req;
         const { storageBinding, manifest } = await resolveBlobActorScope(ctx, req, tokenInfo);
+        const person = personScopeFromBearer(tokenInfo);
 
         // Resolve the default set of bindings this caller can address. When
         // the request supplies `connection_id` (or the deprecated alias) the
@@ -3225,7 +3233,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         } = await ctx.resolveReadRequestBindings({
           grant: tokenInfo.grant || { streams: [] },
           ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          person: personScopeFromBearer(tokenInfo),
+          person,
           requestParams: (req.query as Record<string, unknown>) || {},
           storageBinding,
           streamName: null,
@@ -3241,13 +3249,13 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         // `connection_id` constraint per blob binding (P2 fix: blobs cannot
         // borrow the connector-wide addressable set when the grant pins a
         // specific connection on the binding's stream).
-        const blobRow = await blobStore.loadContentAddressedBlob(blobId);
+        const blobRow = await blobStore.loadContentAddressedBlob(person, blobId);
         if (!blobRow) {
           const notFound = new Error("Blob not found") as Error & { code?: string };
           notFound.code = "blob_not_found";
           throw notFound;
         }
-        const blobBindings = await blobStore.listBlobBindings(blobId);
+        const blobBindings = await blobStore.listBlobBindings(person, blobId);
         // Blob bindings are stored under the canonical connector key at ingest.
         // The grant/owner storage binding may still carry a legacy URL-shaped
         // connector id, so canonicalize before matching binding.connector_id or
@@ -3261,7 +3269,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
 
         // Iterate every blob binding and collect the unique connector instances
         // that expose a visible record referencing this blob.
-        const matchedByInstance = await scanBlobBindingMatches(ctx, {
+        const matchedByInstance = await scanBlobBindingMatches(ctx, person, {
           actorConnectorId,
           blobBindings,
           blobId,
