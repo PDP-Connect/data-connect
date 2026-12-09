@@ -89,7 +89,7 @@ export function connectionPresentationNames(
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: statedConnectionAccount({
+      account: row.connection_account_label ?? statedConnectionAccount({
         accountIdentity: row.connection_account_identity,
         displayName: row.display_name,
         id: row.connection_id,
