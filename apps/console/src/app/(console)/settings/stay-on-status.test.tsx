@@ -73,7 +73,7 @@ test("on at a new address gives the new address to copy; on at the same address 
 
 test("a changed approval asks the owner to review it, with one button", () => {
   const html = view({ state: "needs-you", reason: "approval-changed", routeId: null });
-  assert.match(html, /Needs your action/u);
+  assert.match(html, /Needs you/u);
   assert.match(html, /changed what it tells you/u);
   assert.match(html, /Review and turn on/u);
   assert.equal(html.match(/<a /gu)?.length, 1);

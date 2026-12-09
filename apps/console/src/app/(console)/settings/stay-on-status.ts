@@ -4,6 +4,7 @@
 // The one status of an address that stays on across restarts, as Home, Settings and Connect show
 // it. The server decides the state (reference-implementation/server/reachability/stay-on.ts,
 // stayOnStatus); this file only turns it into the words a person reads. No page writes its own.
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions } from "./plain-text.ts";
 
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
@@ -39,7 +40,7 @@ const OFF_REASONS: Record<string, string> = {
 const OFF_FALLBACK = "DataConnect could not turn it on again.";
 
 export type StayOnWords = {
-  headline: "On" | "Turning on again…" | "Off" | "Needs your action";
+  headline: "On" | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
   /** The sentence under the headline, or null when the headline says it all. */
   sentence: string | null;
   /** The one button, or null. Both lead to the normal Turn on, where the owner sees what they approve. */
@@ -60,7 +61,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
       return { headline: "On", sentence: null, action: null, newAddress: status.changedFrom ? status.address : null };
     case "needs-you":
       return {
-        headline: "Needs your action",
+        headline: NEEDS_YOU,
         sentence: status.reason === "approval-changed"
           ? "The temporary way changed what it tells you. Review it to turn the address on again."
           : "The temporary way needs a step from you before it can turn on again.",
@@ -79,7 +80,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
     }
     case "cleanup-unconfirmed":
       return {
-        headline: "Needs your action",
+        headline: NEEDS_YOU,
         sentence: "We couldn't confirm your address closed. It may still work. Turn it off to try again.",
         action: null,
         newAddress: null,
