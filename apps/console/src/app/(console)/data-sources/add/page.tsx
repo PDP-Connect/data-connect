@@ -78,7 +78,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
 function awaitingInstallStatus(read: AddSourceCatalogRead, model: AddSourceListModel): AddSourceListModel {
   const dependent = new Set(read.catalog
     .filter((entry) => entry.deploymentReadiness.state !== "unchecked" && entry.readiness?.reason !== "catalog_loading" &&
-      sourceSetupCardModel(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable).packageAvailabilityUnknown)
+      sourceSetupCardModel(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable).state === "status_unknown")
     .map((entry) => entry.connectorKey));
   return {
     ...model,
