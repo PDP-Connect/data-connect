@@ -20,7 +20,9 @@ import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { homeFullAccessLine } from "./home-copy.ts";
+import { FailureNotice } from "../failure-notice.tsx";
+import { TryAgainLink } from "../try-again.tsx";
+import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
@@ -57,23 +59,13 @@ function PageWarning({ href }: { href: string }) {
 }
 
 function ReadFailure({ href, message }: { href: string; message: string }) {
-  return (
-    <Text as="p" className={SECOND_LINE}>
-      {message}{" "}
-      <Link
-        className="text-primary underline-offset-4 hover:underline"
-        href={href}
-      >
-        Try again
-      </Link>
-    </Text>
-  );
+  return <FailureNotice retry={<TryAgainLink href={href} />}>{message}</FailureNotice>;
 }
 
-export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
+export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
   return <>
     {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-    {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+    {data.summaryError ? <ReadFailure href={data.reloadHref} message={data.summaryShown ? HOME_SUMMARY_NOT_UPDATED : HOME_SUMMARY_NOT_LOADED} /> : null}
   </>;
 }
 

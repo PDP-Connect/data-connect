@@ -145,7 +145,7 @@ test("a quiet day still offers the filter and an earlier reader, and does not sa
   assert.match(html, /No activity today\./);
   assert.doesNotMatch(html, /No app has read your data yet/);
   assert.match(html, /All apps/);
-  assert.match(html, /Earlier/);
+  assert.match(html, /Show earlier days/);
 });
 
 test("when no app has ever read, there is no filter and the never-read line shows", () => {
@@ -177,5 +177,5 @@ test("an empty earlier group leaves pagination available", () => {
   assert.match(html, /Example app searched across your data sources · 1\.205 times/);
   assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
-  assert.match(html, />Earlier<\/button>/);
+  assert.match(html, />Show earlier days<\/button>/);
 });
