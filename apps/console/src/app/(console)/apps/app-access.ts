@@ -10,6 +10,7 @@ import {
   type SourceDisplayInput,
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
+import { requestIdentityUnreadable } from "./request-identity.ts";
 import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
@@ -619,8 +620,7 @@ export function groupGrantAccessByApp(
       // This request's own details first. Only when they could not be read, the last name an app really gave: never a stand-in.
       name: pendingApprovalAppName(request.client ? request.client.display_name : known?.nameGiven ? known.name : null),
       nameGiven: request.client ? Boolean(request.client.display_name?.trim()) : known?.nameGiven === true,
-      // An owner-device request carries no app facts by design; only a consent request that names an app can fail to be read.
-      identityChecked: request.kind !== "consent" || !request.client_id || Boolean(request.client),
+      identityChecked: !requestIdentityUnreadable(request),
       place: request.client?.return_host ?? "no address given",
       verified: Boolean(request.client?.verified_domain),
       verifiedHost: request.client?.verified_domain ?? null,

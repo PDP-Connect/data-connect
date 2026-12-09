@@ -271,7 +271,7 @@ function TracesDesktopTable({ clock, traces, params }: { clock: ActivityClock; t
                   {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
                 </details>
-                <Link className="hidden xl:inline-block" href={peekHref} scroll={false}>Peek</Link>
+                <Link className="hidden whitespace-nowrap xl:inline-block" href={peekHref} scroll={false}>Peek</Link>
               </TableCell>
             </TableRow>
           );
