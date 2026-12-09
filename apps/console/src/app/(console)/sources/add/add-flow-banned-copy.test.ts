@@ -187,10 +187,10 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   assert.match(notReadyFold, /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
   assert.doesNotMatch(notReady, /YNAB personal access token/);
   // Design "Key services": storage not ready shows the heading and the blocked text, no lead or help link.
-  assert.doesNotMatch(notReady, /gives you a key|Where to find it/);
+  assert.doesNotMatch(notReady, /gives you a key|Open app\.ynab\.com/);
   assert.match(notReady, /Connect YNAB/);
   const ready = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, base))).replace(/\s+/g, " ");
-  assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Where to find it/);
+  assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Open app\.ynab\.com/);
   assert.match(ready, /Paste it here/);
   assert.match(ready, /Connect YNAB/);
   const details = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, {
@@ -199,7 +199,8 @@ test("the key page, in every state, uses none of the banned words, badges or fol
     fields: [field("address", "Server address", false), field("username", "Username", true), field("password", "Password", true)],
   }))).replace(/\s+/g, " ");
   assert.match(details, /Enter your sign-in details/);
-  assert.match(details, /Sign-in help/);
+  assert.match(details, /Open app\.ynab\.com/);
+  assert.doesNotMatch(details, /Sign-in help|Where to find it|\bhere\b/);
   assert.match(details, /Your sign-in details are stored encrypted on (your server|this computer)\. They are sent only to YNAB\./);
   assert.doesNotMatch(details, /Paste it here|Get your key/);
 });

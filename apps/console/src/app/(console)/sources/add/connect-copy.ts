@@ -51,7 +51,6 @@ export const signInCopy = {
 export const keyCopy = {
   picker: "Enter a key",
   lead: (name: string) => `${name} gives you a key that lets DataConnect read your data.`,
-  whereToFind: "Where to find it",
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
@@ -62,7 +61,6 @@ export const keyCopy = {
 } as const;
 
 export const savedSignInCopy = {
-  help: "Sign-in help",
   picker: signInCopy.detailsStep,
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
