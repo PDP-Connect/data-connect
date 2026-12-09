@@ -705,28 +705,65 @@ export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<s
 }
 
 /**
- * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
- * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
- * content-addressed, so two people's connections can bind one blob; `listPeopleRetainedBytes` counts it for both,
- * so the people's sizes can add up to more than this. Only owned connections (a person's) count; data no person
- * owns is not in the total. The figures are the ones each change keeps up to date, so the total is null ("Working out
- * the size") while any owned connection has never been measured, or is marked for a recount (`dirty`): a failed size
- * change, a bulk delete or a reset leaves that mark, and its figures may be wrong until the recount clears it. A
- * connection that holds nothing counts as 0; a server with no owned connection stores nothing, 0. One summary row
- * per connection is read; no record is. Install-wide: the caller declares it with a `SystemScope`.
+ * What the server stores, each stored thing once: every connection with a recorded owner contributes its records,
+ * history and rejections, plus only the blobs it stored itself (`blob_owned_bytes`). The total can include storage
+ * whose recorded owner is no longer on the People roster. Content-addressed blobs can count for more than one person.
+ * The total is unknown while an owned connection with data has not been measured or needs a recount. An empty source
+ * counts as zero. Only the signed-in administrator's install-wide Storage read gets these facts.
  */
-export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
+export async function readServerStorageFigures(scope: SystemScope): Promise<{
+  serverStorageBytes: number | null;
+  countedWithoutPerson: boolean;
+  uncountedWithoutSource: boolean;
+}> {
   requireSystemScope(scope);
-  const [row] = await sqlAll<{ stored_bytes: number | string | null }>(
-    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
-              THEN COALESCE(SUM(
-                r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
-                + r.blob_owned_bytes), 0) END AS stored_bytes
-       FROM connector_instances ci
-       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
-       WHERE ci.owner_subject_id IS NOT NULL`
+  const storedBytes = `r.current_record_json_bytes + r.record_history_json_bytes
+                        + r.record_rejection_payload_bytes + r.blob_owned_bytes`;
+  // An unmatched record key is either the first record key, or the first key strictly past a known source.
+  // Seek the covering records index (connector_instance_id first) at most once per known source, plus its first key.
+  // This avoids walking every record to prove the usual case: no uncounted data.
+  const [row] = await sqlAll<{
+    stored_bytes: number | string | null;
+    counted_without_person: boolean | number;
+    uncounted_without_source: boolean | number;
+  }>(
+    `WITH totals AS (
+       SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
+                   THEN COALESCE(SUM(${storedBytes}), 0) END AS stored_bytes
+         FROM connector_instances ci
+         LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+        WHERE ci.owner_subject_id IS NOT NULL
+     )
+     SELECT totals.stored_bytes,
+            CASE WHEN totals.stored_bytes IS NULL THEN FALSE ELSE EXISTS (
+              SELECT 1
+                FROM connector_instances ci
+                JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+               WHERE ci.owner_subject_id IS NOT NULL AND (${storedBytes}) > 0
+                 AND NOT EXISTS (SELECT 1 FROM people p WHERE p.subject_id = ci.owner_subject_id AND p.purged_at IS NULL)
+            ) END AS counted_without_person,
+            (EXISTS (
+              SELECT 1
+                FROM (SELECT connector_instance_id FROM records ORDER BY connector_instance_id LIMIT 1) first_record
+               WHERE first_record.connector_instance_id NOT IN (SELECT connector_instance_id FROM connector_instances)
+            ) OR EXISTS (
+              SELECT 1 FROM connector_instances source
+               WHERE (SELECT r.connector_instance_id FROM records r
+                       WHERE r.connector_instance_id > source.connector_instance_id
+                       ORDER BY r.connector_instance_id LIMIT 1)
+                     NOT IN (SELECT connector_instance_id FROM connector_instances)
+            )) AS uncounted_without_source
+       FROM totals`
   );
-  return row?.stored_bytes == null ? null : Number(row.stored_bytes);
+  return {
+    serverStorageBytes: row?.stored_bytes == null ? null : Number(row.stored_bytes),
+    countedWithoutPerson: Boolean(row?.counted_without_person),
+    uncountedWithoutSource: Boolean(row?.uncounted_without_source),
+  };
+}
+
+export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
+  return (await readServerStorageFigures(scope)).serverStorageBytes;
 }
 
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {

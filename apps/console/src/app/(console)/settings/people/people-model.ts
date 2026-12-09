@@ -80,6 +80,8 @@ export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
  */
 export const peopleStorage = z.object({
   serverStorageBytes: z.number().nonnegative().nullable().optional(),
+  countedWithoutPerson: z.boolean().optional(),
+  uncountedWithoutSource: z.boolean().optional(),
   people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
 });
 

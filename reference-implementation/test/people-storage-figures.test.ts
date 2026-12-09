@@ -13,6 +13,7 @@ import { getDb } from "../server/db.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -44,6 +45,8 @@ interface Listed {
 interface Listing {
   people: Listed[];
   serverStorageBytes?: number | null;
+  countedWithoutPerson?: boolean;
+  uncountedWithoutSource?: boolean;
 }
 
 function get(route: string, cookie: string) {
@@ -58,7 +61,7 @@ async function listing(cookie: string, view = ""): Promise<{ raw: string; body: 
   const raw = await response.text();
   return { raw, body: JSON.parse(raw) as Listing };
 }
-const FIGURE_FIELDS = /storageBytes|serverStorageBytes/u;
+const FIGURE_FIELDS = /storageBytes|serverStorageBytes|countedWithoutPerson|uncountedWithoutSource/u;
 
 function deleteSource(person: { subject: string }, connectorInstanceId: string) {
   return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
@@ -128,6 +131,61 @@ test("a member gets no one's total and no server total", async () => {
   assert.ok("serverStorageBytes" in (await listing(A.sessionCookie)).body);
 });
 
+async function storageFixtureSql(sql: string, ...args: string[]): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    let next = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `${++next}`), args);
+  } else {
+    getDb().prepare(sql).run(...args);
+  }
+}
+
+test("Storage distinguishes counted data without a person and uncounted records without a source", async () => {
+  const { A, B } = world.people;
+  // Use a real source with a legacy owner absent from People and a still-retained record without a source.
+  // Both stores allow these rows from old installs/imports; neither row needs request credentials of its own.
+  const legacySource = "cin_storage_unowned_fixture";
+  const absentSource = "zz_storage_missing_source_fixture";
+  const read = async (counted: boolean, uncounted: boolean) => {
+    const { body, raw } = await listing(A.sessionCookie, "?view=management");
+    assert.equal(body.countedWithoutPerson, counted);
+    assert.equal(body.uncountedWithoutSource, uncounted);
+    assert.ok(!raw.includes(legacySource) && !raw.includes(absentSource), "only the two booleans are disclosed");
+    return body;
+  };
+  await rebuildRetainedSize();
+  const neither = await read(false, false);
+  await addSource({ connectorId: A.connectorId, subject: "storage-fixture-without-person" }, legacySource);
+  try {
+    assert.equal((await read(false, false)).serverStorageBytes, neither.serverStorageBytes, "an empty legacy source adds no data");
+    assert.equal((await ingestRecord({ connectorId: A.connectorId, connectorInstanceId: legacySource }, {
+      stream: "items", key: "stored", data: { id: "stored" }, emitted_at: "2026-05-20T12:00:00.000Z",
+    })).accepted, true);
+    assert.equal((await read(false, false)).serverStorageBytes, null, "don't say there is data in a total that is still unknown");
+    await rebuildRetainedSize();
+    const onlyA = await read(true, false);
+    assert.ok(Number(onlyA.serverStorageBytes) > Number(neither.serverStorageBytes));
+
+    const pg = isPostgresStorageBackend();
+    await storageFixtureSql(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at${pg ? ", primary_key_text" : ""})
+       VALUES (?, ?, 'items', 'unbound', ?, '2026-05-20T12:00:00.000Z'${pg ? ", 'unbound'" : ""})`,
+      A.connectorId, absentSource, '{"id":"unbound"}'
+    );
+    assert.equal((await read(true, true)).serverStorageBytes, onlyA.serverStorageBytes, "the missing source cannot add to the total");
+    const member = await get("/owner/people?view=management", B.sessionCookie);
+    assert.equal(member.status, 404);
+    assert.doesNotMatch(await member.text(), FIGURE_FIELDS);
+
+    await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, legacySource);
+    assert.equal((await read(false, true)).serverStorageBytes, onlyA.serverStorageBytes, "joining the People roster changes attribution, not the total");
+  } finally {
+    await storageFixtureSql("DELETE FROM records WHERE connector_instance_id = ?", absentSource);
+    await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, legacySource);
+    assert.equal((await deleteSource(A, legacySource)).status, 200);
+  }
+});
+
 test("an admin gets each person's total and the server's total, and nothing finer", async () => {
   const { A, B } = world.people;
   const [a, b] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
@@ -161,7 +219,7 @@ test("an admin gets each person's total and the server's total, and nothing fine
 
   await rebuildRetainedSize();
   const { raw, body } = await listing(A.sessionCookie);
-  assert.deepEqual(Object.keys(body).sort(), ["invites", "people", "serverStorageBytes"]);
+  assert.deepEqual(Object.keys(body).sort(), ["countedWithoutPerson", "invites", "people", "serverStorageBytes", "uncountedWithoutSource"]);
   const aBytes = bytesOf(body, a.signInName);
   const bBytes = bytesOf(body, b.signInName);
   assert.ok(typeof aBytes === "number" && aBytes > 0);
