@@ -7,6 +7,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresT
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { ingestRecord } from "../server/records.ts";
+import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
   applyRetainedSizeDeltaWithin,
@@ -19,6 +20,7 @@ import {
   reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -401,6 +403,72 @@ async function attachmentOnlyWrite(dialect: Dialect) {
   assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
 }
 
+/**
+ * A person whose sources are all measured adds a new source that holds nothing yet. A source that holds nothing is a
+ * known 0, so the person's size stays as it was: no recount, and opening the summary page (the real GET route) finds
+ * nothing to do and starts no job. Once the source holds data, the size goes blank until it is measured.
+ */
+async function newEmptySourceThroughSummaryRoute(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_e", "owner_session");
+  const reads = personalDatasetReads(scope, {} as never);
+  await seedConnection(dialect, "cin_e_data", "person_e");
+  const saved = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_e_data" }, {
+    stream: "items", key: "row", data: { id: "row", value: "payload" }, emitted_at: NOW,
+  });
+  assert.equal(saved.accepted, true);
+  for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
+    // Repeat until the pass reports nothing left.
+  }
+  const first = Number((await listPeopleRetainedBytes()).get("person_e"));
+  assert.ok(first > 0);
+
+  await seedConnection(dialect, "cin_e_empty", "person_e");
+  assert.equal((await listPeopleRetainedBytes()).get("person_e"), first, "an empty new source adds a known 0");
+
+  const capture: { handler?: (req: unknown, res: { json: (value: unknown) => unknown }) => Promise<unknown> } = {};
+  const pass = (_req: unknown, _res: unknown, next: () => void) => next();
+  mountRefDatasetSummary(
+    {
+      get(_path: string, ...args: unknown[]) {
+        capture.handler = args.at(-1) as NonNullable<typeof capture.handler>;
+        return this;
+      },
+      post() {
+        return this;
+      },
+    } as never,
+    {
+      forPerson: () => reads,
+      handleError: (_res: unknown, err: unknown) => {
+        throw err;
+      },
+      pdppError: (() => undefined) as never,
+      requireOwnerSession: pass as never,
+      requireReadAuthority: pass as never,
+    }
+  );
+  const sent: { body: unknown } = { body: null };
+  await capture.handler?.(
+    { readAuthority: await mintReadAuthority("person_session", "person_e") },
+    { json: (value: unknown) => { sent.body = value; } }
+  );
+  assert.match(JSON.stringify(sent.body), /"rebuild_status":"idle"/u, "nothing to do: opening the summary starts no job");
+  assert.match(JSON.stringify(sent.body), /"state":"fresh"/u);
+  assert.equal((await listPeopleRetainedBytes()).get("person_e"), first);
+
+  // The source gains data: it is no longer a known 0, so the size is blank until a pass measures it.
+  const later = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_e_empty" }, {
+    stream: "items", key: "row", data: { id: "row", value: "payload" }, emitted_at: NOW,
+  });
+  assert.equal(later.accepted, true);
+  assert.equal((await listPeopleRetainedBytes()).get("person_e"), null, "a source with data and no measurement: no size");
+  for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
+    // Repeat until the pass reports nothing left.
+  }
+  assert.ok(Number((await listPeopleRetainedBytes()).get("person_e")) > first);
+}
+
 async function lostPublishSignalsRetry(dialect: Dialect) {
   await insertConnector(dialect);
   const reads = personalDatasetReads(personScopeFromCheckedSubject("person_l", "owner_session"), {} as never);
@@ -467,6 +535,7 @@ for (const [name, body] of [
   ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
   ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
   ["an attachment-only write starts the automatic refresh, and the size updates", attachmentOnlyWrite],
+  ["a new empty source keeps the person's size, with no recount and no job", newEmptySourceThroughSummaryRoute],
 ] as const) {
   test(`${name} (SQLite)`, async () => {
     initDb(":memory:");
