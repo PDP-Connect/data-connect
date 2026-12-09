@@ -6,11 +6,12 @@ import { MANUAL_IMPORT_SET_IN_FLIGHT } from "./manual-import-set-evidence.ts";
 import type { SystemScope } from "./person-scope.ts";
 import { findClaimedManualImportSetIds, manualImportSetDirectory } from "./stores/manual-import-set-store.ts";
 
-export function manualImportSetsForSourceDeletionSql(parameter: string): string {
+export function manualImportSetsForSourceDeletionSql(connectionParameter: string, ownerParameter: string): string {
   return `SELECT set_id, run_id, CASE
     WHEN released = 0 AND ${MANUAL_IMPORT_SET_IN_FLIGHT} THEN 1 ELSE 0
     END AS in_flight
-    FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = ${parameter}`;
+    FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = ${connectionParameter}
+    AND owner_subject_id = ${ownerParameter}`;
 }
 
 export interface ManualImportSetForSourceDeletion {
