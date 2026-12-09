@@ -8,7 +8,7 @@ import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
-import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass } from "../../lib/source-status-words.ts";
+import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
@@ -119,7 +119,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
       const asked = askedBy(f.trigger, f.viewerIsRunOwner);
       const causeSaysIt = f.cause.known && /could not start/.test(f.cause.sentence);
       if (causeSaysIt) return asked ? `${asked.alone} ${f.cause.sentence}` : f.cause.sentence;
-      return `${asked ? asked.but : COULD_NOT_START_SYNC} ${f.cause.known ? f.cause.sentence : "DataConnect doesn’t know why."}`;
+      return `${asked ? asked.but : COULD_NOT_START_SYNC} ${f.cause.known ? f.cause.sentence : UNKNOWN_CAUSE}`;
     }
     case "interrupted":
       return then(CUT_OFF_BY_CLOSE);
@@ -131,7 +131,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
       return then(head ?? `${it} was stopped before it finished.`);
     }
     default:
-      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. DataConnect doesn’t know why.`);
+      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. ${UNKNOWN_CAUSE}`);
   }
 }
 
@@ -141,7 +141,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
  * been rate-limited or skipped before the person stopped the run.
  */
 export function missingRowReason(reason: string | null | undefined): string {
-  return reason ?? "DataConnect doesn’t know why.";
+  return reason ?? UNKNOWN_CAUSE;
 }
 
 export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
