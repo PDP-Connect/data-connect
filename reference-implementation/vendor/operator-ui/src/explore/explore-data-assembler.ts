@@ -260,9 +260,14 @@ function summaryByConnectionId(
  * (or vice versa) makes `filteredSummaries` empty and silently drops every
  * record for a connection that genuinely exists.
  */
+/** The one read that returns a connection's exact facts by its id (a 0-or-1 list). */
+type ExactConnectionReader = {
+  listConnectorSummaries: (options: { connectionRouteId: string; profile: "identity_inventory" }) => Promise<{ data: readonly RefConnectorIdentitySummary[] }>;
+};
+
 async function resolveExactSelectedSummaries(
   selectedConnectionIds: readonly string[],
-  dataSource: DashboardDataSource
+  dataSource: ExactConnectionReader
 ): Promise<RefConnectorIdentitySummary[]> {
   if (selectedConnectionIds.length === 0) {
     return [];
@@ -3089,27 +3094,32 @@ function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries
  * `summaries` plus the exact summary of every other connection `entries` name, read by id (one read per id). A
  * connection whose read fails stays unknown, and its rows name the service only (see `withConnectionIdentity`).
  */
-async function withShownConnectionFacts(
-  summaries: readonly RefConnectorIdentitySummary[],
+async function withShownConnectionFacts<S extends TimelineSource>(
+  summaries: readonly S[],
   entries: readonly ExplorerFeedEntry[],
-  dataSource: DashboardDataSource,
-): Promise<RefConnectorIdentitySummary[]> {
+  dataSource: ExactConnectionReader,
+): Promise<(S | RefConnectorIdentitySummary)[]> {
   const known = new Set(summaries.flatMap((summary) => [summary.connection_id, summary.connector_instance_id]));
   const missing = [...new Set(entries.flatMap((entry) => (entry.connectionId && !known.has(entry.connectionId) ? [entry.connectionId] : [])))];
   const read = await Promise.all(missing.map((id) => resolveExactSelectedSummaries([id], dataSource).catch(() => [])));
   return [...summaries, ...read.flat()];
 }
 
-/** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
+/**
+ * Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. `sources` may be
+ * part of the inventory (Home reads a bounded number of pages): a shown record whose connection is not among them is
+ * named from that connection's exact facts, read by id, never from another connection of the same service.
+ */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & Partial<Pick<DashboardDataSource, "queryRecords">>,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & ExactConnectionReader & Partial<Pick<DashboardDataSource, "queryRecords">>,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
-  return nameEntriesFromFirstChild(withConnectionIdentity(entries, sources), meta, dataSource);
+  const identities = await withShownConnectionFacts(sources, entries, dataSource);
+  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities), meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3694,7 +3704,7 @@ export async function assembleExplorerData(
       await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
         if (!entry.connectionId) return;
         try {
-          const connection = summaries.find(summary => summary.connection_id === entry.connectionId);
+          const connection = identities.find(summary => summary.connection_id === entry.connectionId || summary.connector_instance_id === entry.connectionId);
           const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: connection?.connector_instance_id ?? entry.connectionId });
           const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
           const data = recordData(record.data);
