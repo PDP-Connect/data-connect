@@ -5,11 +5,12 @@ import {
   approvalAppName,
   unknownAppName,
   formatConnectorNameForDisplay,
+  formatRelative,
   humanizeFieldLabel,
   type SourceDisplayInput,
 } from "@pdpp/display";
-import { relativeTime } from "@pdpp/display/relative-time";
 import { personDay } from "../history/day-cut.ts";
+import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
@@ -632,9 +633,9 @@ export function groupGrantAccessByApp(
   ];
 }
 
-export function formatAppLastRead(value: string | null, now = Date.now()): string {
+export function formatAppLastRead(value: string | null, now: number, person: PersonDateSettings): string {
   if (!value) {
     return "Has not read anything yet";
   }
-  return relativeTime(value, { language: "en-US", now, zone: 0 });
+  return formatRelative(value, now, person);
 }

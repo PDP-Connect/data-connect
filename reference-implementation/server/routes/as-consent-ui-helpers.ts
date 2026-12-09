@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
@@ -343,32 +344,15 @@ interface ClientWithRedirectUris {
   readonly metadata?: { redirect_uris?: string[] } | null;
 }
 
-const IPV4_OCTET_RE = /^\d{1,3}$/;
-
 function normalizeLoopbackHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
-function isIpv4LoopbackHost(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts[0] !== "127") {
-    return false;
-  }
-  return parts.every((part) => {
-    if (!IPV4_OCTET_RE.test(part)) {
-      return false;
-    }
-    const n = Number(part);
-    return Number.isInteger(n) && n >= 0 && n <= 255;
-  });
 }
 
 function isHttpLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = normalizeLoopbackHost(url.hostname);
-  return host === "localhost" || host === "::1" || isIpv4LoopbackHost(host);
+  return isThisDeviceHost(url.hostname);
 }
 
 function parseRedirectUri(value: string): URL | null {
@@ -2474,7 +2458,7 @@ function buildBatchConsentSummaryScript(): string {
   const form = document.getElementById("hosted-ui-batch-per-source-form");
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
     limit.dataset.initial = limit.textContent;
   }
@@ -4079,7 +4063,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
     const row = document.createElement("div");

@@ -21,7 +21,7 @@ import {
 } from "./connector-instance-canonicalization.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
-import { createPeopleStore } from "./stores/people-store.ts";
+import { installHasSeveralPeople } from "./stores/people-store.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -346,15 +346,19 @@ export async function resolveFanInBindings({
   const store = isPostgresStorageBackend()
     ? createPostgresConnectorInstanceStore()
     : createSqliteConnectorInstanceStore();
-  // The same fact the person filter reads (server/person-scope.ts): two or more people rows, kept for removed people.
-  const hasHadPeople = (await createPeopleStore().count()) > 1;
+  // The shared rule (installHasSeveralPeople): two or more people rows, kept for removed people. Once true, a read
+  // must name the person it is for; one that names no person reads nothing.
+  const hasHadPeople = await installHasSeveralPeople();
+  if (hasHadPeople && ownerSubjectId == null) {
+    return { bindings: [], warnings };
+  }
   const owned = await Promise.all(
     [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
       const instance = await store.get(connectorInstanceId);
       if (!hasHadPeople && !instance) {
         return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
       }
-      if (!instance || (hasHadPeople && ownerSubjectId != null && instance.ownerSubjectId !== ownerSubjectId)) {
+      if (!instance || (hasHadPeople && instance.ownerSubjectId !== ownerSubjectId)) {
         return null;
       }
       return {
@@ -444,8 +448,10 @@ export async function listActiveOwnerBindingsForConnectors({
  *   - `ownerSubjectId`: owner subject backing the grant.
  *   - `connectorId`: connector_id from the storage binding.
  *   - `authorizedInstanceIds`: per-stream `grant.streams[].instance_ids`
- *     authority. When present, these frozen ids are the result set; current
- *     instance rows may enrich display names but cannot revoke grant scope.
+ *     authority. When present, the result is the frozen ids the grant's read
+ *     returns (`resolveFanInBindings`, the same rule and inputs), so discovery
+ *     never offers a connection the read then refuses; current instance rows
+ *     may enrich display names.
  *
  * Used by `GET /v1/schema` to advertise the discoverable set of connections
  * per stream so grant-authorized clients can call subsequent reads with an
@@ -468,8 +474,13 @@ export async function listGrantedConnectionsForStream({
     return [];
   }
   if (authorizedInstanceIds) {
+    if (authorizedInstanceIds.length === 0) {
+      return [];
+    }
+    const { bindings } = await resolveFanInBindings({ authorizedInstanceIds, connectorId, ownerSubjectId });
+    const readable = new Set(bindings.map((binding) => binding.connectorInstanceId));
     const identities = await Promise.all(
-      [...new Set(authorizedInstanceIds)].map((connectorInstanceId) =>
+      [...new Set(authorizedInstanceIds)].filter((connectorInstanceId) => readable.has(connectorInstanceId)).map((connectorInstanceId) =>
         resolveRecordIdentityForBinding(connectorInstanceId, connectorId)
       )
     );

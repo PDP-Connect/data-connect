@@ -1,0 +1,29 @@
+{
+	"branch": "integration",
+	"required": [
+		"Consumer drift signal passed",
+		"Encrypted SQLite and sqlite-vec matrix passed",
+		"People known gaps passed",
+		"Release manual-install artifacts passed",
+		"Remote access socket path passed",
+		"SPDX headers passed",
+		"client-tests passed",
+		"deploy-tooling passed",
+		"docker-images passed",
+		"lint changed lines passed",
+		"local-collector pack-install-run passed",
+		"local-collector windows passed",
+		"managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore) passed",
+		"package-verify passed",
+		"personal-server-tests passed",
+		"reference-implementation passed",
+		"reference-implementation postgres passed",
+		"rust-unit-tests passed",
+		"scene-checks passed",
+		"test-scratch-lifecycle passed"
+	],
+	"advisory": {
+		"merge-gate.yml": "The single check the branch rules used to require. It polls the API for every other run and stops after 60 minutes; the required checks below give the same verdict natively. It keeps running as a summary.",
+		"mutation.yml": "Mutation evidence for reviewers. The workflow says it does not block merges, and a run may take up to 360 minutes, longer than a merge queue waits."
+	}
+}

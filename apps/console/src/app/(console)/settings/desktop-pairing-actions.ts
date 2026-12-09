@@ -5,7 +5,7 @@
 
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
 import { PAIRING_CODE_FAILED, parseDesktopPairingResponse } from "./desktop-pairing.ts"
 
 export type CreateDesktopPairingResult =
@@ -25,7 +25,7 @@ export type CreateDesktopPairingResult =
 // The code is a pairing secret: it is returned to the caller and never logged.
 export async function createDesktopPairingAction(): Promise<CreateDesktopPairingResult> {
   await requireDashboardAccess("/settings")
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/owner/desktop-pairings`,
     await withOwnerSessionCookie({
       cache: "no-store",

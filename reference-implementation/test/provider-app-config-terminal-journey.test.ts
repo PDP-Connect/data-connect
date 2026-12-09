@@ -33,6 +33,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { startServer as startServerUntyped } from "../server/index.ts";
@@ -140,6 +141,13 @@ test("terminal journey: configure Google app once -> add Calendar + Contacts -> 
   });
   t.after(restoreFetch);
 
+  const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
+  const contactsManifest = readShippedPolyfillManifest("google_contacts.json");
+  // A provider sign-in reads the connector's installed release, so both are installed as the catalog installs
+  // them, then registered as the installer does.
+  const uninstall = await installReleasesForServer([calendarManifest, contactsManifest]);
+  t.after(uninstall);
+
   // Fresh instance: real server, real SQLite, no injected exchanger/store —
   // this exercises buildGenericProviderAuthExchanger and the real
   // provider-app-config store exactly as production wires them.
@@ -156,8 +164,6 @@ test("terminal journey: configure Google app once -> add Calendar + Contacts -> 
   const asUrl = `http://localhost:${server.asPort}`;
 
   try {
-    const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
-    const contactsManifest = readShippedPolyfillManifest("google_contacts.json");
     for (const manifest of [calendarManifest, contactsManifest]) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential registration over a fixed short list reads clearer than Promise.all here.
       await fetch(`${asUrl}/connectors`, {

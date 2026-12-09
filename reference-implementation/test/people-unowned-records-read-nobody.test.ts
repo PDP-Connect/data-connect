@@ -58,6 +58,9 @@ describe("a server that has had people", () => {
 
 		const gone = reader.person(HOLDER.gone).connectionId;
 		const nobody = reader.person(HOLDER.nobody).connectionId;
+		// Control: each app is offered its owner's connection by schema discovery.
+		assert.ok((await reader.offered(HOLDER.gone)).includes(gone), "control: discovery offers A's app A's connection");
+		assert.ok((await reader.offered(HOLDER.nobody)).includes(nobody), "control: discovery offers B's app B's connection");
 		await change(`DELETE FROM connector_instances WHERE connector_instance_id = '${gone}'`);
 		await change(`UPDATE connector_instances SET owner_subject_id = 'owner_before_sign_in' WHERE connector_instance_id = '${nobody}'`);
 
@@ -66,6 +69,11 @@ describe("a server that has had people", () => {
 			for (const name of await reader.found(id, Object.values(SECRET))) leaks.push(`${name} returned a record that belongs to no one`);
 		}
 		assert.deepEqual(leaks, []);
+		// Discovery offers neither app a connection that belongs to no one: never one the read then refuses.
+		for (const id of ["A", "B"] as const) {
+			const offers = await reader.offered(id);
+			assert.deepEqual(offers.filter((connection) => connection === gone || connection === nobody), [], `${id}'s app is offered ${offers.join(", ")}`);
+		}
 	});
 
 	test("a removed person leaves the server one that has had people: still nothing comes back", async () => {

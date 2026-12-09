@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import { approvalLabels } from "@pdpp/display";
 import { chatGptMark, claudeCodeMark, claudeMark } from "./assistant-icons.ts";
 
 interface AssistantPresentation {
@@ -13,6 +14,8 @@ interface AssistantPresentation {
   readonly checkedAt: string;
   readonly help: string | null;
   readonly steps: readonly string[];
+  /** One line of small text under the steps. */
+  readonly note?: string;
   readonly commandForAddress?: (address: string) => string;
 }
 
@@ -23,14 +26,16 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     id: "chatgpt",
     icon: chatGptMark,
     runsOn: "internet",
-    url: "https://chatgpt.com",
+    url: "https://chatgpt.com/plugins",
     checkedAt: "2026-11-26",
-    help: "https://help.openai.com/en/articles/12584461-developer-mode-and-full-mcp-connectors-in-chatgpt-beta",
+    help: "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt",
     steps: [
-      "Open “Plugins”, press “+”, then choose “Add custom MCP server”.",
-      "Give it a name and paste the address above. Review its sign-in choice and the risk acknowledgment, then choose “Create as a plugin”.",
+      "Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”.",
+      "Type a name. Under “Connection”, keep “Server URL” and paste the address above. Leave “Authentication” on “OAuth”. Tick “I understand and want to continue”, then choose “Create as a plugin”. This can take up to a minute.",
+      `ChatGPT then shows “Continue to” and the name you typed. Press it. DataConnect opens in your browser: sign in if it asks, choose what ChatGPT may read, then press “${approvalLabels.allow}”.`,
       "In a new chat, use @ to choose it.",
     ],
+    note: "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.",
   },
   {
     name: "Claude",

@@ -24,7 +24,20 @@ export const SECRET = {
 /** Whose connection holds which marker before it stops belonging to anyone. */
 export const HOLDER: Record<keyof typeof MARK, PersonId> = { gone: "A", nobody: "B" };
 
-export const OWNER_PATHS = ["session: Explore records", "script token: search", "app: search", "assistant: search", "app: messages"];
+/**
+ * Every kind of read, each of which must find its owner's marker while the connection is still theirs (the positive
+ * control): a reader that never finds anything cannot show, later, that a record was withheld.
+ */
+export const OWNER_PATHS = [
+	"session: Explore records",
+	"session: records timeline",
+	"script token: search",
+	"script token: messages",
+	"app: search",
+	"assistant: search",
+	"app: messages",
+	"assistant: messages",
+];
 
 /** Change the database as a removed data source or an old owner id left it: past the routes, which never do this. */
 export async function change(sql: string): Promise<void> {
@@ -41,14 +54,33 @@ export async function change(sql: string): Promise<void> {
 	}
 }
 
-interface Read {
-	readonly name: string;
-	readonly text: () => Promise<string>;
+/**
+ * What one read came to: whether the reader answered as it does when it works, and the whole answer. Working means a
+ * success, or the typed refusal a reader gives when the person has no connection it may read (`connection_not_found`):
+ * that is the server's answer, not a failure. Anything else (a 5xx, a 401 or 403, a reply that is not JSON-RPC) is a
+ * reader that failed, and its silence proves nothing.
+ */
+interface Answer {
+	readonly ok: boolean;
+	readonly text: string;
 }
 
-async function get(url: string, headers: Record<string, string>): Promise<string> {
+interface Read {
+	readonly name: string;
+	readonly text: () => Promise<Answer>;
+}
+
+const NO_CONNECTION = /"connection_not_found"|\\"connection_not_found\\"/;
+
+async function get(url: string, headers: Record<string, string>): Promise<Answer> {
 	const response = await fetch(url, { headers, redirect: "manual" });
-	return `${response.status} ${await response.text()}`;
+	const text = `${response.status} ${await response.text()}`;
+	return { ok: response.ok || (response.status === 404 && NO_CONNECTION.test(text)), text };
+}
+
+async function tool(world: PeopleWorld | SoloOwnerWorld, token: string, name: string, args: Record<string, unknown>): Promise<Answer> {
+	const answer = await rpc(world as PeopleWorld, token, "tools/call", { arguments: args, name });
+	return { ok: answer.outcome === "success" || (answer.outcome === "refused" && NO_CONNECTION.test(answer.text)), text: answer.text };
 }
 
 /** The reads of one world: whose connection is whose, a marker write, and every read that returned a secret. */
@@ -89,10 +121,7 @@ export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
 			reads.push(
 				{ name: `${who} script token: search ${marker}`, text: () => get(`${world.rsUrl}/v1/search?q=${marker}`, owner) },
 				{ name: `${who} app: search ${marker}`, text: () => get(`${world.rsUrl}/v1/search?q=${marker}`, app) },
-				{
-					name: `${who} app, assistant: search ${marker}`,
-					text: async () => (await rpc(world as PeopleWorld, p.app.accessToken, "tools/call", { arguments: { q: marker }, name: "search" })).text,
-				},
+				{ name: `${who} app, assistant: search ${marker}`, text: () => tool(world, p.app.accessToken, "search", { q: marker }) },
 			);
 		}
 		for (const holder of holders) {
@@ -105,23 +134,36 @@ export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
 			);
 		}
 		reads.push({ name: `${who} app: messages`, text: () => get(`${world.rsUrl}/v1/streams/messages/records?limit=200`, app) });
-		reads.push({
-			name: `${who} app, assistant: messages`,
-			text: async () =>
-				(await rpc(world as PeopleWorld, p.app.accessToken, "tools/call", { arguments: { stream: "messages" }, name: "query_records" })).text,
-		});
+		reads.push({ name: `${who} app, assistant: messages`, text: () => tool(world, p.app.accessToken, "query_records", { stream: "messages" }) });
 		return reads;
 	}
 
-	/** Every read of `id` that returned one of the `secrets`, by name. */
+	/**
+	 * Every read of `id` that returned one of the `secrets`, by name. Each read must first answer as it does when it
+	 * works (a 2xx, or a tool call that succeeds): a reader that fails returns no secret, and that proves nothing.
+	 */
 	async function found(id: PersonId, secrets: readonly string[], holders?: readonly PersonId[]): Promise<string[]> {
 		const names: string[] = [];
+		const failed: string[] = [];
 		for (const read of reads(id, holders)) {
-			const text = await read.text();
+			const { ok, text } = await read.text();
+			if (!ok) failed.push(`${read.name}: ${text.slice(0, 200)}`);
 			if (secrets.some((secret) => text.includes(secret))) names.push(read.name);
 		}
+		assert.deepEqual(failed, [], "every read answered; a failed read cannot show that a record was withheld");
 		return names;
 	}
 
-	return { found, ingestMarker, person };
+	/** The connections an app is offered for its streams by schema discovery (`GET /v1/schema`, granted_connections). */
+	async function offered(id: PersonId): Promise<string[]> {
+		const response = await fetch(`${world.rsUrl}/v1/schema`, { headers: { Authorization: `Bearer ${person(id).app.accessToken}` } });
+		assert.equal(response.status, 200, "schema discovery answers");
+		const body = (await response.json()) as { connectors?: { streams?: { granted_connections?: { connection_id: string }[] }[] }[] };
+		const ids = (body.connectors ?? []).flatMap((connector) =>
+			(connector.streams ?? []).flatMap((stream) => (stream.granted_connections ?? []).map((connection) => connection.connection_id)),
+		);
+		return [...new Set(ids)].sort();
+	}
+
+	return { found, ingestMarker, offered, person };
 }
