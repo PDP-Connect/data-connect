@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
+import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
@@ -69,7 +70,11 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: "Not copied this time",
+      also: [{ in: "Not copied this time", text: "Your Steam friends" }, { in: "Not copied this time", text: "Steam asked DataConnect to slow down." }],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -88,6 +93,17 @@ export const importantViewScenes = [
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
     pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
+  }),
+  defineScene({
+    id: "approval-review-verified-domain",
+    title: "Review the exact Steam data an app with a verified domain requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "reviewed", client: verifiedSceneClient.client_name, source: "steam", streams: ["owned_games"], review: true, verifiedDomain: true } },
+    ],
+    pages: [
+      { path: "/consent?request_uri={request:reviewed}", name: "server-review", expect: "verified at field-journal.example", absent: ["unverified", "set up on this server"] },
+    ],
   }),
   defineScene({
     id: "approval-server-single-request",
