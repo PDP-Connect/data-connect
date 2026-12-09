@@ -66,8 +66,14 @@ function redirected(key: string, version: string, authChanges: Json): Json {
   return manifest;
 }
 
-/** Records every request that leaves the machine and answers only the installed release's provider endpoints. */
-function recordOutbound(): { calls: { body: string; url: string }[]; restore: () => void } {
+/**
+ * Records every request that leaves the machine and answers only the installed release's provider endpoints.
+ * `beforeAccountAnswer`, when given, runs while the provider's account address is being asked, before it answers:
+ * the last provider request of a sign-in, after the code exchange and before any connection is written.
+ */
+function recordOutbound(
+  beforeAccountAnswer?: () => Promise<void>
+): { calls: { body: string; url: string }[]; restore: () => void } {
   const original = globalThis.fetch;
   const calls: { body: string; url: string }[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -84,6 +90,7 @@ function recordOutbound(): { calls: { body: string; url: string }[]; restore: ()
       );
     }
     if (url.startsWith("https://www.googleapis.com/oauth2/v2/userinfo")) {
+      await beforeAccountAnswer?.();
       return new Response(JSON.stringify({ email: "owner@example.test", id: "provider-account-1" }), { status: 200 });
     }
     return new Response("{}", { status: 500 });
@@ -383,5 +390,50 @@ test("a sign-in started before the app settings change does not finish with the 
     assert.equal(saved.status, 200, saved.text);
     assert.ok(address);
     await assertSignInStopped(t, await returnFromProvider(asUrl, address), outbound);
+  });
+});
+
+/**
+ * Runs a sign-in whose connector or app settings change while the provider is answering, after the provider's
+ * return was accepted and before any connection is written.
+ */
+async function signInChangedMidway(
+  t: import("node:test").TestContext,
+  change: (asUrl: string) => Promise<void>
+): Promise<void> {
+  let asUrlForChange = "";
+  const outbound = recordOutbound(() => change(asUrlForChange));
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    asUrlForChange = asUrl;
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    assert.ok(address);
+    const finished = await returnFromProvider(asUrl, address);
+    await t.test("no connection is written", () => {
+      assert.deepEqual(createSqliteConnectorInstanceStore().listByOwner("owner_local"), []);
+    });
+    await t.test("the answer says to start connecting again", () => {
+      assert.equal(finished.status, 409, finished.text.slice(0, 300));
+      assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_changed");
+    });
+  });
+}
+
+test("a sign-in whose app settings change while the provider answers writes no connection", async (t) => {
+  await signInChangedMidway(t, async (asUrl) => {
+    const saved = await json(
+      `${asUrl}/_ref/provider-app-config`,
+      post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
+    );
+    assert.equal(saved.status, 200, saved.text);
+  });
+});
+
+test("a sign-in whose connector is updated while the provider answers writes no connection", async (t) => {
+  await signInChangedMidway(t, async () => {
+    const update = calendarRelease();
+    update.version = "99.0.0";
+    await reinstallReleasesForServer([update]);
   });
 });

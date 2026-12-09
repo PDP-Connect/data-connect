@@ -8,9 +8,10 @@
  * Risk: the second sign-in marks the existing connection unfinished before it saves the new tokens. If saving
  * fails, the owner's working connection stays unfinished and stops collecting.
  *
- * Oracle: the real server and connection store, on SQLite and on PostgreSQL, with the provider replaced by a test
- * double whose token store fails on the second sign-in only. The connection's state is read from the store after
- * each sign-in.
+ * Oracle: the real server, connection store and credential store, on SQLite and on PostgreSQL, with the provider
+ * replaced by a test double. The first sign-in saves its tokens in the real credential store; the second stops
+ * between its two writes: after the connection's account details are written, before its tokens are. The
+ * connection and its stored tokens are read from the stores after each sign-in.
  */
 
 import assert from "node:assert/strict";
@@ -18,7 +19,10 @@ import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
-import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import {
+  createRequestConnectorInstanceCredentialStore,
+  createRequestConnectorInstanceStore,
+} from "../server/request-store-factories.ts";
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -65,7 +69,12 @@ function providerManifest(connectorKey: string): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
-/** A provider double: every sign-in returns the same account; the token store fails from the second save on. */
+const FIRST_TOKENS = "first-sign-in-tokens";
+
+/**
+ * A provider double: every sign-in returns the same account, under a new name each time. The first sign-in saves
+ * its tokens in the real credential store; from the second on, the token save stops before it writes.
+ */
 function providerDouble(): { exchanger: ProviderAuthExchanger; states: string[] } {
   const states: string[] = [];
   let saves = 0;
@@ -75,12 +84,19 @@ function providerDouble(): { exchanger: ProviderAuthExchanger; states: string[] 
       states.push(state);
       return { authorizationUrl: `https://provider.example/authorize?state=${state}` };
     },
-    runInventoryOrTest: () => [{ accountId: "account-1", displayLabel: "owner@example.test" }],
-    storeTokens: () => {
+    runInventoryOrTest: () => [{ accountId: "account-1", displayLabel: `owner ${states.length}` }],
+    storeTokens: async ({ connectorInstanceId, now, ownerSubjectId }) => {
       saves += 1;
       if (saves > 1) {
-        throw new Error("token store unavailable");
+        throw new Error("the app stopped before the token write");
       }
+      await createRequestConnectorInstanceCredentialStore().capture({
+        connectorInstanceId,
+        credentialKind: "secret_bundle",
+        now,
+        ownerSubjectId,
+        secret: FIRST_TOKENS,
+      });
     },
   };
   return { exchanger, states };
@@ -133,13 +149,20 @@ async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
     assert.equal(first?.status, "active");
 
     const failed = await signIn(asUrl, connectorKey, states);
-    assert.notEqual(failed, 201, "the second sign-in fails while saving its tokens");
+    assert.notEqual(failed, 201, "the second sign-in reports that it failed");
     const after = await connections();
     assert.deepEqual(
-      after.map((connection: { connectorInstanceId: string; status: string }) => [connection.connectorInstanceId, connection.status]),
-      [[first?.connectorInstanceId, "active"]],
-      "the working connection is still active"
+      after.map((connection: { connectorInstanceId: string; displayName?: string | null; status: string }) => [
+        connection.connectorInstanceId,
+        connection.status,
+        connection.displayName,
+      ]),
+      [[first?.connectorInstanceId, "active", "owner 2"]],
+      "the working connection is still active, and the second sign-in stopped after its first write"
     );
+    const credentials = createRequestConnectorInstanceCredentialStore();
+    const stored = await credentials.getMetadata(String(first?.connectorInstanceId));
+    assert.equal(stored?.fingerprint, credentials.fingerprintCandidate(FIRST_TOKENS), "the working tokens are kept");
   } finally {
     await closeTestServer(server);
     await closePostgresStorage();
@@ -158,12 +181,12 @@ async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
   }
 }
 
-test("a reconnect that fails to save its tokens keeps the working connection, on SQLite", async () => {
+test("a reconnect stopped between its two writes keeps the working connection and its tokens, on SQLite", async () => {
   await runReconnect("sqlite");
 });
 
 test(
-  "a reconnect that fails to save its tokens keeps the working connection, on PostgreSQL",
+  "a reconnect stopped between its two writes keeps the working connection and its tokens, on PostgreSQL",
   { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is required" },
   async () => {
     assert.ok(configuredPostgresTestUrl);
