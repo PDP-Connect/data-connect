@@ -34,6 +34,7 @@ import {
 } from "../server/connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { startConsoleHarness } from "./helpers/people/console-harness.ts";
 import { B_PASSWORD, type PeopleWorld, type PersonId, SIGN_IN_NAMES, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 /** An older signed version the catalog still lists, and the current approved one. */
@@ -296,6 +297,34 @@ test("the local sources listing is for an admin's session only", async () => {
 	const adminSession = await listLocalSources(await sessionHeaders(admin.sessionCookie));
 	assert.equal(adminSession.status, 200, `A's session answered ${adminSession.status}: ${adminSession.text}`);
 	assert.deepEqual(calls, ["local-list"]);
+});
+
+const CONSOLE = new URL("../../apps/console/src/app/(console)/", import.meta.url);
+
+test("the console offers update and Reinstall to exactly whom the server lets change connectors", async () => {
+	const harness = await startConsoleHarness(world);
+	const { loadOwnerSessionInventory } = await import(new URL("settings/owner-sessions-data.ts", CONSOLE).href) as {
+		loadOwnerSessionInventory: () => Promise<{ enabled: boolean; isAdmin: boolean }>;
+	};
+	const { isInvitedPerson } = await import(new URL("settings/invited-person.ts", CONSOLE).href) as {
+		isInvitedPerson: (inventory: { enabled: boolean; isAdmin: boolean }) => boolean;
+	};
+	const { updateConnector } = await import(new URL("lib/connector-install-client.ts", CONSOLE).href) as {
+		updateConnector: (connectorId: string, expectDigest?: string) => Promise<unknown>;
+	};
+	await harness.asRequest("A", () => harness.ownerToken.getOwnerToken());
+	for (const person of ["A", "B"] as const) {
+		// What the source page reads to decide whether to offer the buttons, and what the button then sends.
+		const offered = !isInvitedPerson(await harness.asRequest(person, () => loadOwnerSessionInventory()));
+		calls.length = 0;
+		const sent = await harness.asRequest(person, () => updateConnector(CONNECTOR, CURRENT_DIGEST)).then(
+			() => 200,
+			(error: unknown) => (error as { status?: number }).status ?? -1,
+		);
+		assert.equal(offered, person === "A", `${person} is offered the buttons only as an admin`);
+		assert.equal(sent, offered ? 200 : 403, `${person}'s update from the console is answered as the page offered it`);
+		assert.deepEqual(calls, offered ? ["update"] : [], `${person}'s update reached the service only when offered`);
+	}
 });
 
 /** A's own call to a people route, as the People page sends it. */

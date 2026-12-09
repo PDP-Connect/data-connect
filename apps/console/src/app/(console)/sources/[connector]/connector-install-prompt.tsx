@@ -4,9 +4,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation";
-import { useCallback, useState, useTransition } from "react";
-import { connectorReinstallWords, REINSTALL_SOURCE } from "../../lib/source-status-words.ts";
+import { useCallback, useContext, useState, useTransition } from "react";
+import { ASK_ADMIN_TO_REINSTALL, connectorReinstallWords, REINSTALL_SOURCE } from "../../lib/source-status-words.ts";
 import { installConnectorForSourceAction } from "./install-connector-action.ts";
+import { MayChangePackages } from "./package-changes.tsx";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
 
@@ -34,9 +35,12 @@ type Feedback = { message: string; rawDetails?: string; tone: "error" | "success
  * Says that this source's connector is not installed and offers the one
  * action that fixes it. Installing is the owner's decision, so nothing runs
  * until the button is pressed; afterwards the page re-reads its state.
+ * Installing changes the server for everyone, so only an admin gets the
+ * button; anyone else is told to ask an admin.
  */
 export function ConnectorInstallPrompt({ actionLabel, showSentence = false, installedFilesInvalid = false, connectorKey, displayName, onInstalled, routeId, variant }: Props) {
   const router = useRouter();
+  const mayInstall = useContext(MayChangePackages);
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<Feedback>(null);
 
@@ -72,7 +76,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
       {notice ? (
         <p className="pdpp-caption min-w-0 break-words text-muted-foreground">Your records stay.</p>
       ) : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {mayInstall ? <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button tone="filled"
           data-testid="connector-install-action"
           disabled={isPending}
@@ -99,7 +103,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
             ) : null}
           </div>
         ) : null}
-      </div>
+      </div> : <p className="pdpp-caption min-w-0 break-words">{ASK_ADMIN_TO_REINSTALL}</p>}
     </div>
   );
 }

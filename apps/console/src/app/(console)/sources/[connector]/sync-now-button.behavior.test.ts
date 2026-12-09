@@ -66,11 +66,16 @@ const harness = (async () => {
     },
   });
   const { SyncNowButton } = await import("./sync-now-button.tsx");
-  return { dom, SyncNowButton };
+  const { MayChangePackagesProvider } = await import("./package-changes.tsx");
+  return { dom, MayChangePackagesProvider, SyncNowButton };
 })();
 
-async function mounted(props: Record<string, unknown>, run: (container: HTMLElement) => Promise<void>) {
-  const { dom, SyncNowButton } = await harness;
+/** Rendered as the source page renders it: for an admin unless `mayChangePackages` says otherwise. */
+async function mounted(
+  { mayChangePackages = true, ...props }: Record<string, unknown> & { mayChangePackages?: boolean },
+  run: (container: HTMLElement) => Promise<void>
+) {
+  const { dom, MayChangePackagesProvider, SyncNowButton } = await harness;
   dom.window.sessionStorage.clear();
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
@@ -78,14 +83,14 @@ async function mounted(props: Record<string, unknown>, run: (container: HTMLElem
   try {
     await act(async () =>
       root.render(
-        createElement(SyncNowButton, {
+        createElement(MayChangePackagesProvider, { value: mayChangePackages }, createElement(SyncNowButton, {
           connectionId: "cin_chase",
           connectorId: "chase",
           displayName: "Chase",
           idleLabel: "Refresh now",
           initialRunning: false,
           ...props,
-        })
+        }))
       )
     );
     await run(container);
@@ -117,6 +122,25 @@ test("a connector_not_installed refusal reads as plain copy with an Install acti
     assert.doesNotMatch(container.textContent ?? "", /reference server rejected|reference fixture|verified install/);
     button(container, "Reinstall");
     assert.equal(installCalls.length, 0, "nothing installs until the owner presses Install");
+  });
+});
+
+test("a person who is not an admin reads the refusal and is told to ask an admin, with nothing to press", async () => {
+  runResult = {
+    connector_id: "chase",
+    message: "This connector isn't installed on this server yet, so it can't sync.",
+    ok: false,
+    reason: "connector_not_installed",
+  };
+  installCalls.length = 0;
+  await mounted({ mayChangePackages: false }, async (container) => {
+    await act(async () => button(container, "Refresh now").click());
+    const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
+    assert.ok(prompt, "the inline prompt renders after the refusal");
+    assert.match(prompt.textContent ?? "", /Chase needs to be installed again before it can sync\./);
+    assert.match(prompt.textContent ?? "", /Ask an admin to install it again\./);
+    assert.equal(prompt.querySelector("button"), null, "no Reinstall button");
+    assert.equal(installCalls.length, 0);
   });
 });
 
