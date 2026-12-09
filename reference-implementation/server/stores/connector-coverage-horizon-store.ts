@@ -99,8 +99,8 @@ export interface ConnectorCoverageHorizonStore {
    * provenance survives a later contradiction exactly as the plan requires.
    */
   confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) => Promise<ConnectionCoverageHorizon>;
-  /** Every CURRENT (non-superseded) horizon for a connection, across all streams. */
-  getCurrentCoverageHorizons: (connectorInstanceId: string) => Promise<readonly ConnectionCoverageHorizon[]>;
+  /** Every CURRENT (non-superseded) horizon for the caller's connection, across all streams. */
+  getCurrentCoverageHorizons: (scope: PersonScope, connectorInstanceId: string) => Promise<readonly ConnectionCoverageHorizon[]>;
   /**
    * Batched form of {@link getCurrentCoverageHorizons} for a page-scoped
    * fleet read (`/sources`, `loadPageProductEvidence` in `ref-control.ts`) —
@@ -111,6 +111,7 @@ export interface ConnectorCoverageHorizonStore {
    * file, e.g. `getMetadataByInstanceIds`).
    */
   getCurrentCoverageHorizonsByInstanceIds: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ) => Promise<ReadonlyMap<string, readonly ConnectionCoverageHorizon[]>>;
 }
@@ -205,29 +206,33 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
       };
     },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared store contract.
-    async getCurrentCoverageHorizons(connectorInstanceId: string): Promise<readonly ConnectionCoverageHorizon[]> {
+    async getCurrentCoverageHorizons(scope: PersonScope, connectorInstanceId: string): Promise<readonly ConnectionCoverageHorizon[]> {
+      requirePersonScope(scope);
       const id = nonEmptyString(connectorInstanceId);
       if (!id) {
         return [];
       }
+      const filter = sqlitePersonConnectionFilter(scope);
       const rows = [
         ...iterateDynamicSqlAcknowledged<HorizonRow>(
           `SELECT horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, superseded_at, superseded_by_horizon_id
              FROM connector_coverage_horizons
-            WHERE connector_instance_id = ? AND superseded_at IS NULL
+            WHERE connector_instance_id = ? AND superseded_at IS NULL AND ${filter.sql}
             ORDER BY stream ASC
             LIMIT ?`,
-          [id, MAX_HORIZONS_PER_CONNECTION]
+          [id, ...filter.binds, MAX_HORIZONS_PER_CONNECTION]
         ),
       ];
       return rows.map(rowToHorizon);
     },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared store contract.
-    async getCurrentCoverageHorizonsByInstanceIds(connectorInstanceIds: readonly string[]) {
+    async getCurrentCoverageHorizonsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+      requirePersonScope(scope);
       const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
       if (ids.length === 0) {
         return new Map();
       }
+      const filter = sqlitePersonConnectionFilter(scope);
       const rows: HorizonRow[] = [];
       for (let start = 0; start < ids.length; start += SQLITE_INSTANCE_ID_CHUNK_SIZE) {
         const chunk = ids.slice(start, start + SQLITE_INSTANCE_ID_CHUNK_SIZE);
@@ -235,9 +240,9 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
           ...iterateDynamicSqlAcknowledged<HorizonRow>(
             `SELECT horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, superseded_at, superseded_by_horizon_id
                FROM connector_coverage_horizons
-              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND superseded_at IS NULL
+              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND superseded_at IS NULL AND ${filter.sql}
               ORDER BY connector_instance_id ASC, stream ASC`,
-            chunk
+            [...chunk, ...filter.binds]
           )
         );
       }
@@ -311,32 +316,36 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
         supersededByHorizonId: null,
       };
     },
-    async getCurrentCoverageHorizons(connectorInstanceId: string): Promise<readonly ConnectionCoverageHorizon[]> {
+    async getCurrentCoverageHorizons(scope: PersonScope, connectorInstanceId: string): Promise<readonly ConnectionCoverageHorizon[]> {
+      requirePersonScope(scope);
       const id = nonEmptyString(connectorInstanceId);
       if (!id) {
         return [];
       }
+      const filter = postgresPersonConnectionFilter(scope, 3);
       const result = await postgresQuery<HorizonRow>(
         `SELECT horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, superseded_at, superseded_by_horizon_id
            FROM connector_coverage_horizons
-          WHERE connector_instance_id = $1 AND superseded_at IS NULL
+          WHERE connector_instance_id = $1 AND superseded_at IS NULL AND ${filter.sql}
           ORDER BY stream ASC
           LIMIT $2`,
-        [id, MAX_HORIZONS_PER_CONNECTION]
+        [id, MAX_HORIZONS_PER_CONNECTION, filter.param]
       );
       return result.rows.map(rowToHorizon);
     },
-    async getCurrentCoverageHorizonsByInstanceIds(connectorInstanceIds: readonly string[]) {
+    async getCurrentCoverageHorizonsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+      requirePersonScope(scope);
       const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
       if (ids.length === 0) {
         return new Map();
       }
+      const filter = postgresPersonConnectionFilter(scope, 2);
       const result = await postgresQuery<HorizonRow>(
         `SELECT horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, superseded_at, superseded_by_horizon_id
            FROM connector_coverage_horizons
-          WHERE connector_instance_id = ANY($1::text[]) AND superseded_at IS NULL
+          WHERE connector_instance_id = ANY($1::text[]) AND superseded_at IS NULL AND ${filter.sql}
           ORDER BY connector_instance_id ASC, stream ASC`,
-        [ids]
+        [ids, filter.param]
       );
       return groupHorizonsByInstance(result.rows);
     },
