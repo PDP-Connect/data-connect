@@ -3,7 +3,7 @@ name: lint changed lines
 # Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
 # added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
 #
-# NOT YET A REQUIRED CHECK.
+# Required on integration through its `lint changed lines passed` job (.github/required-checks.json).
 
 on:
   pull_request: {}
@@ -56,3 +56,21 @@ jobs:
         env:
           LINT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base_ref }}
         run: node scripts/lint-changed-lines.mjs "${LINT_BASE_REF:?Missing target ref}"
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: lint changed lines passed
+    needs:
+      - lint-changed-lines
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

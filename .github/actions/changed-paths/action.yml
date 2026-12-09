@@ -1,0 +1,31 @@
+name: Changed paths
+description: >-
+  Says whether a workflow's jobs run: on a pull request or a merge group, when a
+  changed file matches one of the paths; on any other event, always
+  (scripts/ci/changed-paths.mjs). The job that uses it needs a checkout with
+  full history (fetch-depth 0).
+
+inputs:
+  paths:
+    description: >-
+      Path patterns, one per line, in GitHub's `paths:` syntax: `*`, `**` and a
+      leading `!` to exclude. Lines starting with `#` are comments.
+    required: true
+
+outputs:
+  run:
+    description: "`true` when the jobs run, `false` when they skip."
+    value: ${{ steps.decide.outputs.run }}
+
+runs:
+  using: composite
+  steps:
+    - name: Decide from the changed files
+      id: decide
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        PATH_PATTERNS: ${{ inputs.paths }}
+      run: node scripts/ci/changed-paths.mjs
