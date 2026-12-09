@@ -1380,12 +1380,12 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
   else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
-  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
   assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
@@ -1578,7 +1578,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1705,7 +1705,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
         const sentence = durationMs
-          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
@@ -1788,9 +1788,9 @@ test("a picked day ends at the end of that day in the owner's time zone, and the
     fireEvent.change(input, { target: { value: "2027-03-02" } });
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
     fireEvent.change(input, { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("Until the end of 3 Mar 2027."));
+    assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until the end of 3 Mar 2027"));
+    assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
     assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
     // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
@@ -1816,9 +1816,9 @@ test("an approval review uses the same date style for the data limit and the acc
     }));
     await act(async () => {});
     const screen = view.container.textContent;
-    assert.match(screen, /From 4 Mar 2027/);
-    assert.match(screen, /Until 4 Mar 2027, 12:00\./, "the requested end keeps its time");
-    assert.doesNotMatch(screen, /Mar 4, 2027/);
+    assert.match(screen, /From Mar 4, 2027 onward/);
+    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
+    assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;

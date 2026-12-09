@@ -291,8 +291,8 @@ test("the zone is digested with the picked day, and a decision without one keeps
 });
 
 test("the words before allowing name the picked day, and say UTC only when the day ends there", () => {
-  assert.equal(approvalEndOfDay("2026-12-09", false), "Until the end of 9 Dec 2026.");
-  assert.equal(approvalEndOfDay("2026-12-09", true), "Until the end of 9 Dec 2026, UTC time.");
+  assert.equal(approvalEndOfDay("2026-12-09", false), "Until the end of Dec 9, 2026.");
+  assert.equal(approvalEndOfDay("2026-12-09", true), "Until the end of Dec 9, 2026, UTC time.");
   for (const bad of ["", "2026-02-30", "2026-13-01", "9 Dec 2026", "2026-12-9"]) assert.equal(approvalEndOfDay(bad, true), "", bad);
 });
 

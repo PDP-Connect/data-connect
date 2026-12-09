@@ -16,6 +16,7 @@ import {
   noMatchCopy,
   searchAddSourceList,
 } from "./add-source-list-model.ts";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
@@ -185,10 +186,12 @@ export function AddSourceList({
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {model.catalogLoading ? (
-        <div className="rr-g-stack">
-          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
-          <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
-        </div>
+        <BoundedLoading>
+          <div className="rr-g-stack">
+            <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
+            <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
+          </div>
+        </BoundedLoading>
       ) : notFresh ? (
         <div className="rr-g-buttons" data-testid="add-source-not-fresh">
           <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>

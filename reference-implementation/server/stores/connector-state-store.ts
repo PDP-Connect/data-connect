@@ -34,6 +34,7 @@ import {
   advancePostgresCollectionRevisionInTransaction,
   advanceSqliteCollectionRevisionInTransaction,
 } from "./collection-revision-store.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 export interface ConnectorStateScope {
   readonly connectorId: string;
@@ -210,13 +211,17 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
 
     const state: { [stream: string]: unknown } = {};
     let updatedAt: string | null = null;
+    let latestMs = -Infinity;
     for (const row of rows) {
       if (allowedStreamSet && !allowedStreamSet.has(row.stream)) {
         continue;
       }
       state[row.stream] = JSON.parse(row.state_json);
-      if (!updatedAt || row.updated_at > updatedAt) {
-        updatedAt = row.updated_at;
+      const stamp = zoneStoredUtcTimestamp(row.updated_at);
+      const ms = Date.parse(stamp);
+      if (ms > latestMs) {
+        latestMs = ms;
+        updatedAt = stamp;
       }
     }
 
@@ -234,7 +239,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
     const grantId = scope.grantId ?? null;
-    const now = new Date().toISOString();
+    const now = nowIso();
     writeTransaction(() => {
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       const advanced =
@@ -323,13 +328,17 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
 
     const state: { [stream: string]: unknown } = {};
     let updatedAt: string | null = null;
+    let latestMs = -Infinity;
     for (const row of result.rows as Array<{ stream: string; state_json: unknown; updated_at: string }>) {
       if (allowedStreamSet && !allowedStreamSet.has(row.stream)) {
         continue;
       }
       state[row.stream] = row.state_json;
-      if (!updatedAt || row.updated_at > updatedAt) {
-        updatedAt = row.updated_at;
+      const stamp = zoneStoredUtcTimestamp(row.updated_at);
+      const ms = Date.parse(stamp);
+      if (ms > latestMs) {
+        latestMs = ms;
+        updatedAt = stamp;
       }
     }
 
@@ -349,7 +358,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const { connectorId } = scope;
       const connectorInstanceId = requireConnectorInstanceId(scope);
       const grantId = scope.grantId ?? null;
-      const now = new Date().toISOString();
+      const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
         await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
         // The revision UPDATE takes the connection row lock itself, so this

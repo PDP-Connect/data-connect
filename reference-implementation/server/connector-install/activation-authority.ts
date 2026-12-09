@@ -16,6 +16,7 @@ import {
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 export interface ConnectorActivation {
   readonly activationId: string;
@@ -156,10 +157,10 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
         await moveSourceIdentityPostgres(client, identityMove);
       }
       const changed = await client.query(
-        `INSERT INTO connectors(connector_id, manifest) VALUES($1, $2::jsonb)
+        `INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3)
          ON CONFLICT(connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
          WHERE connectors.manifest IS DISTINCT FROM EXCLUDED.manifest RETURNING connector_id`,
-        [id, derived.canonicalManifestJson]
+        [id, derived.canonicalManifestJson, nowIso()]
       );
       if (changed.rowCount) {
         await client.query(
@@ -172,7 +173,7 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
       }
       await client.query(
         `INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
-         VALUES($1,'repair_required',$2,$3,$4,$5,$6,'Derived manifest repair pending',clock_timestamp()::text)
+         VALUES($1,'repair_required',$2,$3,$4,$5,$6,'Derived manifest repair pending',$7)
          ON CONFLICT(connector_id) DO UPDATE SET state='repair_required',record_json=EXCLUDED.record_json,
          canonical_manifest_json=EXCLUDED.canonical_manifest_json,manifest_revision=EXCLUDED.manifest_revision,
          activation_id=EXCLUDED.activation_id,attempt_id=EXCLUDED.attempt_id,
@@ -184,12 +185,13 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           derived.manifestRevision,
           derived.activationId,
           attemptId,
+          nowIso(),
         ]
       );
       await client.query(
-        `INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,clock_timestamp()::text)
+        `INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)
          ON CONFLICT(connector_id) DO UPDATE SET record_json=EXCLUDED.record_json,updated_at=EXCLUDED.updated_at`,
-        [id, derived.recordJson]
+        [id, derived.recordJson, nowIso()]
       );
       return derived;
     });
@@ -211,15 +213,15 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
         }
         if (!old || canonicalJson(JSON.parse(old.manifest)) !== derived.canonicalManifestJson) {
           db.prepare(
-            "INSERT INTO connectors(connector_id,manifest) VALUES(?,?) ON CONFLICT(connector_id) DO UPDATE SET manifest=excluded.manifest"
-          ).run(id, derived.canonicalManifestJson);
+            "INSERT INTO connectors(connector_id,manifest,created_at) VALUES(?,?,?) ON CONFLICT(connector_id) DO UPDATE SET manifest=excluded.manifest"
+          ).run(id, derived.canonicalManifestJson, nowIso());
           db.prepare(
             "UPDATE connector_instances SET manifest_generation=manifest_generation+1 WHERE connector_id=?"
           ).run(id);
           db.prepare("UPDATE connector_summary_evidence SET dirty=1,state='stale' WHERE connector_id=?").run(id);
         }
         db.prepare(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
-        VALUES(?,'repair_required',?,?,?,?,?,'Derived manifest repair pending',datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET
+        VALUES(?,'repair_required',?,?,?,?,?,'Derived manifest repair pending',?) ON CONFLICT(connector_id) DO UPDATE SET
         state='repair_required',record_json=excluded.record_json,canonical_manifest_json=excluded.canonical_manifest_json,
         manifest_revision=excluded.manifest_revision,activation_id=excluded.activation_id,attempt_id=excluded.attempt_id,
         repair_reason='Derived manifest repair pending',repair_error_json=NULL,updated_at=excluded.updated_at`).run(
@@ -228,11 +230,12 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           derived.canonicalManifestJson,
           derived.manifestRevision,
           derived.activationId,
-          attemptId
+          attemptId,
+          nowIso()
         );
         db.prepare(
-          "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET record_json=excluded.record_json,updated_at=excluded.updated_at"
-        ).run(id, derived.recordJson);
+          "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES(?,?,?) ON CONFLICT(connector_id) DO UPDATE SET record_json=excluded.record_json,updated_at=excluded.updated_at"
+        ).run(id, derived.recordJson, nowIso());
         return derived;
       })
       .immediate();
@@ -260,8 +263,8 @@ export async function markConnectorActivationRepairRequired(
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `UPDATE connector_activations SET state='repair_required',repair_reason=$3,repair_error_json=$4,
-       updated_at=clock_timestamp()::text WHERE connector_id=$1 AND attempt_id=$2`,
-      [connectorId, attemptId, reason, JSON.stringify({ message })]
+       updated_at=$5 WHERE connector_id=$1 AND attempt_id=$2`,
+      [connectorId, attemptId, reason, JSON.stringify({ message }), nowIso()]
     );
     if (!result.rowCount) {
       throw new Error("Connector activation changed before repair state could be recorded");
@@ -269,8 +272,8 @@ export async function markConnectorActivationRepairRequired(
   } else {
     const result = getDb()
       .prepare(`UPDATE connector_activations SET state='repair_required',repair_reason=?,repair_error_json=?,
-      updated_at=datetime('now') WHERE connector_id=? AND attempt_id=?`)
-      .run(reason, JSON.stringify({ message }), connectorId, attemptId);
+      updated_at=? WHERE connector_id=? AND attempt_id=?`)
+      .run(reason, JSON.stringify({ message }), nowIso(), connectorId, attemptId);
     if (!result.changes) {
       throw new Error("Connector activation changed before repair state could be recorded");
     }
@@ -302,8 +305,8 @@ export async function completeConnectorActivation(connectorId: string, attemptId
       );
       await client.query(
         `UPDATE connector_activations SET state='active',repair_reason=NULL,repair_error_json=NULL,
-       updated_at=clock_timestamp()::text WHERE connector_id=$1 AND attempt_id=$2`,
-        [connectorId, attemptId]
+       updated_at=$3 WHERE connector_id=$1 AND attempt_id=$2`,
+        [connectorId, attemptId, nowIso()]
       );
     });
   } else {
@@ -327,7 +330,7 @@ export async function completeConnectorActivation(connectorId: string, attemptId
           registry?.manifest
         );
         db.prepare(`UPDATE connector_activations SET state='active',repair_reason=NULL,repair_error_json=NULL,
-      updated_at=datetime('now') WHERE connector_id=? AND attempt_id=?`).run(connectorId, attemptId);
+      updated_at=? WHERE connector_id=? AND attempt_id=?`).run(nowIso(), connectorId, attemptId);
       })
       .immediate();
   }
@@ -385,7 +388,7 @@ async function migrateLegacyActivation(connectorId: string): Promise<void> {
       const coherent = registry.rows[0] && canonicalJson(registry.rows[0].manifest) === values.canonicalManifestJson;
       await client.query(
         `INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()::text)`,
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           connectorId,
           coherent ? "active" : "repair_required",
@@ -395,6 +398,7 @@ async function migrateLegacyActivation(connectorId: string): Promise<void> {
           values.activationId,
           randomUUID(),
           coherent ? null : "Legacy registry and installed artifact disagree",
+          nowIso(),
         ]
       );
     });
@@ -422,7 +426,7 @@ async function migrateLegacyActivation(connectorId: string): Promise<void> {
         );
         const coherent = registry && canonicalJson(JSON.parse(registry.manifest)) === values.canonicalManifestJson;
         db.prepare(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,datetime('now'))`).run(
+        VALUES(?,?,?,?,?,?,?,?,?)`).run(
           connectorId,
           coherent ? "active" : "repair_required",
           values.recordJson,
@@ -430,7 +434,8 @@ async function migrateLegacyActivation(connectorId: string): Promise<void> {
           values.manifestRevision,
           values.activationId,
           randomUUID(),
-          coherent ? null : "Legacy registry and installed artifact disagree"
+          coherent ? null : "Legacy registry and installed artifact disagree",
+          nowIso()
         );
       })
       .immediate();

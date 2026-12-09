@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "../text/plain-words.ts";
+import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
 
@@ -58,12 +60,6 @@ export interface ConnectionAccount {
   firstSeenAt?: string | null | undefined;
 }
 
-const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-
 function accountTime(value: string | null | undefined): number | null {
   const timestamp = value ? Date.parse(value) : NaN;
   return Number.isFinite(timestamp) ? timestamp : null;
@@ -100,8 +96,10 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
 function preferredAccountLabel(account: ConnectionAccount): string {
   const stated = statedConnectionAccount(account);
   if (stated) return stated;
-  const date = accountTime(account.addedAt);
-  return date === null ? "" : `added ${addedDateFormat.format(date)}`;
+  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
+  const stored = account.addedAt?.trim();
+  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
+  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
 }
 
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
@@ -286,16 +284,10 @@ export function appIdentityDescription({ verifiedHost, place, grouped, returnsTo
   return returnsToVerifiedOrigin ? address : `This app gave its own name. ${address} ${remove}`;
 }
 
-const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
-
+// The year is always written: "now" is the start of 1970, so no stored date is in the current year.
 function approvalDate(value: string): string {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
+  const written = personDate(value, "UTC", "en-US", 0);
+  return written === TIME_NOT_AVAILABLE ? value : written;
 }
 
 const HOSTED_SINGLE_USE_HOURS = 24;
@@ -344,7 +336,7 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
 /** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
 export const approvalSummaryWords = {
   separator: " · ",
-  source: { one: "data source", other: "data sources" },
+  source: productNouns.dataSource,
 } as const;
 
 /** The person's clock for {@link approvalEnd}. Without a zone or offset the runtime's own zone is used. */
@@ -356,13 +348,13 @@ export interface ApprovalClock {
   offsetMinutes?: number;
   /** Include the exact cutoff time even when it is more than two days away. */
   includeTime?: boolean;
-  /** The person's language for the date and time ("en-US"); the approval pages' own words use "en-GB". */
+  /** The person's language for the date and time ("en-GB"); the approval pages' own words use "en-US". */
   language?: string;
 }
 
 /**
  * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
- * the app's page): "until 3 Mar 2027"; "until you remove it" for no end; "until 4 Dec, 14:05" under two days
+ * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 14:05" under two days
  * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
  * for no end; anything unreadable gives "".
  *
@@ -377,7 +369,7 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
   const showTime = soon || clock.includeTime === true;
-  const shown = new Intl.DateTimeFormat(clock.language ?? "en-GB", {
+  const shown = new Intl.DateTimeFormat(clock.language ?? "en-US", {
     day: "numeric",
     month: "short",
     ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
@@ -388,8 +380,8 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
 }
 
 /**
- * What a picked end day says on every approval page before you allow: "Until the end of 9 Dec 2026." when the
- * day ends in the person's own time zone, "Until the end of 9 Dec 2026, UTC time." when the page sent no zone and
+ * What a picked end day says on every approval page before you allow: "Until the end of Dec 9, 2026." when the
+ * day ends in the person's own time zone, "Until the end of Dec 9, 2026, UTC time." when the page sent no zone and
  * the day ends in UTC. `day` is `YYYY-MM-DD`; a day not on the calendar gives "".
  *
  * Self-contained on purpose (no outside names, no inner functions): the server-drawn page puts this function's
@@ -400,7 +392,7 @@ export function approvalEndOfDay(day: string, inUtc: boolean): string {
   if (!match) return "";
   const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
+  const date = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
   return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
 }
 
@@ -432,7 +424,7 @@ export function approvalEndDayBounds(nowMs: number, timeZone: string, maxDays: n
   return { min: days[0] ?? "", max: last.toISOString().slice(0, 10) };
 }
 
-/** {@link approvalEnd} as a sentence: "Until 3 Mar 2027." */
+/** {@link approvalEnd} as a sentence: "Until Mar 3, 2027." */
 export function approvalEndSentence(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
   const phrase = approvalEnd(end, clock);
   return phrase ? `${phrase.replace(/^./u, letter => letter.toUpperCase())}.` : "";
@@ -463,8 +455,8 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
 }
 
 /**
- * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
- * `duration` is an approvalDuration or approvalEndSentence sentence ("Until 27 Feb 2027.").
+ * The Allow bar's one summary line: "2 data sources · until Feb 27, 2027".
+ * `duration` is an approvalDuration or approvalEndSentence sentence ("Until Feb 27, 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
   const sources = countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE);
