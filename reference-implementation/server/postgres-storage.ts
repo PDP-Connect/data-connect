@@ -3187,10 +3187,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         tested_session_id_hash TEXT,
         tested_until BIGINT,
         tested_name TEXT,
-        tested_contact TEXT
+        tested_contact TEXT,
+        tested_groups_json TEXT
       );
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_groups_json TEXT;
 
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
@@ -3221,6 +3223,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
         issuer TEXT NOT NULL,
         client_id TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        revision TEXT NOT NULL,
         groups_json TEXT NOT NULL,
         seen_at TEXT NOT NULL
       );
@@ -3229,7 +3233,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
         person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
         joined_at TEXT NOT NULL,
-        noticed_at TEXT
+        noticed_at TEXT,
+        groups_json TEXT,
+        oidc_subject TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        service TEXT NOT NULL
       );
 
       -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
@@ -3249,7 +3257,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         who TEXT PRIMARY KEY,
         issuer TEXT NOT NULL,
         name TEXT,
-        reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
+        reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'groups_unreadable', 'not_let_back')),
         rule_groups_json TEXT NOT NULL DEFAULT '[]',
         at TEXT NOT NULL
       );

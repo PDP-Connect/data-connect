@@ -21,7 +21,7 @@ const admissionSchema = z.object({
   turnedAway: z.array(
     z.object({
       name: z.string().nullable(),
-      reason: z.enum(["not_invited", "not_in_group", "no_groups", "not_let_back"]),
+      reason: z.enum(["not_invited", "not_in_group", "no_groups", "groups_unreadable", "not_let_back"]),
       groups: z.array(z.string()),
       at: z.string(),
     })

@@ -16,7 +16,7 @@ export const WHO_CAN_JOIN = {
 	anyoneWarning: (service: string) =>
 		`Everyone who can sign in to ${service} can join, unless you limit DataConnect to certain people in ${service} itself.`,
 	anyoneConfirm: (service: string) => `Let anyone from ${service} join`,
-	groupsUnavailable: (service: string) => `${service} doesn’t send groups when someone signs in.`,
+	groupsUnavailable: (service: string) => `${service} sent no groups DataConnect could read when you last signed in with it.`,
 	groupsUnknown: (service: string) => `Sign out, then sign in with ${service} once, to check whether it sends groups.`,
 	claimChanged: (service: string) =>
 		`Save this claim name, then sign out and sign in with ${service} once, to check that it sends groups under it.`,
@@ -58,6 +58,8 @@ export function turnedAwayWords(reason: TurnedAwayReason, ruleGroups: readonly s
 			return `not in ${groupList(ruleGroups)}`;
 		case "no_groups":
 			return `${service} sent no groups`;
+		case "groups_unreadable":
+			return `couldn’t read ${service}’s groups`;
 		case "not_let_back":
 			return "removed from People";
 	}
@@ -81,7 +83,7 @@ export function previewWords(
 		lines.push(preview.joins.length ? `${nameList(preview.not)} ${verb} not.` : `${nameList(preview.not)} ${verb} not in ${groups}.`);
 	}
 	if (preview.unknown.length) {
-		lines.push(`${nameList(preview.unknown)} ${preview.unknown.length === 1 ? "hasn’t" : "haven’t"} signed in with ${service} since DataConnect began reading groups.`);
+		lines.push(`DataConnect can’t tell yet whether ${nameList(preview.unknown)} ${preview.unknown.length === 1 ? "is" : "are"} in ${groups}.`);
 	}
 	return lines;
 }
@@ -90,4 +92,4 @@ export function previewWords(
 export const joinedThrough = (service: string, date: string) => `Joined through ${service} on ${date}`;
 export const noLongerIn = (groups: readonly string[], date: string) => `No longer in ${groupList(groups)} (as of ${date})`;
 /** Added to the Remove confirmation for someone who signs in through the service (R26 item 13). */
-export const removeKeepsOut = (service: string) => `They can’t join again through ${service} unless you invite them.`;
+export const removeKeepsOut = (service: string) => `They can’t join again through ${service} unless you invite them or press ${WHO_CAN_JOIN.allowAgain} in ${WHO_CAN_JOIN.heading}.`;

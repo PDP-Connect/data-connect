@@ -30,7 +30,6 @@ import {
 	previewPeople,
 	readAdmission,
 	recordLastGroups,
-	recordTestGroups,
 	recordTurnedAway,
 	saveAdmission,
 	seenGroupNames,
@@ -838,9 +837,6 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			})) {
 				return replyAttemptError(req, res, purpose, 409, "provider_test_conflict");
 			}
-			// What the test sign-in carried tells "Who can join" whether this service sends groups at all (R26 item 3).
-			await recordTestGroups(identity, admin, revision)
-				.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			if (returnsHtml(req)) returnToSettings(res, "success");
 			else res.json({ tested: true, revision, subject: identity.subject, email: identity.email });

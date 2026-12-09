@@ -78,7 +78,7 @@ export interface OidcIdentity {
 	contact: string | null;
 	/**
 	 * The groups the service sent for this person, read once at the exchange under the claim name in force when the
-	 * sign-in began (see `readServiceGroups`). Absent: not read.
+	 * sign-in began (see `readServiceGroups`). Absent: not known (the service's userinfo answer was needed and failed).
 	 */
 	groups?: GroupsEvidence;
 }
@@ -163,7 +163,8 @@ async function json(url: URL, init?: RequestInit, deadline?: number): Promise<Re
 
 /**
  * The service's userinfo answer for the person the ID token named. Any failure, or an answer about someone else
- * (OIDC Core 5.3.2: its `sub` must equal the ID token's), reads as no answer: groups then count as not sent.
+ * (OIDC Core 5.3.2: its `sub` must equal the ID token's), reads as no answer: the sign-in then carries no groups
+ * evidence at all (not known), never "not sent".
  */
 async function userinfoClaims(endpoint: URL, accessToken: string, subject: string, deadline?: number): Promise<Record<string, unknown> | undefined> {
 	try {
@@ -279,12 +280,14 @@ export async function startOidc(
 			}
 			// An email counts as who this is only when the service says it checked it; the contact shown under a name is display only.
 			const email = typeof payload.email === "string" && payload.email_verified === true ? payload.email : null;
-			const fromUserinfo = payload[groupsClaim] === undefined && userinfo && typeof result.access_token === "string"
-				? await userinfoClaims(userinfo, result.access_token, payload.sub, deadline) : undefined;
-			return {
-				issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email,
-				groups: { claim: groupsClaim, groups: readServiceGroups(groupsClaim, payload, fromUserinfo) },
-			};
+			const accessToken = typeof result.access_token === "string" ? result.access_token : null;
+			const askUserinfo = payload[groupsClaim] === undefined && accessToken !== null ? userinfo : null;
+			const fromUserinfo = askUserinfo && accessToken !== null
+				? await userinfoClaims(askUserinfo, accessToken, payload.sub, deadline) : undefined;
+			// Userinfo asked and not answered: what the groups are is not known, so this sign-in says nothing about them.
+			const groups: GroupsEvidence | undefined = askUserinfo && fromUserinfo === undefined
+				? undefined : { claim: groupsClaim, groups: readServiceGroups(groupsClaim, payload, fromUserinfo) };
+			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email, ...(groups ? { groups } : {}) };
 		},
 	};
 }

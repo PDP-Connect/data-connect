@@ -1268,7 +1268,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_session_id_hash TEXT,
   tested_until BIGINT,
   tested_name TEXT,
-  tested_contact TEXT
+  tested_contact TEXT,
+  -- The groups the test sign-in sent, kept apart until Enable links the tested account (R26).
+  tested_groups_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
@@ -1312,6 +1314,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   issuer TEXT NOT NULL,
   client_id TEXT NOT NULL,
+  -- The service account that signed in, and the configuration that ran it: read back only while both are current.
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL,
   groups_json TEXT NOT NULL,
   seen_at TEXT NOT NULL
 );
@@ -1320,7 +1325,14 @@ CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
 CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   joined_at TEXT NOT NULL,
-  noticed_at TEXT
+  noticed_at TEXT,
+  -- The groups their sign-in carried when they joined, from this account under this configuration: what "No longer
+  -- in" compares with, while both are still the person's link.
+  groups_json TEXT,
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  -- The service's name when they joined: "Joined through" says it, whatever the service is called or replaced by later.
+  service TEXT NOT NULL
 );
 
 -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
@@ -1340,7 +1352,7 @@ CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
   who TEXT PRIMARY KEY,
   issuer TEXT NOT NULL,
   name TEXT,
-  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
+  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'groups_unreadable', 'not_let_back')),
   rule_groups_json TEXT NOT NULL DEFAULT '[]',
   at TEXT NOT NULL
 );
@@ -7283,6 +7295,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   }
   addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);

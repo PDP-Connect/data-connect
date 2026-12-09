@@ -83,7 +83,7 @@ export function arrivalFromRows(
 	notLetBack: readonly unknown[],
 	groups: ServiceGroups | null,
 ): Arrival {
-	return { link: linkStateFromRows(links), notLetBack: notLetBack.length > 0, groups: groups ?? { sent: false, shape: "absent" } };
+	return { link: linkStateFromRows(links), notLetBack: notLetBack.length > 0, groups };
 }
 
 /**
@@ -93,7 +93,9 @@ export function arrivalFromRows(
 export function storedGroups({ claim, groups }: GroupsEvidence): string {
 	return JSON.stringify({
 		claim,
-		groups: groups.sent ? { sent: true, values: groups.values.slice(0, MAX_SENT_GROUPS), from: groups.from } : groups,
+		groups: groups.sent
+			? { sent: true, values: groups.values.slice(0, MAX_SENT_GROUPS), from: groups.from, complete: groups.complete && groups.values.length <= MAX_SENT_GROUPS }
+			: groups,
 	});
 }
 
@@ -102,10 +104,12 @@ export function groupsFromStored(json: string): GroupsEvidence | null {
 	try {
 		const stored = JSON.parse(json) as { claim?: unknown; groups?: unknown };
 		if (typeof stored.claim !== "string" || typeof stored.groups !== "object" || stored.groups === null) return null;
-		const value = stored.groups as { sent?: unknown; values?: unknown; from?: unknown; shape?: unknown };
-		if (value.sent === true && Array.isArray(value.values) && value.values.every((item) => typeof item === "string")) {
+		const value = stored.groups as { sent?: unknown; values?: unknown; from?: unknown; shape?: unknown; complete?: unknown };
+		if (value.sent === true && Array.isArray(value.values) && value.values.every((item) => typeof item === "string") &&
+			typeof value.complete === "boolean") {
 			const from = value.from === "userinfo" ? "userinfo" : "id_token";
-			return { claim: stored.claim, groups: { sent: true, values: value.values.slice(0, MAX_SENT_GROUPS), from } };
+			const complete = value.complete && value.values.length <= MAX_SENT_GROUPS;
+			return { claim: stored.claim, groups: { sent: true, values: value.values.slice(0, MAX_SENT_GROUPS), from, complete } };
 		}
 		if (value.sent === false && (value.shape === "absent" || value.shape === "empty" || value.shape === "wrong_type")) {
 			return { claim: stored.claim, groups: { sent: false, shape: value.shape } };
@@ -117,22 +121,22 @@ export function groupsFromStored(json: string): GroupsEvidence | null {
 }
 
 /**
- * Keep the groups one sign-in carried for a person, with the service registration that ran it: the address and the
- * client of the configuration at `revision` (active, or a draft being tested). Only the active client's are read back
- * (`linkedPeople`), so a draft's test of another client says nothing about the active one until it is turned on.
- * Parameters: person_id, groups_json, seen_at, revision, issuer.
+ * Keep the groups one sign-in carried for a person, with where they came from: the service account (subject) that
+ * signed in, and the configuration at `revision` that ran it (its address and client). They are read back only while
+ * that account is the person's link under that same configuration (`linkedPeople`): a switched account or a new
+ * configuration starts with nothing known. Parameters: person_id, oidc_subject, groups_json, seen_at, revision, issuer.
  */
-export const UPSERT_LAST_GROUPS_SQL = `INSERT INTO people_oidc_last_groups(person_id, issuer, client_id, groups_json, seen_at)
-	SELECT ?, c.issuer, c.client_id, ?, ? FROM people_oidc_config c WHERE c.revision = ? AND c.issuer = ? LIMIT 1
-	ON CONFLICT(person_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
-		groups_json = excluded.groups_json, seen_at = excluded.seen_at`;
+export const UPSERT_LAST_GROUPS_SQL = `INSERT INTO people_oidc_last_groups(person_id, issuer, client_id, oidc_subject, revision, groups_json, seen_at)
+	SELECT ?, c.issuer, c.client_id, ?, c.revision, ?, ? FROM people_oidc_config c WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ? LIMIT 1
+	ON CONFLICT(person_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id, oidc_subject = excluded.oidc_subject,
+		revision = excluded.revision, groups_json = excluded.groups_json, seen_at = excluded.seen_at`;
 
 /**
  * The same, only through the link the sign-in proved: the service identity (subject) is this person's, under the
  * active client (or a link not yet stamped with one). Parameters as above, then oidc_subject and person_id again.
  */
 export const UPSERT_LINKED_LAST_GROUPS_SQL = UPSERT_LAST_GROUPS_SQL.replace(
-	"WHERE c.revision = ? AND c.issuer = ? LIMIT 1",
+	"WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ? LIMIT 1",
 	`WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ? AND EXISTS (
 		SELECT 1 FROM people_oidc_identities i WHERE i.issuer = c.issuer AND i.oidc_subject = ? AND i.person_id = ?
 			AND (i.client_id = c.client_id OR i.client_id IS NULL)

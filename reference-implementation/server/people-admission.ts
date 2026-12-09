@@ -30,9 +30,11 @@ export const INVITE_ONLY: AdmissionRule = { kind: "invite" };
 /**
  * What the service sent as this person's groups. Only a list of text values or one text value counts as sent;
  * anything else, a missing claim or an empty list is "not sent", and a group rule refuses (it fails closed).
+ * `complete`: every name sent was kept. A name too long to read, or names past the most kept, make the list partial:
+ * it shows the groups in it, and says nothing about any other.
  */
 export type ServiceGroups =
-	| { readonly sent: true; readonly values: readonly string[]; readonly from: "id_token" | "userinfo" }
+	| { readonly sent: true; readonly values: readonly string[]; readonly from: "id_token" | "userinfo"; readonly complete: boolean }
 	| { readonly sent: false; readonly shape: "absent" | "empty" | "wrong_type" };
 
 /**
@@ -68,11 +70,16 @@ export interface Arrival {
 	readonly link: LinkState;
 	/** An admin removed the person this identity belonged to; the rule does not let them back in. */
 	readonly notLetBack: boolean;
-	/** The groups under the claim that decides; groups not known count as not sent, so a group rule refuses. */
-	readonly groups: ServiceGroups;
+	/** The groups under the claim that decides; null when not known (a group rule refuses). */
+	readonly groups: ServiceGroups | null;
 }
 
-export type TurnedAwayReason = "not_invited" | "not_in_group" | "no_groups" | "not_let_back";
+/**
+ * Why a sign-in was turned away. `not_in_group`: what was sent shows them out of the rule's groups (`groupStanding`).
+ * `no_groups`: the service sent no groups claim. `groups_unreadable`: what it sent, or failed to send, cannot show the
+ * person in or out.
+ */
+export type TurnedAwayReason = "not_invited" | "not_in_group" | "no_groups" | "groups_unreadable" | "not_let_back";
 
 export type ArrivalDecision =
 	| { readonly kind: "sign_in" }
@@ -80,9 +87,10 @@ export type ArrivalDecision =
 	| { readonly kind: "join" }
 	| { readonly kind: "turned_away"; readonly reason: TurnedAwayReason };
 
+/** A sent name, trimmed: "" for a blank (no group), null for one too long to read. */
 function groupName(value: string): string | null {
 	const trimmed = value.trim();
-	return trimmed.length >= 1 && trimmed.length <= MAX_GROUP_NAME_LENGTH ? trimmed : null;
+	return trimmed.length <= MAX_GROUP_NAME_LENGTH ? trimmed : null;
 }
 
 /** One claim's value as groups: a list of text values, or one text value. */
@@ -90,8 +98,12 @@ function groupsFromValue(value: unknown, from: "id_token" | "userinfo"): Service
 	if (value === undefined || value === null) return { sent: false, shape: "absent" };
 	const list = typeof value === "string" ? [value] : value;
 	if (!Array.isArray(list) || !list.every((item) => typeof item === "string")) return { sent: false, shape: "wrong_type" };
-	const values = [...new Set(list.map(groupName).filter((item): item is string => item !== null))].slice(0, MAX_SENT_GROUPS);
-	return values.length ? { sent: true, values, from } : { sent: false, shape: "empty" };
+	const names = list.map(groupName);
+	const readable = [...new Set(names.filter((item): item is string => item !== null && item !== ""))];
+	const values = readable.slice(0, MAX_SENT_GROUPS);
+	const complete = values.length === readable.length && !names.includes(null);
+	if (!values.length) return complete ? { sent: false, shape: "empty" } : { sent: false, shape: "wrong_type" };
+	return { sent: true, values, from, complete };
 }
 
 /**
@@ -112,6 +124,16 @@ export function inAnyGroup(ruleGroups: readonly string[], groups: ServiceGroups)
 	return groups.sent && groups.values.some((value) => ruleGroups.includes(value));
 }
 
+/**
+ * What these groups show about someone and `ruleGroups`: "in" one of them, "out" of all (a complete list without
+ * them, or an empty one), or "unknown": not known, no claim, the wrong type, or a partial list without them.
+ */
+export function groupStanding(ruleGroups: readonly string[], groups: ServiceGroups | null): "in" | "out" | "unknown" {
+	if (groups === null) return "unknown";
+	if (groups.sent) return inAnyGroup(ruleGroups, groups) ? "in" : groups.complete ? "out" : "unknown";
+	return groups.shape === "empty" ? "out" : "unknown";
+}
+
 /** THE decision for someone arriving through the service. */
 export function decideArrival(rule: AdmissionRule, arrival: Arrival): ArrivalDecision {
 	if (arrival.link === "active") return { kind: "sign_in" };
@@ -119,13 +141,11 @@ export function decideArrival(rule: AdmissionRule, arrival: Arrival): ArrivalDec
 	if (arrival.notLetBack) return { kind: "turned_away", reason: "not_let_back" };
 	if (rule.kind === "invite") return { kind: "turned_away", reason: "not_invited" };
 	if (rule.kind === "anyone") return { kind: "join" };
-	if (!arrival.groups.sent) return { kind: "turned_away", reason: "no_groups" };
-	return inAnyGroup(rule.groups, arrival.groups) ? { kind: "join" } : { kind: "turned_away", reason: "not_in_group" };
-}
-
-/** What a newcomer with these groups would meet under this rule: the decision for someone with no link here. */
-export function wouldJoin(rule: AdmissionRule, groups: ServiceGroups): boolean {
-	return decideArrival(rule, { link: "none", notLetBack: false, groups }).kind === "join";
+	const standing = groupStanding(rule.groups, arrival.groups);
+	if (standing === "in") return { kind: "join" };
+	if (standing === "out") return { kind: "turned_away", reason: "not_in_group" };
+	const noClaim = arrival.groups !== null && !arrival.groups.sent && arrival.groups.shape === "absent";
+	return { kind: "turned_away", reason: noClaim ? "no_groups" : "groups_unreadable" };
 }
 
 /** The group names an admin typed, trimmed, without blanks or repeats, as stored. Null when one is too long or too many. */
@@ -167,7 +187,7 @@ export interface RulePreview {
 	readonly you: "joins" | "not" | "unknown" | null;
 	readonly joins: string[];
 	readonly not: string[];
-	/** People whose groups DataConnect has not seen yet. */
+	/** People whose groups, as far as DataConnect knows, show them neither in nor out. */
 	readonly unknown: string[];
 }
 
@@ -175,7 +195,10 @@ export interface RulePreview {
 export function previewRule(rule: AdmissionRule, people: readonly PreviewPerson[]): RulePreview {
 	const preview: { you: RulePreview["you"]; joins: string[]; not: string[]; unknown: string[] } = { you: null, joins: [], not: [], unknown: [] };
 	for (const person of people) {
-		const answer = person.groups === null ? "unknown" : wouldJoin(rule, person.groups) ? "joins" : "not";
+		// The decision a sign-in with these groups would get, read back: joins, "not in the group", or anything else.
+		const decision = decideArrival(rule, { link: "none", notLetBack: false, groups: person.groups });
+		const answer = decision.kind === "join" ? "joins"
+			: decision.kind === "turned_away" && decision.reason === "not_in_group" ? "not" : "unknown";
 		if (person.you) preview.you = answer;
 		else preview[answer].push(person.name);
 	}

@@ -259,14 +259,15 @@ test("a person who joined through the service by the rule says so, and says when
   const roster: PeopleRosterModel = {
     now: 1_000_000,
     people: [
-      { ...base, id: "maya", name: "Maya Rivera", signInContact: "maya@example.test", signInService: "Hearth", joinedThroughService: "2026-12-08T12:00:00.000Z", noLongerIn: null },
+      { ...base, id: "maya", name: "Maya Rivera", signInContact: "maya@example.test", signInService: "Hearth", joinedThroughService: { service: "Hearth", at: "2026-12-08T12:00:00.000Z" }, noLongerIn: null },
       {
         ...base,
         id: "alex",
         name: "Alex Kim",
         signInContact: "alex",
         signInService: "Hearth",
-        joinedThroughService: "2026-12-01T12:00:00.000Z",
+        // Joined through the service as it was named then; it is called Hearth now.
+        joinedThroughService: { service: "Pocket", at: "2026-12-01T12:00:00.000Z" },
         noLongerIn: { groups: ["family"], since: "2026-12-08T12:00:00.000Z" },
       },
       { ...base, id: "invited", name: "Jo Rivera", signInContact: "jo", signInService: "Hearth", joinedThroughService: null, noLongerIn: null },
@@ -288,7 +289,7 @@ test("a person who joined through the service by the rule says so, and says when
   const row = (name: string) => [...document.querySelectorAll("li")].find((item) => item.textContent?.includes(name))?.textContent ?? "";
   assert.match(row("Maya Rivera"), /Joined through Hearth on Dec 8, 2026/u);
   assert.doesNotMatch(row("Maya Rivera"), /No longer in/u);
-  assert.match(row("Alex Kim"), /Joined through Hearth on Dec 1, 2026/u);
+  assert.match(row("Alex Kim"), /Joined through Pocket on Dec 1, 2026/u);
   assert.match(row("Alex Kim"), /No longer in family \(as of Dec 8, 2026\)/u);
   assert.doesNotMatch(row("Jo Rivera"), /Joined through/u, "an invited person did not join by the rule");
 });

@@ -158,6 +158,7 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	people_oidc_admission: "who can join through the sign-in service; issuer names the service, not a person",
 	people_oidc_last_groups: "the groups a sign-in service sent for an existing person, by foreign key; owns no data",
 	people_oidc_not_let_back: "service identities of removed people that the join rule keeps out; grants nothing",
+	people_oidc_rule_joins: "how an existing person joined, by foreign key, with the service account they joined as; owns no data",
 	people_oidc_turned_away: "recent sign-ins the join rule did not let in; issuer names the service, and nobody here is named",
 	people_oidc_config: "the household provider configuration; its test proof references an existing person",
 	people_oidc_identities: "a sign-in method references an existing person by foreign key and owns no data",
