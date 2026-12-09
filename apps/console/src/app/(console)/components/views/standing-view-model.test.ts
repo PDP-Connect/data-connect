@@ -1793,3 +1793,20 @@ test("the subtitle words a read that is today for the viewer as today's hours, n
     "ChatGPT read your Slack 3 hours ago.",
   );
 });
+
+// Risk: Home offered Update to a member, whose press the server refuses; an omitted permission must mean no (Dot, #1458).
+test("Home offers Update for a stop only an update fixes to an admin, and to nobody whose permission is not given", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (permission: { viewerCanUpdateConnectors?: boolean }) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, ...permission, language: "en-US" });
+  const admin = home({ viewerCanUpdateConnectors: true }).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const model = home(permission);
+    assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
+    assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
+});
