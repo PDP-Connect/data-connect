@@ -156,6 +156,8 @@ export interface ConsentDecision {
   readonly accessMode: string;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
+  /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
+  readonly grantExpiryZone?: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSelectedSource[];
   /** Selected fields by `ConsentStreamModel.id`, validated against the manifest by the AS. */
@@ -178,7 +180,7 @@ export function plainCopy(value: string): string {
     .replace(/\bclients?\b/giu, "app")
     .replace(/\bscopes?\b/giu, "what it can read")
     .replace(/\bgrants?\b/giu, "access")
-    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "kind of data" : "kinds of data"))
+    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "type of data" : "types of data"))
     .replace(/\btokens?\b/giu, "access details")
     .replace(/\bOAuth\b/giu, "sign-in")
     .replace(/\bPKCE\b/giu, "secure sign-in check")

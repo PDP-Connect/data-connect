@@ -62,6 +62,8 @@ test("the decision builder preserves field and date narrowing and the review dig
   const afterSelection = (builder: string) => builder.slice(builder.indexOf("    // Only ranges"));
   const scopeBuilder = afterSelection(after)
     .replace("accessMode,", "accessMode: model.accessMode.value,")
-    .replace('grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,', 'grantExpiry: noEndDate ? "never" : expiry,');
+    .replace('grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,', 'grantExpiry: noEndDate ? "never" : expiry,')
+    // The one term added since: a picked day carries the person's zone.
+    .replace('      ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),\n', "");
   assert.equal(scopeBuilder, afterSelection(before));
 });
