@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, type DeclaredAttachment, isArchivedSource, ownRecordContentFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
@@ -899,13 +899,19 @@ function timelineRecordToEntry(
   const connectionKnown = filteredSummaries.some(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
-  const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
+  // Records saved from a removed data source carry its one standalone name ("Steam (removed)") as the source and no
+  // account, so every line that joins source and account shows that name once, whole.
+  const sourceRemoved = summary !== null && isArchivedSource({ source_visibility: summary.source_visibility ?? null });
+  const sourceName = sourceRemoved
+    ? connectionDisplayName
+    : summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   const { preview, hasChildLine } = timelinePreviewWithChildLine(
     buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey), undefined, fieldSchemas.get(metaKey)) ?? undefined,
     rec.child_line,
   );
   return {
-    accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
+    accountLabel: sourceRemoved ? "" : summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
+    ...(sourceRemoved ? { sourceRemoved: true as const } : {}),
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
     sourceName,
     connectionKnown,
@@ -2992,7 +2998,9 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
     recordTitleLabel: meta.recordTitleLabels.get(key),
-    sourceName: meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
+    sourceName: entry.sourceRemoved
+      ? entry.sourceName
+      : meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
   };
 }
 
