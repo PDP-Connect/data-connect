@@ -504,7 +504,7 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     // A sign-in the owner abandoned is never read or decided again, so only
     // this sweep ever marks it expired.
     createConsentChallengeStore()
-      .expireDue(Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
+      .expireDue(systemScope("expire abandoned consent challenges on the periodic sweep"), Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
       .catch((err) => {
         onPhaseError?.("consent_challenges", err);
       }),
