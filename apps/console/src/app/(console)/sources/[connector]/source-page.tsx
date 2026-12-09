@@ -22,7 +22,7 @@ import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
-import { SourceApps, SourceAppsList } from "./source-apps.tsx";
+import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
@@ -33,10 +33,11 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
   formatRelative,
+  isArchivedSource,
   isFallbackConnectionLabel,
   isSetupFailedSource,
 } from "@pdpp/display";
-import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
@@ -140,6 +141,7 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
+import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
@@ -519,13 +521,25 @@ export default async function ConnectorPage({
       model.newestRecordsFailed = true;
     }
   }
-  const updates = practiceModel
+  // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
+  const updates = practiceModel || !(await personMayChangeInstall())
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
         readConnectorUpdates
       );
+  const [offset, zone, language] = await Promise.all([
+    practiceModel ? 0 : readPersonOffset(),
+    practiceModel ? 0 : readPersonZone(),
+    readPersonLanguage(),
+  ]);
+  const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
+  const archived = isArchivedSource(model.source);
+  const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
+  const sourceApps = practiceApps !== null
+    ? Promise.resolve(practiceApps)
+    : sourceNeverConnected(model.source) ? Promise.resolve(null) : readSourceApps(appsConnectionId, offset);
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
@@ -533,17 +547,35 @@ export default async function ConnectorPage({
       dangerError={sp.error}
       dangerMessage={sp.message}
       model={model}
-      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} connectionId={model.connectionId} language={await readPersonLanguage()} /> : <Suspense fallback={null}><SourceApps connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
+      apps={practiceApps !== null ? (
+        <SourceAppRows allowed={practiceApps} archived={archived} connectionId={model.connectionId} offset={offset} language={language} />
+      ) : (
+        <Suspense fallback={null}>
+          <SourceApps archived={archived} connectionId={appsConnectionId} rows={sourceApps} offset={offset} language={language} />
+        </Suspense>
+      )}
+      removalAppNames={sourceApps.then(sourceRemovalAppNames)}
       otherAccounts={otherAccounts}
       now={now}
-      offset={practiceModel ? 0 : await readPersonOffset()}
-      zone={practiceModel ? 0 : await readPersonZone()}
-      language={await readPersonLanguage()}
+      offset={offset}
+      zone={zone}
+      language={language}
       updateDemo={updateDemo}
       updates={updates}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
+}
+
+function practiceSourceApps(demo: string | undefined, { connectionId, connectorId }: ConnectorPageModel) {
+  const registrations = demo === "apps-some" ? buildAppPractice("one").registrations.map((app) => ({
+    ...app,
+    sources: app.sources.map((row) => ({
+      ...row,
+      source: { ...row.source, connection_id: connectionId, connector_id: connectorId, id: connectorId },
+    })),
+  })) : [];
+  return presentSourceApps(groupGrantAccessByApp(registrations), connectionId);
 }
 
 function isSourceSettingsUnavailable(error: unknown): boolean {
@@ -768,6 +800,7 @@ export function ConnectorPageView({
   model,
   otherAccounts,
   apps,
+  removalAppNames,
   dangerActiveRunId,
   dangerMessage,
   dangerError,
@@ -783,6 +816,7 @@ export function ConnectorPageView({
   model: ConnectorPageModel;
   otherAccounts?: ReactNode;
   apps?: ReactNode;
+  removalAppNames?: Promise<readonly string[] | null>;
   /** The run that blocked a delete, forwarded from the delete action redirect. */
   dangerActiveRunId?: string;
   dangerMessage?: string;
@@ -822,7 +856,8 @@ export function ConnectorPageView({
     sourceInstances,
     source,
   } = model;
-  const serviceName = dataSourceServiceName(manifest, connectorId);
+  const archived = isArchivedSource(source);
+  const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
   const displayName = connectionDisplayName(source.display_name, serviceName, source.connector_id);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
@@ -834,7 +869,6 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
-  const archived = source.source_visibility === "archived";
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
     (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
@@ -1004,9 +1038,10 @@ export function ConnectorPageView({
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
             />
-            {!neverConnected && !revoked ? addAnotherAccountAction : null}
+            {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring ? <ConnectionDangerZone
               section="manage"
+              appNames={removalAppNames}
               connectorNotInstalled={connectorNotInstalled}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
@@ -1023,6 +1058,7 @@ export function ConnectorPageView({
           </SourceManage>
           {<ConnectionDangerZone
             section="remove"
+            appNames={removalAppNames}
             dataHome={dataHome()}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -1102,8 +1138,8 @@ function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSumm
   return (
     <RowGroup label="Older records">
       <p>{countWords(count, {
-        one: "older record of a kind this source no longer provides is kept and is not shown.",
-        other: "older records of kinds this source no longer provides are kept and are not shown.",
+        one: "older record of a type this source no longer provides is kept and is not shown.",
+        other: "older records of types this source no longer provides are kept and are not shown.",
       }, language)}</p>
       {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
     </RowGroup>

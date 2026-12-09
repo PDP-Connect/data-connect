@@ -23,7 +23,7 @@ import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
+import { publicOriginHeaders, withSceneBrowserContext } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
@@ -379,6 +379,16 @@ async function captureHeldHome(
   }
 }
 
+/** Wait for finite animations and transitions (a dialog fading in) to end, at most three seconds. */
+async function settleAnimations(page: Page) {
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY).map(animation => animation.finished.catch(() => null))),
+      new Promise(resolve => setTimeout(resolve, 3_000)),
+    ])
+  )
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -398,11 +408,10 @@ async function capture(
     if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
   }
   const storageState = await owner.storageState()
-  for (const sizeName of options.sizes) {
-    for (const theme of options.themes) {
-      const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
+  const captureViewport = async (sizeName: SizeName, theme: Theme) => {
+    const viewport = SIZES[sizeName]
+    const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
+    const forwardingFailure = await withSceneBrowserContext(context, stack.baseUrl, scene.publicOrigin, async () => {
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -450,7 +459,7 @@ async function capture(
             const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
-              hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
+              hint: `Open it: pnpm --dir e2e run scenes serve ${scene.id}`,
               message: consoleErrors.length ? `${message}. ${consoleErrors[0]}` : message,
               scene: scene.id,
             })
@@ -506,9 +515,14 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              const control = page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first()
+              if (action.fill === undefined) await control.click({ timeout: 8_000 })
+              else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+              // A dialog the action opened fades in; the photograph waits for it to stop.
+              await settleAnimations(page)
             }
+            if (scenePage.reloadAfterActions) await page.reload({ timeout: 60_000, waitUntil })
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
                 const box = page.getByPlaceholder("Message")
@@ -549,6 +563,7 @@ async function capture(
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)
+            if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
             for (const proxy of backendProxies) {
@@ -718,8 +733,13 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      await context.close()
+    })
+    if (forwardingFailure) {
+      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure, scene: scene.id })
     }
+  }
+  for (const sizeName of options.sizes) {
+    for (const theme of options.themes) await captureViewport(sizeName, theme)
   }
   return { records, failures }
 }
@@ -745,7 +765,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
@@ -795,7 +815,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
-                  hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
+                  hint: `Open it: pnpm --dir e2e run scenes serve ${current.id}`,
                   message: missing[0].expect.problems?.[0]
                     ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
                     : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
@@ -821,7 +841,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
         const known = error instanceof SceneError
         failures.push({
           code: known ? error.code : "scene",
-          hint: known ? error.hint : `Run it alone: npm --prefix e2e run scenes -- shoot --scene ${current.id}`,
+          hint: known ? error.hint : `Run it alone: pnpm --dir e2e run scenes shoot --scene ${current.id}`,
           message: (error as Error).message.slice(0, 1200),
           scene: current.id,
         })

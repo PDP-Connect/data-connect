@@ -69,10 +69,11 @@ export type RestartOutcome = {
   /** Handle ids not confirmed closed when the pass ended. The stop tombstone stays. */
   unconfirmed: string[];
 };
+/** Reports observed cleanup, not which shutdown journal writes reached durable storage. */
 export type ShutdownOutcome = {
-  /** Handle ids whose close this call confirmed. */
+  /** Handle ids whose cleanup this pass found confirmed. */
   confirmed: string[];
-  /** Handle ids still not confirmed closed when the deadline ended. The stop tombstone stays. */
+  /** Handle ids still not confirmed closed when the shutdown pass ended. */
   unconfirmed: string[];
 };
 
@@ -1468,14 +1469,14 @@ export class ReachabilityService {
     return current;
   }
   /**
-   * Closes every attached route this host owns, within `deadlineMs`, for the
-   * process shutdown path. Idempotent: later calls return the first run.
+   * Closes the attached and session routes this host owns for process shutdown.
+   * Idempotent: later calls return the first run.
    *
-   * Order: refuse new starts, journal a Stop tombstone, withdraw publication,
-   * then close with the retained exact handle. A route the host does not own
-   * (external) or that outlives the process by design (durable, session) is not
-   * touched. A route not confirmed closed by the deadline keeps its tombstone
-   * and is journaled as cleanup unconfirmed; success is never recorded for it.
+   * Refuse new starts, clear local publication and close by exact handle while
+   * writing Stop tombstones. External and durable routes are not touched.
+   * Closing and writing are bounded. The result reports whether cleanup was
+   * observed, not whether the journal write landed; an eligible old record
+   * without cleanup confirmation stays owed on restart.
    */
   shutdown(deadlineMs: number, journal: ShutdownJournal): Promise<ShutdownOutcome> {
     this.shutdownRun ??= this.runShutdown(deadlineMs, journal);

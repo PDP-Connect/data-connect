@@ -60,6 +60,31 @@ test("a published server can connect an internet assistant through a forwarded l
   assert.doesNotMatch(html, /Get an address|cannot reach|could not check how this server is reached/);
 });
 
+test("Connect shows the ruled pause for its Same Wi-Fi address, with no address or Copy", () => {
+  const address = "http://127.0.0.1:18700/mcp";
+  const cases = [
+    ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
+    ["public_address", "This network gave this computer an address that “Same Wi-Fi only” can’t use. It turns back on by itself when this computer is on your own network again."],
+  ] as const;
+  for (const [reason, text] of cases) {
+    const answer = { same_wifi_paused: reason };
+    const serverAddress = classifyServerAddress(answer);
+    for (const appId of ["chatgpt", "claude-code"]) {
+      const html = render({ apps: [], appId, origin: address, serverAddress });
+      assert.match(html, />Paused</);
+      assert.ok(html.includes(text));
+      assert.doesNotMatch(html, /127\.0\.0\.1|>Copy<|aria-label="(?:Server address|Command)"/);
+    }
+  }
+  const other = { mcp_resource: "https://data.example/mcp" } as const;
+  const html = render({ apps: [], appId: "chatgpt", origin: other.mcp_resource, serverAddress: classifyServerAddress(other) });
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, />Paused</);
+  const local = render({ apps: [], appId: "claude-code", origin: address, serverAddress: classifyServerAddress({ mcp_resource: address }) });
+  assert.match(local, /127\.0\.0\.1:18700/);
+  assert.doesNotMatch(local, />Paused</);
+});
+
 test("an unknown server address leaves setup help with no address or local availability claim", () => {
   for (const appId of [undefined, "chatgpt", "claude-code"]) {
     const html = render({
@@ -141,7 +166,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
-    assert.match(html, state === "refused" ? /You did not allow Example/ : /That request ran out/);
+    assert.match(html, state === "refused" ? /You did not allow Example/ : /The request from Example ran out/);
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
 });
@@ -191,21 +216,21 @@ test("Claude Code shows only the command with adjacent transport dashes", () => 
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.ok(render({ ...props, appId: "other" }).includes(`>${address}</code>`));
 });
-const NO_QUESTION = /What did I order most recently|>Copy</;
-const NO_APPROVAL = /What did I order most recently|can read your data now/;
-test("connected questions need held kinds and an approval from this page's wait", () => {
+const NO_QUESTION = /What’s new in my orders|>Copy</;
+const NO_APPROVAL = /What’s new in my orders|can read your data now/;
+test("connected questions need eligible suggestions and an approval from this page's wait", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", clientIds: ["client-1"] };
   assert.match(
-    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"], waited: ["client-1"] }),
-    /What did I order most recently/
+    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"], waited: ["client-1"] }),
+    /What’s new in my orders/
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", waited: ["client-1"] }),
     NO_QUESTION
   );
   assert.doesNotMatch(
-    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] }),
+    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"] }),
     NO_APPROVAL
   );
 });
@@ -238,6 +263,8 @@ test("an unverified pending request leads with review and offers setup steps", (
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/apps\/approvals\/request-1"/);
+  // The request sits in the group body as a stack, so it keeps the row spacing under "Review requests".
+  assert.match(html, /<h2 class="rr-g-group__label">Review requests<\/h2><\/div><div class="rr-g-group__body"><div class="rr-g-stack"><p class="rr-g-second"><bdi>Says it is ChatGPT\./);
 });
 
 test("a verified pending request shows the verified address and offers setup steps", () => {
@@ -326,7 +353,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
 test("an unrelated unverified same-name grant leaves the assistant setup entry point visible", () => {
   const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", hrefId: "unrelated-grant", place: "unrelated.example", verified: false };
-  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] });
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /aria-label="Server address"/);
   assert.ok(!html.includes("This page will show what it reads"));
@@ -347,7 +374,7 @@ const approvedProps = {
   apps: [access],
   appId: assistant.id,
   waited: access.clientIds,
-  heldKinds: ["orders"],
+  questions: ["What’s new in my orders?"],
 };
 const now = Date.parse("2026-12-01T12:00:00Z");
 const records = Array.from({ length: 9 }, (_, index) => ({
@@ -364,7 +391,7 @@ const records = Array.from({ length: 9 }, (_, index) => ({
 test("approved setup offers a question to copy and keeps its access link", () => {
   const html = render(approvedProps);
   assert.ok(html.includes("Test Assistant can read your data now"));
-  assert.ok(html.includes("Ask it one of these. This page will show what it reads."));
+  assert.ok(html.includes("Try asking"));
   assert.ok(html.includes(">Copy<"));
   assert.ok(html.includes("What it can read"));
   assert.ok(!["just read your data", ">Done<"].some(value => html.includes(value)));

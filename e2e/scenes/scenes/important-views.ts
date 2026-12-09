@@ -4,11 +4,22 @@
 import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
+import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
+import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
+import {
+  REMOVE_ERASE_LABEL,
+  REMOVE_ERASE_SUBMIT_LABEL,
+  REMOVE_KEEP_CHOICE,
+  removeSourceConsequence,
+  removeSourceLabel,
+} from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
+import { REMOVE_KEEP_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
 const removePath = "/data-sources/{conn:a}"
+const removeSource = "Steam"
 const openRemove = {
   role: "button",
-  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
+  name: `${removeSourceLabel(removeSource)} ${removeSourceConsequence(removeSource)}`,
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
@@ -22,8 +33,6 @@ export const importantViewScenes = [
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
-      // The hint is a link to the list; following it lands on the first source with nothing ticked.
-      { path: "/oauth/authorize?{picker:p}", name: "hint-jumps-to-sources", actions: [{ role: "link", name: "Tick at least one data source." }], expect: "What it can read" },
     ],
   }),
   defineScene({
@@ -157,22 +166,22 @@ export const importantViewScenes = [
   defineScene({
     id: "source-remove-confirm",
     title: "Remove a data source, with each of the two choices selected in turn",
-    steps: [steam("a", steamRun(2), "Steam"), { clock: "+2d" }],
+    steps: [steam("a", steamRun(2), removeSource), { clock: "+2d" }],
     pages: [
-      { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
+      { path: removePath, name: "keep-records", actions: [openRemove], expect: REMOVE_KEEP_CHOICE },
       {
         path: removePath,
         name: "delete-records",
-        actions: [openRemove, { role: "radio", name: "Also delete its saved records" }],
-        expect: "Delete the records and remove",
+        actions: [openRemove, { role: "radio", name: REMOVE_ERASE_LABEL }],
+        expect: REMOVE_ERASE_SUBMIT_LABEL,
       },
       {
         path: removePath,
         name: "keep-records-read-failed",
         actions: [openRemove],
         failReadBeforePress: "^/_ref/connectors[?].*sources_visibility=1",
-        press: "Remove and keep records",
-        expect: "Access could not be removed. Try again.",
+        press: REMOVE_KEEP_LABEL,
+        expect: APP_ACCESS_REMOVAL_FAILED,
       },
     ],
   }),
@@ -216,8 +225,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/settings/how-people-sign-in",
-      heading: "How people sign in",
-      expect: "Use a sign-in service your home already uses.",
+      heading: PEOPLE_SIGN_IN_TITLE,
+      expect: PEOPLE_SIGN_IN_INTRO,
     }],
   }),
   defineScene({

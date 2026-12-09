@@ -21,6 +21,16 @@ export async function readServerData<T>(
   }
 }
 
+/** Secondary linked-record permissions are optional. Never turn a lookup failure into access. */
+export async function readLinkedRecordPolicy<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    unstable_rethrow(error);
+    return null;
+  }
+}
+
 export async function optionalServerData<T>(read: Promise<T>): Promise<T | null> {
   try { return await read; }
   catch (error) {

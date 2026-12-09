@@ -34,6 +34,9 @@ entry() { printf '{"id":%s,"key":"%s","ref":"%s","version":"%s","created_at":"%s
   # lockfile's entry 8 was read an hour ago, so it is the most recently used.
   entry 8 "node-modules-v6-Linux-ubuntu24.04-node24.22.1-$new" $int v1 2026-12-08T12:00:00Z 2026-12-08T19:00:00Z
   entry 9 "node-modules-v6-Linux-ubuntu24.04-node24.22.1-$old" $int v1 2026-12-08T12:30:00Z 2026-12-08T12:30:00Z
+  # pnpm store downloads follow the same rule as the npm downloads they replace.
+  entry 18 "pnpm-store-v1-Linux-x64-$old" $int v1 2026-12-08T09:00:00Z 2026-12-08T09:00:00Z
+  entry 19 "pnpm-store-v1-Linux-x64-$new" $int v1 2026-12-08T13:00:00Z 2026-12-08T13:00:00Z
   # Same key, two versions (different cached paths): separate groups, both kept.
   entry 10 "node-cache-Windows-x64-npm-$new" $int vDevDrive 2026-12-08T09:00:00Z 2026-12-08T09:00:00Z
   entry 11 "node-cache-Windows-x64-npm-$new" $int vDefault 2026-12-08T10:00:00Z 2026-12-08T10:00:00Z
@@ -64,7 +67,7 @@ jq '.actions_caches' "$dir/caches.json" >"$dir/array.json"
 # be in use by a build that restored it.
 [ "$(ids "$dir/caches.json" 2026-12-08T18:45:00Z)" = "1 14 " ] || fail "hour window: $(ids "$dir/caches.json" 2026-12-08T18:45:00Z)"
 
-# A day later the previous lockfile's npm downloads (6) go. Entry 9 is the newest saved and
+# A day later the previous lockfile's package downloads (6, 18) go. Entry 9 is the newest saved and
 # entry 8 the most recently used of their group, so both stay.
-[ "$(ids "$dir/caches.json" 2026-12-09T23:00:00Z)" = "1 3 6 14 " ] || fail "a day later: $(ids "$dir/caches.json" 2026-12-09T23:00:00Z)"
+[ "$(ids "$dir/caches.json" 2026-12-09T23:00:00Z)" = "1 3 6 14 18 " ] || fail "a day later: $(ids "$dir/caches.json" 2026-12-09T23:00:00Z)"
 echo 'prune-superseded-caches: ok'

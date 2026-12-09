@@ -125,6 +125,11 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_run_active: 409,
   // A person who is not an admin asked to install a catalog version other than the current one.
   connector_version_not_current: 403,
+  // A person who is not an admin asked to install over an active version of that connector.
+  connector_replace_needs_admin: 403,
+  // An update named a data source that was removed after the offer or the batch was made.
+  connector_update_not_installed: 409,
+  connector_update_sync_running: 409,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
   // A write held the gate past its hold limit and has not finished; waiting does not end on its own.
@@ -141,6 +146,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   // `interaction_id_mismatch`, `static_secret_identity_conflict`). The caller
   // must rebase against the returned current revision and retry — the store
   // never merges and never last-write-wins.
+  // A recovered fragment (server/recovered-fragment.ts) never collects again: resume, reactivate and run refuse it.
+  connector_instance_archived: 409,
   connector_instance_config_stale_write: 409,
   connector_instance_connector_mismatch: 400,
   connector_instance_inactive: 400,

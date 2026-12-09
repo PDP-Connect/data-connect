@@ -74,7 +74,7 @@
     // in this same program too -- see data-connect#45. This file is the
     // only one under this tsconfig's include that imports `jsdom`; it gets
     // its own isolated program (test/tsconfig.dom.json) instead, still run
-    // by `npm run typecheck`, just not merged into this program.
+    // by `pnpm run typecheck`, just not merged into this program.
     "test/run-interaction-stream-remote-surface-session.test.ts"
   ]
 }

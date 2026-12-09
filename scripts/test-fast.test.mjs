@@ -36,10 +36,9 @@ describe("planLanes", () => {
     expect(lanes).toHaveLength(1)
     expect(lanes[0].name).toBe("root")
     expect(lanes[0].argv).toEqual([
-      "npm",
+      "pnpm",
       "run",
       "test:unit",
-      "--",
       "--changed",
       base,
       "--passWithNoTests",
@@ -89,17 +88,17 @@ describe("planLanes", () => {
     const { lanes } = plan(["apps/console/src/orphan/lonely.ts"])
     expect(lanes).toHaveLength(1)
     expect(lanes[0].argv).toEqual([
-      "npm",
-      "test",
-      "--workspace",
+      "pnpm",
+      "--dir",
       "apps/console",
+      "test",
     ])
   })
 
   it("runs the whole console suite for a console data file no import names", () => {
     const { lanes } = plan(["apps/console/data/brands.json"])
     expect(lanes.map(lane => lane.argv)).toEqual([
-      ["npm", "test", "--workspace", "apps/console"],
+      ["pnpm", "--dir", "apps/console", "test"],
     ])
   })
 
@@ -116,10 +115,10 @@ describe("planLanes", () => {
       "apps/console/src/lib/format.ts",
     ])
     expect(lanes[0].argv).toEqual([
-      "npm",
-      "test",
-      "--workspace",
+      "pnpm",
+      "--dir",
       "apps/console",
+      "test",
     ])
   })
 
@@ -132,10 +131,10 @@ describe("planLanes", () => {
     expect(lanes[0].argv).toEqual([
       "scripts/test-sandbox/test-sandbox",
       "--",
-      "npm",
-      "test",
-      "--workspace",
+      "pnpm",
+      "--dir",
       "packages/local-collector",
+      "test",
     ])
   })
 
@@ -148,7 +147,7 @@ describe("planLanes", () => {
     expect(result.lanes).toEqual([])
     expect(result.notes).toHaveLength(1)
     expect(result.notes[0]).toContain(
-      "npm test --workspace reference-implementation"
+      "pnpm --dir reference-implementation test"
     )
   })
 
@@ -165,20 +164,21 @@ describe("planLanes", () => {
 
   it("runs the whole unit tier when the lockfile or vitest config changes", () => {
     for (const file of [
-      "package-lock.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
       "vite.config.ts",
       "src/test/setup.ts",
       "package.json",
     ]) {
       const { lanes } = plan([file, "src/a.ts"])
       expect(lanes).toHaveLength(1)
-      expect(lanes[0].argv).toEqual(["npm", "run", "test:unit"])
+      expect(lanes[0].argv).toEqual(["pnpm", "run", "test:unit"])
     }
   })
 
   it("falls back to the whole unit tier for a path no rule maps", () => {
     const { lanes } = plan(["deploy/railway.json"])
-    expect(lanes[0].argv).toEqual(["npm", "run", "test:unit"])
+    expect(lanes[0].argv).toEqual(["pnpm", "run", "test:unit"])
     expect(lanes[0].why).toContain("deploy/railway.json")
   })
 

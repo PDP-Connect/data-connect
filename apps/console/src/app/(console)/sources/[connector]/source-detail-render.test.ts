@@ -211,6 +211,18 @@ function visibleOutsideDetails(dom: JSDOM): string {
   return (document.body.textContent ?? "").replace(/\s+/gu, " ").trim();
 }
 
+test("an archived entry's page names it, says where it came from, and offers no sync, schedule, new account or app", async () => {
+  const dom = await renderDemo("archive-leftover");
+  const heading = dom.window.document.querySelector("header.rr-g-page__head h1")?.textContent ?? "";
+  assert.ok(heading.length > 0 && !heading.includes("cin_"), `the heading is a name, never an id: ${heading}`);
+  const text = visibleOutsideDetails(dom);
+  assert.match(text, /Saved from a data source that was removed\./);
+  // No "Connect an app": the approval chooser does not offer an archived entry, so the page never offers what the server refuses.
+  assert.doesNotMatch(text, /Sync now|\bConnect\b|Needs your action|Add another|Schedule|Set up again|Pause/);
+  assert.equal(dom.window.document.querySelector('a[href="/connect-an-app"]'), null);
+  assert.match(text, /Apps that can read this ?No app can read this\./, "it says which apps can read it: here, none");
+});
+
 test("unresolved device commands do not offer an empty steps panel", async () => {
   const dom = await renderDemo("device-no-steps");
   assert.doesNotMatch(visibleOutsideDetails(dom), /Command unavailable/);
@@ -1065,7 +1077,7 @@ test("kept older kinds are disclosed only in the source's technical details", as
   const model = buildRecoveryDemoModel(16, true);
   model.source.older_record_kinds = [{ stream: "previous_messages", record_count: 2 }];
   const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }));
-  assert.match(technical, /2 older records of kinds this source no longer provides are kept and are not shown\./);
+  assert.match(technical, /2 older records of types this source no longer provides are kept and are not shown\./);
   assert.match(technical, /previous_messages/);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);

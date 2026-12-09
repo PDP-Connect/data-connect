@@ -2121,6 +2121,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+        state_key TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS connector_lifecycle_locks (
         connector_id TEXT PRIMARY KEY,
         owner_token TEXT NOT NULL,
@@ -3119,8 +3126,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
+        inviting_allowed_at BIGINT,
+        instance_identity_fingerprint TEXT
       );
+      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
 
 
       CREATE TABLE IF NOT EXISTS people_invites (
@@ -3128,8 +3137,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         token_hash TEXT NOT NULL UNIQUE,
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        idempotency_key_hash TEXT,
+        closed_at  BIGINT
       );
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
+      -- Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS closed_at BIGINT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
+        ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
