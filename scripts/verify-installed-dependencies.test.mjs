@@ -16,8 +16,10 @@ import {
   CACHED_PATHS,
   cachePaths,
   connectorPaths,
+  INSTALLED_FILES,
   runVerifyInstalledDependencies,
   verifyInstalledTrees,
+  writeInstalledFiles,
 } from "./verify-installed-dependencies.mjs"
 
 const roots = []
@@ -31,8 +33,9 @@ function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value))
 }
 
-// One tree: a lockfile, the hidden lockfile npm writes after `npm ci`, and a
-// package on disk for each entry. `root` has a workspace `pkg` linked in.
+// One tree: a lockfile, the hidden lockfile npm writes after `npm ci`, a
+// package on disk for each entry, and the file list the save step writes.
+// `root` has a workspace `pkg` linked in.
 function createFixture({ withWorkspaceLink = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "installed-deps-"))
   roots.push(root)
@@ -71,6 +74,7 @@ function createFixture({ withWorkspaceLink = true } = {}) {
       version: "0.0.1",
     })
   }
+  writeInstalledFiles(root)
   return root
 }
 
@@ -145,6 +149,48 @@ describe("verifyInstalledTrees", () => {
       valid: false,
       reason: expect.stringContaining("native addon does not load"),
     })
+  })
+
+  it("rejects a tree restored without the saved file list", () => {
+    const root = createFixture()
+    rmSync(join(root, INSTALLED_FILES))
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: `${INSTALLED_FILES} is missing`,
+    })
+  })
+
+  // A binary an install step fetched or compiled is in no lockfile or manifest
+  // (onnxruntime-node's bin/napi-v6/.../onnxruntime_binding.node, for example).
+  it("rejects a tree that lost a file no manifest names", () => {
+    const root = createFixture()
+    const binary = join(root, "node_modules", "left-pad", "bin", "pad.node")
+    mkdirSync(join(binary, ".."), { recursive: true })
+    writeFileSync(binary, "binary")
+    writeInstalledFiles(root)
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: true,
+      reason: "",
+    })
+    writeFileSync(binary, "")
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: "node_modules/left-pad/bin/pad.node changed since it was saved",
+    })
+    rmSync(binary)
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: "node_modules/left-pad/bin/pad.node is missing",
+    })
+  })
+
+  it("lists links without following them, and leaves itself out", () => {
+    const root = createFixture()
+    const saved = JSON.parse(
+      readFileSync(join(root, INSTALLED_FILES), "utf8")
+    )
+    expect(saved["node_modules/pkg"]).toBe("link")
+    expect(saved).not.toHaveProperty([INSTALLED_FILES])
   })
 
   it("runs the native addon check only for SQLite addons", () => {
