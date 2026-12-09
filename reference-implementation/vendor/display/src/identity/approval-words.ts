@@ -207,6 +207,8 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** What a request says when its own app details could not be read just now. */
+export const couldNotCheckWhoIsAsking = "Could not check who is asking.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
@@ -215,17 +217,32 @@ function identityWords(title: string, address = "", warning = "") {
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
 }
 
-export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
+/** Whether a return host is this computer: the browser comes back to the machine the person is using. */
+function returnsHere(host: string | null | undefined): boolean {
+  return host === "this computer" || host === "localhost" || host === "localhost." ||
+    host === "::1" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(host ?? "");
+}
+
+/**
+ * Who is asking, from the facts one pending request carries. Every field says where it came from:
+ * - `checked: false` means this request's own details could not be read just now, so nothing is claimed about it.
+ * - `name` is only a name the app gave; none shows "An app that gave no name".
+ * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
+ * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.
+ */
+export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost, checked = true }: {
   name?: string | null;
   verifiedHost?: string | null;
   setUpOnServer?: boolean;
   returnHost?: string | null;
+  checked?: boolean;
 }) {
   const label = approvalAppName(name, unknownAppName);
+  if (!checked) return identityWords(couldNotCheckWhoIsAsking, "", unverifiedAppWarning);
   if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
-    returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  const address = returnsHere(returnHost)
+    ? "After you approve, you come back to this computer."
+    : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
@@ -256,21 +273,28 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin }: {
+/**
+ * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
+ * now: only what DataConnect checked, and whether its registration names one place to return to.
+ */
+export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
+  /** False when the name shown was made from the app's address, not given by the app. */
+  nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked that ${verifiedHost} runs this app.`;
+  if (verifiedHost) return `DataConnect checked this app’s details at ${verifiedHost}.`;
   const remove = "If you don't recognize it, remove its access.";
+  const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
     const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `A program on this computer connected under this name. ${localRemove}`;
+    return `${named} It is registered to return to this computer. ${localRemove}`;
   }
-  if (!place) return `This app gave its own name and no address. ${remove}`;
-  const address = `Its access goes to ${place}.`;
-  return returnsToVerifiedOrigin ? address : `This app gave its own name. ${address} ${remove}`;
+  if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
+  const address = `It is registered to return to ${place}.`;
+  return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 
 const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {

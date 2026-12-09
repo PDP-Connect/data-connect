@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, couldNotCheckWhoIsAsking, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -165,7 +165,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: input.clientUnreadable && !input.client ? "Could not check who is asking." : "",
+      askingNote: input.clientUnreadable && !input.client ? couldNotCheckWhoIsAsking : "",
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,

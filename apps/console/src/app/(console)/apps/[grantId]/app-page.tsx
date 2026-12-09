@@ -166,6 +166,7 @@ export function AppPage({
     place: knownAppPlace(app.place),
     grouped: local && joined,
     returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
+    nameGiven: app.nameGiven !== false,
   }) : "";
   const approvals = appApprovals(app, offset);
   const approvalLabel = (day: string, count: number) =>

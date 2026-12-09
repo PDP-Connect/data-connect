@@ -334,7 +334,7 @@ export function ApprovalReview({
   }
   const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
   const appName = pendingApprovalAppName(givenName, "This app");
-  const identity = pendingClientIdentity(givenName ?? null, client);
+  const identity = pendingClientIdentity(givenName ?? null, client, detail.kind === "consent" && clientUnreadable && !client);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");

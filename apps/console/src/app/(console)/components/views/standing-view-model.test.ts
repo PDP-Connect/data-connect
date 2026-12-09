@@ -705,6 +705,21 @@ test("a waiting request from an app that gave no name says who it is, and Review
   assert.deepEqual(byId("a7")?.identity, { title: "Says it is Acme Notes.", address: "No address given.", summary: "Says it is Acme Notes. No address given.", warning: "Approve only if you started this yourself a moment ago." });
 });
 
+test("a request whose identity could not be read is not named from an earlier stand-in, and says it was not checked", () => {
+  const unread = { ...approval("a4", "https://notes.example/client.json", "2026-11-24T11:57:00Z"), client: null };
+  const reg = {
+    client_id: "https://notes.example/client.json", client_name: "notes.example", client_name_source: "client_id" as const,
+    return_host: "notes.example", return_host_from: "web_redirect" as const, returns_to_this_computer: false,
+    domain_control_verified: false, reads_last_7_days: 0, sources: [],
+  };
+  const rows = buildHomeViewModel({ ...(base({ approvals: [unread], appRegistrations: [reg] })), language: "en-US" }).needs;
+  const row = rows.filter((need) => need.kind !== "group").find((need) => need.id === "approval:a4");
+  assert.equal(row?.name, "An app that gave no name");
+  assert.equal(row?.identity?.title, "Could not check who is asking.");
+  assert.equal(row?.identity?.address, "");
+  assert.doesNotMatch(row?.identity?.summary ?? "", /Says it is|notes\.example/);
+});
+
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
   const long = { ...approval("a6", "cli_long", "2026-11-24T11:57:00Z"), client: { display_name: "A".repeat(500), registered_at: null, return_host: null, verified_domain: null } };
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };

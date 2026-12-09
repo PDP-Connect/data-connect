@@ -30,7 +30,8 @@ export default async function ApprovalReviewPage({
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   // One read of the approvals list says who is asking and whether the request can be read at all.
-  // If that read fails the page still decides on what it has.
+  // If that read fails, or it lists this request with no client read, the page still decides on what it has
+  // and says it could not check who is asking.
   let clientUnreadable = false;
   const listed = await listPendingApprovals()
     .then((list) => list.data.find((approval) => approval.approval_id === approvalId) ?? null)
@@ -90,7 +91,7 @@ export default async function ApprovalReviewPage({
       <ApprovalReview
         approveAction={approveReviewedPendingApprovalAction}
         client={client}
-        clientUnreadable={clientUnreadable}
+        clientUnreadable={clientUnreadable || (detail.kind === "consent" && listed?.kind === "consent" && Boolean(listed.client_id) && !listed.client)}
         confirm={!query.approval_error && query.confirm === "1"}
         connectorDetailsUnavailable={connectorDetailsUnavailable}
         connectorIcons={connectorIcons}

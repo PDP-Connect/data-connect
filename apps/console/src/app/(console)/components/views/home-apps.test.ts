@@ -42,7 +42,7 @@ test("Home puts the app's own words and the caution on separate lines under the 
       language: "en-US",
     });
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "It runs on this computer." : "After you approve, you go back to callback.example.";
+    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "After you approve, you come back to this computer." : "After you approve, you go back to callback.example.";
     assert.ok(html.includes(`<span class="rr-g-need-note"><bdi>Says it is Field Journal Assistant. ${address}</bdi></span>`), html);
     assert.ok(html.includes('<span class="rr-g-need-note">Approve only if you started this yourself a moment ago.</span>'), html);
     assert.match(html, /Asks to read [^<]*·[^<]*<span class="rr-g-need-note"><bdi>Says it is/);

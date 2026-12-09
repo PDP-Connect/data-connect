@@ -305,6 +305,44 @@ test("waiting requests use the same app identity without claiming permission", (
   assert.equal(waiting?.name, "ChatGPT");
   assert.deepEqual(waiting?.grantIds, []);
 });
+test("a waiting request keeps where its name came from: this request's own details first, never a stand-in", () => {
+  const request = (client?: import("../lib/ref-client.ts").PendingApprovalClient | null) => ({
+    object: "approval" as const, approval_id: "request", batch: false, kind: "consent" as const,
+    created_at: "2026-11-25T00:00:00Z", client_id: "one", ...(client === undefined ? {} : { client }),
+  });
+  const waitingOf = (registrations: Registration[], client?: import("../lib/ref-client.ts").PendingApprovalClient | null) =>
+    groupGrantAccessByApp(registrations, Date.now(), [request(client)]).find((row) => row.state === "waiting")!;
+  const stand = ofOneApp("one", { client_name: "notes.example", client_name_source: "client_id", return_host: "notes.example" });
+  const given = ofOneApp("one", { client_name: "Notes", client_name_source: "registration", return_host: "notes.example" });
+  // The request's own details could not be read: a name made from an address is not carried over, and nothing is checked.
+  const unreadableStandIn = waitingOf([stand], null);
+  assert.equal(unreadableStandIn.name, UNKNOWN_APP_NAME);
+  assert.equal(unreadableStandIn.nameGiven, false);
+  assert.equal(unreadableStandIn.identityChecked, false);
+  // A name an app really gave earlier is the last known name, and still not a check of this request.
+  const unreadableGiven = waitingOf([given], null);
+  assert.equal(unreadableGiven.name, "Notes");
+  assert.equal(unreadableGiven.nameGiven, true);
+  assert.equal(unreadableGiven.identityChecked, false);
+  // This request's own details win over an earlier name, and they count as checked.
+  const own = waitingOf([given], { display_name: null, registered_at: null, return_host: "other.example", verified_domain: null });
+  assert.equal(own.name, UNKNOWN_APP_NAME);
+  assert.equal(own.nameGiven, false);
+  assert.equal(own.identityChecked, true);
+  assert.equal(own.place, "other.example");
+});
+test("only a name the app registered or stored counts as a name it gave; a name made from its address does not", () => {
+  const given = (row: Registration) => groupGrantAccessByApp([row])[0]!.nameGiven;
+  assert.equal(given(registration("cli_registered", { client_name: "Notes", client_name_source: "registration", domain_control_verified: false })), true);
+  assert.equal(given(registration("cli_stored", { client_name: "Todo", client_name_source: "stored", domain_control_verified: false })), true);
+  assert.equal(given(registration("cli_address", { client_name: "notes.example", client_name_source: "client_id", return_host: "notes.example", domain_control_verified: false })), false);
+  assert.equal(given(registration("cli_none", { client_name: "", client_name_source: null, return_host: null, domain_control_verified: false })), false);
+});
+test("an app registered with several callbacks names no place: only one registered host is a place", () => {
+  const [app] = groupGrantAccessByApp([ofOneApp("cli_many", { return_host: "first.example", return_host_from: "other_redirect" })]);
+  assert.equal(app?.place, "no address given");
+  assert.equal(app?.returnsToRegisteredWebAddress, false);
+});
 test("connection names and the all-sources phrase come only from a complete inventory", () => {
   const names = new Map([["mail", "Gmail (work)"]]);
   const [app] = groupGrantAccessByApp([registration()], Date.now(), [], names);
