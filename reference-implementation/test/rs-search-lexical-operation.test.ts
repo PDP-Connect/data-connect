@@ -40,6 +40,7 @@ import {
   type SearchLexicalSnapshotResult,
 } from "../operations/rs-search-lexical/index.ts";
 import { buildSearchPlanForGrant } from "../server/search.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const FIELD_WINDOW_ROUTE_PATTERN = /^\/v1\/streams\/[^/]+\/records\/[^/]+\/field-window$/;
 const OWNER_RECORD_URL_PATTERN = /\/owner$/;
@@ -577,7 +578,8 @@ test("recall meta coexists with structured warnings in the same meta object", as
 
 test("a stale grant for a dormant stream rejects before lexical storage/index dependencies", async () => {
   const deps = makeDeps({
-    buildSearchPlanForGrant: buildSearchPlanForGrant as SearchLexicalDependencies["buildSearchPlanForGrant"],
+    buildSearchPlanForGrant: buildSearchPlanForGrant.bind(null, defaultOwnerScope) as
+      SearchLexicalDependencies["buildSearchPlanForGrant"],
     buildSnapshot: () => assert.fail("dormant stream must not reach lexical storage/index snapshot"),
     persistSnapshot: () => assert.fail("dormant stream must not persist a snapshot"),
     resolveClientManifest: () => ({ streams: [{ name: "pay_statements" }] }),
