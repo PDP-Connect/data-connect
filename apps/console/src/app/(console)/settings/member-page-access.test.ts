@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
@@ -88,6 +90,27 @@ test("each server management page opens for the admin and answers Page not found
   const member = accepted.headers.getSetCookie()
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
+
+  await t.test("Add a data source offers sources set up on this computer to the admin only", async () => {
+    const { default: AddSource } = await import("../data-sources/add/page.tsx");
+    const { ADD_SOURCE_COPY } = await import("../sources/add/add-source-list-model.ts");
+    const draw = async () => {
+      const page = await AddSource({ searchParams: Promise.resolve({}) }) as React.ReactElement<{ children?: React.ReactNode }>;
+      return renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, page.props.children));
+    };
+    cookie = admin;
+    assert.ok((await draw()).includes(ADD_SOURCE_COPY.computerSetupNote), "the admin is offered this computer's sources");
+    cookie = member;
+    const fetches = recordFetches();
+    try {
+      const markup = await draw();
+      assert.match(markup, /Add a data source/);
+      assert.ok(!markup.includes(ADD_SOURCE_COPY.computerSetupNote), "the invited person is not");
+      assert.ok(fetches.calls.some((url) => new URL(url).pathname === "/owner/sessions"), "from the server's answer about the caller");
+    } finally {
+      fetches.restore();
+    }
+  });
 
   const signInRequired = (error: { digest?: string }) =>
     Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login"));
