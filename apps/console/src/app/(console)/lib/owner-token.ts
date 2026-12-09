@@ -27,6 +27,7 @@ import {
   resolveReferenceTopology,
   stripTrailingSlash,
 } from "pdpp-reference-implementation/reference-topology";
+import { forwardingHeadersFor } from "../../../lib/forward-incoming-request.ts";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { ReferenceServerUnreachableError } from "./reference-server-unreachable.ts";
@@ -150,6 +151,34 @@ export async function withOwnerSessionCookie(init: RequestInit = {}): Promise<Re
   };
 }
 
+/**
+ * `fetch` for every call the console makes to its own reference server (AS or
+ * RS) from server code. The console's own connection is always loopback, so
+ * it passes on where the request it is serving came from
+ * (`forwardingHeadersFor`): with no owner password the server then answers
+ * only a request that really comes from this device. Outside a request (no
+ * incoming headers) the call goes as it is.
+ *
+ * Next hands server code the request's headers but not its method. The
+ * locality rule reads the method only to refuse a cross-site browser write;
+ * Next refuses a cross-site Server Action itself, and the Origin of any
+ * cross-site write is still judged, so the request is judged as a read.
+ */
+export async function referenceFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+  let incoming: Headers;
+  try {
+    incoming = new Headers(await headers());
+  } catch (error) {
+    unstable_rethrow(error);
+    return fetch(input, init);
+  }
+  const requestHeaders = new Headers(init.headers);
+  forwardingHeadersFor(incoming, "GET").forEach((value, name) => {
+    requestHeaders.set(name, value);
+  });
+  return fetch(input, { ...init, headers: requestHeaders });
+}
+
 export function isOwnerSessionGateEnabled(): boolean {
   return Boolean(process.env.PDPP_OWNER_PASSWORD);
 }
@@ -165,7 +194,7 @@ const checkDashboardOwnerSession = cache(async (): Promise<boolean> => {
   const asUrl = getAsInternalUrl();
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       `${asUrl}/owner/session`,
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -239,7 +268,7 @@ async function mintOwnerToken(): Promise<string> {
 
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       `${asUrl}/oauth/owner_bearer`,
       await withOwnerSessionCookie({
         body: JSON.stringify({ client_id: CLIENT_ID }),

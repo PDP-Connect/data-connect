@@ -13,7 +13,7 @@
  */
 import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import { describeError } from "./describe-error.ts";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
 function asForm(body: Record<string, string>): string {
@@ -69,7 +69,7 @@ function readConsentReview(
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",

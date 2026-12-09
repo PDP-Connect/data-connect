@@ -10,6 +10,7 @@
  */
 
 import { BlockList, isIP } from "node:net"
+import { requestHeadersStayOnThisDevice } from "./request-locality.ts"
 import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
@@ -719,61 +720,16 @@ export function getReachabilityRequestContext(
   )
 }
 
-const CLIENT_ADDRESS_HEADERS = [
-  "x-forwarded-for",
-  "x-real-ip",
-  "cf-connecting-ip",
-  "true-client-ip",
-] as const
-
-function isThisDeviceAddress(value: string): boolean {
-  const unquoted = value.trim().replace(/^"|"$/g, "")
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(unquoted)
-  const withoutPort = bracketed ? `[${bracketed[1]}]` : (/^[^:]+:\d+$/.test(unquoted) ? (unquoted.split(":")[0] ?? "") : unquoted)
-  return isLoopbackRemoteAddress(withoutPort)
-}
-
-/**
- * The host part of one Host-style value exactly as written: no case folding, no
- * trailing-dot removal, brackets kept. Null when the value is not one host with
- * an optional port. `isThisDeviceHost` then judges the literal.
- */
-function literalHost(value: string): string | null {
-  const match = /^(\[[^\]]*\]|[^:[\]]+)(?::\d+)?$/.exec(value.trim().replace(/^"|"$/g, ""))
-  return match?.[1] ?? null
-}
-
-function namesThisDevice(value: string): boolean {
-  const host = literalHost(value)
-  return host !== null && isThisDeviceHost(host)
-}
-
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
-
-/** The Origin header names a page served by this device. `null` and every other origin do not. */
-function isThisDeviceOrigin(origin: string): boolean {
-  let parsed: URL
-  try {
-    parsed = new URL(origin)
-  } catch {
-    return false
-  }
-  return (parsed.protocol === "http:" || parsed.protocol === "https:") && isThisDeviceHost(parsed.hostname)
-}
-
 /**
  * Whether this request is proven to come from the device the server runs on.
  * The server uses it where it has no password to ask for: with owner auth off,
  * only such a request may act as the owner.
  *
- * Proven means all of:
- * - the connection comes from a loopback address;
- * - the Host header, X-Forwarded-Host and any Forwarded `host=` name this device,
- *   judged as written (see `literalHost`);
- * - no client address a proxy reports (X-Forwarded-For, Forwarded `for=`,
- *   X-Real-IP, CF-Connecting-IP, True-Client-IP) is anything but loopback;
- * - a browser did not send it for a page on another site: an Origin header, when
- *   present, names this device, and a write is not marked `Sec-Fetch-Site: cross-site`.
+ * Proven means the connection comes from a loopback address and the headers
+ * say the request stays on this device (`requestHeadersStayOnThisDevice`):
+ * Host, forwarded hosts and client addresses all name this device, a browser
+ * did not send it for another site's page, and the console did not mark it as
+ * made on behalf of a request from elsewhere (`x-pdpp-for-remote-request`).
  *
  * It cannot prove anything about a request that something on this device relays
  * with `Host: localhost` and no client address. Only an owner password covers that.
@@ -782,44 +738,10 @@ function isThisDeviceOrigin(origin: string): boolean {
  * `discardUntrustedForwardedHeaders`.
  */
 export function isProvenLocalRequest(req: ReachabilityRequest): boolean {
-  if (!isLoopbackRemoteAddress(peerAddress(req) ?? undefined)) {
-    return false
-  }
-  const host = headerValue(req, "host")
-  if (host === undefined) {
-    return false
-  }
-  for (const raw of [host, headerValue(req, "x-forwarded-host")]) {
-    if (raw !== undefined && !raw.split(",").every(namesThisDevice)) {
-      return false
-    }
-  }
-  for (const name of CLIENT_ADDRESS_HEADERS) {
-    const raw = headerValue(req, name)
-    if (raw !== undefined && !raw.split(",").every(isThisDeviceAddress)) {
-      return false
-    }
-  }
-  const forwarded = headerValue(req, "forwarded")
-  if (forwarded !== undefined) {
-    const clients = [...forwarded.matchAll(/for=([^;,]+)/gi)].map((match) => match[1] ?? "")
-    if (clients.length === 0 || !clients.every(isThisDeviceAddress)) {
-      return false
-    }
-    const hosts = [...forwarded.matchAll(/host=([^;,]+)/gi)].map((match) => match[1] ?? "")
-    if (!hosts.every(namesThisDevice)) {
-      return false
-    }
-  }
-  const origin = headerValue(req, "origin")
-  if (origin !== undefined && !isThisDeviceOrigin(origin)) {
-    return false
-  }
-  const method = (req.method ?? "GET").toUpperCase()
-  if (!SAFE_METHODS.has(method) && headerValue(req, "sec-fetch-site")?.trim().toLowerCase() === "cross-site") {
-    return false
-  }
-  return true
+  return (
+    isLoopbackRemoteAddress(peerAddress(req) ?? undefined) &&
+    requestHeadersStayOnThisDevice((name) => headerValue(req, name), req.method ?? "GET")
+  )
 }
 
 export function evaluateReachabilityRequest(
