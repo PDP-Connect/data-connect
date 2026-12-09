@@ -392,6 +392,18 @@ test("a read with no remaining records shows only the heading and the count", ()
   assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
 });
 
+test("an app that gave no name is called this app, never by its address or the assistant chosen for the steps", () => {
+  const unnamed = { ...access, name: "notes.example", nameGiven: false };
+  const props = { ...approvedProps, apps: [unnamed] };
+  const ready = render(props);
+  assert.ok(ready.includes("This app can read your data now"));
+  const read = render({ ...props, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), recordsFailed: false, now } });
+  assert.ok(read.includes("This app just read your data"));
+  for (const html of [ready, read]) {
+    assert.doesNotMatch(html, /notes\.example (?:can|just)|in notes\.example|what notes\.example/u);
+  }
+});
+
 const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/span>/;
 
 for (const [count, expected] of [

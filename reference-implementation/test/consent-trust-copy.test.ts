@@ -111,3 +111,23 @@ test("the hosted approval names the selected return host, including loopback, an
   assert.match(configured, /Example · set up on this server/);
   assert.doesNotMatch(configured, /Approve only if/);
 });
+
+test("the hosted approval keeps a return address's port whenever it is not the usual one for its scheme, and never its path", async () => {
+  const caps = { listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [] } as never;
+  const cases = [
+    ["https://notes.example:80/private/callback?hint=secret", "notes.example:80"],
+    ["http://notes.example:443/private/callback?hint=secret", "notes.example:443"],
+    ["https://notes.example:443/private/callback?hint=secret", "notes.example"],
+    ["http://notes.example:80/private/callback?hint=secret", "notes.example"],
+    ["https://notes.example:8443/private/callback?hint=secret", "notes.example:8443"],
+  ] as const;
+  for (const [redirect_uri, said] of cases) {
+    const html = await renderHostedMcpSourceSelection("owner", { redirect_uri }, "csrf", "DataConnect", caps, ui, {
+      client: operatorClient,
+      registeredRedirectUris: [redirect_uri],
+    });
+    const shown = html.match(/After you approve, you go back to ([^<]*)\./u)?.[1];
+    assert.equal(shown, said, redirect_uri);
+    assert.doesNotMatch(html.replace(/value="[^"]*"/gu, ""), /private\/callback|hint=secret/u, "the path and query stay off the page");
+  }
+});

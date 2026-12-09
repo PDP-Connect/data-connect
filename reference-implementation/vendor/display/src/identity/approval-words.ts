@@ -200,11 +200,16 @@ export function approvalRefused(app: string, byOwner = true): string {
   return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
+/** The port a recorded host names, if any: "notes.example:80" → "80", "[2001:db8::1]:8443" → "8443". */
+const RECORDED_HOST_PORT = /^(?:\[[^\]]*\]|[^:/]*):(\d+)$/u;
+
 /**
  * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
  * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
- * may be a host ("127.0.0.1:18702", "[::1]", "example.com:8443") or an origin ("https://example.com").
- * Without a scheme, 80 and 443 are the usual ports.
+ * may be an origin ("https://example.com:8443") or a host as a URL parser records it ("example.com:8443",
+ * "[::1]"). An origin's scheme says which port is usual; a recorded host has already lost its usual port,
+ * so any port it still names is said: "notes.example:80" came from https and "notes.example:443" from http.
+ * Never a path or query: only the host and port are read.
  */
 export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } {
   const text = address.trim();
@@ -212,8 +217,9 @@ export function approvalPlace(address: string): { thisComputer: true } | { thisC
   const url = URL.parse(hasScheme ? text : `http://${text}`);
   if (!url || !url.hostname) return { thisComputer: false, host: text };
   if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
-  const usualPort = !url.port || (!hasScheme && (url.port === "443" || url.port === "80"));
-  return { thisComputer: false, host: usualPort ? url.hostname : `${url.hostname}:${url.port}` };
+  // Parsed as http, a recorded host's own ":80" would be dropped, so its port is read from its text.
+  const port = hasScheme ? url.port : RECORDED_HOST_PORT.exec(text)?.[1] ?? "";
+  return { thisComputer: false, host: port ? `${url.hostname}:${Number(port)}` : url.hostname };
 }
 
 /** Where this DataConnect is, beside its name at the top of an approval page. */

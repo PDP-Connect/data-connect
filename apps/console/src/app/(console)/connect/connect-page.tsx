@@ -180,12 +180,14 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  // A name the app gave, or none: a stand-in made from its address is not what it said about itself.
+  const readAppName = readApp?.nameGiven === false ? null : readApp?.name ?? null;
   const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    // Once an app has answered, the page names it one way: by what it said about itself.
-    { title: `Add DataConnect in ${readApp.name}`, state: "done" },
-    { title: `Choose what ${readApp.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
+    // Once an app has answered, the page names it one way: by what it said about itself, else as "this app".
+    { title: `Add DataConnect in ${readAppName ?? "this app"}`, state: "done" },
+    { title: `Choose what ${readAppName ?? "this app"} may read`, state: "done", content: <><p>{readAppName ?? "This app"} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
@@ -195,7 +197,7 @@ export function ConnectView({
     }
     const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
     const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
-    const title = `${readApp.name} just read your data`;
+    const title = `${readAppName ?? "This app"} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine}>{connectedSteps}</TaskPage>;
@@ -230,7 +232,7 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : approvedApp?.name || "This app";
+    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : (approvedApp?.nameGiven === false ? null : approvedApp?.name) || "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
