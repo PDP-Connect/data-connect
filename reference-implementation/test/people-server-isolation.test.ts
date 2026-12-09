@@ -71,6 +71,11 @@ const expectedGreen = JSON.parse(
 const unprovenControls = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-unproven-controls.json", import.meta.url), "utf8")
 ) as BackendExpectations<Record<string, string>>;
+// A route the sweep cannot drive (its fixture world has no runnable connector, provider or pending request) is proven by a
+// focused test instead: key -> test file, whose source must hold a test titled with the route key. Never also listed above.
+const focusedProofs = JSON.parse(
+  readFileSync(new URL("./fixtures/people/server-focused-proofs.json", import.meta.url), "utf8")
+) as Record<string, string>;
 const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const backend: Backend = postgresUrl ? "postgres" : "sqlite";
 const expectedRows = [...expectedRed.both, ...expectedRed[backend]];
@@ -82,6 +87,8 @@ const driveWithOwnerBearer = new Set([
 ]);
 const expected = expectedRows.map(({ key }) => key);
 const allowedUnproven = { ...unprovenControls.both, ...unprovenControls[backend] };
+// The generic sweep still reports these rows "unproven"; the focused test is what proves them.
+const sweepUnproven = [...Object.keys(allowedUnproven), ...Object.keys(focusedProofs)];
 
 let databaseUrl: string | undefined;
 
@@ -354,6 +361,20 @@ test("person session cannot reach protected resource server routes without their
   });
 });
 
+test("every focused proof names a real route and a test titled with it", () => {
+  for (const [key, file] of Object.entries(focusedProofs)) {
+    assert.ok(serverKeys.includes(key), `${key}: a focused proof names a route the access manifest no longer lists`);
+    assert.equal(Object.hasOwn(allowedUnproven, key), false, `${key}: proven by ${file}, so it leaves the unproven list`);
+    const source = readFileSync(new URL(`./${file.replace(/^test\//, "")}`, import.meta.url), "utf8");
+    assert.ok(source.includes(`test("${key}"`) || source.includes(`"${key}",`), `${file} must hold a test titled "${key}"`);
+    // A title alone proves nothing. The file must set up two people and use the shared assertions that compare them.
+    // That the test would fail if the route stopped checking the person is a review question, not a string check.
+    assert.ok(/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source), `${file}: set up two people with the shared people helpers`);
+    assert.ok(/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source), `${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
+    assert.equal(/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source), false, `${file}: do not pin one backend; the runner supplies both`);
+  }
+});
+
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {
   assert.deepEqual(Object.keys(expectedRed).sort(), ["both", "postgres", "sqlite"]);
   assert.deepEqual(Object.keys(expectedGreen).sort(), ["both", "postgres", "sqlite"]);
@@ -422,7 +443,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   const unproven = rows.filter((row) => row.result === "unproven").map((row) => row.key);
   const red = rows.filter((row) => row.result === "red").map((row) => row.key);
   assert.deepEqual(
-    { red: redDrift(expected, red), unproven: redDrift(Object.keys(allowedUnproven), unproven) },
+    { red: redDrift(expected, red), unproven: redDrift(sweepUnproven, unproven) },
     { red: { newRed: [], noLongerRed: [] }, unproven: { newRed: [], noLongerRed: [] } },
     "unexpected or stale red findings and unproven controls must be reviewed"
   );
