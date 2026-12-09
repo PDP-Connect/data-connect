@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
+import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
-import type { PendingApproval, PendingApprovalClient } from "../lib/ref-client.ts";
+import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
@@ -57,22 +57,23 @@ export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "
   return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-/**
- * A consent request that names an app but has no facts about it could not be read just now, so nothing is said about
- * it. A request that names no app is an app that gave no name; an owner-device request carries no app facts by design.
- */
-export function requestIdentityUnreadable(approval: Pick<PendingApproval, "client" | "client_id" | "kind">): boolean {
-  return approval.kind === "consent" && Boolean(approval.client_id) && !approval.client;
-}
-
-export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
-  return approvalIdentity({
+/** What this server vouches for about a pending request's app. The headline and the identity both read this. */
+function pendingClientTrust(name: string | null, client: PendingApprovalClient | null | undefined, unreadable: boolean) {
+  return {
     name,
     checked: !unreadable,
     verifiedHost: client?.verified_domain ?? null,
     setUpOnServer: client?.set_up_on_server === true,
-    returnHost: client?.return_host ?? null,
-  });
+  };
+}
+
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
+  return approvalIdentity({ ...pendingClientTrust(name, client, unreadable), returnHost: client?.return_host ?? null });
+}
+
+/** The name a headline may use for a pending request: none unless DataConnect vouches for the app. */
+export function pendingClientHeadlineName(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false): string | null {
+  return approvalHeadlineName(pendingClientTrust(name, client, unreadable));
 }
 
 export function appReadableSourceCount(count: number): string {

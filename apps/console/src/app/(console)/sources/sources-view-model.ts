@@ -51,7 +51,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -70,6 +70,7 @@ import {
   isSetupFailedSource,
   isSetupInProgressConnector,
   projectSourceActionability,
+  sourceInventoryLiveness,
   type SourceOwnerActionCue,
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
@@ -647,6 +648,7 @@ export function toSourceInstanceView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
+    singleton?: boolean;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -707,7 +709,7 @@ export function toSourceInstanceView(
   // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
   const displayName = archived
     ? archivedEntryName(service, accountLabel)
-    : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+    : options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -819,8 +821,8 @@ export function toSourceInstanceView(
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
-    rowTitle: archived ? displayName : kind,
-    rowLabel: archived ? null : accountLabel || null,
+    rowTitle: archived || options.singleton ? displayName : kind,
+    rowLabel: archived || options.singleton ? null : accountLabel || null,
     archiveLine: archived
       ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
       : null,
@@ -923,6 +925,7 @@ export function toSourcesView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     manifests?: readonly SourceManifestLike[];
+    inventoryComplete?: boolean;
     language?: string;
     now?: Date;
     offset?: number;
@@ -935,8 +938,9 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
+  const singletons = soleLiveConnectionIds(summaries, options.inventoryComplete === true, sourceInventoryLiveness);
   return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id),
+    ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
   }));
 }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sourcePresentationName } from "./source-presentation-name.ts";
+import { soleLiveConnectionIds, sourceNameBreakParts, sourcePresentationName } from "./source-presentation-name.ts";
 import { archivedEntryName, connectionNameDisambiguators, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "./connection-display-name.ts";
 import { connectionAccountLabels } from "./approval-words.ts";
 
@@ -78,4 +78,22 @@ test("an archived entry standing alone reads \"<name> (removed)\"; its live sibl
 test("inside the Archived group an entry is its service, then its account after \"·\"", () => {
   assert.equal(archivedEntryName("Steam", ""), "Steam");
   assert.equal(archivedEntryName("GitHub", "scene-account"), "GitHub · scene-account");
+});
+
+test("only a complete inventory with one proven live account gives a bare service name", () => {
+  const one = { connection_id: "a", connector_id: "parcel", state: "live" } as const;
+  const archived = { connection_id: "old", connector_id: "parcel", state: "not_live" } as const;
+  const unknown = { connection_id: "maybe", connector_id: "parcel", state: "unknown" } as const;
+  const two = { ...one, connection_id: "b" };
+  assert.deepEqual([...soleLiveConnectionIds([one], false, row => row.state)], []);
+  assert.deepEqual([...soleLiveConnectionIds([one, one, archived], true, row => row.state)], ["a"]);
+  assert.deepEqual([...soleLiveConnectionIds([one, unknown], true, row => row.state)], []);
+  assert.deepEqual([...soleLiveConnectionIds([one, two], true, row => row.state)], []);
+  assert.deepEqual([...soleLiveConnectionIds([unknown, archived], true, row => row.state)], []);
+});
+
+test("break opportunities preserve the entire saved name", () => {
+  const name = "Office-Team.Account@example.test";
+  assert.deepEqual(sourceNameBreakParts(name), ["Office-", "Team.", "Account@", "example.", "test"]);
+  assert.equal(sourceNameBreakParts(name).join(""), name);
 });

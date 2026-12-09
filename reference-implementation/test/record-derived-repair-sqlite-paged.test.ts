@@ -83,6 +83,27 @@ test("the paged repair stores exactly the dates the whole-stream transaction sto
     assert.equal(pendingRow(), null);
   }));
 
+test("repair fills an empty event date, keeps a date that already follows the declared field, and moves one that does not", () =>
+  withDb(async () => {
+    await seedDrifted();
+    const eventAt = "2026-02-04T03:02:01.000Z";
+    const staleAt = "2026-01-02T01:00:00.000Z";
+    insertRow(INSTANCE, "empty-date", { id: "empty-date", received_at: eventAt }, "");
+    insertRow(INSTANCE, "no-event", { id: "no-event" }, "");
+    insertRow(INSTANCE, "unchanged-field", { id: "unchanged-field", received_at: eventAt }, eventAt);
+    insertRow(INSTANCE, "changed-field", { id: "changed-field", received_at: eventAt }, staleAt);
+
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
+
+    assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
+    const dates = semanticTimes();
+    assert.equal(dates["empty-date"], eventAt);
+    assert.equal(dates["no-event"], "", "no event date to fill from");
+    assert.equal(dates["unchanged-field"], eventAt, "a date that already follows the declared field does not move");
+    assert.equal(dates["changed-field"], eventAt, "a date stored from another field follows the declared field");
+    assert.equal(pendingRow(), null);
+  }));
+
 test("the paged repair and the direct registration backfill agree on identical rows", async () => {
   let paged: Record<string, string> = {};
   await withDb(async () => {
@@ -394,6 +415,12 @@ test("the install-wide repair refuses one person's scope and a forged one before
     const person = personScopeFromCheckedSubject("owner_local", "owner_session");
     const forged = { kind: "system", purpose: "forged" };
     const before = { pending: pendingRow(), times: semanticTimes() };
+    const repairFacts = {
+      consentTimeField: "received_at",
+      cursorField: "received_at",
+      eventTimeField: "received_at",
+      stream: "messages",
+    };
     for (const wrong of [person, forged, undefined]) {
       await assert.rejects(runRecordDerivedRepairRound(wrong as never, { connectorId: CONNECTOR_ID }), TypeError);
       assert.throws(
@@ -402,7 +429,7 @@ test("the install-wide repair refuses one person's scope and a forged one before
             afterRecordKey: null,
             connectorId: CONNECTOR_ID,
             connectorInstanceId: INSTANCE,
-            facts: { consentTimeField: "received_at", cursorField: "received_at", stream: "messages" },
+            facts: repairFacts,
             pageRows: PAGE_ROWS,
           }),
         TypeError
@@ -414,7 +441,7 @@ test("the install-wide repair refuses one person's scope and a forged one before
       afterRecordKey: null,
       connectorId: CONNECTOR_ID,
       connectorInstanceId: INSTANCE,
-      facts: { consentTimeField: "received_at", cursorField: "received_at", stream: "messages" },
+      facts: repairFacts,
       pageRows: PAGE_ROWS,
     });
     assert.deepEqual(page, { done: false, lastRecordKey: "k04", updated: 4 });

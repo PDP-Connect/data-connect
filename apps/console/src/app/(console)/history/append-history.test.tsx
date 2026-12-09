@@ -94,3 +94,26 @@ test("a failed activity page can be retried", async () => {
     assert.equal(document.querySelector("button"), null);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
+
+test("the Earlier control is a labelled button, not a bare word that reads as an empty heading",async()=>{
+  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/activity"});
+  const previous={document:globalThis.document,window:globalThis.window,HTMLElement:globalThis.HTMLElement,Element:globalThis.Element};
+  Object.assign(globalThis,{document:dom.window.document,window:dom.window,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element});
+  const root=createRoot(document.getElementById("root") as HTMLElement);
+  try{
+    await act(async () => root.render(
+      <PersonDateProvider settings={{ language: "en-GB", zone: 0 }}><AppendHistory initial={{ content: <p>Today</p>, next: "page2" }} label="Earlier" load={() => Promise.resolve({ content: <p>Yesterday</p>, next: null })} /></PersonDateProvider>
+    ));
+    const button=document.querySelector("button");
+    assert.equal(button?.textContent,"Show earlier days");
+    assert.doesNotMatch(button?.className ?? "",/rr-g-btn--quiet/);
+    assert.doesNotMatch(document.body.textContent ?? "",/\bEarlier\b/u);
+    await act(async () => { button?.click(); await Promise.resolve(); });
+    assert.ok(document.body.textContent?.includes("Yesterday"),"the records stay reachable");
+    assert.equal(document.querySelector("button"),null,"nothing is left to ask for once history has ended");
+  }finally{
+    await act(async () => root.unmount());
+    Object.assign(globalThis,previous);
+    dom.window.close();
+  }
+});

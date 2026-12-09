@@ -62,7 +62,16 @@ function catalogRelease(): Record<string, unknown> {
           ...stream,
           consent_time_field: "last_event_at",
           primary_key: ["uuid"],
-          schema: { ...stream.schema, properties: { ...stream.schema.properties, uuid: { type: "string" } } },
+          schema: {
+            ...stream.schema,
+            properties: {
+              ...stream.schema.properties,
+              // The release declares its event date on `last_event_at` instead of `started_at`.
+              started_at: { ...(stream.schema.properties.started_at as Record<string, unknown>), x_pdpp_role: undefined },
+              last_event_at: { ...(stream.schema.properties.last_event_at as Record<string, unknown>), x_pdpp_role: "event-time" },
+              uuid: { type: "string" },
+            },
+          },
         }
       : stream
   );

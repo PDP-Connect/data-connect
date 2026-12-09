@@ -266,9 +266,11 @@ export function InviteFlow() {
           <div className="rr-g-stack">
             <p>If you refreshed this page, reopen the original link.</p>
             <p>Ask the person who invited you for a new one if it still doesn’t work.</p>
-            <Link href="/owner/login" prefetch={false}>
-              Sign in
-            </Link>
+            <div className="rr-g-buttons">
+              <Link className={buttonClass({ tone: "outlined" })} href="/owner/login" prefetch={false}>
+                Sign in
+              </Link>
+            </div>
           </div>
         </TaskPage>
       );
