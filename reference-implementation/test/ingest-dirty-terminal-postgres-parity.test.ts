@@ -15,7 +15,11 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { ingestRecord } from "../server/records.ts";
+import {
+  drainConnectorInstanceIndexWorkForTests,
+  enqueueConnectorInstanceIndexWorkForTests,
+  ingestRecord,
+} from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { countDirtySearchIndexScopes, isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
@@ -90,27 +94,34 @@ if (POSTGRES_URL) {
     assert.equal(dirtyRow.rows[0]?.connector_id, connectorId);
   });
 
-  test("Postgres: ack does not await the deferred indexer, and eventual convergence still happens", async () => {
+  test("Postgres: ack does not await the deferred indexer, and eventual convergence still happens", { timeout: 15_000 }, async (t) => {
     const connectorId = "inv-pg-ack-and-convergence";
     await registerConnector(manifestFor(connectorId));
     const connectorInstanceId = "cin_pg_ack_convergence";
 
-    const start = performance.now();
-    const outcome = await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "fast ack"));
-    const elapsedMs = performance.now() - start;
-    assert.equal(outcome.accepted, true);
-    assert.ok(elapsedMs < 2000, `ack took ${elapsedMs.toFixed(1)}ms`);
+    async function indexedKeys(): Promise<string[]> {
+      const result = await postgresQuery<{ record_key: string }>(
+        "SELECT DISTINCT record_key FROM lexical_search_index WHERE connector_instance_id = $1",
+        [connectorInstanceId]
+      );
+      return result.rows.map((row) => row.record_key);
+    }
 
-    // Let the fire-and-forget deferred lane run, then confirm the lexical
-    // index actually converged (same eventual-convergence invariant as
-    // SQLite, invariant (3)).
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    const indexRows = await postgresQuery<{ record_key: string }>(
-      "SELECT DISTINCT record_key FROM lexical_search_index WHERE connector_instance_id = $1",
-      [connectorInstanceId]
-    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    t.signal.addEventListener("abort", release, { once: true });
+    void enqueueConnectorInstanceIndexWorkForTests(connectorInstanceId, () => held);
+    try {
+      const outcome = await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "fast ack"));
+      assert.equal(outcome.accepted, true);
+      assert.deepEqual(await indexedKeys(), [], "the index job is still held when ingest acknowledges the record");
+    } finally {
+      release();
+      t.signal.removeEventListener("abort", release);
+      await drainConnectorInstanceIndexWorkForTests();
+    }
     assert.deepEqual(
-      indexRows.rows.map((r) => r.record_key),
+      await indexedKeys(),
       ["k1"],
       "the record converges into the Postgres lexical index without reconcile intervention"
     );
