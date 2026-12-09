@@ -17,6 +17,7 @@ import {
   type WebPushUnavailableCause,
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
+import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button } from "./button.tsx";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -920,7 +921,7 @@ export function WebPushSettings({
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
-      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
+      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <BoundedLoading><p role="status">Checking this device…</p></BoundedLoading> : on ? <>
         <div>
           <p>On for this browser.</p>
           {onAtEarlierAddress ? <p>Turned on at an earlier address</p> : null}
@@ -960,7 +961,9 @@ export function WebPushSettings({
       {unavailable ? (
         <UnavailableNotice cause={unavailable} />
       ) : checking ? (
-        <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        <BoundedLoading>
+          <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
+        </BoundedLoading>
       ) : null}
 
       {!unavailable && !checking && !enabled ? (

@@ -6,7 +6,8 @@
 // the lockfiles, the Node version and the platform; this check covers what the
 // key cannot see: a tree that restored incompletely, workspace links that came
 // back as copies, a stale tree whose installed versions differ from the
-// lockfile, and a native addon that does not load.
+// lockfile, a file lost since the tree was saved (such as a native binary an
+// install step fetched or compiled), and a SQLite addon that does not load.
 //
 // Fail open: any doubt prints `valid=false`, deletes the restored trees, and
 // the workflow runs the full install. The script exits 0 either way.
@@ -14,9 +15,12 @@ import { spawnSync } from "node:child_process"
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -132,6 +136,50 @@ export function treeProblem(root, tree, { smoke = smokeNativeAddon } = {}) {
   return null
 }
 
+// The save step writes this list of every cached file and its size, so a
+// restore can show it lost nothing: install steps fetch or compile files (native
+// binaries, for example) that no lockfile or manifest names.
+export const INSTALLED_FILES = "node_modules/.installed-files.json"
+
+// Every file under the cached paths, with its size; links are not followed.
+export function listInstalledFiles(root, paths = cachePaths(root)) {
+  const files = {}
+  const visit = path => {
+    let stat
+    try {
+      stat = lstatSync(join(root, path))
+    } catch {
+      return
+    }
+    if (stat.isSymbolicLink()) files[path] = "link"
+    else if (stat.isDirectory()) {
+      for (const name of readdirSync(join(root, path))) visit(`${path}/${name}`)
+    } else files[path] = stat.size
+  }
+  for (const path of paths) visit(path)
+  delete files[INSTALLED_FILES]
+  return files
+}
+
+export function writeInstalledFiles(root, paths = cachePaths(root)) {
+  const files = listInstalledFiles(root, paths)
+  writeFileSync(join(root, INSTALLED_FILES), JSON.stringify(files))
+  return files
+}
+
+// Returns the first file the save listed that is gone or changed, or null.
+export function installedFilesProblem(root, paths = cachePaths(root)) {
+  const listPath = join(root, INSTALLED_FILES)
+  if (!existsSync(listPath)) return `${INSTALLED_FILES} is missing`
+  const saved = readJson(listPath)
+  const current = listInstalledFiles(root, paths)
+  for (const [path, entry] of Object.entries(saved)) {
+    if (!(path in current)) return `${path} is missing`
+    if (current[path] !== entry) return `${path} changed since it was saved`
+  }
+  return null
+}
+
 export function verifyInstalledTrees(root, options = {}) {
   const trees = options.trees ?? INSTALLED_TREES
   for (const tree of trees) {
@@ -142,6 +190,8 @@ export function verifyInstalledTrees(root, options = {}) {
       return { valid: false, reason: `${tree}: ${error.message}` }
     }
   }
+  const problem = installedFilesProblem(root, options.paths)
+  if (problem) return { valid: false, reason: problem }
   return { valid: true, reason: "" }
 }
 
@@ -239,6 +289,16 @@ export function printCachePaths({
 if (isMainModule(import.meta.url, process.argv[1])) {
   if (process.argv.includes("--print-cache-paths")) {
     printCachePaths()
+  } else if (process.argv.includes("--discard")) {
+    discardInstalledTrees(dirname(dirname(fileURLToPath(import.meta.url))))
+    console.log("Removed anything a failed restore left in the cached paths.")
+  } else if (process.argv.includes("--write-installed-files")) {
+    const root = dirname(dirname(fileURLToPath(import.meta.url)))
+    const files = writeInstalledFiles(root)
+    console.log(`Listed ${Object.keys(files).length} installed files.`)
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, "written=true\n")
+    }
   } else {
     runVerifyInstalledDependencies()
   }
