@@ -3739,7 +3739,9 @@ export async function renderHostedMcpSourceSelection(
           const filterText = [row.connectorTypeLabel, row.connectionName ?? "", streamPreview]
             .filter(Boolean)
             .join(" ")
-            .toLowerCase();
+            .toLowerCase()
+            // A date's non-breaking space is typed as a plain space.
+            .replace(/\s+/g, " ");
           const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
           return `${serviceHead}
           <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
@@ -4204,7 +4206,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
   filterInput?.addEventListener("input", () => {
     const query = filterInput.value.trim();
-    const needle = query.toLowerCase();
+    const needle = query.toLowerCase().replace(/\\s+/g, " ");
     let shown = 0;
     for (const source of sources) {
       const match = !needle || (source.dataset.filterText || "").includes(needle);

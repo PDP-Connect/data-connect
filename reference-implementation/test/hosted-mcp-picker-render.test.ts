@@ -423,6 +423,29 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   assert.deepEqual(names, ["Account", "added Mar\u00a03", "practice@example.test"]);
 });
 
+test("typing a date-only account label with a plain space still finds it in the filter", async () => {
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
+      { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
+      { ...BINDINGS[GITHUB_ID]![1]!, createdAt: "2026-03-04T12:00:00Z" },
+    ] : [],
+  });
+  const html = await renderPicker(caps);
+  const filterTexts = [...html.matchAll(/data-filter-text="([^"]*)"/g)].map(match => match[1] ?? "");
+  assert.ok(filterTexts.some(text => text.includes("added mar")), "the date-only label is part of what the filter searches");
+  // Run the page's own needle line, so the typed text is read the way the page reads it.
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+  const needleLine = /const needle = (query[^;]*);/.exec(script);
+  assert.ok(needleLine, "the filter script reads the typed text into a needle");
+  const needleOf = new Function("query", `return ${needleLine[1]};`) as (query: string) => string;
+  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+    assert.ok(
+      filterTexts.some(text => text.includes(needleOf(typed))),
+      `typing "${typed}" finds the account added on March 3`,
+    );
+  }
+});
+
 test("a filtered review keeps the account label it had in the picker", async () => {
   const bindings = ["cin_first1234", "cin_second5678", "cin_third9012"].map(connectorInstanceId => ({
     _display: "Work",
