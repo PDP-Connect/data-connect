@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personScopeFromCheckedSubject, type PersonScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
@@ -1079,8 +1080,8 @@ interface WebPushSubscriptionStore {
     opts?: { activeOnly?: boolean; includeEndpoint?: boolean }
   ) => Promise<WebPushSubscriptionRecord[]> | WebPushSubscriptionRecord[];
   listActiveRaw: (ownerSubjectId: string) => Promise<WebPushSubscriptionRawRecord[]> | WebPushSubscriptionRawRecord[];
-  markFailure: (id: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
-  markSuccess: (id: string) => Promise<void> | void;
+  markFailure: (scope: PersonScope, id: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
+  markSuccess: (scope: PersonScope, id: string) => Promise<void> | void;
   revoke: (
     ownerSubjectId: string,
     endpoint: string
@@ -1131,7 +1132,8 @@ async function runWebPushSubscriptionStoreConformance(
     p256dh: "public-key-material",
   });
 
-  await store.markFailure(created.id, "temporary upstream error");
+  const ownerLocalScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+  await store.markFailure(ownerLocalScope, created.id, "temporary upstream error");
   let [visible]: Array<WebPushSubscriptionRecord | undefined> = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, "temporary upstream error");
@@ -1143,14 +1145,14 @@ async function runWebPushSubscriptionStoreConformance(
   assert.deepEqual((await store.list("owner_local"))[0], visible);
   assert.equal((await store.list("owner_other")).length, 2);
 
-  await store.markSuccess(created.id);
+  await store.markSuccess(ownerLocalScope, created.id);
   assert.equal((await store.list("owner_other")).find((row) => row.id === shared.id)?.last_success_at, null);
   [visible] = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, null);
   assert.equal(visible.last_success_at !== null, true);
 
-  await store.markFailure(created.id, "Gone", { revoke: true });
+  await store.markFailure(ownerLocalScope, created.id, "Gone", { revoke: true });
   assert.equal((await store.list("owner_local")).length, 0);
   [visible] = await store.list("owner_local", { activeOnly: false });
   assert.ok(visible);

@@ -940,8 +940,6 @@
     "server/queries/spine/get-run-terminal-event.sql#(file)": 1,
     "server/queries/spine/get-terminal-run-commit-receipt.sql#(file)": 1,
     "server/queries/web-push/delete-all-for-tests.sql#(file)": 1,
-    "server/queries/web-push/mark-failure.sql#(file)": 1,
-    "server/queries/web-push/mark-success.sql#(file)": 1,
     "server/record-live-count-seeding.ts#(module)": 1,
     "server/record-source-checkpoint.ts#readPostgresCheckpoint": 1,
     "server/records.ts#assertConnectorInstanceWritable": 1,
@@ -1320,8 +1318,6 @@
     "server/stores/terminal-run-commit-store.ts#commitLegacyTerminalCollection.withPostgresTransaction(callback)": 1,
     "server/stores/terminal-run-commit-store.ts#commitPostgres.withPostgresTransaction(callback)": 1,
     "server/stores/terminal-run-commit-store.ts#findTerminalRunReceipt": 1,
-    "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.clearForTests": 1,
-    "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.markFailure": 1,
-    "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.markSuccess": 1
+    "server/web-push-notifications.ts#createPostgresWebPushSubscriptionStore.clearForTests": 1
   }
 }

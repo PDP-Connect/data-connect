@@ -12,6 +12,7 @@ import {
   shouldFanoutRenderedVerdict,
 } from "./notification-policy.ts";
 import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import type { DnsLookupAll } from "./ssrf-guard.ts";
 import { createPinnedHttpsAgent, resolveAllowedAddresses } from "./ssrf-guard.ts";
 
@@ -122,8 +123,8 @@ export interface WebPushSubscriptionStore {
   listActiveRaw: (ownerSubjectId: unknown) => RawWebPushSubscription[] | Promise<RawWebPushSubscription[]>;
   isEligibleForDispatch: (record: WebPushDispatchSnapshot & Pick<WebPushSubscriptionRecord, "id">) => boolean | Promise<boolean>;
   completeDispatch: (snapshot: WebPushDispatchSnapshot & Pick<WebPushSubscriptionRecord, "id">, outcome: WebPushDispatchOutcome) => void | Promise<void>;
-  markFailure: (id: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
-  markSuccess: (id: string) => void | Promise<void>;
+  markFailure: (scope: PersonScope, id: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
+  markSuccess: (scope: PersonScope, id: string) => void | Promise<void>;
   revoke: (
     ownerSubjectId: string,
     endpoint: unknown
@@ -455,8 +456,9 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
         if (outcome.revoke) record.revoked_at = timestamp;
       }
     },
-    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
-      const record = [...byEndpoint.values()].find((item) => item.id === id);
+    markFailure(scope: PersonScope, id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      requirePersonScope(scope);
+      const record = [...byEndpoint.values()].find((item) => item.id === id && item.owner_subject_id === scope.personId);
       if (!record) {
         return;
       }
@@ -469,8 +471,9 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       }
       record.updated_at = timestamp;
     },
-    markSuccess(id: string): void {
-      const record = [...byEndpoint.values()].find((item) => item.id === id);
+    markSuccess(scope: PersonScope, id: string): void {
+      requirePersonScope(scope);
+      const record = [...byEndpoint.values()].find((item) => item.id === id && item.owner_subject_id === scope.personId);
       if (!record) {
         return;
       }
@@ -585,7 +588,8 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         snapshot.registration_revision,
       ]);
     },
-    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+    markFailure(scope: PersonScope, id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      requirePersonScope(scope);
       const normalizedId = nonEmptyString(id);
       if (!normalizedId) {
         return;
@@ -598,15 +602,17 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         revoke ? timestamp : null,
         timestamp,
         normalizedId,
+        scope.personId,
       ]);
     },
-    markSuccess(id: string): void {
+    markSuccess(scope: PersonScope, id: string): void {
+      requirePersonScope(scope);
       const normalizedId = nonEmptyString(id);
       if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
-      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedId]);
+      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedId, scope.personId]);
     },
     revoke(ownerSubjectId: string, endpoint: unknown): PublicWebPushSubscription | null {
       const normalizedEndpoint = nonEmptyString(endpoint);
@@ -777,10 +783,12 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       );
     },
     async markFailure(
+      scope: PersonScope,
       id: string,
       reason: string,
       { revoke = false }: WebPushMarkFailureOptions = {}
     ): Promise<void> {
+      requirePersonScope(scope);
       const normalizedId = nonEmptyString(id);
       if (!normalizedId) {
         return;
@@ -793,7 +801,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $3,
              revoked_at = COALESCE($4, revoked_at),
              updated_at = $5
-         WHERE id = $6`,
+         WHERE id = $6
+           AND owner_subject_id = $7`,
         [
           timestamp,
           String(reason || "push_send_failed").slice(0, 240),
@@ -801,10 +810,12 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           revoke ? timestamp : null,
           timestamp,
           normalizedId,
+          scope.personId,
         ]
       );
     },
-    async markSuccess(id: string): Promise<void> {
+    async markSuccess(scope: PersonScope, id: string): Promise<void> {
+      requirePersonScope(scope);
       const normalizedId = nonEmptyString(id);
       if (!normalizedId) {
         return;
@@ -816,8 +827,9 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $2,
              last_failure_reason = NULL,
              updated_at = $3
-         WHERE id = $4`,
-        [timestamp, timestamp, timestamp, normalizedId]
+         WHERE id = $4
+           AND owner_subject_id = $5`,
+        [timestamp, timestamp, timestamp, normalizedId, scope.personId]
       );
     },
     async revoke(ownerSubjectId: string, endpoint: unknown): Promise<PublicWebPushSubscription | null> {

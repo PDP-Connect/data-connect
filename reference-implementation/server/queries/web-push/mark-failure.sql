@@ -6,3 +6,4 @@ SET last_failure_at = ?,
     revoked_at = COALESCE(?, revoked_at),
     updated_at = ?
 WHERE id = ?
+  AND owner_subject_id = ?

@@ -5,3 +5,4 @@ SET last_success_at = ?,
     last_failure_reason = NULL,
     updated_at = ?
 WHERE id = ?
+  AND owner_subject_id = ?
