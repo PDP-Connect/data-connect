@@ -22,7 +22,7 @@ const INVALID_DURATION_ERROR =
 
 test("a shard log yields seconds for each file with a header and a timing line", () => {
   const log = [
-    `﻿${stamp} PDPP_TEST_FILE_WORKERS {"availableCpus":4,"workers":4,"selectedFiles":3}`,
+    `\uFEFF${stamp} PDPP_TEST_FILE_WORKERS {"availableCpus":4,"workers":4,"selectedFiles":3}`,
     `${stamp} `,
     `${stamp} ==> test/a.test.ts`,
     `${stamp} PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass"}`,

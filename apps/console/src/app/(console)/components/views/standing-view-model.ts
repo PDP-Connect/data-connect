@@ -7,7 +7,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity, requestIdentityUnreadable } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -91,6 +91,12 @@ export type HomeReads = {
     sources: RefConnectorSummary[];
   };
   serverUnreachable?: boolean;
+  /**
+   * The Server checks headline for this server, read by the page when Home's
+   * empty state would otherwise say nothing needs the person. Null or absent
+   * is unknown: it is never read as ready.
+   */
+  serverChecksHeadline?: string | null;
 } & (
   | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
   | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
@@ -202,6 +208,8 @@ export interface HomeData {
   recordPlaceholderRows: number;
   summaryError: boolean;
   serverUnreachable?: boolean;
+  /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. */
+  serverChecksHeadline?: string | null;
   reloadHref: string;
   sourcesHref: string;
   showMoreSources: boolean;
@@ -222,6 +230,10 @@ export type HomeInputs = HomeReads & {
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
+  /** Whether an update is ready for a connector; read only when a source's stop needs one. */
+  updateReadyFor?: (connectorId: string) => boolean | undefined;
+  /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
+  viewerCanUpdateConnectors?: boolean;
   /** The person's own zone from the request (named zone, else offset), for every time Home words. Left out: the clock's zone, else the offset. */
   zone?: PersonZone;
 };
@@ -275,7 +287,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -286,7 +298,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone }),
+    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
   }));
 }
 
@@ -302,7 +314,7 @@ function approvalRow(
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
-  const identity = pendingClientIdentity(name, approval.client);
+  const identity = pendingClientIdentity(name, approval.client, requestIdentityUnreadable(approval));
   return {
     actionHref: review,
     actionLabel: "Review",
@@ -404,12 +416,14 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
   const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
+    // Only a name an app really gave: a stand-in made from its address is never carried to a request.
+    if (app.nameGiven === false) continue;
     for (const id of app.clientIds) {
       knownNames.set(id, app.name);
     }
@@ -587,6 +601,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     subtitle,
     summaryError,
     serverUnreachable: input.serverUnreachable,
+    serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
           ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),

@@ -93,9 +93,10 @@ export type SceneStep =
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
    * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
-   * accounts of this service added earlier in the scene.
+   * accounts of this service added earlier in the scene. A new registration defaults to a local return;
+   * choose a web return to exercise an ordinary app. The fixture never visits the return address.
    */
-  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string; readonly returnTarget?: "web" } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
@@ -145,6 +146,25 @@ export type SceneStep =
   /** A real owner action through the owner API. */
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
+   * The admin chooses their own sign-in name: the check before a first invitation
+   * (`POST /owner/people/first-invite`). Needed before any `invite` step.
+   */
+  | { readonly adminSignInName: string }
+  /** The admin makes an invitation (`POST /owner/people/invites`). `{invite:<as>}` in a page path is its token. */
+  | { readonly invite: { readonly as: string; readonly name: string } }
+  /**
+   * The invited person opens the link signed out and joins with a password (`/owner/invite/accept`).
+   * The person is named by the invitation's `as` in later steps and in a page's `signedInAs`.
+   */
+  | { readonly accept: { readonly invite: string; readonly signInName: string; readonly password: string; readonly name?: string } }
+  /** The admin pauses or removes a person (`POST /owner/people/:id/access`). */
+  | { readonly personAccess: { readonly person: string; readonly action: "pause" | "remove" } }
+  /**
+   * Later steps act as this person, in their own browser, until the next `actAs`. "admin" returns
+   * to the admin. Data a person adds is theirs.
+   */
+  | { readonly actAs: string }
+  /**
    * A direct write for a state no owner or runtime path reaches. Marks the
    * scene `seededBy: "store"`. Runs inside the server's storage, after the
    * steps before it.
@@ -160,7 +180,7 @@ export const missingBackgroundReachability = {
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
-   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}` and `{date}` (the scene's day, YYYY-MM-DD)
+   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}`, `{invite:<as>}` (an invitation's token) and `{date}` (the scene's day, YYYY-MM-DD)
    * placeholders.
    */
   readonly path: string
@@ -207,8 +227,21 @@ export interface ScenePage {
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
-  /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio" | "textbox"; readonly name: string; /** Type this into the control instead of clicking it. */ readonly fill?: string }[]
+  /**
+   * Click through to a review, change the selection, open a fold, or type into a field before the photograph,
+   * in order. `{password}` in text typed by label is the admin's password.
+   */
+  readonly actions?: readonly (
+    | { readonly role: "button" | "checkbox" | "link" | "menuitem" | "radio" | "textbox"; readonly name: string; /** Match the whole name (the default for a button or menu item) or part of it. */ readonly exact?: boolean; /** Type this into the control instead of clicking it. */ readonly fill?: string }
+    /** Type `text` into the field found by this label. */
+    | { readonly fill: string; readonly text: string }
+    /** Open the closed fold (`<details>`) whose summary says this. */
+    | { readonly open: string }
+  )[]
+  /** Photograph signed in as this person (an `accept` step's invitation `as`). Default: the admin. */
+  readonly signedInAs?: string
+  /** Photograph signed out, in a browser that never signed in. */
+  readonly signedOut?: true
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
   /** Copy the setup command and pair the collector, then optionally upload the practice records. */
@@ -271,6 +304,11 @@ export interface Scene {
   readonly dials?: Readonly<Record<string, string>>
   readonly steps: readonly SceneStep[]
   readonly pages: readonly ScenePage[]
+  /**
+   * The scene cannot put its page in the state the page is for: what the app or the world lacks. The scene
+   * still runs and its pictures show what it reaches; the reason is in the manifest.
+   */
+  readonly notReached?: string
 }
 
 export function defineScene<const T extends Scene>(scene: T): T {

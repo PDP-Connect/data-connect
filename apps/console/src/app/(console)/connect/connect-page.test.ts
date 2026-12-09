@@ -216,21 +216,21 @@ test("Claude Code shows only the command with adjacent transport dashes", () => 
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.ok(render({ ...props, appId: "other" }).includes(`>${address}</code>`));
 });
-const NO_QUESTION = /What did I order most recently|>Copy</;
-const NO_APPROVAL = /What did I order most recently|can read your data now/;
-test("connected questions need held kinds and an approval from this page's wait", () => {
+const NO_QUESTION = /What’s new in my orders|>Copy</;
+const NO_APPROVAL = /What’s new in my orders|can read your data now/;
+test("connected questions need eligible suggestions and an approval from this page's wait", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", clientIds: ["client-1"] };
   assert.match(
-    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"], waited: ["client-1"] }),
-    /What did I order most recently/
+    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"], waited: ["client-1"] }),
+    /What’s new in my orders/
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", waited: ["client-1"] }),
     NO_QUESTION
   );
   assert.doesNotMatch(
-    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] }),
+    render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"] }),
     NO_APPROVAL
   );
 });
@@ -274,6 +274,20 @@ test("a verified pending request shows the verified address and offers setup ste
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.match(html, /Show setup steps/);
   assert.doesNotMatch(html, /data-state="done"/);
+});
+
+test("a pending request whose own details could not be read says so, and never says 'Says it is' about it", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ name: "notes.example", nameGiven: false, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
+  assert.match(html, /Could not check who is asking\./);
+  assert.doesNotMatch(html, /Says it is|verified at/);
+  assert.match(html, /href="\/apps\/approvals\/request-1"/);
+});
+
+test("a verified pending request names its return address apart from the address DataConnect checked", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ place: "elsewhere.example", verified: true, verifiedHost: "chatgpt.com" })], appId: "chatgpt" });
+  assert.match(html, /ChatGPT · verified at chatgpt\.com/);
+  assert.match(html, /After you approve, you go back to elsewhere\.example\./);
+  assert.doesNotMatch(html, /verified at elsewhere/);
 });
 
 test("a request is shown as it describes itself, not matched to the chosen assistant", () => {
@@ -353,7 +367,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
 test("an unrelated unverified same-name grant leaves the assistant setup entry point visible", () => {
   const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", hrefId: "unrelated-grant", place: "unrelated.example", verified: false };
-  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] });
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", questions: ["What’s new in my orders?"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /aria-label="Server address"/);
   assert.ok(!html.includes("This page will show what it reads"));
@@ -374,7 +388,7 @@ const approvedProps = {
   apps: [access],
   appId: assistant.id,
   waited: access.clientIds,
-  heldKinds: ["orders"],
+  questions: ["What’s new in my orders?"],
 };
 const now = Date.parse("2026-12-01T12:00:00Z");
 const records = Array.from({ length: 9 }, (_, index) => ({
@@ -391,7 +405,7 @@ const records = Array.from({ length: 9 }, (_, index) => ({
 test("approved setup offers a question to copy and keeps its access link", () => {
   const html = render(approvedProps);
   assert.ok(html.includes("Test Assistant can read your data now"));
-  assert.ok(html.includes("Ask it one of these. This page will show what it reads."));
+  assert.ok(html.includes("Try asking"));
   assert.ok(html.includes(">Copy<"));
   assert.ok(html.includes("What it can read"));
   assert.ok(!["just read your data", ">Done<"].some(value => html.includes(value)));

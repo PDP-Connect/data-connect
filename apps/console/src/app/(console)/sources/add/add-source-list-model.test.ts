@@ -187,8 +187,8 @@ test("a fresh Add page offers published sign-in, key, file and collector setup, 
     const addable = offered.includes(entry.connectorKey);
     assert.equal(isConnectableEntry(entry, state, false), addable, entry.connectorKey);
     const card = sourceSetupCardModel(entry, state, false);
-    assert.equal(card.packageNeedsInstall, addable, entry.connectorKey);
-    assert.equal(card.setupAction, null, entry.connectorKey);
+    assert.equal(card.state === "needs_install", addable, entry.connectorKey);
+    assert.notEqual(card.state, "ready", entry.connectorKey);
   }
   assert.ok(model.blocked.find((row) => row.connectorKey === "browser-unavailable")?.block?.message.includes("can't open the browser"));
 
@@ -256,8 +256,7 @@ test("a fresh signed file source offers import and waits for the installed setup
   });
   assert.deepEqual(model.rows[0]?.action, { href: "/data-sources/add/archive", label: "Import a file" });
   const card = sourceSetupCardModel(entry, lifecycle, false);
-  assert.equal(card.packageNeedsInstall, true);
-  assert.equal(card.setupAction, null, "install before opening a form that needs the full declaration");
+  assert.equal(card.state, "needs_install", "install before opening a form that needs the full declaration");
   assert.equal(isConnectableEntry({ ...entry, registrationStatus: "registered" }, lifecycle, false), false);
   assert.equal(isConnectableEntry(entry, { ...lifecycle, catalog: null }, false), false);
   assert.equal(isConnectableEntry(entry, {

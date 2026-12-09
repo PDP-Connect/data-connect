@@ -495,8 +495,10 @@ for (const ci of [false, true]) {
 }
 
 // Under --test-isolation=none a test can write lines shaped like reporter
-// events. A forged unexplained skip and a malformed event are accounting errors
-// whose message would carry the forged text; the error prints only the kind.
+// events to stdout. Accounting comes only from the canonical reporter's
+// dedicated pipe and ordinary stdout is diagnostic, so a forged unexplained
+// skip and a malformed event are ignored: neither is counted, neither is an
+// accounting error, and neither reaches the accounting result.
 const FORGED_SKIP =
   'PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"SYNTHETIC_FORGED_SECRET","skip":true}}';
 for (const [kind, line] of [
@@ -504,7 +506,7 @@ for (const [kind, line] of [
   ["malformed-events", "PDPP_TEST_ACCOUNTING_EVENT invalid-SYNTHETIC_FORGED_SECRET"],
 ] as const) {
   for (const ci of [false, true]) {
-    test(`a forged ${kind} event prints only the error kind (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
+    test(`a forged ${kind} event on stdout is ignored (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
       const scratch = await makeScratch();
       const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
       try {
@@ -526,10 +528,24 @@ for (const [kind, line] of [
           }
         );
         const shown = `${stdout}\n${stderr}`;
-        assert.notEqual(code, 0, shown);
-        assert.doesNotMatch(stderr, /SYNTHETIC_FORGED_SECRET/, `the error prints no forged text\n${stderr}`);
-        assert.match(stderr, new RegExp(`accounting error in \\S*forged\\.test\\.mjs: ${kind}`), shown);
-        assert.equal(accountingCounts(stdout, shown).failed_files, 1);
+        assert.equal(code, 0, shown);
+        assert.doesNotMatch(stderr, /SYNTHETIC_FORGED_SECRET/, `stderr prints no forged text\n${stderr}`);
+        assert.doesNotMatch(stderr, /accounting error/, shown);
+        const resultLine = stdout.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
+        assert.ok(resultLine, `no accounting result line\n${shown}`);
+        assert.doesNotMatch(resultLine, /SYNTHETIC_FORGED_SECRET/, "the forged line does not reach the accounting result");
+        const counts = accountingCounts(stdout, shown);
+        assert.deepEqual(
+          {
+            completed_files: counts.completed_files,
+            failed: counts.failed,
+            failed_files: counts.failed_files,
+            passed: counts.passed,
+            skipped: counts.skipped,
+          },
+          { completed_files: 1, failed: 0, failed_files: 0, passed: 1, skipped: 0 },
+          shown
+        );
       } finally {
         await rm(scratch, { force: true, recursive: true });
         await rm(stateHome, { force: true, recursive: true });
@@ -538,10 +554,70 @@ for (const [kind, line] of [
   }
 }
 
-// A reporter can record a failure for a child that still exits 0 (node --test
-// exits 0 when only a todo test fails). The gate goes red for it, and the file
-// must count as failed.
+// A recorded failure for a child that still exits 0 must fail the gate and
+// count as a failed file. The flip has to arrive on the canonical pipe: a
+// custom --test-reporter is not the canonical reporter, so the runner
+// allocates no accounting pipe for it (the next test). Under
+// --test-isolation=none the fixture shares the process and descriptor with
+// the canonical reporter, which writes its events to ACCOUNTING_REPORTER_FD
+// (see test-accounting/node-reporter-pipe.ts); writing the flipped terminal
+// event to that descriptor drives the same path.
 test("a file whose child exits 0 but whose summary records a failure counts as a failed file", async () => {
+  const scratch = await makeScratch();
+  const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
+  try {
+    await writeFile(
+      join(scratch, "flipped.test.mjs"),
+      [
+        'import { writeSync } from "node:fs";',
+        'import test from "node:test";',
+        'import { ACCOUNTING_REPORTER_FD } from "../child-process-output.ts";',
+        'test("flipped pass", () => {',
+        "  writeSync(",
+        "    ACCOUNTING_REPORTER_FD,",
+        '    \'PDPP_TEST_ACCOUNTING_EVENT {"type":"test:fail","details":{"type":"test","name":"flipped pass"}}\\n\'',
+        "  );",
+        "});",
+      ].join("\n")
+    );
+    const authorityPath = await writeAuthority(scratch, ["flipped.test.mjs"], "silent");
+    const { code, stderr, stdout } = await runRunner(
+      ["--accounting-authority", authorityPath, "--test-isolation=none"],
+      {
+        ...process.env,
+        CI: undefined,
+        NODE_TEST_CONTEXT: undefined,
+        PDPP_TEST_CONCURRENCY: "1",
+        PDPP_TEST_PROFILE: "memory-default",
+        PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
+        XDG_STATE_HOME: stateHome,
+      }
+    );
+    const shown = `${stdout}\n${stderr}`;
+    assert.notEqual(code, 0, shown);
+    assert.match(stderr, /recorded failure events although the test process exited 0/);
+    const counts = accountingCounts(stdout, shown);
+    assert.deepEqual(
+      {
+        completed_files: counts.completed_files,
+        failed: counts.failed,
+        failed_files: counts.failed_files,
+        passed: counts.passed,
+      },
+      { completed_files: 1, failed: 1, failed_files: 1, passed: 1 },
+      shown
+    );
+  } finally {
+    await rm(scratch, { force: true, recursive: true });
+    await rm(stateHome, { force: true, recursive: true });
+  }
+});
+
+// A custom reporter writes to ordinary stdout, which is diagnostic only: it
+// cannot produce a canonical receipt, even when it flips a pass to a fail.
+// The run fails closed with a malformed-events accounting error instead of
+// counting the flipped failure.
+test("a custom non-canonical reporter fails closed with malformed-events", async () => {
   const scratch = await makeScratch();
   const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
   try {
@@ -573,11 +649,18 @@ test("a file whose child exits 0 but whose summary records a failure counts as a
     );
     const shown = `${stdout}\n${stderr}`;
     assert.notEqual(code, 0, shown);
-    assert.match(stderr, /recorded failure events although the test process exited 0/);
+    assert.match(stderr, /test accounting error: malformed-events/, shown);
+    assert.match(stderr, /accounting error in \S*flipped\.test\.mjs: malformed-events/, shown);
+    assert.doesNotMatch(stderr, /recorded failure events although the test process exited 0/, shown);
     const counts = accountingCounts(stdout, shown);
     assert.deepEqual(
-      { completed_files: counts.completed_files, failed: counts.failed, failed_files: counts.failed_files },
-      { completed_files: 1, failed: 1, failed_files: 1 },
+      {
+        completed_files: counts.completed_files,
+        failed: counts.failed,
+        failed_files: counts.failed_files,
+        passed: counts.passed,
+      },
+      { completed_files: 1, failed: 0, failed_files: 1, passed: 0 },
       shown
     );
   } finally {

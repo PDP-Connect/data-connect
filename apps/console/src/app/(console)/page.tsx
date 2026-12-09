@@ -4,7 +4,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { ConnectorMark } from "./components/connector-mark.tsx";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
@@ -44,9 +44,14 @@ import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
+import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
+import { personMayChangeInstall } from "./settings/owner-sessions-data.ts";
+import { withDistinctMarks } from "./lib/resolve-connector-icon.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { extractReadinessInputs } from "./components/deployment-readiness-rows.ts";
+import { observedServerAddress, serverReadinessHeadline } from "./deployment/plain-checks.ts";
 import { todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
@@ -203,6 +208,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       hrefs: HREFS,
       now,
       reloadHref: reloadHref(params),
+      updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })),
+      viewerCanUpdateConnectors: await personMayChangeInstall(),
     },
   };
 }
@@ -237,7 +244,7 @@ async function HomeApps({ apps, inputs, language, zone, offset, clock }: { apps:
 async function HomeOfferedSources() {
   const offered = await safeRead(
     "offered_sources",
-    async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.slice(0, 5),
+    async () => withDistinctMarks(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows, 5),
     [],
   );
   if (offered.value.length === 0) { return null; }
@@ -321,6 +328,20 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock, per
   return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock, person })}</>;
 }
 
+/**
+ * The Server checks headline, read only when Home's empty state would say
+ * nothing needs the person. A failed diagnostics read is unknown, not ready:
+ * the caller leaves the headline null and Home uses the checking words.
+ */
+async function readServerChecksHeadline(language: string): Promise<string | null> {
+  const result = await safeRead("server_checks", () => liveDashboardDataSource.getDeploymentDiagnostics(), null);
+  if (result.issue !== null || result.value === null) return null;
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
+  const address = observedServerAddress(requestHeaders.get("x-forwarded-proto"), host);
+  return serverReadinessHeadline(extractReadinessInputs(result.value), address, language);
+}
+
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   contextRead: Promise<HomeContext>;
   timeline: Promise<HomeTimeline>;
@@ -348,6 +369,13 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   });
   // Setup words the first step for someone invited to a server another person runs. Unknown reads as not invited.
   const invited = setup && await readIsInvitedPerson("/").catch((error: unknown) => { rethrowControlFlow(error); return false; });
+  // The empty state says nothing needs the person only when the server checks
+  // pass, so read that headline before drawing it. Other Home states make no
+  // readiness claim and do not pay for the diagnostics read.
+  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible) {
+    inputs = { ...inputs, serverChecksHeadline: await readServerChecksHeadline(language) };
+    data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
+  }
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;

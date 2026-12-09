@@ -12,16 +12,24 @@
 import { useState } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "../settings/copy-text.ts";
 
+export function useCopyFeedback(value: string) {
+  const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
+  return {
+    buttonLabel: outcome === "copied" ? "Copied" : "Copy",
+    failure: outcome ? copyFailureLine(outcome) : null,
+    copy: async () => setOutcome(await copyText(value)),
+  };
+}
+
 /** `label` names the value ("Server address"); the button is "Copy server address" to a screen reader. */
 export function CopyField({ value, label }: { value: string; label: string }) {
-  const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
-  const failure = outcome ? copyFailureLine(outcome) : null;
+  const { buttonLabel, failure, copy } = useCopyFeedback(value);
   return (
     <span className="rr-g-copywrap">
       <span className="rr-g-copy">
         <code aria-label={label} className="rr-g-copy__value">{value}</code>
-        <button aria-label={`Copy ${label.toLowerCase()}`} className="rr-g-copy__button" onClick={() => void copyText(value).then(setOutcome)} type="button">
-          {outcome === "copied" ? "Copied" : "Copy"}
+        <button aria-label={`Copy ${label.toLowerCase()}`} className="rr-g-copy__button" onClick={() => void copy()} type="button">
+          {buttonLabel}
         </button>
       </span>
       {failure ? (
