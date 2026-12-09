@@ -49,7 +49,7 @@ for (const demo of settingsPracticeNames) {
     assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+    else assert.match(text, /Off|On|Turn on|Turning on|Needs you|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
     if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }
     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }

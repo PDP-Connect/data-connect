@@ -123,6 +123,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
+
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
       assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so they may be able to get at what it stores/);

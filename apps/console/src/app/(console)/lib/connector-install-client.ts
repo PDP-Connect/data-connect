@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Server-only client for the owner connector-install route family.
  *
@@ -118,9 +121,11 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   return response.json();
 }
 
+const MALFORMED_ENTRIES = { one: "malformed entry", other: "malformed entries" };
+
 function warnSkippedCatalogEntries(skipped: number): void {
   if (skipped > 0) {
-    console.warn(`connector install catalog: skipped ${skipped} malformed entr${skipped === 1 ? "y" : "ies"}`);
+    console.warn(`connector install catalog: skipped ${countWords(skipped, MALFORMED_ENTRIES, DEFAULT_LANGUAGE)}`);
   }
 }
 
@@ -152,7 +157,7 @@ async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]
   // status read stays all-or-nothing.
   if (parsed.skipped > 0) {
     throw new ConnectorInstallContractError(
-      `connector install status: ${parsed.skipped} malformed entr${parsed.skipped === 1 ? "y" : "ies"}; installed state is unknown.`
+      `connector install status: ${countWords(parsed.skipped, MALFORMED_ENTRIES, DEFAULT_LANGUAGE)}; installed state is unknown.`
     );
   }
   return { entries: [...parsed.data], skipped: 0 };

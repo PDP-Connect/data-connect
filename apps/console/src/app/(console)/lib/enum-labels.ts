@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
+
 /**
  * The one map from a stored value (a status, a mode, a kind of actor) to the
  * capitalised label a person reads. The technical pages show the label, with
@@ -41,7 +43,7 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // How loudly a health line speaks
   calm: "Nothing to do",
   advisory: "Worth a look",
-  attention: "Needs you",
+  attention: NEEDS_YOU,
   // Who did something
   authorization_server: "DataConnect sign-in and access",
   client: "An app",

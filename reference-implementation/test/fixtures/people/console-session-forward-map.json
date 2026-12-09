@@ -536,6 +536,7 @@
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject"
 		],
 		"console action consent/page.tsx#acceptAction": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -547,6 +548,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console action consent/page.tsx#acceptDemoAction": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -558,6 +560,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console action consent/page.tsx#demoForm": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -569,6 +572,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console action consent/page.tsx#rejectAction": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -580,6 +584,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console action consent/page.tsx#rejectDemoAction": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -877,6 +882,7 @@
 			"AS PUT /_ref/connectors/:connectorId/schedule"
 		],
 		"console page /consent": [
+			"AS GET /_ref/connector-manifests",
 			"AS GET /consent",
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
@@ -1800,22 +1806,27 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)"
 		],
 		"console action consent/page.tsx#acceptAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
 		"console action consent/page.tsx#acceptDemoAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
 		"console action consent/page.tsx#demoForm": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
 		"console action consent/page.tsx#rejectAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
 		"console action consent/page.tsx#rejectDemoAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
@@ -1936,6 +1947,7 @@
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /consent": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
@@ -2647,26 +2659,31 @@
 		],
 		"console action consent/page.tsx#acceptAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#acceptDemoAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#demoForm": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#rejectAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],
 		"console action consent/page.tsx#rejectDemoAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],
@@ -2798,6 +2815,7 @@
 		],
 		"console page /consent": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/consent/actions.ts#postChallenge@1",
 			"app/consent/page.tsx#loadChallenge@1"
 		],

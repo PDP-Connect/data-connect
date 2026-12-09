@@ -1,3 +1,4 @@
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
@@ -26,12 +27,13 @@ import { SignInHelpNotice } from "./settings/sign-in-help/sign-in-help-notice.ts
 import { noticeSentence } from "./settings/sign-in-help/sign-in-help-words.ts";
 import { personDate } from "./history/day-cut.ts";
 import { readPersonDateSettings } from "./history/server-day.ts";
-import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
+import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
+  TODAY_CHOICES_UNAVAILABLE,
   homeHasVisibleSource,
   homeActivityApps,
   homeSummaryFeedback,
@@ -159,7 +161,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
         loadHomeSourcePages(pageState, (opts) =>
           ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
-      { kind: "error" as const, message: "Could not load this page." },
+      { kind: "error" as const, message: COULD_NOT_LOAD_PAGE },
     ),
   ]);
 
@@ -262,7 +264,7 @@ function HomePending() {
   return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
     <div className="rr-g-split">
       <div className="rr-g-split__lead">
-        <RowGroup label="Needs you"><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
+        <RowGroup label={NEEDS_YOU}><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
         <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
       </div>
       <div className="rr-g-split__aside">
@@ -292,7 +294,7 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
 }) {
   const [read, language] = await Promise.all([records, readPersonLanguage()]);
   if (read.kind === "choices-unavailable") {
-    return <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup>;
+    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup>;
   }
   return <HomeRecentRecords read={read} sources={sources} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts"
@@ -109,13 +110,13 @@ export function OwnerPasswordSetting({
         : await requestOwnerPasswordWindowAction()
       if (!result.ok) {
         setMessage(
-          "Could not open the password window. Try again."
+          PASSWORD_WINDOW_FAILED
         )
         return
       }
     } catch {
       setMessage(
-        "Could not open the password window. Try again."
+        PASSWORD_WINDOW_FAILED
       )
     } finally {
       setBusy(false)

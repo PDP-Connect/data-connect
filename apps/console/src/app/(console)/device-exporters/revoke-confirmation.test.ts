@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 test("collector removal confirms its effect and preserves the server confirmation", async () => {
   const [list, action] = await Promise.all([readFile(new URL("collector-list.tsx", import.meta.url), "utf8"), readFile(new URL("actions.ts", import.meta.url), "utf8")]);
-  assert.match(list, /Your saved records stay/);
+  assert.match(list, /recordsKept\(/);
   assert.match(list, /role="alertdialog"/);
   assert.match(list, /name="confirm_revoke"\s+type="hidden"\s+value="yes"/);
   assert.match(action, /formData.get\("confirm_revoke"\) !== "yes"/);

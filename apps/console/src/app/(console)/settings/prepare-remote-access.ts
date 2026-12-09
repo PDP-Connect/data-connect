@@ -13,6 +13,9 @@ import type {
   projectDraft,
   projectInventory,
 } from "pdpp-reference-implementation/reachability-projection";
+import { joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
@@ -343,7 +346,7 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const oneOf = (...choices: string[]) => (value: unknown): value is string =>
   typeof value === "string" && choices.includes(value);
-const listOf = (item: (value: unknown) => boolean) => (value: unknown): value is unknown[] =>
+const listOf = <T>(item: (value: unknown) => value is T) => (value: unknown): value is T[] =>
   Array.isArray(value) && value.every(item);
 
 /**
@@ -351,13 +354,13 @@ const listOf = (item: (value: unknown) => boolean) => (value: unknown): value is
  * or identified as metadata. The unclassified remainder is still available to the generic text walker.
  * Invalid known values open Details even if they happen to look like machine words.
  */
-export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; remaining: unknown; unread: boolean } {
+export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGUAGE): { lines: FactLine[]; remaining: unknown; unread: boolean } {
   const consent = candidate.consent;
   const original = consent?.disclosures;
   const rest: Record<string, unknown> = isDisclosureRecord(original) ? { ...original } : {};
   let unread = original != null && !isDisclosureRecord(original);
   const lines: FactLine[] = [
-    { kind: "access", text: "People who open the address must sign in with your password. Apps also need your permission." },
+    { kind: "access", text: REMOTE_ACCESS_SIGN_IN_NOTICE },
   ];
 
   function take<T>(parent: Record<string, unknown>, key: string, valid: (value: unknown) => value is T): T | undefined {
@@ -413,9 +416,9 @@ export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; re
     }, "traffic");
     const readers = take(traffic, "readers", listOf(isText));
     // Named here, above the button: Details sits below it unless something is unreadable.
-    if (readers?.length) lines.push({ kind: "traffic", text: `These can read your traffic: ${readers.join(", ")}.` });
+    if (readers?.length) lines.push({ kind: "traffic", text: `These can read your traffic: ${joinList(readers, language)}.` });
     const metadata = take(traffic, "metadataVisibleTo", listOf(isText));
-    if (metadata?.length) lines.push({ kind: "traffic", text: `These can see when and how much you connect: ${metadata.join(", ")}.` });
+    if (metadata?.length) lines.push({ kind: "traffic", text: `These can see when and how much you connect: ${joinList(metadata, language)}.` });
     // Reference to supporting evidence, not a statement about the connection.
     take(traffic, "evidenceRef", (v): v is string | null => v === null || typeof v === "string");
   });
@@ -478,7 +481,7 @@ export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; re
 }
 
 /** The deal kind's fragments joined into the one line the card shows: the cost sentence, then one sentence from the rest. */
-function joinDealFragments(fragments: string[]): string {
+function joinDealFragments(fragments: string[], language: string): string {
   const parts = fragments.map((text) => text.trim()).filter((text) => text !== "");
   const [head, second, ...more] = parts;
   if (head === undefined) return "";
@@ -493,9 +496,7 @@ function joinDealFragments(fragments: string[]): string {
     return first ? bare : `${bare.charAt(0).toLowerCase()}${bare.slice(1)}`;
   };
   const clauses = [clause(second, true), ...more.map((text) => clause(text, false))];
-  const last = clauses.pop();
-  if (last === undefined) return headSentence;
-  return `${headSentence} ${clauses.length > 0 ? `${clauses.join(", ")} and ${last}` : last}.`;
+  return `${headSentence} ${joinList(clauses, language)}.`;
 }
 
 const factKindOrder: FactKind[] = ["access", "traffic", "deal"];
@@ -507,7 +508,7 @@ const factKindOrder: FactKind[] = ["access", "traffic", "deal"];
  * deal kind joins all of its fragments into one sentence. Null when a kind has
  * no line, so the caller keeps every line above the button (fail closed).
  */
-export function shortFactLines(lines: FactLine[]): { shown: FactLine[]; rest: FactLine[] } | null {
+export function shortFactLines(lines: FactLine[], language = DEFAULT_LANGUAGE): { shown: FactLine[]; rest: FactLine[] } | null {
   const shown: FactLine[] = [];
   const used = new Set<FactLine>();
   for (const kind of factKindOrder) {
@@ -515,7 +516,7 @@ export function shortFactLines(lines: FactLine[]): { shown: FactLine[]; rest: Fa
     const first = ofKind[0];
     if (first === undefined) return null;
     if (kind === "deal") {
-      shown.push({ kind, text: joinDealFragments(ofKind.map((line) => line.text)) });
+      shown.push({ kind, text: joinDealFragments(ofKind.map((line) => line.text), language) });
       for (const line of ofKind) used.add(line);
       continue;
     }

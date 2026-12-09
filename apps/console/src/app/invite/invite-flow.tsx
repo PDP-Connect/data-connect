@@ -3,6 +3,7 @@
 
 "use client";
 
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
@@ -474,9 +475,9 @@ export function InviteFlow() {
                 <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
-                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                  <Button tone="filled" type="submit">
                     Continue with {provider.label}
-                  </button>
+                  </Button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">
                   Set a password
@@ -502,7 +503,7 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Set a password">
+        <TaskPage title="Your name and password">
           <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
         </TaskPage>
       );

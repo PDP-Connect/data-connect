@@ -58,6 +58,9 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 /** Commit a terminal record for a run registered at its start, as the runtime does before its scan. */
 async function commitRegisteredTerminalRun(input: Parameters<typeof commitTerminalRun>[0]) {
@@ -392,7 +395,7 @@ async function ownerConnectionRow(journey: Journey): Promise<OwnerConnectionRow>
   // The owner routes read a summary read model that the server refreshes from
   // dirty evidence in the background. Refresh it here, as the projection oracle
   // does, so the read reflects the run just made.
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${journey.asUrl}/_ref/connectors?limit=100`, { headers: { Cookie: journey.cookie } });
   assert.equal(list.status, 200, JSON.stringify(list.body));
   const rows = (list.body?.data ?? []) as Record<string, unknown>[];
@@ -610,8 +613,8 @@ async function boundaryProjection(): Promise<{
   reported: Record<string, boolean>;
   reportedCollected: boolean;
 }> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
-  const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === connectorInstanceId);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the boundary connection is projected");
   return {
     asOf: (summary.coverage_as_of as Record<string, unknown> | null) ?? null,

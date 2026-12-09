@@ -32,8 +32,8 @@ test("a verified route reads On with where it works", () => {
 test("a route being started reads Turning on", () => {
   assert.equal(remoteAccessWords(state([route({ routeState: "applying", verification: { status: "unverified", vantage: "public", observedAt: null } })], "applying")), "Turning on")
 })
-test("a lost route reads Needs your action", () => {
-  assert.equal(remoteAccessWords(state([route({ state: "lost" })])), "Needs your action")
+test("a lost route reads Needs you", () => {
+  assert.equal(remoteAccessWords(state([route({ state: "lost" })])), "Needs you")
 })
 test("a route the owner turned off reads Off", () => {
   assert.equal(remoteAccessWords(state([route({ state: "released", cleanup: { state: "confirmed" }, stopRequested: true })], null)), "Off")
@@ -66,7 +66,7 @@ test("a Settings row with attention carries the attention state mark", async () 
   const React = await import("react"); const { createElement } = React; (globalThis as { React?: unknown }).React = React
   const { Row } = await import("../components/row.tsx")
   const { StateMark } = await import("../components/state-mark.tsx")
-  const html = renderToStaticMarkup(createElement(Row, { href: "/x", name: "Remote access", second: createElement(StateMark, { children: "Needs your action", tone: "attention" }) }))
+  const html = renderToStaticMarkup(createElement(Row, { href: "/x", name: "Remote access", second: createElement(StateMark, { children: "Needs you", tone: "attention" }) }))
   assert.match(html, /data-tone="attention"/)
   assert.match(html, /rr-g-state__dot/)
   assert.doesNotMatch(html, />\s*!\s/)

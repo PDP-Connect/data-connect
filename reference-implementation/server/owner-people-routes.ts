@@ -64,7 +64,7 @@ import {
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
-import { listPeopleRetainedBytes, readServerStoredBytes } from "./retained-size-read-model.ts";
+import { listPeopleRetainedBytes, listPersonRetainedBytes, readServerStoredBytes } from "./retained-size-read-model.ts";
 import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
@@ -562,7 +562,7 @@ ${elsewhere}
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
-			listPeopleRetainedBytes(rosterScope),
+			rosterScope.kind === "system" ? listPeopleRetainedBytes(rosterScope) : listPersonRetainedBytes(rosterScope),
 			// The server's total covers everyone's data, so only the signed-in administrator's install-wide roster
 			// carries it. With sign-in off the read is the open administrator's own, and the total is not sent.
 			rosterScope.kind === "system" ? readServerStoredBytes(rosterScope) : undefined,
