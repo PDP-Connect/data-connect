@@ -9,7 +9,7 @@ import {
   dayAtTime, formatReadDate as writeReadDate, formatReadDateTime as writeReadDateTime,
   formatReadDayHeading as writeReadDayHeading, formatReadTime as writeReadTime,
   isCalendarDay, isCivilDateTime, isValidPersonZone, personDate as writeDate, personDateTime as writeDateTime,
-  personDateWithYear as writeDateWithYear, personDayDistance, personDayHeading as writeDayHeading, personInstant,
+  personDateWithYear as writeDateWithYear, personDayDistance, personDayHeading as writeDayHeading, personInstant, personInstantTitle,
   personTime as writeTime, readStoredTime, TIME_NOT_AVAILABLE, type PersonTimeValue,
 } from "./date-words.ts";
 import { formatReadRelativeTime, relativeTime } from "./relative-time.ts";
@@ -266,4 +266,27 @@ test("day-at-time keeps the day word, \"at\" and the clock together", () => {
   assert.equal(dayAtTime("today", "00:14"), `today${NBSP}at${NBSP}00:14`);
   assert.equal(dayAtTime(writeDate("2026-11-20", "UTC", "en-US", Date.parse("2026-12-01")), writeTime("2026-11-20T09:05:00Z", "UTC", "en-US")),
     `Nov${NBSP}20${NBSP}at${NBSP}9:05${NBSP}AM`);
+});
+
+// Some ICU versions (the hosted runners') write a narrow no-break space before AM/PM; others write a plain space.
+// The writer returns the same text for both: one ordinary no-break space inside a clock.
+test("a narrow no-break space from the formatter becomes the same no-break space as a plain one", (t) => {
+  const at = "2026-11-25T18:30:05Z";
+  const reference = Date.parse("2026-12-01T12:00:00Z");
+  const plainWords = () => [
+    writeTime(at, "UTC", "en-US"), writeDateTime(at, "UTC", "en-US", reference), personInstantTitle(Date.parse(at), "America/Chicago", "en-US"),
+  ];
+  const withPlainSpace = plainWords();
+  const real = Intl.DateTimeFormat.prototype.formatToParts;
+  t.mock.method(Intl.DateTimeFormat.prototype, "formatToParts", function (this: Intl.DateTimeFormat, date?: number | Date) {
+    const parts = real.call(this, date);
+    return parts.map((part, index) =>
+      part.type === "literal" && parts[index + 1]?.type === "dayPeriod" ? { ...part, value: "\u202f" } : part);
+  });
+  const withNarrowSpace = plainWords();
+  assert.deepEqual(withNarrowSpace, withPlainSpace);
+  assert.equal(withNarrowSpace[0], `6:30${NBSP}PM`);
+  assert.equal(withNarrowSpace[1], `Nov${NBSP}25, 6:30${NBSP}PM`);
+  assert.equal(withNarrowSpace[2], `Wed, Nov${NBSP}25,${NBSP}2026, 12:30:05${NBSP}PM${NBSP}CST`);
+  for (const text of withNarrowSpace) assert.equal(text.includes("\u202f"), false);
 });

@@ -26,6 +26,8 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
 }
 
 const NO_BREAK_SPACE = "\u00a0";
+/** A plain space or tab, or the narrow no-break space some ICU versions put before AM/PM: all become the one no-break space, so the text is the same wherever it is written. */
+const BREAKABLE_OR_NARROW_SPACE = /[ \t\u202f\u2009]/gu;
 const DATE_PART_TYPES = new Set<string>(["month", "day", "year", "era"]);
 const TIME_PART_TYPES = new Set<string>(["hour", "minute", "second", "dayPeriod", "timeZoneName"]);
 
@@ -45,7 +47,7 @@ function writeGrouped(formatter: Intl.DateTimeFormat, ms: number): string {
     const before = parts.slice(0, index).reverse().find(other => other.type !== "literal");
     const after = parts.slice(index + 1).find(other => other.type !== "literal");
     const group = before && after ? partGroup(before.type) : undefined;
-    return group && group === partGroup(after!.type) ? part.value.replace(/[ \t]/gu, NO_BREAK_SPACE) : part.value;
+    return group && group === partGroup(after!.type) ? part.value.replace(BREAKABLE_OR_NARROW_SPACE, NO_BREAK_SPACE) : part.value;
   }).join("");
 }
 
