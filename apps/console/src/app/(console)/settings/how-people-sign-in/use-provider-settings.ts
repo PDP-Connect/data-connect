@@ -400,7 +400,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     setLoad({ problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true });
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the first load runs once; `deadlineMs` is fixed for the page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the first load runs once: `deadlineMs` and the test flag are fixed for the page, and the handlers only read refs and setters.
   useEffect(() => {
     const controller = new AbortController();
     life.current = controller;
@@ -417,7 +417,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       }
     );
     return () => controller.abort();
-  }, [arrivedWithTestFailure]);
+  }, [arrivedWithTestFailure, deadlineMs]);
 
   const config = load && "config" in load ? load.config : null;
   const existingSecret = (config?.draft ?? config?.active)?.hasClientSecret === true;
