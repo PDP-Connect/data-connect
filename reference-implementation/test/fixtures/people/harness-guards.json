@@ -50,6 +50,7 @@
 				"the bearers sent are real",
 				"every server route is either sent with the owner bearer or skipped with a named reason",
 				"exactly the routes of the red list",
+				"UNJUDGED",
 				"redDrift(Object.keys(red).sort()"
 			],
 			"why": "Every route that is not public and not cannot_drive is also sent with a member's command-line owner bearer; the bearer must be proven live before and after, and the observed findings must equal fixtures/people/owner-bearer-replay-red.json, so a new leak fails and a fixed route fails until its row is deleted."

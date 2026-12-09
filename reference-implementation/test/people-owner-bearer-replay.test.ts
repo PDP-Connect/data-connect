@@ -206,9 +206,10 @@ test("the red list is well formed: real driven routes, a kind, one sentence of e
 	}
 });
 
-test("a grant of one person ends when another person's owner bearer revokes it", () => {
+test("another person's owner bearer cannot revoke a person's grant", () => {
 	const key = "AS POST /grants/:grantId/revoke";
-	assert.equal(red[key]?.kind, "write", "the grant revoke is a known write; its fix is a separate change");
+	assert.equal(red[key], undefined, "the grant revoke was fixed; its row must stay deleted");
+	assert.equal(outcomes().get(key)?.outcome, "refused", "B's owner bearer must be refused on A's grant, with A's grant untouched");
 });
 
 test("the classifier: a 401 is a refusal, a changed row is a write, a marker is content, a different answer is existence", () => {

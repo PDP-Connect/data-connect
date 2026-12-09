@@ -1,8 +1,4 @@
 {
-  "AS POST /grants/:grantId/revoke": {
-    "kind": "write",
-    "evidence": "POST /grants/<A's grant>/revoke with B's command-line owner bearer answers 200 and revokes A's grant: A's grants row goes inactive, A's app token is revoked, and A's app event subscription is disabled."
-  },
   "RS DELETE /v1/owner/connections/:connectionId/collection-scope": {
     "kind": "existence",
     "evidence": "DELETE /v1/owner/connections/:connectionId/collection-scope naming A's connection, sent with B's command-line owner bearer, answers 403 where the same request naming an id that does not exist answers 404, so B learns that A's connection exists (the access manifest records the same disclosure for the console bearer)."
