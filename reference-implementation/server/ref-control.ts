@@ -1264,6 +1264,8 @@ export interface ConnectorIdentityInventorySummary {
   readonly display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   readonly membership_state: "complete" | "pending";
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is named apart from connected accounts. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly streams: string[];
 }
 
@@ -9195,6 +9197,7 @@ async function projectConnectorIdentityInventoryPage(
           storedDisplayName: instance.displayName,
         }),
         membership_state: evidence ? "complete" : "pending",
+        source_visibility: deriveSourceVisibility(instance),
         streams,
       },
     ];

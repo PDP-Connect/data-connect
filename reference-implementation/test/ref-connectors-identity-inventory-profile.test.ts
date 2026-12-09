@@ -16,7 +16,8 @@
  * Proves:
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
- *      `streams`, `membership_state`.
+ *      `streams`, `membership_state`, `connection_account_label`,
+ *      `source_visibility`.
  *   2. `streams` equals the stored evidence-row declared∪observed union, or
  *      declared-only + `pending` when no evidence row exists.
  *   3. View-model equivalence: the identity/membership fields are
@@ -59,6 +60,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import { PURE_FRAGMENT_RECOVERY_REASON } from "../server/recovered-fragment.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
@@ -85,6 +87,7 @@ const PINNED_KEYS = [
   "connector_instance_id",
   "display_name",
   "membership_state",
+  "source_visibility",
   "streams",
 ].sort();
 
@@ -158,6 +161,7 @@ async function seedInstance(options: {
   displayName: string;
   status?: string;
   revokedAt?: string | null;
+  sourceBinding?: Record<string, unknown>;
 }): Promise<void> {
   await getInstanceStore().upsert({
     connectorId: CONNECTOR_ID,
@@ -166,7 +170,7 @@ async function seedInstance(options: {
     displayName: options.displayName,
     ownerSubjectId: OWNER_SUBJECT_ID,
     revokedAt: options.revokedAt ?? null,
-    sourceBinding: { kind: "manual" },
+    sourceBinding: options.sourceBinding ?? { kind: "manual" },
     sourceBindingKey: options.connectorInstanceId,
     sourceKind: "manual",
     status: options.status ?? "active",
@@ -470,4 +474,29 @@ withBothBackends("identity inventory keeps equal account captions distinct acros
     assert.equal(exact?.connection_account_label, row.connection_account_label);
     assert.equal(sources.data.find(source => source.connection_id === row.connection_id)?.connection_account_label, row.connection_account_label);
   }
+});
+
+withBothBackends("an archived entry says so, is named by no date or number, and numbers no live account", async () => {
+  await seedConnector();
+  await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: "Household" });
+  await seedInstance({
+    connectorInstanceId: OBSERVED_UNEXPECTED_INSTANCE_ID,
+    displayName: "Household",
+    sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON },
+    status: "paused",
+  });
+  await seedInstance({
+    connectorInstanceId: PRE_SWEEP_INSTANCE_ID,
+    displayName: CONNECTOR_ID,
+    sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON },
+    status: "paused",
+  });
+  const page = await listConnectorSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID), profile: "identity_inventory" });
+  const byId = new Map(page.data.map(row => [row.connection_id, row]));
+  assert.deepEqual(
+    [DECLARED_ONLY_INSTANCE_ID, OBSERVED_UNEXPECTED_INSTANCE_ID, PRE_SWEEP_INSTANCE_ID].map(id => [
+      byId.get(id)?.source_visibility, byId.get(id)?.connection_account_label,
+    ]),
+    [["active", "Household"], ["archived", "Household"], ["archived", ""]],
+  );
 });

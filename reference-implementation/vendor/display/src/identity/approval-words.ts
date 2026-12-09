@@ -58,6 +58,11 @@ export interface ConnectionAccount {
   accountIdentity?: string | null | undefined;
   addedAt?: string | null | undefined;
   firstSeenAt?: string | null | undefined;
+  /**
+   * Records saved from a data source that was removed. Its date is not when anything was added and it is no second
+   * account, so it is named only by the account it stated, and it never numbers a live account of the same name.
+   */
+  archived?: boolean | undefined;
 }
 
 function accountTime(value: string | null | undefined): number | null {
@@ -115,6 +120,10 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
   const result = new Map<string, string>();
   for (const account of accounts) {
     if (result.has(account.id)) continue;
+    if (account.archived) {
+      result.set(account.id, statedConnectionAccount(account));
+      continue;
+    }
     const label = preferredAccountLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
