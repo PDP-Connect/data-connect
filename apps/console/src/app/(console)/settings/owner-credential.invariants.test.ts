@@ -3,7 +3,10 @@
 
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
-import test from "node:test"
+import test, { mock } from "node:test"
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime"
+import * as React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { fileURLToPath } from "node:url"
 
 const HERE = fileURLToPath(new URL(".", import.meta.url))
@@ -26,17 +29,44 @@ test("the sign-in page places one Password row under Password and sign-in", asyn
 })
 
 test("reveal is offered only for the RI's desktop source in the desktop's own webview", async () => {
-  const page = await readFile(PAGE_FILE, "utf8")
-  const client = await readFile(
-    `${HERE}../lib/owner-credential-client.ts`,
-    "utf8"
-  )
-  assert.match(
-    page,
-    /ownerPasswordState\.isAdmin\s*&&\s*ownerPasswordSource === "desktop"\s*&&\s*hasLocalRevealProof/
-  )
-  assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
-  assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
+  Object.assign(globalThis, { React })
+  mock.module("server-only", { namedExports: {} })
+  let passwordState = { isAdmin: true, source: "desktop", credentialRevealPeopleAllowed: true }
+  let localProof = true
+  mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
+    namedExports: {
+      loadOwnerPasswordState: async () => passwordState,
+      loadOwnerPasswordSet: async () => true,
+    },
+  })
+  mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
+    namedExports: {
+      ...(await import("../lib/owner-credential-client.ts")),
+      hasValidLocalOwnerCredentialRevealProofCookie: async () => localProof,
+    },
+  })
+  mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
+    namedExports: {
+      loadOwnerSessionInventory: async () => ({ enabled: true, sessions: [], bearers: [], isAdmin: passwordState.isAdmin }),
+    },
+  })
+  const { default: Page } = await import("./password-and-sign-in/page.tsx")
+  for (const [isAdmin, source, proof, showsPassword] of [
+    [true, "desktop", true, true],
+    [false, "desktop", true, false],
+    [true, "env", true, false],
+    [true, "app", true, false],
+    [true, "desktop", false, false],
+  ] as const) {
+    passwordState = { isAdmin, source, credentialRevealPeopleAllowed: true }
+    localProof = proof
+    const page = await Page({})
+    const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, {
+      value: { refresh() {} } as never,
+    }, page.props.children))
+    assert.equal(/<button[^>]*>Show password<\/button>/.test(html), showsPassword, `admin=${isAdmin}, source=${source}, local proof=${proof}`)
+  }
+  const client = await readFile(`${HERE}../lib/owner-credential-client.ts`, "utf8")
   assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
 })
 

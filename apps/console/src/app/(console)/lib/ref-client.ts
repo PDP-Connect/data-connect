@@ -3139,6 +3139,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** Set only for an app configured on this server. */
+  set_up_on_server?: boolean;
 }
 
 export interface PendingConsentApproval {

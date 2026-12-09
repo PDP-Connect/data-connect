@@ -186,7 +186,7 @@ async function requestAppAccess() {
   const pending = await asRequest(null, () => listPendingApprovals());
   const clientFacts = pending.data.find((item) => item.approval_id === approvalId)?.client;
   assert.equal(clientFacts?.display_name, "Callback App");
-  assert.equal(clientFacts?.return_host, "127.0.0.1");
+  assert.equal(clientFacts?.return_host, "this computer");
   return { approvalId, clientId, redirectUri, verifier };
 }
 
