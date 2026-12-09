@@ -15,6 +15,7 @@ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresAcquisitionBatchStore,
+  type PostgresAcquisitionBatchStore,
   createSqliteAcquisitionBatchStore,
 } from "../server/stores/acquisition-batch-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -51,8 +52,11 @@ async function seedConnection(connectorInstanceId: string, ownerSubjectId: strin
     .run(connectorInstanceId, ownerSubjectId, CONNECTOR, connectorInstanceId, NOW, NOW);
 }
 
-function store() {
-  return isPostgresStorageBackend() ? createPostgresAcquisitionBatchStore() : createSqliteAcquisitionBatchStore();
+/** The PostgreSQL shape: awaiting a SQLite result is harmless, so one test body serves both. */
+function store(): PostgresAcquisitionBatchStore {
+  return (
+    isPostgresStorageBackend() ? createPostgresAcquisitionBatchStore() : createSqliteAcquisitionBatchStore()
+  ) as unknown as PostgresAcquisitionBatchStore;
 }
 
 async function batchRows(): Promise<unknown[]> {
@@ -124,7 +128,7 @@ eachBackend("acquisition batch store: another person cannot overwrite or commit 
   assert.equal(committed?.status, "committed", "person A can commit their own batch");
 
   await assert.rejects(
-    s.get({ kind: "person", personId: "person_a", source: "owner_session" } as never, mine.batchId),
+    async () => s.get({ kind: "person", personId: "person_a", source: "owner_session" } as never, mine.batchId),
     TypeError,
     "a scope that was not made by the scope module is refused"
   );
@@ -143,7 +147,9 @@ eachBackend("acquisition batch store: provenance cannot attach to another person
   assert.ok(mine);
   const input = { batchId: mine.batchId, connectorInstanceId: "conn_a", recordKey: "r1", stream: "items" };
 
-  await s.recordRecordProvenance(PERSON_B, input).catch(() => undefined);
+  await Promise.resolve()
+    .then(() => s.recordRecordProvenance(PERSON_B, input))
+    .catch(() => undefined);
   assert.equal(await provenanceCount(), 0, "person B wrote no provenance on person A's connection");
 
   await s.recordRecordProvenance(PERSON_A, input);

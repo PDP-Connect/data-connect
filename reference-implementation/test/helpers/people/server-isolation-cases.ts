@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { emitSpineEvent } from "../../../lib/spine.ts";
@@ -337,7 +338,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
   }
   if (template.includes("/manual-upload/artifacts/")) {
     ids.artifactId = `mua_people_${personId}`;
-    await createRequestManualUploadArtifactStore().insert({
+    await createRequestManualUploadArtifactStore().insert(personScopeFromCheckedSubject(p.subject, "owner_session"), {
       artifactId: ids.artifactId,
       connectorId: p.connectorId,
       connectorInstanceId: p.connectionId,

@@ -174,7 +174,7 @@ if (POSTGRES_URL) {
   );
 
   function insertArtifact(
-    overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[0]> & {
+    overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[1]> & {
       artifactId: string;
     }
   ) {

@@ -14,6 +14,7 @@ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresManualUploadArtifactStore,
+  type PostgresManualUploadArtifactStore,
   createSqliteManualUploadArtifactStore,
 } from "../server/stores/manual-upload-artifact-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -55,10 +56,11 @@ async function seedInstance(connectorInstanceId: string, ownerSubjectId: string)
     .run(connectorInstanceId, ownerSubjectId, CONNECTOR, connectorInstanceId, NOW, NOW);
 }
 
-function store() {
-  return isPostgresStorageBackend()
-    ? createPostgresManualUploadArtifactStore()
-    : createSqliteManualUploadArtifactStore();
+/** The PostgreSQL shape: awaiting a SQLite result is harmless, so one test body serves both. */
+function store(): PostgresManualUploadArtifactStore {
+  return (
+    isPostgresStorageBackend() ? createPostgresManualUploadArtifactStore() : createSqliteManualUploadArtifactStore()
+  ) as unknown as PostgresManualUploadArtifactStore;
 }
 
 async function artifactRows(): Promise<unknown[]> {
@@ -90,7 +92,7 @@ eachBackend("manual upload artifact store: another person's artifacts are never 
   assert.equal(await s.get(PERSON_B, "mua_a"), null, "person B cannot read person A's artifact");
 
   await assert.rejects(
-    s.get({ kind: "person", personId: "person_a", source: "owner_session" } as never, "mua_a"),
+    async () => s.get({ kind: "person", personId: "person_a", source: "owner_session" } as never, "mua_a"),
     TypeError,
     "a scope that was not made by the scope module is refused"
   );
