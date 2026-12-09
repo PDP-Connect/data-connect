@@ -764,8 +764,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
-  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it.
-  const [confirmed, setConfirmed] = useState(false);
+  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it. It holds the
+  // choice the tick was given for, so it stands for that choice only: see `confirmed`, derived after the choice is known.
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -949,6 +950,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
+    return { ...buildChoice(), confirmed };
+  }
+
+  /** What the person has chosen, without the tick. The tick is bound to this exact value. */
+  function buildChoice(): Omit<ConsentDecision, "confirmed"> {
     const sources = chosenSources.map(({ source, streams }) => ({
       sourceId: source.id,
       streamIds: streams.map(stream => stream.id),
@@ -997,7 +1003,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
     return {
       accessMode,
-      confirmed,
       grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,
       ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),
       reviewDigest: model.reviewDigest,
@@ -1054,6 +1059,14 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   const nothingChosen = chosenSources.length === 0;
+  // The tick counts only for the choice on screen. Any change to the sources, fields, dates or length makes a new
+  // choice, so Allow waits for a fresh tick instead of carrying an old one over.
+  const choiceKey = JSON.stringify(buildChoice());
+  const confirmed = confirmedFor === choiceKey;
+  // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
+  useEffect(() => {
+    if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
+  }, [choiceKey, confirmedFor]);
   const busy = submitState === "submitting";
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
@@ -1358,7 +1371,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                 checked={confirmed}
                 form={review ? REVIEW_FORM_ID : undefined}
                 name="confirm_reviewed_decision"
-                onChange={(event) => setConfirmed(event.target.checked)}
+                onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
                 type="checkbox"
                 value="1"
               />{" "}

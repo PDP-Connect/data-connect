@@ -215,6 +215,61 @@ test("many-source state keeps search and filters the source rows", () => {
   assertPlainCopy(view.container);
 });
 
+test("a tick stands only for the choice it was given for: any later edit needs a fresh tick before Allow works", async () => {
+  const template = model.sources[0];
+  const twoModel = structuredClone(model);
+  twoModel.sources = [1, 2].map((n) => ({
+    ...template,
+    id: `spotify:account-${n}`,
+    connectionId: `account-${n}`,
+    name: `Source ${n}`,
+    account: `Source ${n} - person${n}@example.com`,
+    accountLabel: `person${n}@example.com`,
+    streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
+  }));
+  const decisions = [];
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async (decision) => {
+        decisions.push(decision);
+        return { ok: true, redirectUrl: "" };
+      },
+      model: twoModel,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const tick = () => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  const edits = [
+    ["the sources", () => fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }))],
+    ["the length", () => fireEvent.click(view.getByRole("button", { name: "24 hours" }))],
+  ];
+  fireEvent.click(view.getByRole("checkbox", { name: "person1@example.com" }));
+  for (const [what, edit] of edits) {
+    fireEvent.click(tick());
+    assert.ok(tick().checked, "ticked for the choice on screen");
+    assert.equal(allow().disabled, false, "Allow is ready once ticked");
+    edit();
+    assert.equal(tick().checked, false, `editing ${what} after the tick clears it`);
+    assert.equal(allow().disabled, true, `Allow waits for a fresh tick after editing ${what}`);
+    fireEvent.click(allow());
+    assert.equal(decisions.length, 0, `pressing the greyed Allow after editing ${what} sends nothing`);
+  }
+  // Undoing an edit does not bring an old tick back: only a new tick counts.
+  fireEvent.click(tick());
+  assert.equal(allow().disabled, false);
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  assert.equal(tick().checked, false, "going back to an earlier choice still needs a new tick");
+  assert.equal(allow().disabled, true);
+  fireEvent.click(tick());
+  await act(async () => {
+    fireEvent.click(allow());
+  });
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].confirmed, true, "the tick sent is the one given for the choice that was allowed");
+});
+
 test("the demo model provides stable normal, trust, and many-source render states", () => {
   const normal = buildConsentDemoModel("normal");
   const verified = buildConsentDemoModel("verified");
@@ -1418,9 +1473,9 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
    assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
    const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
-   fireEvent.click(v.getByRole("checkbox",{name:/This is what I want to share/}));
-   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
-   date=bounds.min;fireEvent.change(input,{target:{value:date}});
+   // Each edit needs a fresh tick, so tick after it: a refused day is greyed for the day, not for the missing tick.
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});confirmShare(v);assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});confirmShare(v);
    assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
@@ -1917,12 +1972,14 @@ test("a picked day ends at the end of that day in the owner's time zone, and the
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
     const input = view.getByLabelText("End date");
-    fireEvent.click(view.getByRole("checkbox", { name: /This is what I want to share/ }));
     fireEvent.change(input, { target: { value: "2027-03-01" } });
+    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
     fireEvent.change(input, { target: { value: "2027-03-02" } });
+    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
     fireEvent.change(input, { target: { value: "2027-03-03" } });
+    confirmShare(view);
     assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
     assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
