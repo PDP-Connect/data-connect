@@ -94,7 +94,8 @@ test("history shows the server's rejection count instead of Finished, with its T
   const { model, text } = await renderRejectionHistory(3);
   assert.equal(model.permanentlyRejected, 3);
   assert.equal(text.match(/DataConnect couldn’t save 3 records\./g)?.length, 1);
-  assert.doesNotMatch(text, /\bfinished\.|\bTry again\b|\bSync again\b/i);
+  assert.match(text, /This sync finished\. DataConnect couldn’t save 3 records\./);
+  assert.doesNotMatch(text, /\bTry again\b|\bSync again\b/i);
   assert.match(text, /Copied 14 records\./);
   const allRejected = await renderRejectionHistory(4, 0);
   assert.match(allRejected.text, /DataConnect couldn’t save 4 records\./);

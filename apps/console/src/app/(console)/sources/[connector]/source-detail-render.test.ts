@@ -1575,3 +1575,20 @@ test("the remove panel is headed Remove <name> and asks what happens to the save
   assert.match(heading, /^Remove \S/);
   assert.notEqual(panel.querySelector(".rr-g-value")?.textContent, `${heading}?`, "the heading is not asked again as a question");
 });
+
+// Risk: the source page took an omitted permission as "allowed" (Dot, #1458).
+test("the source page of a stop that needs an update shows its Update control only when the page says the person may update", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
+  const withStop = { ...model, source: { ...model.source, last_run: failed } };
+  const updateDemo = { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" };
+  const updateButtons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="Update [^"]*"[^>]*>Update<\/button>/g)].length;
+  assert.equal(updateButtons(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo, updateReady: true, viewerCanUpdateConnectors: true }))), 1);
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo: null, updateReady: true, ...permission }));
+    assert.equal(updateButtons(html), 0, JSON.stringify(permission));
+    assert.doesNotMatch(html, />Update<\/(button|a)>/, JSON.stringify(permission));
+    assert.match(html, /Ask an admin to update it\./, JSON.stringify(permission));
+  }
+});

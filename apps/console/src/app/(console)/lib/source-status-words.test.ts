@@ -2115,3 +2115,18 @@ test("coming times are worded in the page's language, and a past one in the view
   assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov 29/);
   assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov 30/);
 });
+
+// Risk: an omitted permission read as "allowed", so a page that forgot to pass it offered Update to anyone (Dot, #1458).
+test("a stop only an update fixes offers Update only when the page says the person may update", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const admin = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
+    assert.equal(admin.action?.label, "Update", hint);
+    assert.equal(admin.needsYou, true, hint);
+    for (const viewerCanUpdateConnectors of [false, undefined]) {
+      const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, ...(viewerCanUpdateConnectors === undefined ? {} : { viewerCanUpdateConnectors }) });
+      assert.equal(answer.action, null, `${hint}: ${String(viewerCanUpdateConnectors)}`);
+      assert.equal(answer.needsYou, false, hint);
+      assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+    }
+  }
+});
