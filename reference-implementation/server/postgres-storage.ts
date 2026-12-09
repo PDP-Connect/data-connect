@@ -3200,7 +3200,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         noticed_at TEXT,
         groups_json TEXT,
         oidc_subject TEXT NOT NULL,
-        revision TEXT NOT NULL
+        revision TEXT NOT NULL,
+        service TEXT NOT NULL
       );
 
       -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they

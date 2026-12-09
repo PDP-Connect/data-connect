@@ -75,8 +75,9 @@ export interface Arrival {
 }
 
 /**
- * Why a sign-in was turned away. `no_groups`: the service sent none (no claim, or an empty list). `groups_unreadable`:
- * what it sent, or failed to send, cannot show the person in or out of the rule's groups.
+ * Why a sign-in was turned away. `not_in_group`: what was sent shows them out of the rule's groups (`groupStanding`).
+ * `no_groups`: the service sent no groups claim. `groups_unreadable`: what it sent, or failed to send, cannot show the
+ * person in or out.
  */
 export type TurnedAwayReason = "not_invited" | "not_in_group" | "no_groups" | "groups_unreadable" | "not_let_back";
 
@@ -142,13 +143,9 @@ export function decideArrival(rule: AdmissionRule, arrival: Arrival): ArrivalDec
 	if (rule.kind === "anyone") return { kind: "join" };
 	const standing = groupStanding(rule.groups, arrival.groups);
 	if (standing === "in") return { kind: "join" };
-	const sentNone = arrival.groups !== null && !arrival.groups.sent && arrival.groups.shape !== "wrong_type";
-	return { kind: "turned_away", reason: sentNone ? "no_groups" : standing === "out" ? "not_in_group" : "groups_unreadable" };
-}
-
-/** What a newcomer with these groups would meet under this rule: the decision for someone with no link here. */
-export function wouldJoin(rule: AdmissionRule, groups: ServiceGroups | null): boolean {
-	return decideArrival(rule, { link: "none", notLetBack: false, groups }).kind === "join";
+	if (standing === "out") return { kind: "turned_away", reason: "not_in_group" };
+	const noClaim = arrival.groups !== null && !arrival.groups.sent && arrival.groups.shape === "absent";
+	return { kind: "turned_away", reason: noClaim ? "no_groups" : "groups_unreadable" };
 }
 
 /** The group names an admin typed, trimmed, without blanks or repeats, as stored. Null when one is too long or too many. */
@@ -198,8 +195,10 @@ export interface RulePreview {
 export function previewRule(rule: AdmissionRule, people: readonly PreviewPerson[]): RulePreview {
 	const preview: { you: RulePreview["you"]; joins: string[]; not: string[]; unknown: string[] } = { you: null, joins: [], not: [], unknown: [] };
 	for (const person of people) {
-		const answer = wouldJoin(rule, person.groups) ? "joins"
-			: rule.kind !== "groups" || groupStanding(rule.groups, person.groups) === "out" ? "not" : "unknown";
+		// The decision a sign-in with these groups would get, read back: joins, "not in the group", or anything else.
+		const decision = decideArrival(rule, { link: "none", notLetBack: false, groups: person.groups });
+		const answer = decision.kind === "join" ? "joins"
+			: decision.kind === "turned_away" && decision.reason === "not_in_group" ? "not" : "unknown";
 		if (person.you) preview.you = answer;
 		else preview[answer].push(person.name);
 	}

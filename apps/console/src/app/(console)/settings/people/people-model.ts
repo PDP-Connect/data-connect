@@ -16,9 +16,9 @@ const person = z.object({
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),
   storageBytes: z.number().nonnegative().nullable(),
-  /** R26: the service this person signs in through, when they joined through it by the rule, and whether its last groups still match. */
+  /** R26: the service this person signs in through now; the service they joined through by the rule, by the name it had then, and when; whether they have left its groups. */
   signInService: z.string().nullable().optional(),
-  joinedThroughService: z.string().nullable().optional(),
+  joinedThroughService: z.object({ service: z.string(), at: z.string() }).nullable().optional(),
   noLongerIn: z.object({ groups: z.array(z.string()), since: z.string() }).nullable().optional(),
 });
 

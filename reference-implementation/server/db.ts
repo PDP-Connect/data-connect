@@ -1309,7 +1309,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
   -- in" compares with, while both are still the person's link.
   groups_json TEXT,
   oidc_subject TEXT NOT NULL,
-  revision TEXT NOT NULL
+  revision TEXT NOT NULL,
+  -- The service's name when they joined: "Joined through" says it, whatever the service is called or replaced by later.
+  service TEXT NOT NULL
 );
 
 -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they

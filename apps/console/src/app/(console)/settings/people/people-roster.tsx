@@ -207,8 +207,8 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
                   <p className={styles.signInName}>{[...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ") || "—"}</p>
-                  {person.joinedThroughService && person.signInService ? (
-                    <p className={styles.signInName}>{joinedThrough(person.signInService, shortDate(person.joinedThroughService))}</p>
+                  {person.joinedThroughService ? (
+                    <p className={styles.signInName}>{joinedThrough(person.joinedThroughService.service, shortDate(person.joinedThroughService.at))}</p>
                   ) : null}
                   {person.noLongerIn ? (
                     <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>

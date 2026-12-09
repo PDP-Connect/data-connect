@@ -218,6 +218,8 @@ interface LinkedPersonRow {
 	seen_at: string | null;
 	joined_at: string | null;
 	noticed_at: string | null;
+	/** The name of the service they joined through, as it was named then. */
+	joined_service: string | null;
 	join_groups_json: string | null;
 }
 
@@ -228,7 +230,7 @@ interface LinkedPersonRow {
  */
 async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 	return sqlAll<LinkedPersonRow>(
-		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at,
+		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at, j.service AS joined_service,
 			CASE WHEN j.oidc_subject = i.oidc_subject AND j.revision = c.revision THEN j.groups_json END AS join_groups_json
 		FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
@@ -280,6 +282,8 @@ export interface JoinedByRule {
 	readonly subjectId: string;
 	readonly name: string;
 	readonly joinedAt: string;
+	/** The service they joined through, by the name it had then: never the name of a service that replaced it. */
+	readonly service: string;
 	readonly noticed: boolean;
 	/** For a group rule: when this person's last sign-in showed them out of its groups they joined in, the time of that sign-in. Display only. */
 	readonly noLongerMatchingSince: string | null;
@@ -301,12 +305,13 @@ function leftRuleGroups(rule: AdmissionRule, claim: string, row: LinkedPersonRow
 /** People who joined by the rule, and whether they have since left its groups (R26 items 7 and 12). */
 export async function listJoinedByRule(revision: string, issuer: string): Promise<JoinedByRule[]> {
 	const [{ rule, groupsClaim }, rows] = await Promise.all([readAdmission(issuer), linkedPeople(revision)]);
-	return rows.filter((row) => row.joined_at !== null).map((row) => {
+	return rows.filter((row) => row.joined_at !== null && row.joined_service !== null).map((row) => {
 		const stillMatches = !leftRuleGroups(rule, groupsClaim, row);
 		return {
 			subjectId: row.subject_id,
 			name: row.name,
 			joinedAt: row.joined_at as string,
+			service: row.joined_service as string,
 			noticed: row.noticed_at !== null,
 			noLongerMatchingSince: stillMatches ? null : row.seen_at,
 			ruleGroups: rule.kind === "groups" ? rule.groups : [],
