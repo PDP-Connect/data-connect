@@ -59,6 +59,7 @@
  * thresholds, one model.
  */
 
+import type { SystemScope } from "../person-scope.ts";
 import type { AttentionRecord } from "../../runtime/attention.ts";
 import { createAttention } from "../../runtime/attention.ts";
 import { getDefaultConnectorAttentionStore } from "./connector-attention-store.ts";
@@ -103,7 +104,7 @@ export interface OpenedDeviceSilence {
 }
 
 export interface DeviceSilenceStage {
-  run(args?: { readonly maxInstances?: number; readonly nowIso?: string }): Promise<DeviceSilenceRoundResult>;
+  run(args: { readonly scope: SystemScope; readonly maxInstances?: number; readonly nowIso?: string }): Promise<DeviceSilenceRoundResult>;
 }
 
 /**
@@ -162,13 +163,13 @@ export function createDeviceSilenceStage(
   } = {}
 ): DeviceSilenceStage {
   return {
-    async run({ maxInstances, nowIso } = {}): Promise<DeviceSilenceRoundResult> {
+    async run({ scope, maxInstances, nowIso }): Promise<DeviceSilenceRoundResult> {
       const now = nowIso ?? new Date().toISOString();
       const attentionStore = deps.attentionStore ?? getDefaultConnectorAttentionStore();
       const deviceStore = deps.deviceStore ?? getDefaultDeviceExporterStore();
       const cutoff = new Date(Date.parse(now) - DEVICE_SILENT_ESCALATION_MS).toISOString();
 
-      const silent = await deviceStore.listSilentSourceInstances({
+      const silent = await deviceStore.listSilentSourceInstances(scope, {
         limit: maxInstances ?? DEFAULT_MAX_INSTANCES_PER_TICK,
         silentBefore: cutoff,
       });

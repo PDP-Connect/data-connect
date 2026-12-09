@@ -463,7 +463,7 @@
     "server/auth.ts#requireValidParentPackageLinkage": 1,
     "server/auth.ts#resolveCimdClientForGrant": 1,
     "server/connector-install/manifest-registration.ts#(module)": 1,
-    "server/connector-maintenance-sweep.ts#(module)": 1,
+    "server/connector-maintenance-sweep.ts#(module)": 2,
     "server/db.ts#buildSqliteSchemaInTransaction.raw\n    .transaction(callback)": 1,
     "server/index.ts#buildAsApp.ownerPersonScope": 2,
     "server/index.ts#buildAsApp.readCurrentAuthority": 1,

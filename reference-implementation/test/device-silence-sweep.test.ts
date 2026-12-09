@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
@@ -91,6 +92,8 @@ async function seed(
   }
 }
 
+const SCOPE = systemScope("device silence test census");
+
 test("legacy null instance ids resolve to the device owner's structured connection", async () => {
   initDb(":memory:");
   try {
@@ -99,7 +102,7 @@ test("legacy null instance ids resolve to the device owner's structured connecti
       { deviceId: "dev_legacy_b", ownerSubjectId: "owner_b", sourceInstanceId: "dsi_legacy_b" },
     ]);
 
-    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    const result = await createDeviceSilenceStage().run({ scope: SCOPE, nowIso: NOW });
     assert.deepEqual(
       result.opened.map(({ ownerSubjectId, connectionId }) => [ownerSubjectId, connectionId]).sort(),
       [
@@ -152,7 +155,7 @@ test(
   "a collector quiet past the escalation threshold opens one attention record",
   withDb(async () => {
     await seed([{ sourceInstanceId: "dsi_1" }]);
-    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    const result = await createDeviceSilenceStage().run({ scope: SCOPE, nowIso: NOW });
 
     assert.equal(result.detected, 1);
     assert.equal(result.opened.length, 1);
@@ -176,7 +179,7 @@ test(
     // overnight lands here, and waking someone for it is how a threshold stops
     // being read.
     await seed([{ heartbeatAt: isoAgo(DEVICE_SILENT_ESCALATION_MS - 60_000), sourceInstanceId: "dsi_1" }]);
-    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    const result = await createDeviceSilenceStage().run({ scope: SCOPE, nowIso: NOW });
 
     assert.equal(result.detected, 0);
     assert.equal(result.opened.length, 0);
@@ -193,12 +196,12 @@ test(
     await seed([{ sourceInstanceId: "dsi_1" }]);
     const stage = createDeviceSilenceStage();
 
-    const first = await stage.run({ nowIso: NOW });
+    const first = await stage.run({ scope: SCOPE, nowIso: NOW });
     assert.equal(first.opened.length, 1);
     await markDelivered(first);
 
     for (let tick = 1; tick <= 50; tick += 1) {
-      const later = await stage.run({ nowIso: new Date(NOW_MS + tick * 60_000).toISOString() });
+      const later = await stage.run({ scope: SCOPE, nowIso: new Date(NOW_MS + tick * 60_000).toISOString() });
       assert.equal(later.detected, 0, "an already-reported episode is not selected again");
       assert.equal(later.opened.length, 0);
     }
@@ -215,12 +218,12 @@ test(
     await seed([{ sourceInstanceId: "dsi_1" }]);
     const attentionStore = getDefaultConnectorAttentionStore();
     const stage = createDeviceSilenceStage();
-    await markDelivered(await stage.run({ nowIso: NOW }));
+    await markDelivered(await stage.run({ scope: SCOPE, nowIso: NOW }));
 
     const attentionId = deviceSilenceAttentionId("dsi_1", SILENT_AT);
     await attentionStore.transitionAttention({ attentionId, to: "resolved" });
 
-    const second = await stage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(second.detected, 0, "the resolved record keeps this episode out of the query");
     assert.equal((await attentionStore.getAttentionById(attentionId))?.lifecycle, "resolved");
   })
@@ -237,7 +240,7 @@ test(
     const attentionStore = getDefaultConnectorAttentionStore();
     const stage = createDeviceSilenceStage();
 
-    const first = await stage.run({ nowIso: NOW });
+    const first = await stage.run({ scope: SCOPE, nowIso: NOW });
     assert.equal(first.opened.length, 1);
     await markDelivered(first);
     const firstEpisodeId = deviceSilenceAttentionId("dsi_1", SILENT_AT);
@@ -252,12 +255,12 @@ test(
     });
 
     // While healthy, nothing is raised.
-    const healthy = await stage.run({ nowIso: new Date(Date.parse(recoveredAt) + 60_000).toISOString() });
+    const healthy = await stage.run({ scope: SCOPE, nowIso: new Date(Date.parse(recoveredAt) + 60_000).toISOString() });
     assert.equal(healthy.detected, 0, "a collector that just checked in is not silent");
 
     // Then it goes quiet again.
     const laterNow = new Date(Date.parse(recoveredAt) + DEVICE_SILENT_ESCALATION_MS * 2).toISOString();
-    const second = await stage.run({ nowIso: laterNow });
+    const second = await stage.run({ scope: SCOPE, nowIso: laterNow });
 
     assert.equal(second.opened.length, 1, "the new outage is announced");
     await markDelivered(second);
@@ -271,7 +274,7 @@ test(
     );
 
     // Repeated ticks within the new episode stay quiet.
-    const third = await stage.run({ nowIso: new Date(Date.parse(laterNow) + 60_000).toISOString() });
+    const third = await stage.run({ scope: SCOPE, nowIso: new Date(Date.parse(laterNow) + 60_000).toISOString() });
     assert.equal(third.detected, 0);
   })
 );
@@ -294,7 +297,7 @@ test(
 
     const detected: number[] = [];
     for (let tick = 0; tick < 4; tick += 1) {
-      const result = await stage.run({ maxInstances: 200, nowIso: new Date(NOW_MS + tick * 60_000).toISOString() });
+      const result = await stage.run({ scope: SCOPE, maxInstances: 200, nowIso: new Date(NOW_MS + tick * 60_000).toISOString() });
       await markDelivered(result);
       detected.push(result.detected);
     }
@@ -321,12 +324,12 @@ test(
       }))
     );
 
-    const first = await createDeviceSilenceStage().run({ maxInstances: 200, nowIso: NOW });
+    const first = await createDeviceSilenceStage().run({ scope: SCOPE, maxInstances: 200, nowIso: NOW });
     assert.equal(first.detected, 200);
     await markDelivered(first);
 
     // A brand new stage, as after a deploy.
-    const afterRestart = await createDeviceSilenceStage().run({
+    const afterRestart = await createDeviceSilenceStage().run({ scope: SCOPE,
       maxInstances: 200,
       nowIso: new Date(NOW_MS + 60_000).toISOString(),
     });
@@ -356,11 +359,11 @@ test(
     );
     const stage = createDeviceSilenceStage();
 
-    const first = await stage.run({ maxInstances: 5000, nowIso: NOW });
+    const first = await stage.run({ scope: SCOPE, maxInstances: 5000, nowIso: NOW });
     assert.equal(first.detected, 2048, "clamped to the ceiling, and the read does not throw");
     await markDelivered(first);
 
-    const second = await stage.run({ maxInstances: 5000, nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SCOPE, maxInstances: 5000, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(second.detected, total - 2048, "the remainder arrives next tick");
 
     const tailId = deviceSilenceAttentionId(`dsi_${String(total - 1).padStart(4, "0")}`, SILENT_AT);
@@ -379,7 +382,7 @@ test(
       { deviceId: "dev_revoked", deviceStatus: "revoked", sourceInstanceId: "dsi_on_revoked" },
     ]);
 
-    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    const result = await createDeviceSilenceStage().run({ scope: SCOPE, nowIso: NOW });
 
     assert.equal(result.detected, 1);
     assert.equal(result.opened[0]?.attentionId, deviceSilenceAttentionId("dsi_silent", SILENT_AT));
@@ -399,11 +402,11 @@ test(
     const stage = createDeviceSilenceStage();
     const laterNow = "2026-12-31T00:00:00.000Z";
 
-    const first = await stage.run({ nowIso: laterNow });
+    const first = await stage.run({ scope: SCOPE, nowIso: laterNow });
     assert.equal(first.detected, oddTimestamps.length, "all three are silent and unreported");
     await markDelivered(first);
 
-    const second = await stage.run({ nowIso: laterNow });
+    const second = await stage.run({ scope: SCOPE, nowIso: laterNow });
     assert.equal(
       second.detected,
       0,
@@ -430,7 +433,7 @@ test(
         const stage = createDeviceSilenceStage();
 
         // First tick opens the notice; nothing stamps it, as after a failed send.
-        const first = await stage.run({ nowIso: NOW });
+        const first = await stage.run({ scope: SCOPE, nowIso: NOW });
         assert.equal(first.opened.length, 1);
         const attentionId = deviceSilenceAttentionId(sourceInstanceId, SILENT_AT);
         assert.equal(
@@ -442,7 +445,7 @@ test(
         // The owner acts on the unstamped notice.
         await attentionStore.transitionAttention({ attentionId, to: state });
 
-        const second = await stage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+        const second = await stage.run({ scope: SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
         assert.equal(second.detected, 0, `a ${state} notice is not selected again`);
         assert.equal(
           (await attentionStore.getAttentionById(attentionId))?.lifecycle,
@@ -476,7 +479,7 @@ test(
     for (let tick = 0; tick < 6; tick += 1) {
       // No markDelivered anywhere: every push fails before delivery, on every
       // tick, for every instance.
-      const result = await stage.run({
+      const result = await stage.run({ scope: SCOPE,
         maxInstances: 200,
         nowIso: new Date(NOW_MS + tick * 60_000).toISOString(),
       });
@@ -505,11 +508,11 @@ test(
     const stage = createDeviceSilenceStage();
 
     // Tick 1 takes the first batch and records nothing for it.
-    const first = await stage.run({ maxInstances: failing, nowIso: NOW });
+    const first = await stage.run({ scope: SCOPE, maxInstances: failing, nowIso: NOW });
     assert.equal(first.detected, failing);
 
     // Tick 2 must spend its budget on the instance nobody has been told about.
-    const second = await stage.run({ maxInstances: failing, nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SCOPE, maxInstances: failing, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     const healthyId = deviceSilenceAttentionId("dsi_healthy", SILENT_AT);
     assert.ok(
       second.opened.some((entry) => entry.attentionId === healthyId),
@@ -540,7 +543,7 @@ test(
 
     let tailAttemptsAfterFirst = 0;
     for (let tick = 0; tick < 8; tick += 1) {
-      const result = await stage.run({
+      const result = await stage.run({ scope: SCOPE,
         maxInstances: 200,
         nowIso: new Date(NOW_MS + tick * 60_000).toISOString(),
       });
@@ -574,13 +577,13 @@ test(
 
     // First tick creates the notice and leaves it unstamped, as a pre-send
     // failure would.
-    await createDeviceSilenceStage().run({ nowIso: NOW });
+    await createDeviceSilenceStage().run({ scope: SCOPE, nowIso: NOW });
     assert.equal((await attentionStore.getAttentionById(attentionId))?.lifecycle, "open");
 
     const racingStage = createDeviceSilenceStage({
       deviceStore: {
-        listSilentSourceInstances: async (args: never) => {
-          const rows = await deviceStore.listSilentSourceInstances(args);
+        listSilentSourceInstances: async (scope: never, args: never) => {
+          const rows = await deviceStore.listSilentSourceInstances(scope, args);
           // The owner acts here: after selection, before the stage writes.
           await attentionStore.transitionAttention({ attentionId, to: "resolved" });
           return rows as never;
@@ -588,7 +591,7 @@ test(
       } as never,
     });
 
-    const result = await racingStage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const result = await racingStage.run({ scope: SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
 
     assert.equal(
       (await attentionStore.getAttentionById(attentionId))?.lifecycle,
@@ -598,3 +601,23 @@ test(
     assert.equal(result.opened.length, 0, "and nothing is reported for a notice the owner has resolved");
   })
 );
+
+test("the silence census refuses a person scope and a forged scope", async () => {
+  initDb(":memory:");
+  try {
+    await seed([{ deviceId: "dev_scope", ownerSubjectId: "owner_a", sourceInstanceId: "dsi_scope" }]);
+    const store = getDefaultDeviceExporterStore();
+    const query = { limit: 10, silentBefore: NOW };
+    await assert.rejects(
+      async () => store.listSilentSourceInstances(personScopeFromCheckedSubject("owner_a", "owner_session") as never, query),
+      TypeError
+    );
+    await assert.rejects(
+      async () => store.listSilentSourceInstances({ kind: "system", purpose: "forged" } as never, query),
+      TypeError
+    );
+    assert.equal((await store.listSilentSourceInstances(SCOPE, query)).length, 1, "the maintenance scope reads the census");
+  } finally {
+    closeDb();
+  }
+});

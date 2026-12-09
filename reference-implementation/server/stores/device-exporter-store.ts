@@ -13,7 +13,7 @@ import {
 } from "../../lib/db.ts";
 import { isNullish } from "../../lib/nullish.ts";
 import { getDb } from "../db.ts";
-import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import {
   getStorageBackendKind,
@@ -867,7 +867,9 @@ export function createSqliteDeviceExporterStore() {
         .slice(0, limit);
     },
 
-    listSilentSourceInstances({ silentBefore, limit }: SilentSourceInstanceQuery): SilentSourceInstance[] {
+    /** The install-wide silence census: it reads every owner's devices, so only the maintenance sweep's system scope may ask. */
+    listSilentSourceInstances(scope: SystemScope, { silentBefore, limit }: SilentSourceInstanceQuery): SilentSourceInstance[] {
+      requireSystemScope(scope);
       return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSilentSourceInstances, [
         silentBefore,
         clampSilentLimit(limit),
@@ -1419,10 +1421,12 @@ export function createPostgresDeviceExporterStore() {
       return result.rows.map(mapOutcome);
     },
 
-    async listSilentSourceInstances({
-      silentBefore,
-      limit,
-    }: SilentSourceInstanceQuery): Promise<SilentSourceInstance[]> {
+    /** The install-wide silence census: it reads every owner's devices, so only the maintenance sweep's system scope may ask. */
+    async listSilentSourceInstances(
+      scope: SystemScope,
+      { silentBefore, limit }: SilentSourceInstanceQuery
+    ): Promise<SilentSourceInstance[]> {
+      requireSystemScope(scope);
       // Textual twin of queries/device-exporters/list-silent-source-instances.sql;
       // the .sql artifacts are SQLite-only, so the two backends carry the same
       // statement in two places and must be edited together — including the
