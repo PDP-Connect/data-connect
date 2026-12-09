@@ -48,7 +48,8 @@ import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
+import { connectorDefinitionKey, connectorDefinitionsByKey } from "../lib/connection-catalog.ts";
+import * as rsClient from "../lib/rs-client.ts";
 import {
   purgeBrowserProfileAction,
   reactivateConnectionAction,
@@ -143,13 +144,17 @@ export default async function RecordsIndexPage({
     );
   }
 
-  let manifests: Awaited<ReturnType<typeof listConnectorManifests>>;
+  let manifests: Awaited<ReturnType<typeof rsClient.listConnectorManifests>>;
   let connectorIcons: Awaited<ReturnType<typeof buildConnectorIconMap>>;
   let page: Awaited<ReturnType<typeof fetchSourcesPage>>;
+  const definitionRead = Promise.resolve().then(() => rsClient.listOwnerConnectorTemplates()).catch((err: unknown) => {
+    unstable_rethrow(err);
+    return [];
+  });
   try {
     const [pageResult, connectorManifests] = await Promise.all([
       fetchSourcesPage(pageState),
-      listConnectorManifests(),
+      rsClient.listConnectorManifests(),
     ]);
     page = pageResult;
     manifests = connectorManifests;
@@ -180,7 +185,9 @@ export default async function RecordsIndexPage({
 
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset() });
+  const definitions = connectorDefinitionsByKey(await definitionRead ?? []);
+  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset() })
+    .map((instance) => ({ ...instance, definitionOrigin: definitions.get(connectorDefinitionKey(instance.connectorId))?.origin }));
   const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match

@@ -104,6 +104,7 @@ import {
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
@@ -218,7 +219,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createResumableConnectorMaintenanceSweep,
@@ -317,7 +318,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -3205,15 +3206,6 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     });
   }
   return out;
-}
-
-function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | null {
-  const raw = (
-    manifest as unknown as {
-      capabilities?: { auth?: { provider_identity_group?: unknown } | null };
-    }
-  ).capabilities?.auth?.provider_identity_group;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 /**
@@ -8784,6 +8776,17 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
+    listConnectorDefinitionFacts: async (req: ReqLike) => {
+      // Templates remain available to members; only a checked admin bearer can see removal controls.
+      const checked = await resolveReadAuthority(
+        { people: createPeopleStore(), readSession: async () => null },
+        { purpose: "server_page_by_bearer", req: { headers: req.headers ?? {}, tokenInfo: req.tokenInfo ?? null }, source: "request" },
+      );
+      return listConnectorDefinitionFacts(
+        checked.ok && isMintedReadAuthority(checked.authority) && checked.authority.access === "server_pages_only" &&
+        checked.authority.reader.kind === "admin_owner_bearer"
+      );
+    },
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
@@ -8840,6 +8843,21 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    removeDefinition: (value: string, revision: string, req: unknown) => {
+      const authority = (req as { readAuthority?: ReadAuthority }).readAuthority;
+      if (!isMintedReadAuthority(authority) || authority.access !== "server_pages_only" || authority.reader.kind !== "admin_session") {
+        return Promise.resolve({ kind: "not_admin" } as const);
+      }
+      const connectorId = canonicalConnectorKey(value);
+      if (!connectorId || !isConnectorKey(connectorId)) {
+        return Promise.resolve({ kind: "not_found" } as const);
+      }
+      // The guard checks the actor, including the sole local admin when sign-in is off. The store
+      // still decides whether this person is an active admin inside the removal transaction.
+      return removeConnectorDefinition(connectorId, revision, personScopeFromCheckedSubject(authority.reader.subjectId, "read_authority"));
+    },
+    listDefinitionRemovals: listConnectorDefinitionRemovals,
+    requireAdminBearer: requireInstallAdminBearer,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,

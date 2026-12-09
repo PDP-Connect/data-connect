@@ -21,6 +21,8 @@ import { Button } from "../../components/button.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
+import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
+import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
@@ -57,7 +59,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={shownName}
         prefetch={false}
-        second={way || method || matchedWay || extraLabel || accountCount > 0 ? (
+        second={way || method || matchedWay || extraLabel || accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (
           <>
             {way ? <>
               <span className="block">{way.title}</span>
@@ -67,6 +69,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
             {accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}
+            <DefinitionOriginNote origin={row.definition?.origin} />
           </>
         ) : undefined}
       >
@@ -82,6 +85,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
           </div>
         ) : null}
       </Row>
+      <DefinitionRemoval definition={row.definition} name={row.displayName} />
     </li>
   );
 }

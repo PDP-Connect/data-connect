@@ -180,6 +180,18 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Chunked whale-repair resume state. A restore that drops it is safe — an absent cursor simply restarts that connection's scan from the beginning — but it is captured like every other table so the inventory stays a complete census rather than a judgement call about which rows matter.",
   },
+  connector_definition_origins: {
+    classification: "backup_required",
+    reason: "How a connector definition was added is not recoverable from manifest bytes.",
+  },
+  connector_definition_app_settings: {
+    classification: "backup_required",
+    reason: "Explicit app-setting ownership is needed to avoid removing shared settings.",
+  },
+  connector_definition_removals: {
+    classification: "backup_required",
+    reason: "Activity records a completed server administration change.",
+  },
   connectors: {
     classification: "backup_required",
     reason: "Connector catalog rows are required to interpret connections and records.",
