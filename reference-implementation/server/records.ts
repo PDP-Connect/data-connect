@@ -4186,21 +4186,25 @@ function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effe
   return { whereBinds, whereParts };
 }
 
-function fetchSqlitePlacementPage({
-  connectorInstanceId, stream, effective, manifestStream, manifestStreams,
-  browseText, compiledFilters = [], cursorPosition, limit, order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+/**
+ * One read of the page statement: what it selects, how it orders and seeks, and how a stored row becomes a page row.
+ * An ordinary page is one pass. Placement order is two: the dated rows, then the undated ones, so each keyset uses its
+ * own index; the undated group always comes last.
+ */
+interface SqlitePagePass {
+  orderByParts: string[];
+  rowOf(row: StoredRecordRow & { has_event_time?: number; placement_at?: string | null }, rawData: RecordData): VisibleRecordRow;
+  seekBinds: BindValue[];
+  seekSql: string;
+  selectParts: string[];
+}
+
+function placementPasses(cursorPosition: Required<LogicalPosition> | null, order: PageOrder): SqlitePagePass[] {
   const expression = placementSqlFor("placed");
-  const { whereParts, whereBinds } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
-  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-  const where = whereParts.join(" AND ");
   const cmp = order === "ASC" ? ">" : "<";
   const key = cursorPosition?.primary_key[0];
   const at = cursorPosition?.cursor_value;
-  const rows: VisibleRecordRow[] = [];
-  let scanned = 0;
-
-  // The two groups let each keyset use its own index. Undated always comes last.
+  const passes: SqlitePagePass[] = [];
   for (const dated of [true, false]) {
     if (dated && cursorPosition && at === null) continue;
     const seek = dated && typeof at === "string" && typeof key === "string"
@@ -4208,47 +4212,36 @@ function fetchSqlitePlacementPage({
       : !dated && at === null && typeof key === "string"
         ? { clause: `AND record_key ${cmp} ?`, binds: [key] }
         : { clause: "", binds: [] };
-    const sql = `
-      SELECT record_key, record_json, emitted_at, ${expression} AS placement_at, semantic_time <> '' AS has_event_time
-      FROM records
-      WHERE ${where} AND ${expression} IS ${dated ? "NOT " : ""}NULL ${seek.clause}
-      ORDER BY ${dated ? `${expression} ${order}, ` : ""}record_key ${order}
-      LIMIT ?
-    `;
-    const sqlLimit = compiledFilters.length ? -1 : limit + 1 - rows.length;
-    // REVIEWED-DYNAMIC: the placement expression and order are fixed server SQL, seek values are bound.
-    for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { placement_at: string | null; has_event_time: number }>(
-      sql, [...whereBinds, ...seek.binds, sqlLimit]
-    )) {
-      scanned += 1;
-      const rawData = parseStoredRecordData(row.record_json);
-      if (!passesRequestFilters(rawData, compiledFilters)) continue;
-      rows.push({
+    passes.push({
+      orderByParts: dated ? [`${expression} ${order}`, `record_key ${order}`] : [`record_key ${order}`],
+      rowOf: (row, rawData) => ({
         emitted_at: row.emitted_at,
-        placement: recordPlacement(row.placement_at, Boolean(row.has_event_time)),
+        placement: recordPlacement(row.placement_at ?? null, Boolean(row.has_event_time)),
         rawData,
         record_key: row.record_key,
-        sortPosition: { cursor_value: row.placement_at, primary_key: [row.record_key] },
-      });
-      if (rows.length > limit) return { hasMore: true, rows: rows.slice(0, limit), scanned };
-    }
+        sortPosition: { cursor_value: row.placement_at ?? null, primary_key: [row.record_key] },
+      }),
+      seekBinds: seek.binds,
+      seekSql: `AND ${expression} IS ${dated ? "NOT " : ""}NULL ${seek.clause}`,
+      selectParts: ["record_key", "record_json", "emitted_at", `${expression} AS placement_at`, "semantic_time <> '' AS has_event_time"],
+    });
   }
-  return { hasMore: false, rows, scanned };
+  return passes;
 }
 
 function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
-  if (args.browsePlacement) return fetchSqlitePlacementPage(args);
   const {
-    connectorId, connectorInstanceId, browseText, stream, effective, manifestStream,
+    connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
     manifestStreams, compiledFilters = [], cursorPosition, limit, order,
   } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
   // this for freshly-registered connectors (see auth.js), but stale DB rows
   // predating the guardrail can still slip through — this keeps assistant-
-  // critical browsing working rather than 500-ing.
+  // critical browsing working rather than 500-ing. Placement order does not
+  // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
-  if (!sqlSupport.supported) {
+  if (!(browsePlacement || sqlSupport.supported)) {
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -4265,19 +4258,26 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
     });
   }
 
-  const { selectParts, whereBinds, whereParts, seekBinds, seekSql, orderByParts } = buildPaginatedSqlParts(
-    connectorInstanceId,
-    stream,
-    manifestStream,
-    effective,
-    cursorPosition,
-    order
-  );
+  const paginated = browsePlacement
+    ? undefined
+    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order);
+  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
+  const passes: SqlitePagePass[] = paginated
+    ? [{
+        orderByParts: paginated.orderByParts,
+        rowOf: (row, rawData) => ({
+          emitted_at: row.emitted_at,
+          rawData,
+          record_key: row.record_key,
+          sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+        }),
+        seekBinds: paginated.seekBinds,
+        seekSql: paginated.seekSql,
+        selectParts: paginated.selectParts,
+      }]
+    : placementPasses(cursorPosition, order);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-
-  const whereSqlPart = `WHERE ${whereParts.join(" AND ")} ${seekSql}`;
-  const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
 
   // --- SQL LIMIT strategy ---
   // Request filters run in JS after SQL, so a fixed SQL window could end
@@ -4285,36 +4285,36 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   // With request filters, read without a limit: iterate() streams rows and
   // the loop stops after `limit + 1` matches. SQLite treats LIMIT -1 as none.
   const hasRequestFilters = compiledFilters && compiledFilters.length > 0;
-  const sqlLimit = hasRequestFilters ? -1 : limit + 1;
 
-  const sql = `
-    SELECT ${selectParts.join(", ")}
-    FROM records
-    ${whereSqlPart}
-    ${orderBySql}
-    LIMIT ?
-  `;
-
-  // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
-  // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
   const collected: VisibleRecordRow[] = [];
   let scanned = 0;
 
-  for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow>(sql, [...whereBinds, ...seekBinds, sqlLimit])) {
-    scanned += 1;
-    const rawData = parseStoredRecordData(row.record_json);
-    if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-      continue;
+  for (const pass of passes) {
+    const sql = `
+      SELECT ${pass.selectParts.join(", ")}
+      FROM records
+      WHERE ${whereParts.join(" AND ")} ${pass.seekSql}
+      ORDER BY ${pass.orderByParts.join(", ")}
+      LIMIT ?
+    `;
+    const sqlLimit = hasRequestFilters ? -1 : limit + 1 - collected.length;
+
+    // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
+    // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
+    for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { has_event_time?: number; placement_at?: string | null }>(
+      sql, [...whereBinds, ...pass.seekBinds, sqlLimit]
+    )) {
+      scanned += 1;
+      const rawData = parseStoredRecordData(row.record_json);
+      if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
+        continue;
+      }
+      collected.push(pass.rowOf(row, rawData));
+      if (collected.length > limit) {
+        break;
+      }
     }
-    collected.push({
-      emitted_at: row.emitted_at,
-      rawData,
-      record_key: row.record_key,
-      sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
-    });
-    if (collected.length > limit) {
-      break;
-    }
+    if (collected.length > limit) break;
   }
 
   const hasMore = collected.length > limit;
