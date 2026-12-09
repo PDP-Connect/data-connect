@@ -105,6 +105,7 @@ export async function startPairwiseAfterListen(steps: {
 	resolveIssuer: () => Promise<string>;
 }): Promise<string> {
 	try {
+		requireSystemScope(steps.system);
 		const issuer = await steps.resolveIssuer();
 		await steps.context.initializeFromStorage(steps.system, issuer);
 		await steps.backfill();
