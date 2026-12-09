@@ -251,8 +251,8 @@ export const peopleScenes = [
     dials: { password: "desktop" },
     steps: [],
     pages: [{
-      path: people,
-      actions: [{ role: "button", name: "Invite someone" }],
+      name: "before-invite-password",
+      path: "/settings/people/before-invite",
       expect: "Choose your own password before inviting someone.",
       expectedConsole: [missingBackgroundReachability],
     }],
