@@ -589,6 +589,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",
+			// Each person's own sign-in name: the answer carries it so a person with no password can be asked to choose one.
+			sign_in_name: SIGN_IN_NAMES[person.id],
 			source: world.credentialSource[person.id],
 		}),
 		seen: (body) => body,
@@ -1419,6 +1421,8 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// B names themself with the name B already has, while the body also names A: only B's own row may change.
+	if (template === "/owner/me/name") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")
 		body = { current_password: B_PASSWORD, new_password: NEW_B_PASSWORD };
 	if (template === "/mcp") headers.Accept = "application/json, text/event-stream";

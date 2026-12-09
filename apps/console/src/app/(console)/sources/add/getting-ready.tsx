@@ -33,7 +33,8 @@ export function GettingReadyBody({ name, onRetry, view }: {
     );
     return view.kind === "checking" ? <BoundedLoading>{progress}</BoundedLoading> : progress;
   }
-  // One action at a time: Add before the press, then Try again or Check again after a failure.
+  // One action at a time: Add before the press, then Try again or Check again after a failure. A refusal by role
+  // offers nothing: the same press would be refused again.
   const label = view.kind === "idle" ? gettingReadyCopy.add(name) : view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry;
   const action = <Button onClick={onRetry} tone="filled" type="button">{label}</Button>;
   const message = view.kind === "idle" ? gettingReadyCopy.needsAdding(name) : gettingReadyCopy.failure[view.kind](name);
@@ -42,7 +43,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
       <p className="text-foreground">{message}</p>
       {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
       {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
-      <div>{action}</div>
+      {view.kind === "not-allowed" ? null : <div>{action}</div>}
     </div>
   );
 }

@@ -9,7 +9,11 @@ Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 // Whether the signed-in person was invited to this server; only setup words read it.
 let invited = false;
-mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => invited } });
+let roleReadFails = false;
+mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => {
+  if (roleReadFails) throw new Error("role read failed");
+  return invited;
+} } });
 // Every test runs as a person who never skipped setup, which is what an owner who just opened Home is: the skip cookie hides the first-paint state under test. Only the test of the skip itself sets it.
 let setupSkipped = false;
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
@@ -72,7 +76,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false;
+  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false; roleReadFails = false;
   summaryFail = false;
   summaryReads = 0;
   markSummaryStarted = () => {};
@@ -477,6 +481,12 @@ test("the setup page is told whether the person was invited to this server", asy
     assert.equal(setup.type, await homeSetupType());
     assert.equal(setup.props.invited, asInvited);
   }
+});
+
+test("when the role read fails, Home gives the error page: never the setup words for an invited person, never an administrator's", async () => {
+  const { default: Page } = await page;
+  await reset(); sources = []; roleReadFails = true;
+  await assert.rejects(standing(await Page({ searchParams: Promise.resolve({}) })), /role read failed/);
 });
 
 test("a person with no data source who skipped setup sees Today with the add-source action", async () => {

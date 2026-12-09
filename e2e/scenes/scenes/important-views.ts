@@ -227,7 +227,17 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Just you so far.",
+      expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
+    }],
+  }),
+  defineScene({
+    id: "people-storage",
+    title: "See the space the server and each person use",
+    steps: [],
+    pages: [{
+      path: "/settings/storage",
+      heading: "Storage",
+      expect: "Space used by each person",
     }],
   }),
   defineScene({

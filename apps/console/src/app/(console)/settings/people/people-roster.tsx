@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
+import { LINK_WAITING } from "pdpp-reference-implementation/sign-in-service-words";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -16,15 +18,22 @@ import {
   DialogTitle,
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
+import { CopyField } from "../../components/copy-field.tsx";
+import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { spaceWords } from "../space-used-words.ts";
-import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
+import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder } from "./people-model.ts";
 import styles from "./people-roster.module.css";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 
 interface Props {
   cancelInvite: (id: string) => Promise<PeopleActionResult>;
   changePerson: (id: string, change: PeopleChange) => Promise<PeopleActionResult>;
+  helpSignIn: (id: string) => Promise<HelpSignInResult>;
   inviteAction: ReactNode;
+  /** Whether the admin can invite here: with sign-in off, `inviteAction` says how to turn it on instead. */
+  inviteOffered: boolean;
   roster: PeopleRosterModel;
 }
 
@@ -53,25 +62,23 @@ function initials(name: string) {
 }
 
 /** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
-function signInLine(person: PeopleRosterModel["people"][number]) {
-  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
-}
-
-const PASSWORD = "Password";
-const PASSWORD_AND = `${PASSWORD} and `;
-
 /**
- * How a person signs in, in words. The server names the ways it allows ("Password", the service's label, or
- * "Password and <service>"); a person with no way left ("Unavailable") keeps that word.
+ * The line under a person's name: the sign-in service's email, then the sign-in name. While no sign-in has proven
+ * the service link, the mark sits beside the email, on the same row, so a waiting link never reads as a proven one
+ * (#1168's roster conditions). The server marks the wait on the sign-in method from the same link (owner-people-routes).
  */
-function signInWords(method: string) {
-  if (method === PASSWORD) {
-    return "Signs in with a password";
-  }
-  if (method.startsWith(PASSWORD_AND)) {
-    return `Signs in with a password or ${method.slice(PASSWORD_AND.length)}`;
-  }
-  return method === "Unavailable" ? method : `Signs in with ${method}`;
+function SignInLine({ person }: { person: PeopleRosterModel["people"][number] }) {
+  const waiting = person.signInContact !== null && person.signInMethod.includes(LINK_WAITING);
+  const name = person.signInName && person.signInName !== person.signInContact ? person.signInName : null;
+  if (!person.signInContact && !name) return null;
+  return (
+    <p className={styles.signInName}>
+      {person.signInContact ? <span className={styles.contact}>{person.signInContact}</span> : null}
+      {waiting ? <> <span className={styles.waiting}>{LINK_WAITING}</span></> : null}
+      {person.signInContact && name ? " · " : null}
+      {name}
+    </p>
+  );
 }
 
 function expiryLabel(expiresAt: number, now: number) {
@@ -81,6 +88,8 @@ function expiryLabel(expiresAt: number, now: number) {
   }
   return `Invited · expires in ${days} ${days === 1 ? "day" : "days"}`;
 }
+
+type RosterPerson = PeopleRosterModel["people"][number];
 
 interface MenuChoice {
   label: string;
@@ -109,14 +118,17 @@ function ActionMenu({ label, choices, pending }: { label: string; choices: reado
   );
 }
 
+/** "Let back in" is the one visible action for a paused person; everything else is in the menu. */
 function PersonActions({
   person,
   pending,
   onChange,
+  onHelp,
 }: {
-  person: PeopleRosterModel["people"][number];
+  person: RosterPerson;
   pending: boolean;
   onChange: (change: PeopleChange) => void;
+  onHelp: () => void;
 }) {
   if (person.current) {
     return null;
@@ -130,6 +142,8 @@ function PersonActions({
             label: person.role === "admin" ? "Remove admin" : "Make admin",
             onChoose: () => onChange(person.role === "admin" ? "remove-admin" : "make-admin"),
           },
+          // Only for a person who turned on admin help (DESIGN-DRAFT3 §B).
+          ...(person.canHelpSignIn ? [{ label: helpActionLabel(person.name), onChoose: onHelp }] : []),
           { label: "Pause", onChoose: () => onChange("pause") },
           { label: "Remove", onChoose: () => onChange("remove") },
         ]}
@@ -154,9 +168,13 @@ function PersonActions({
   );
 }
 
-export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite }: Props) {
+export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite, helpSignIn }: Props) {
   const router = useRouter();
+  const { language, zone } = usePersonDate();
+  // An instant from the server, in the page's language and zone: "Dec 8", with the year when it is not this one.
+  const shortDate = (at: string) => personDate(at, zone, language, roster.now * 1000);
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
 
@@ -170,7 +188,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
     try {
       result = await action();
     } catch {
-      result = { ok: false, message: "That change couldn’t be saved. Try again." };
+      result = { ok: false, message: CHANGE_NOT_SAVED };
     }
     setPending(false);
     if (result.ok) {
@@ -178,6 +196,26 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       router.refresh();
     } else {
       setFailure(result.message);
+    }
+  }
+
+  async function makeHelpLink(person: PeopleRosterModel["people"][number]) {
+    if (pending) {
+      return;
+    }
+    setPending(true);
+    setFailure(undefined);
+    try {
+      const result = await helpSignIn(person.id);
+      if (result.ok) {
+        setHelpLink({ name: person.name, link: result.link });
+      } else {
+        setFailure(result.message);
+      }
+    } catch {
+      setFailure(HELP_LINK_FAILED);
+    } finally {
+      setPending(false);
     }
   }
 
@@ -191,20 +229,23 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
   }
 
   const confirm = confirmation;
-  const confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  let confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  if (confirm && confirm.change !== "pause") {
+    const service = roster.people.find((person) => person.id === confirm.id)?.signInService;
+    if (service) confirmCopy = `${confirmCopy} ${removeKeepsOut(service)}`;
+  }
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
   return (
     <ListPage action={alone ? undefined : inviteAction} title="People">
       <section aria-label="People" className={styles.roster}>
         <div aria-hidden="true" className={styles.tableHead}>
-          <span>Name / sign-in name</span>
-          <span>How they sign in</span>
+          <span>Name</span>
           <span>Space used</span>
           <span />
         </div>
         <ul className={styles.people}>
-          {roster.people.map((person) => (
+          {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} key={person.id}>
               <div className={styles.identity}>
                 <span aria-hidden="true" className={styles.avatar}>
@@ -213,20 +254,42 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}
-                    {person.role === "admin" ? <span className={styles.badge}>Admin</span> : null}
+                    {person.current ? <span className={styles.badge}>You</span> : null}
+                    {person.role === "admin" ? (
+                      <span className={styles.badge}>Admin</span>
+                    ) : null}
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
+                  <SignInLine person={person} />
+                  {person.joinedThroughService && person.signInService ? (
+                    <p className={styles.signInName}>{joinedThrough(person.signInService, shortDate(person.joinedThroughService))}</p>
+                  ) : null}
+                  {person.noLongerIn ? (
+                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>
+                  ) : null}
                 </div>
               </div>
-              <div className={styles.signInDetails}>
-                <p className={styles.method}>{signInWords(person.signInMethod)}</p>
-                {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a "measuring" word. The empty cell keeps the grid. */}
-                <p className={styles.space}>{person.storageBytes === null ? null : spaceWords(person.storageBytes)}</p>
-              </div>
+              {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
+              <p className={styles.space}>
+                {person.storageBytes === null ? null : person.storageBytes === 0 ? (
+                  // Ruled: an empty figure stands alone, with no label, on every width.
+                  spaceWords(0)
+                ) : (
+                  <>
+                    {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
+                    <span className="sr-only max-sm:not-sr-only">Space used: </span>
+                    {spaceWords(person.storageBytes)}
+                  </>
+                )}
+              </p>
               <div className={styles.actions}>
-                <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
+                <PersonActions
+                  onChange={(change) => choose(person, change)}
+                  onHelp={() => void makeHelpLink(person)}
+                  pending={pending}
+                  person={person}
+                />
               </div>
             </li>
           ))}
@@ -234,7 +297,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       </section>
       {alone ? (
         <div className="rr-g-stack">
-          <p>Just you so far.</p>
+          {inviteOffered ? (
+            <p>Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.</p>
+          ) : null}
           {inviteAction}
         </div>
       ) : null}
@@ -265,6 +330,28 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       ) : null}
       <Dialog
         onOpenChange={(open) => {
+          if (!open) {
+            setHelpLink(undefined);
+          }
+        }}
+        open={helpLink !== undefined}
+      >
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogPopup>
+            <DialogTitle>{helpLink ? helpActionLabel(helpLink.name) : "Help sign in again"}</DialogTitle>
+            <DialogDescription>{helpLink ? linkMadeSentence(helpLink.name) : ""}</DialogDescription>
+            {helpLink ? <CopyField label="Link" value={helpLink.link} /> : null}
+            <div className={styles.dialogActions}>
+              <Button onClick={() => setHelpLink(undefined)} tone="filled" type="button">
+                Done
+              </Button>
+            </div>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
+      <Dialog
+        onOpenChange={(open) => {
           if (!(open || pending)) {
             setConfirmation(undefined);
           }
@@ -272,7 +359,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
         open={confirm !== undefined}
       >
         <DialogPortal>
-          <DialogBackdrop />
+          <DialogBackdrop forceRender />
           <DialogPopup>
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}

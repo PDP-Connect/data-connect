@@ -21,6 +21,7 @@ import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
+import { signInsActive } from "./signed-in-model.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
@@ -39,16 +40,19 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory()
+  // The reveal proof is a cookie check: it starts with the session read instead of after it.
+  const [ownerSessions, revealProof] = practice
+    ? [practice.inventory, practice.revealProof] as const
+    : await Promise.all([loadOwnerSessionInventory(), hasValidLocalOwnerCredentialRevealProofCookie()])
   const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+    ? [revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      ? [revealProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState?.source
 
-  const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
+  const signedIn = ownerSessions.enabled ? signInsActive(ownerSessions.sessions.length) : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
@@ -59,7 +63,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
-          <Row href="/settings/password-and-sign-in" name="Password and sign-in" second={signInWords} />
+          <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>

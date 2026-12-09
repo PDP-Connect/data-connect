@@ -24,6 +24,11 @@ import type { PersonDateSettings } from "./history/person-date-context.tsx";
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { dismissSignInHelpNoticeAction } from "./settings/sign-in-help/sign-in-help-actions.ts";
+import { loadSignInHelp } from "./settings/sign-in-help/sign-in-help-data.ts";
+import { SignInHelpNotice } from "./settings/sign-in-help/sign-in-help-notice.tsx";
+import { noticeSentence } from "./settings/sign-in-help/sign-in-help-words.ts";
+import { personDate } from "./history/day-cut.ts";
 import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
@@ -321,6 +326,14 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock, per
   return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock, person })}</>;
 }
 
+/** "Sam reset your sign-in on 3 Dec…": shown after an admin's link was used, until dismissed. Home does not wait for it. */
+async function HomeSignInHelpNotice() {
+  const [signInHelp, dateSettings] = await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
+  if (!signInHelp?.notice) return null;
+  const date = personDate(signInHelp.notice.usedAt * 1000, dateSettings.zone, dateSettings.language);
+  return <SignInHelpNotice dismiss={dismissSignInHelpNoticeAction} sentence={noticeSentence(signInHelp.notice.helperName, date)} />;
+}
+
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   contextRead: Promise<HomeContext>;
   timeline: Promise<HomeTimeline>;
@@ -346,8 +359,9 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
-  // Setup words the first step for someone invited to a server another person runs. Unknown reads as not invited.
-  const invited = setup && await readIsInvitedPerson("/").catch((error: unknown) => { rethrowControlFlow(error); return false; });
+  // Setup words the first step for someone invited to a server another person runs. A failed role read is the
+  // error page: it never words Home for an invited person or for an administrator by guess.
+  const invited = setup && await readIsInvitedPerson("/");
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
@@ -365,7 +379,10 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     </Suspense>
   );
   return <>
-    <DayCut />
+    <>
+      <DayCut />
+      {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
+    </>
     {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }

@@ -198,6 +198,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
   "test/people-provider-sign-in.test.ts",
+  // Turning the sign-in service off over seeded people; does not observe schema bootstrap.
+  "test/people-provider-turn-off.test.ts",
+  "test/people-provider-contract.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
@@ -364,6 +367,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Boots a server on a from-scratch database and checks the identity pin it records there.
+  "test/instance-identity-pin.test.ts",
   "test/people-retained-size-total.test.ts",
   // Drops the name_source column and re-runs the bootstrap migration over legacy names.
   "test/people-oidc-profile.test.ts",

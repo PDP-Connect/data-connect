@@ -347,13 +347,37 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
   },
+  people_sign_in_help_links: {
+    classification: "backup_required",
+    reason: "Admin help links are both people's Activity history. The storage restore step cancels unused ones because they may have been used after the backup.",
+  },
   people_oidc_config: {
     classification: "backup_required",
     reason: "The household sign-in provider configuration must survive restores for people who rely on it.",
   },
+  people_oidc_admission: {
+    classification: "backup_required",
+    reason: "Who can join through the sign-in service is an admin's choice; a restore must not widen or narrow it.",
+  },
+  people_oidc_last_groups: {
+    classification: "backup_required",
+    reason: "The groups each linked person's last sign-in carried feed the join rule's preview and People's \"No longer in\" line until their next sign-in.",
+  },
+  people_oidc_rule_joins: {
+    classification: "backup_required",
+    reason: "Which people joined through the rule rather than an invitation is shown in People and cannot be rebuilt.",
+  },
+  people_oidc_not_let_back: {
+    classification: "backup_required",
+    reason: "Removed people the rule must never let back in; losing these rows would let the rule re-admit them.",
+  },
+  people_oidc_turned_away: {
+    classification: "backup_required",
+    reason: "The recent sign-ins that were not let in, shown to the admin for 7 days; kept with the rest so a restore does not hide them.",
+  },
   people_oidc_identities: {
     classification: "backup_required",
-    reason: "Provider identities must stay attached to their original people across restores.",
+    reason: "Provider identities must stay attached to their original people across restores, with the client they were linked under: a restored backup from before that column is filled in from the active client at startup, and links with no client count as stale.",
   },
   owner_show_on_today_preferences: {
     classification: "backup_required",

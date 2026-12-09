@@ -22,11 +22,13 @@ mock.module("next/navigation", {
 const installCalls: [string, string][] = [];
 const readinessCalls: string[] = [];
 let installOk = true;
+/** The Add action's answer when set, as the real action gives it (`installConnectorAction`); else `{ ok: installOk }`. */
+let installAnswer: Record<string, unknown> | undefined;
 let nextReadiness: ReadinessCheck = { href: "/connect/browser-session/amazon", state: "ready" };
 mock.module("./connector-install-actions.ts", {
   namedExports: { installConnectorAction: async (id: string, digest: string) => {
     installCalls.push([id, digest]);
-    return { ok: installOk };
+    return installAnswer ?? { ok: installOk };
   } },
 });
 mock.module("./service-ready-actions.ts", {
@@ -114,6 +116,30 @@ test("an uninstalled service does not install on mount, then installs once on Ad
     });
   } finally {
     installOk = true;
+  }
+});
+
+// The answer is the real Add action's for an invited person whose page was out of date (someone put in another version
+// meanwhile): reference-implementation/test/people-connector-install-person.test.ts drives it against the real server.
+test("Add refused by role says who can act and offers no second Add", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  installAnswer = { message: "Ask the person who runs this server to update it.", notAllowed: true, ok: false };
+  try {
+    await mount(createElement(GettingReady, {
+      connectorKey: "amazon", install: { connectorId: "amazon", digest: "sha256:aaaa" }, name: "Amazon",
+    }), async (container) => {
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
+      const alert = container.querySelector('[role="alert"]');
+      assert.equal(alert?.textContent, "Ask the person who runs this server to update it.");
+      assert.equal(container.querySelector("button"), null, "no Add or Try again: the same press is refused again");
+      assert.deepEqual(readinessCalls, [], "a refused install does not go on to wait for the service");
+      assert.deepEqual(bannedCopyProblems(container.innerHTML), []);
+    });
+  } finally {
+    installAnswer = undefined;
   }
 });
 

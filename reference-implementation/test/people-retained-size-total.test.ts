@@ -134,6 +134,13 @@ async function contract(dialect: Dialect) {
     ["person_without_connections", "person_without_connections", "No connections", 0]);
   const emptyOwner = personScopeFromCheckedSubject("person_without_connections", "read_authority");
   assert.deepEqual(await listPersonRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
+  // One person's scope, as the People list with sign-in off reads it, while someone else holds nonzero storage and
+  // someone has no source at all: only that person's own figure comes back, from both halves of the query.
+  assert.deepEqual(
+    await listPersonRetainedBytes(personScopeFromCheckedSubject("person_zero", "read_authority")),
+    new Map([["person_zero", 0]]),
+    "another person's nonzero storage and a person with no sources stay out",
+  );
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 

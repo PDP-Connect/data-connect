@@ -8,6 +8,7 @@
 
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
+import { UPDATE_NOT_ALLOWED_COPY } from "../[connector]/source-detail-copy.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
@@ -28,6 +29,7 @@ export const gettingReadyCopy = {
     "download-failed": (name: string) => `Couldn't download support for ${name}.`,
     "install-failed": (name: string) => `Couldn't install support for ${name}.`,
     "disk-space": () => installFailureCopy.diskSpace,
+    "not-allowed": () => UPDATE_NOT_ALLOWED_COPY,
     "release-changed": () => installFailureCopy.releaseChanged,
     unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
   },

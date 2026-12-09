@@ -5,9 +5,12 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV } from "../server/stores/credential-encryption.ts";
+import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
+import { getStorageBackendKind } from "../server/postgres-storage.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import {
   OWNER_PASSWORD,
   type SoloOwnerWorld,
@@ -65,6 +68,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   const settings = await request("/owner/people/first-invite", undefined, admin);
   assert.equal(settings.status, 200);
   assert.deepEqual(await settings.json(), {
+    displayName: null,
     hasOutsideAddress: false,
     invitingAllowed: false,
     object: "first_invite_check",
@@ -119,6 +123,38 @@ test("expired invites are absent from the list and their tokens are refused", as
   assert.deepEqual(await expired.json(), await madeUp.json());
 });
 
+test("the preview says what the recovery kit unlocks: nothing without a credential key, unreadable for a key file that cannot be read, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
+  const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  const { token } = await issue("Kit check");
+  async function scope(env: Record<string, string | undefined>) {
+    for (const name of names) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+    const response = await request(previewPath, { token });
+    assert.equal(response.status, 200, "the preview never fails because of the kit");
+    return (await response.json() as { recoveryKit: unknown }).recoveryKit;
+  }
+  const sqlite = getStorageBackendKind() === "sqlite";
+  try {
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite ? "saved-sign-ins-and-data" : "saved-sign-ins");
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), "saved-sign-ins");
+    assert.equal(await scope({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), "none", "no credential key: no kit can be exported");
+    assert.equal(await scope({}), "none");
+    assert.equal(
+      await scope({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
+      "unreadable",
+      "an unreadable key file is not a missing key, and not an error",
+    );
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("the restore step cancels invites present in the backup", async () => {
   const { token } = await issue("Before restore");
   assert.equal((await request(previewPath, { token })).status, 200);
@@ -142,7 +178,7 @@ test("only one concurrent acceptance creates a person and gives them their own s
   const preview = await request(previewPath, { token });
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name"]);
+  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKit"]);
   assert.equal((await request(previewPath, { token }, admin)).status, 409);
   assert.equal((await accept(token, "maya", admin)).status, 409);
   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);
@@ -171,6 +207,24 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 404);
   assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
+});
+
+test("a browser signed in here learns only whether the invite it holds is still open", async () => {
+  const { token } = await issue("Nia");
+  const signedIn = async (held: string) => {
+    const response = await request(previewPath, { token: held }, admin);
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    return (await response.json() as { error: Record<string, unknown> }).error;
+  };
+  assert.deepEqual(await signedIn(token), { code: "already_signed_in", message: "Sign out to accept this invite.", invite: "open" });
+  assert.equal((await signedIn("made-up-token")).invite, "ended");
+  assert.equal((await accept(token, "nia")).status, 201);
+  assert.deepEqual(await signedIn(token), { code: "already_signed_in", message: "Sign out to accept this invite.", invite: "ended" });
+  // Accepting while signed in still says only that, with nothing about any invite.
+  const refused = await accept(token, "nia-again", admin);
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: { code: "already_signed_in", message: "Sign out to accept this invite." } });
 });
 
 test("a name left as the invitation made it stays the admin's; an edited name is the person's own", async () => {
@@ -218,4 +272,105 @@ test("a seeded Admin is unnamed and someone who typed Admin keeps it on all thre
   const chosenAdmin = await signInAs(world.asUrl, signInName, password);
   const invited = await issue("Another person", chosenAdmin);
   await verifyName(chosenAdmin, invited.token, "Admin");
+});
+
+test("each person changes only their own name, and every reader shows it", async () => {
+  const people = createPeopleStore();
+  const stored = async (subjectId: string) => {
+    const [row] = await sqlAll<{ name: string; name_source: string }>("SELECT name, name_source FROM people WHERE subject_id = ?", [subjectId]);
+    assert.ok(row);
+    return { name: row.name, name_source: row.name_source };
+  };
+  const accountName = async (cookie: string) => {
+    const account = await request("/owner/sessions?view=account", undefined, cookie);
+    assert.equal(account.status, 200);
+    return (await account.json() as { name: unknown }).name;
+  };
+  const rosterName = async (subjectId: string) => {
+    const person = await people.findBySubject(subjectId);
+    assert.ok(person);
+    const roster = await request("/owner/people?view=management", undefined, admin);
+    assert.equal(roster.status, 200);
+    const { people: rows } = await roster.json() as { people: { id: string; name: string }[] };
+    return rows.find((row) => row.id === person.personId)?.name;
+  };
+  const rename = (cookie: string | undefined, body: Record<string, unknown>) => fetch(`${world.asUrl}/owner/me/name`, {
+    body: JSON.stringify(body),
+    headers: { Accept: "application/json", "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    method: "POST",
+  });
+  const access = (personId: string, action: string) => request(`/owner/people/${personId}/access`, { action }, admin);
+
+  // Two people: the seeded admin, and someone who joined with an invitation's name.
+  const adminSubject = world.people.A.subject;
+  const { token } = await issue("Jordan");
+  assert.equal((await accept(token, "jordan-own")).status, 201);
+  const jordan = await people.findBySignInName("jordan-own");
+  assert.ok(jordan);
+  const jordanCookie = await signInAs(world.asUrl, "jordan-own", password);
+
+  // The admin names themself: the stored source becomes "typed", and the menu, the roster and an invitation say it.
+  assert.equal((await rename(admin, { name: "  Sam Rivera  " })).status, 204);
+  assert.deepEqual(await stored(adminSubject), { name: "Sam Rivera", name_source: "typed" });
+  assert.equal(await accountName(admin), "Sam Rivera");
+  assert.equal(await rosterName(adminSubject), "Sam Rivera");
+  const invited = await issue("Robin");
+  const preview = await request(previewPath, { token: invited.token });
+  assert.equal((await preview.json() as { invitedBy: unknown }).invitedBy, "Sam Rivera");
+
+  // Jordan cannot rename the admin by any input: ids, subject and sign-in name in the body are ignored, so only
+  // Jordan's own name changes. No route takes a person id for a name.
+  const target = await people.findBySubject(adminSubject);
+  assert.ok(target);
+  const aimed = await rename(jordanCookie, {
+    name: "Taken over", personId: target.personId, person_id: target.personId, subjectId: adminSubject, subject: adminSubject,
+    sub: adminSubject, signInName: target.signInName, id: target.personId,
+  });
+  assert.equal(aimed.status, 204);
+  assert.deepEqual(await stored(adminSubject), { name: "Sam Rivera", name_source: "typed" }, "the admin's name is untouched");
+  assert.deepEqual(await stored(jordan.subjectId), { name: "Taken over", name_source: "typed" }, "the caller renamed only themself");
+  assert.equal(await accountName(jordanCookie), "Taken over");
+  assert.equal(await rosterName(jordan.subjectId), "Taken over");
+  assert.equal((await request(`/owner/people/${target.personId}/name`, { name: "Taken over" }, jordanCookie)).status, 404, "no route names another person");
+  assert.equal((await rename(undefined, { name: "Nobody" })).status, 401, "no session, no change");
+  assert.equal(await accountName(admin), "Sam Rivera");
+
+  // The name rule: blank or over 100 characters is refused and changes nothing.
+  for (const name of ["", "   ", "x".repeat(101)]) {
+    const refused = await rename(admin, { name });
+    assert.equal(refused.status, 400, JSON.stringify(name));
+    assert.equal((await refused.json() as { error: { code: string } }).error.code, "invalid_name");
+  }
+  assert.equal(await accountName(admin), "Sam Rivera", "a refused name changes nothing");
+  assert.equal((await rename(admin, { name: "x".repeat(100) })).status, 204, "100 characters is allowed");
+  assert.equal((await rename(admin, { name: "Sam Rivera" })).status, 204);
+
+  // A form loaded while the person could still use it, then sent after they were paused or taken off, is refused,
+  // and their name stays as it was. The form carries its own CSRF pair, as the settings page does.
+  const loadForm = async (session: string) => {
+    const view = await request("/owner/sessions?view=account", undefined, session);
+    assert.equal(view.status, 200);
+    const { csrfToken } = await view.json() as { csrfToken: string };
+    const csrfCookie = view.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
+    assert.ok(csrfToken && csrfCookie);
+    return (name: string) => fetch(new URL("/owner/me/name", world.asUrl), {
+      body: new URLSearchParams({ _csrf: csrfToken, name }),
+      headers: { Accept: "application/json", Cookie: `${session}; ${csrfCookie}` },
+      method: "POST",
+      redirect: "manual",
+    });
+  };
+  const jordanAgain = await signInAs(world.asUrl, "jordan-own", password);
+  assert.equal((await (await loadForm(jordanAgain))("Taken over")).status, 204, "control: a current form saves");
+  const pausedForm = await loadForm(jordanAgain);
+  assert.equal((await access(jordan.personId, "pause")).status, 204);
+  assert.equal((await pausedForm("While paused")).status, 401, "a form sent after the pause is refused");
+  assert.equal(await people.setOwnName(personScopeFromCheckedSubject(jordan.subjectId, "owner_session"), "While paused"), false, "the store refuses a paused person, for a request already on its way");
+  assert.equal((await access(jordan.personId, "restore")).status, 204);
+  const jordanRestored = await signInAs(world.asUrl, "jordan-own", password);
+  const removedForm = await loadForm(jordanRestored);
+  assert.equal((await access(jordan.personId, "remove")).status, 204);
+  assert.equal((await removedForm("While gone")).status, 401, "a form sent after the person was taken off is refused");
+  assert.equal(await people.setOwnName(personScopeFromCheckedSubject(jordan.subjectId, "owner_session"), "While gone"), false, "the store refuses a person who was taken off");
+  assert.deepEqual(await stored(jordan.subjectId), { name: "Taken over", name_source: "typed" });
 });

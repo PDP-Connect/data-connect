@@ -51,7 +51,7 @@ export function buildExploreDemoData(state: ExploreDemoState = "results"): Recor
       {
         connectionId: "cin_demo_amazon_home",
         connectorId: "amazon",
-        displayName: "Amazon household archive",
+        displayName: "Amazon shared archive",
         streams: ["orders", "order_items"],
       },
     ],
@@ -84,7 +84,7 @@ export function buildExploreDemoData(state: ExploreDemoState = "results"): Recor
         stream: "messages",
       },
       {
-        connectionDisplayName: "Amazon household archive",
+        connectionDisplayName: "Amazon shared archive",
         connectionId: "cin_demo_amazon_home",
         connectorId: "amazon",
         displayAt: "2026-06-29T18:20:00.000Z",
@@ -183,7 +183,7 @@ export function buildExploreDemoData(state: ExploreDemoState = "results"): Recor
       {
         connectionId: "cin_demo_amazon_home",
         connectorId: "amazon",
-        displayName: "Amazon household archive",
+        displayName: "Amazon shared archive",
         stream: "orders",
         total: 1183,
       },

@@ -8,7 +8,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
-import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { ACTION_ERROR_COPY, UPDATE_NOT_ALLOWED_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
 import { TryAgain } from "../../components/try-again.tsx";
 
@@ -89,6 +89,8 @@ function SourceUpdateSection({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(false);
+  // The server will not let this person change the installed version: say who can, and offer nothing to press again.
+  const [notAllowed, setNotAllowed] = useState(false);
   // Until the page shows a different, confirmed release than the refused one, the button would ask for the refused
   // release again, or for one nobody has confirmed: it waits.
   const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
@@ -102,7 +104,7 @@ function SourceUpdateSection({
         <p className="mt-1">It also updates {joinList(model.otherSources, language)}.</p>
       ) : null}
       {model ? <div className="mt-3 flex flex-col items-start gap-2">
-        <Button tone="outlined"
+        {notAllowed ? <p role="alert">{UPDATE_NOT_ALLOWED_COPY}</p> : <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending || awaitingCurrentOffer}
           onClick={() => {
@@ -112,6 +114,10 @@ function SourceUpdateSection({
             startTransition(async () => {
               const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
+                if (result.reason === "not_allowed") {
+                  setNotAllowed(true);
+                  return;
+                }
                 if (result.reason === "release_changed") {
                   onRefused({ digest: model.targetDigest, offer: model });
                   router.refresh();
@@ -127,7 +133,7 @@ function SourceUpdateSection({
           type="button"
         >
           {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
-        </Button>
+        </Button>}
         {updated ? <span>Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">

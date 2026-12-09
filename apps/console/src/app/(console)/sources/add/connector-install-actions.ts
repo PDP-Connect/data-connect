@@ -8,6 +8,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateNotAllowedError,
   ConnectorUpdateReleaseChangedError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
@@ -22,6 +23,7 @@ import type { ConnectorUpdateResult } from "../../lib/connector-install-contract
 import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { installFailureCopy } from "./connect-copy.ts";
+import { UPDATE_NOT_ALLOWED_COPY } from "../[connector]/source-detail-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -32,7 +34,10 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
+): Promise<
+  | ConnectorInstallActionResult
+  | { diskSpace?: true; downloadFailed?: true; notAllowed?: true; releaseChanged?: true; message: string; ok: false }
+> {
   await requireDashboardAccess("/data-sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -52,6 +57,10 @@ export async function installConnectorAction(
   } catch (err) {
     if (err instanceof ConnectorAddReleaseChangedError) {
       return { message: installFailureCopy.releaseChanged, ok: false, releaseChanged: true };
+    }
+    // A page out of date: someone put in another version meanwhile, which only an admin may replace.
+    if (err instanceof ConnectorUpdateNotAllowedError) {
+      return { message: UPDATE_NOT_ALLOWED_COPY, notAllowed: true, ok: false };
     }
     if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
       return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
@@ -92,6 +101,9 @@ export async function updateConnectorAction(connectorId: string, expectDigest: s
     }
     if (err instanceof ConnectorUpdateSourceCollisionError) {
       return { message: actionMessage(err), ok: false, reason: "source_collision" };
+    }
+    if (err instanceof ConnectorUpdateNotAllowedError) {
+      return { message: UPDATE_NOT_ALLOWED_COPY, ok: false, reason: "not_allowed" };
     }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }

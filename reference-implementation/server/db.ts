@@ -1222,7 +1222,17 @@ CREATE TABLE IF NOT EXISTS people (
   last_signed_in_at  INTEGER,
   removed_at         INTEGER,
   paused_at          INTEGER,
-  purged_at          INTEGER
+  purged_at          INTEGER,
+  -- Admin help (people-sign-in-help.ts): off unless the person turns it on. The revision goes up on every
+  -- change, and a help link is bound to the revision it was made under. The notice names the used link whose
+  -- "Sam reset your sign-in" notice the person has not dismissed yet. The device hash is the SHA-256 of a
+  -- secret kept in the browser where the person turned help on: a link works only there. The origin is the
+  -- address that browser used then (its cookie belongs to that address), so a link is made on it.
+  sign_in_help_on            INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_notice_link_id TEXT,
+  sign_in_help_device_hash   TEXT,
+  sign_in_help_origin        TEXT
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -1234,7 +1244,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -1256,6 +1268,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The client registration the link was made under. A provider can give each client its own subject for a person, so a
+  -- link counts only while this is the active configuration's client.
+  client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
   PRIMARY KEY (issuer, oidc_subject),
@@ -1267,8 +1282,80 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key_hash TEXT,
+  closed_at  INTEGER
 );
+
+-- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
+-- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
+-- The rule belongs to the service at issuer: under another address it reads as invite-only.
+CREATE TABLE IF NOT EXISTS people_oidc_admission (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  issuer TEXT NOT NULL,
+  rule TEXT NOT NULL CHECK (rule IN ('invite', 'groups', 'anyone')),
+  groups_json TEXT NOT NULL DEFAULT '[]',
+  groups_claim TEXT NOT NULL DEFAULT 'groups',
+  updated_at TEXT NOT NULL
+);
+
+-- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read),
+-- with the registration (address and client) that read them.
+CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
+  person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  groups_json TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);
+
+-- People who joined through the rule rather than an invitation. noticed_at: when an admin first opened People after.
+CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
+  person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL,
+  noticed_at TEXT
+);
+
+-- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
+-- accept, clears the row.
+CREATE TABLE IF NOT EXISTS people_oidc_not_let_back (
+  issuer TEXT NOT NULL,
+  oidc_subject TEXT NOT NULL,
+  name TEXT NOT NULL,
+  removed_at TEXT NOT NULL,
+  PRIMARY KEY (issuer, oidc_subject)
+);
+
+-- Recent sign-ins through the service that were not let in: 7 days and 20 rows at most. who is a hash of the
+-- service's address and the person's ID there, so one person trying again is one row; issuer is that
+-- address, and only the active service's rows are shown.
+CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
+  who TEXT PRIMARY KEY,
+  issuer TEXT NOT NULL,
+  name TEXT,
+  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
+  rule_groups_json TEXT NOT NULL DEFAULT '[]',
+  at TEXT NOT NULL
+);
+
+-- One-use links an admin makes for a person who turned on admin help (people-sign-in-help.ts). Only the
+-- SHA-256 of the link's token is kept. A link works once, until expires_at, and only while the person is
+-- active with help on at help_revision and the helper is an active admin. ended_at is set when it is
+-- cancelled before use; the rows are the Activity history of both people.
+CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
+  link_id       TEXT PRIMARY KEY,
+  token_hash    TEXT NOT NULL UNIQUE,
+  person_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  helper_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  help_revision INTEGER NOT NULL,
+  issued_at     INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  used_at       INTEGER,
+  ended_at      INTEGER,
+  ended_reason  TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('turned_off', 'replaced', 'access_ended', 'admin_role_removed', 'restored'))
+);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_person ON people_sign_in_help_links(person_id);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_helper ON people_sign_in_help_links(helper_id);
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
@@ -2989,6 +3076,15 @@ function rekeyRecordRejectionReplayKeys(scope: SystemScope, raw: SqliteDatabase)
       row.receipt_id
     );
   }
+}
+
+/**
+ * Links made before they carried a client id keep none. Nothing stored says which client made them (a person taken out
+ * while the household changed client and put back looks like one never taken out), so each is proven later, by its
+ * person signing in through the service under the active client.
+ */
+function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -7112,6 +7208,18 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people", "sign_in_help_on", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_revision", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+  addColumnIfMissing(raw, "people_invites", "closed_at", "INTEGER");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
+  );
+  addColumnIfMissing(raw, "people", "sign_in_help_device_hash", "TEXT");
+  addColumnIfMissing(raw, "people", "sign_in_help_origin", "TEXT");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
@@ -7317,6 +7425,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   repairCollectionRunSequencesForeignKey(raw);
   reconcileRunOrderCounters(scope, raw);
   migrateRecordRejectionBytePayload(scope, raw);
+  migratePeopleOidcIdentityClient(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);

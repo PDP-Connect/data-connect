@@ -694,6 +694,16 @@ function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<str
   ]));
 }
 
+export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
+  requireSystemScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
+}
+
+export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
+  const { personId } = requirePersonScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
+}
+
 /**
  * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
  * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
@@ -714,16 +724,6 @@ export async function readServerStoredBytes(scope: SystemScope): Promise<number 
        WHERE ci.owner_subject_id IS NOT NULL`
   );
   return row?.stored_bytes == null ? null : Number(row.stored_bytes);
-}
-
-export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
-  requireSystemScope(scope);
-  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
-}
-
-export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
-  const { personId } = requirePersonScope(scope);
-  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
 }
 
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {

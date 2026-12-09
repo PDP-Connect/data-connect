@@ -124,6 +124,7 @@ import {
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
+import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
   createEscalationDelivery,
@@ -314,7 +315,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -1015,6 +1016,8 @@ interface ServerOpts {
   hasOtherPersonPassword?: boolean;
   hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+  /** The server's identity; `startServer` passes the one it has checked against the database. */
+  instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -1029,6 +1032,8 @@ interface ServerOpts {
   connectorPathResolver?: ((connectorId: string, manifest?: ConnectorManifest) => string | null) | null;
   controller?: Controller | null;
   onOwnerAuthReady?: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => void;
+  /** Tests only: replaces the read of the active provider's button label. */
+  readProviderLabel?: () => Promise<string | undefined>;
   recoveryOwnerAuth?: ReturnType<typeof createOwnerAuthPlaceholder> | null;
   databaseUrl?: string;
   dbPath?: string;
@@ -4834,6 +4839,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // Invitation links and desktop pairing are made from this identity (`<PDPP_DATA_DIR>/instance-identity.json`,
+  // outside the database). Load it now, so a data directory that cannot keep it, or a file that does not
+  // parse, stops the boot instead of failing the first admin who asks for a link. First boot creates it.
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
+  instanceIdentity();
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4872,8 +4882,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
-    // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
-    instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
+    ...(opts.readProviderLabel ? { readProviderLabel: opts.readProviderLabel } : {}),
+    // "Not you?" on an approval: the request that person was approving, to start again as someone else.
+    resumeApproval: async (challengeId, person) => {
+      // The person the switch route resolved from their checked session: only their own approval is found.
+      const challenge = await createConsentChallengeStore().readPending(personScopeFromCheckedSubject(person.subjectId, "owner_session"), challengeId);
+      if (!challenge) return null;
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(challenge.authorizeParams)) if (value !== null) params.set(name, value);
+      return `/oauth/authorize?${params}`;
+    },
+    instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -4948,6 +4967,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
               "owner auth is off and the install does not have exactly one active person: reads are refused"
             );
           }),
+    // A server page with owner auth off asks the same open-server role answer as the account view and the People
+    // reads: the install's only active person, and only when they are an administrator.
+    ...(ownerAuth.enabled ? {} : {
+      recheckOpenAdministrator: async () => {
+        const { person, isAdmin } = await readOpenPersonRole(readAuthorityPeople);
+        return person && isAdmin ? { sub: person.subjectId } : null;
+      },
+    }),
   };
   // Legacy owner resolvers are synchronous. Resolve the same open-instance
   // session before those routes run, without treating it as a signed-in session.
@@ -8656,11 +8683,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
-  // install: digest must be in the verified catalog; update: the catalog's latest), so any
-  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  // Add and update are open to any signed-in person: the install service lets a person who is not an admin put in
+  // only a missing connector the catalog offers, never change an installed one. Choosing a version, uninstall and
+  // local sources stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
-  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  // `person_data` carries no admin flag, so add and update ask the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
     // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
     const subject =
@@ -9149,6 +9176,15 @@ async function startServerOwned(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  // The identity file and this database must agree, before anything is made from the identity.
+  const identityDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
+  const instanceIdentity = createInstanceIdentityProvider(identityDataDir);
+  await enforceInstanceIdentityPin({
+    acceptReplacing: process.env[ACCEPT_NEW_IDENTITY_ENV]?.trim() || undefined,
+    dataDir: identityDataDir,
+    identity: instanceIdentity,
+    warn: (message) => logger.warn(message),
+  });
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
@@ -9915,6 +9951,7 @@ async function startServerOwned(
   let reachability: StartedReachability | undefined = opts.reachability;
   const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
   const asApp = buildAsApp({
+    instanceIdentity,
     publishedOrigins,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,

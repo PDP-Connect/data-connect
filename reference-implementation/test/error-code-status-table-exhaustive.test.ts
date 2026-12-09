@@ -54,6 +54,7 @@ const EXPECTED_CODE_TO_STATUS = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  connector_update_not_admin: 403,
   connector_version_not_current: 403,
   connector_instance_busy: 503,
   connector_instance_storage_stalled: 503,

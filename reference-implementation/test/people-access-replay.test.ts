@@ -728,6 +728,7 @@ test("the owner settings, connector list and live revisions are green only for e
 		is_admin: false,
 		minimumLength: 15,
 		object: "owner_password",
+		sign_in_name: "bea",
 		source: "app",
 	});
 	assert.deepEqual(await verdict(settings, settingsA, settingsB), { wrong: null });

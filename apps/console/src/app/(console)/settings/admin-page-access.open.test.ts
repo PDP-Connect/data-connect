@@ -110,6 +110,23 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   }
   const password = pageMarkup(await Password({}));
   assert.match(password, /Sign-in is off/);
+  // The only person names themself here with sign-in off, starting from the name the menu shows. The "Your name"
+  // label names exactly one element, and that element is the textbox.
+  const nameControl = (markup: string) => {
+    const view = new JSDOM(markup);
+    try {
+      const { document } = view.window;
+      const label = [...document.querySelectorAll("label")].find((candidate) => candidate.textContent === "Your name");
+      if (!label) return null;
+      const target = label.getAttribute("for") ?? "";
+      const named = document.querySelectorAll(`[id="${target}"]`);
+      const control = named[0] as HTMLInputElement | undefined;
+      return { named: named.length, tag: control?.tagName, type: control?.getAttribute("type"), value: control?.value };
+    } finally {
+      view.window.close();
+    }
+  };
+  assert.deepEqual(nameControl(password), { named: 1, tag: "INPUT", type: "text", value: "Maya Chen" });
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
   await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
     assert.doesNotMatch(settings, /Show password/);
@@ -123,7 +140,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   const { default: People } = await import("./people/page.tsx");
   const { default: Updates } = await import("./data-source-updates/page.tsx");
   const { default: SignIn } = await import("./how-people-sign-in/page.tsx");
-  const people = pageMarkup(await People());
+  const people = pageMarkup(await People({ searchParams: Promise.resolve({}) }));
   assert.match(people, /Maya Chen/);
   assert.match(people, /To invite other people, turn on sign-in/);
   assert.match(people, /href="\/settings\/how-people-sign-in"/);
@@ -131,7 +148,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.ok(React.isValidElement(await Updates()));
   const signIn = pageMarkup(await SignIn({ searchParams: Promise.resolve({}) }));
   assert.match(signIn, /Turn on sign-in before setting up a sign-in service/);
-  assert.match(signIn, /href="\/owner\/login"/);
+  assert.match(signIn, /href="\/owner\/login#turn-on-sign-in"/);
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
@@ -190,8 +207,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     await sqlAll(`INSERT INTO people (person_id, subject_id, name, name_source, sign_in_name, created_at, paused_at, removed_at)
       VALUES (?, ?, ?, 'typed', ?, ?, ?, ?) RETURNING person_id`,
     [person.id, person.id, person.name, person.signInName, now, person === paused ? now : null, person === removed ? now : null]);
-    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?) RETURNING person_id",
-      [issuer, person.id, person.id, person.contact]);
+    // A link proven under the active client: People shows the contact of a proven link only (#1168).
+    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact, client_id) VALUES (?, ?, ?, ?, ?) RETURNING person_id",
+      [issuer, person.id, person.id, person.contact, "open-roster-client"]);
   }
   const rosterRead = (cookie?: string) => fetch(`${reference.asUrl}/owner/people?view=management`, {
     headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
@@ -232,7 +250,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     assert.deepEqual(roster.people.map(({ name, storageBytes }: { name: string; storageBytes: number }) =>
       ({ name, storageBytes })), [{ name: chosenName, storageBytes: 137_000_000 }]);
     assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [137_000_000]);
-    const view = new JSDOM(pageMarkup(await People()));
+    const view = new JSDOM(pageMarkup(await People({ searchParams: Promise.resolve({}) })));
     try {
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
@@ -267,7 +285,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const response = await rosterRead();
       assert.equal(response.status, 200);
       const body = await response.text();
-      const html = pageMarkup(await People());
+      const html = pageMarkup(await People({ searchParams: Promise.resolve({}) }));
       for (const word of [...privateWords, "Pending Open Fixture"]) {
         assert.ok(!body.includes(word), `the response omits ${word}`);
         assert.ok(!html.includes(word), `the page omits ${word}`);
@@ -298,14 +316,14 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
 
   const searchParams = Promise.resolve({});
   const management = [
-    () => People(), () => Updates(), () => SignIn({ searchParams }),
+    () => People({ searchParams: Promise.resolve({}) }), () => Updates(), () => SignIn({ searchParams }),
     ...otherManagementPages.map((load) => async () => (await load()).default({ searchParams })),
   ];
   const { default: NotFound } = await import("../not-found.tsx");
   const { default: ForDevelopers } = await import("./for-developers/page.tsx");
   const { default: Technical } = await import("./technical/page.tsx");
   const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
-  const setupLink = /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/;
+  const setupLink = /href="\/owner\/login#turn-on-sign-in">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const shellMarkup = (page: React.ReactElement) => renderToStaticMarkup(
     React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },
@@ -337,6 +355,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const password = shellMarkup(await Password({}));
       assert.match(settings, setupLink);
       assert.match(password, setupLink);
+      // "Your name" belongs to the person the menu shows: the only active person, administrator or not. With two
+      // active people or nobody, nobody can be chosen, so there is no field.
+      if (name === "one active person who is not an administrator") assert.equal(nameControl(password)?.tag, "INPUT");
+      else assert.equal(nameControl(password), null);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
       const technical = pageMarkup(await Technical());
@@ -375,14 +397,14 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         assert.equal(person?.signInContact, fixture.contact);
         assert.equal(person?.state, state);
       }
-      const view = new JSDOM(pageMarkup(await People()));
+      const view = new JSDOM(pageMarkup(await People({ searchParams: Promise.resolve({}) })));
       try {
         const rows = [...view.window.document.querySelectorAll('section[aria-label="People"] li')];
         assert.equal(rows.length, 3);
         for (const { name, bytes, shown } of storageFixtures) {
           assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
           const row = rows.find((row) => row.textContent?.includes(name));
-          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent === shown),
+          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent?.endsWith(shown)),
             `${name} shows their own last measured figure, ${shown}`);
         }
       } finally {

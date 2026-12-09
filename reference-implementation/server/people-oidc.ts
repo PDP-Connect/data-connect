@@ -2,11 +2,65 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
-import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
+import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { DEFAULT_GROUPS_CLAIM, type GroupsEvidence, readServiceGroups } from "./people-admission.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
-const timeout = () => AbortSignal.timeout(5_000);
+const REQUEST_MS = 5_000;
+/** Each request to the provider ends by its own limit or by the attempt's deadline, whichever is first. */
+const timeout = (deadline?: number) =>
+	AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, deadline === undefined ? REQUEST_MS : deadline - Date.now())));
+
+/**
+ * Providers' signing keys are shared by every sign-in that names the same
+ * provider, so many people signing in at once cost one key fetch, not one each.
+ * A key id nobody has seen refetches at most once per KEY_REFRESH_MS, which is
+ * how a rotated key is picked up without letting an unknown key id make the
+ * server fetch keys on every attempt.
+ */
+const KEY_REFRESH_MS = 5_000;
+const KEY_CACHE_MS = 5 * 60_000;
+const MAX_KEY_SETS = 8;
+const keySets = new Map<string, JWTVerifyGetKey>();
+
+function sharedKeys(issuer: string, jwks: URL): JWTVerifyGetKey {
+	const id = `${issuer}\n${jwks.href}`;
+	let keys = keySets.get(id);
+	if (keys) keySets.delete(id);
+	else {
+		keys = createRemoteJWKSet(jwks, {
+			timeoutDuration: REQUEST_MS,
+			cooldownDuration: KEY_REFRESH_MS,
+			cacheMaxAge: KEY_CACHE_MS,
+			[customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }),
+		});
+		if (keySets.size >= MAX_KEY_SETS) keySets.delete(keySets.keys().next().value as string);
+	}
+	keySets.set(id, keys);
+	return keys;
+}
+
+/** Tests only: forget every provider's cached keys. */
+export function forgetProviderKeys(): void {
+	keySets.clear();
+}
+
+/** The work ends by the deadline even when something it waits on, such as a key fetch, does not. */
+async function byDeadline<T>(work: Promise<T>, deadline?: number): Promise<T> {
+	if (deadline === undefined) return work;
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error("The sign-in ran past its deadline")), Math.max(1, deadline - Date.now()));
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 export interface OidcClient {
 	issuer: string;
@@ -22,6 +76,11 @@ export interface OidcIdentity {
 	name: string | null;
 	/** What shows under the name in People: the service's email, else its username. */
 	contact: string | null;
+	/**
+	 * The groups the service sent for this person, read once at the exchange under the claim name in force when the
+	 * sign-in began (see `readServiceGroups`). Absent: not read.
+	 */
+	groups?: GroupsEvidence;
 }
 
 /** The longest name or contact kept from a service. Longer values are not used. */
@@ -76,8 +135,8 @@ export function isOidcIssuer(value: string): boolean {
 	}
 }
 
-async function json(url: URL, init?: RequestInit): Promise<Record<string, unknown>> {
-	const res = await fetch(url, { ...init, redirect: "error", signal: timeout() });
+async function json(url: URL, init?: RequestInit, deadline?: number): Promise<Record<string, unknown>> {
+	const res = await fetch(url, { ...init, redirect: "error", signal: timeout(deadline) });
 	if (!res.ok) {
 		await res.body?.cancel();
 		throw new Error("OIDC endpoint refused the request");
@@ -102,6 +161,19 @@ async function json(url: URL, init?: RequestInit): Promise<Record<string, unknow
 	return body as Record<string, unknown>;
 }
 
+/**
+ * The service's userinfo answer for the person the ID token named. Any failure, or an answer about someone else
+ * (OIDC Core 5.3.2: its `sub` must equal the ID token's), reads as no answer: groups then count as not sent.
+ */
+async function userinfoClaims(endpoint: URL, accessToken: string, subject: string, deadline?: number): Promise<Record<string, unknown> | undefined> {
+	try {
+		const claims = await json(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` } }, deadline);
+		return claims.sub === subject ? claims : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export const newOidcSecret = () => randomBytes(32).toString("base64url");
 
 function formEncode(value: string): string {
@@ -113,6 +185,8 @@ export async function startOidc(
 	callback: string,
 	state: string,
 	signIn: "default" | "reauthenticate" | "choose-account" = "default",
+	/** The claim that carries the person's groups at this service. */
+	groupsClaim: string = DEFAULT_GROUPS_CLAIM,
 ) {
 	const reauthenticate = signIn === "reauthenticate";
 	const metadata = await json(new URL(`${client.issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`));
@@ -125,6 +199,14 @@ export async function startOidc(
 		? SIGNATURE_ALGORITHMS.filter((algorithm) => advertised.includes(algorithm))
 		: [];
 	if (!algorithms.length) throw new Error("No supported ID-token signing algorithm");
+	// The userinfo answer is read only for groups the ID token does not carry, and only from a service that names one.
+	let userinfo: URL | null = null;
+	try {
+		userinfo = metadata.userinfo_endpoint === undefined ? null : httpsUrl(metadata.userinfo_endpoint);
+	} catch {
+		userinfo = null;
+	}
+	const scopes = Array.isArray(metadata.scopes_supported) ? metadata.scopes_supported : [];
 	const methods = metadata.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
 	const authMethod = !client.sealed_client_secret ? "none" : Array.isArray(methods) && !methods.includes("client_secret_basic")
 		? "client_secret_post" : "client_secret_basic";
@@ -141,7 +223,8 @@ export async function startOidc(
 		nonce,
 		redirect_uri: callback,
 		response_type: "code",
-		scope: "openid profile email",
+		// Groups are asked for only from a service whose discovery document lists the scope.
+		scope: scopes.includes("groups") ? "openid profile email groups" : "openid profile email",
 		state,
 	});
 	const requestedAt = Math.floor(Date.now() / 1000);
@@ -155,7 +238,8 @@ export async function startOidc(
 
 	return {
 		authorization: authorization.href,
-		async exchange(code: string, responseIssuer: string | undefined): Promise<OidcIdentity> {
+		// `deadline` (epoch ms) is when the attempt expires. The exchange cannot run past it.
+		async exchange(code: string, responseIssuer: string | undefined, deadline?: number): Promise<OidcIdentity> {
 			if ((responseIssuer !== undefined || metadata.authorization_response_iss_parameter_supported === true) &&
 				responseIssuer !== client.issuer) throw new Error("Authorization issuer mismatch");
 			const body = new URLSearchParams({
@@ -174,17 +258,16 @@ export async function startOidc(
 				if (authMethod === "client_secret_post") body.set("client_secret", createCredentialCipherFromEnv().open(client.sealed_client_secret!));
 			}
 
-			const result = await json(token, { method: "POST", body, headers });
+			const result = await json(token, { method: "POST", body, headers }, deadline);
 			if (typeof result.id_token !== "string") throw new Error("Provider returned no ID token");
-			const keys = createRemoteJWKSet(jwks, { [customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }) });
-			const { payload } = await jwtVerify(result.id_token, keys, {
+			const { payload } = await byDeadline(jwtVerify(result.id_token, sharedKeys(client.issuer, jwks), {
 				algorithms,
 				audience: client.client_id,
 				issuer: client.issuer,
 				requiredClaims: ["sub", "iat", "exp", "nonce"],
 				maxTokenAge: "10 minutes",
 				clockTolerance: "30 seconds",
-			});
+			}), deadline);
 			if (reauthenticate && (typeof payload.auth_time !== "number" || !Number.isInteger(payload.auth_time) ||
 				payload.auth_time < requestedAt - 30 || payload.auth_time > Math.floor(Date.now() / 1000) + 30)) {
 				throw new Error("Provider did not prove a fresh sign-in");
@@ -194,7 +277,14 @@ export async function startOidc(
 				payload.nonce !== nonce || !payload.sub || !isAsciiSubject(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
-			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload) };
+			// An email counts as who this is only when the service says it checked it; the contact shown under a name is display only.
+			const email = typeof payload.email === "string" && payload.email_verified === true ? payload.email : null;
+			const fromUserinfo = payload[groupsClaim] === undefined && userinfo && typeof result.access_token === "string"
+				? await userinfoClaims(userinfo, result.access_token, payload.sub, deadline) : undefined;
+			return {
+				issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email,
+				groups: { claim: groupsClaim, groups: readServiceGroups(groupsClaim, payload, fromUserinfo) },
+			};
 		},
 	};
 }

@@ -34,7 +34,7 @@
  * argument cannot be called without going through this function.
  */
 
-import type { PeopleStore } from "./stores/people-store.ts";
+import { isLiveAdmin, type PeopleStore } from "./stores/people-store.ts";
 
 export type ReaderKind =
 	| "person_session"
@@ -359,6 +359,19 @@ export async function openInstanceSession(
 ): Promise<{ readonly sub: string } | null> {
 	const person = await openInstancePerson(people, onAmbiguous);
 	return person ? { sub: person.subjectId } : null;
+}
+
+/**
+ * With owner auth off: the install's only active person, and whether they are
+ * an administrator. Every open-server role answer (the account view, the
+ * People reads, server pages) is composed here, so they cannot disagree.
+ */
+export async function readOpenPersonRole(
+	people: Pick<PeopleStore, "list">,
+	onAmbiguous: (activePeople: number) => void = () => {},
+) {
+	const person = await openInstancePerson(people, onAmbiguous);
+	return { person, isAdmin: isLiveAdmin(person) };
 }
 
 export async function openInstancePerson(

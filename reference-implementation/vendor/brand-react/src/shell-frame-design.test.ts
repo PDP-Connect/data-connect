@@ -106,6 +106,7 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings/remote-access": "settings",
   "/settings/password-and-sign-in": "settings",
   "/settings/people": "settings",
+  "/settings/people/before-invite": "settings",
   "/settings/storage": "settings",
   "/settings/how-people-sign-in": "settings",
   "/settings/technical": "settings",
