@@ -362,6 +362,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  "test/people-retained-size-total.test.ts",
   // Drops the name_source column and re-runs the bootstrap migration over legacy names.
   "test/people-oidc-profile.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
