@@ -416,7 +416,7 @@ test("one line per kind: the sign-in line, the payload reading, the deal fragmen
     assert.equal(shortFactLines(lines.filter((line) => line.kind !== kind)), null, `no ${kind} line`);
   }
   const withLimit = shortFactLines([...lines, { kind: "deal", text: "Has a time limit." }]);
-  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address changes each time, turns off by itself, and has a time limit.");
+  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address stays the same, stays on while DataConnect runs, and has a time limit.");
   // Two deal fragments stay two sentences; a lone fragment keeps its own sentence.
   const two = shortFactLines([...lines.slice(0, 4), { kind: "deal", text: "We can't tell what this costs." }]);
   assert.ok(two, "a shorter deal kind still reduces");
