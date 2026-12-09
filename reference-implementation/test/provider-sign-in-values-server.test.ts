@@ -15,6 +15,7 @@ import test from "node:test";
 
 import { getDb } from "../server/db.ts";
 import { resolveProviderAuthDeploymentEnv, startServer as startServerUntyped } from "../server/index.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 const CREDENTIAL_KEY_VALUE = "sign-in-values test credential encryption key";
@@ -44,11 +45,6 @@ interface TestBody {
   version: string;
 }
 
-type TestServer = Awaited<ReturnType<typeof startServerUntyped>> & {
-  asServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-  rsServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-};
-
 interface Recorded {
   readonly body: string;
   readonly method: string;
@@ -75,18 +71,8 @@ async function startStandIn(): Promise<{ readonly address: string; readonly clos
   };
 }
 
-async function closeServer(server: TestServer): Promise<void> {
-  server.schedulerManager?.stop?.();
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
-}
-
 async function startFreshServer(): Promise<TestServer> {
-  return (await startServerUntyped({
+  return await startServerUntyped({
     asPort: 0,
     asPublicUrl: "https://pdpp.example",
     autoEnrollEligibleSchedules: false,
@@ -95,7 +81,7 @@ async function startFreshServer(): Promise<TestServer> {
     ownerAuthSubjectId: "owner_local",
     quiet: true,
     rsPort: 0,
-  })) as TestServer;
+  });
 }
 
 async function call(url: string, init: RequestInit = {}): Promise<{ body: TestBody; status: number; text: string }> {
@@ -155,7 +141,7 @@ test("adding or replacing a definition that names a value outside its own sign-i
   const standIn = await startStandIn();
   const server = await startFreshServer();
   t.after(async () => {
-    await closeServer(server);
+    await closeTestServer(server);
     await standIn.close();
   });
   const asUrl = `http://localhost:${server.asPort}`;
@@ -208,7 +194,7 @@ test("Connect on a definition stored earlier that names a value outside its own 
     delete process.env.PDPP_OWNER_PASSWORD;
     // biome-ignore lint/performance/noDelete: same.
     delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
-    await closeServer(server);
+    await closeTestServer(server);
     await standIn.close();
   });
   const asUrl = `http://localhost:${server.asPort}`;
@@ -281,7 +267,7 @@ test("every shipped definition with a generic sign-in still builds its sign-in l
       // biome-ignore lint/performance/noDelete: assigning undefined would leave the string "undefined" in process.env.
       delete process.env[name];
     }
-    await closeServer(server);
+    await closeTestServer(server);
   });
   const asUrl = `http://localhost:${server.asPort}`;
 
@@ -316,7 +302,7 @@ test("the environment handed to sign-in holds no variable outside the rule", asy
       // biome-ignore lint/performance/noDelete: assigning undefined would leave the string "undefined" in process.env.
       delete process.env[name];
     }
-    await closeServer(server);
+    await closeTestServer(server);
   });
 
   const handed = await resolveProviderAuthDeploymentEnv(shippedManifest("google_calendar.json"));
