@@ -209,7 +209,6 @@ export function AllowCard({
     (text): text is string => typeof text === "string" && text.trim() !== "",
   ))];
   const otherEffects = effects.filter((line) => line !== declaration);
-  const shown = [action.label, actionHelp ?? "", fieldHelp ?? "", fieldLabel ?? "", ...(reader ? [String(reader.value)] : declarations)];
   const effectList = (lines: string[]) => (
     <ul className="grid gap-1">
       {lines.map((line) => (
@@ -309,7 +308,6 @@ export function AllowCard({
                 actionDisclosure={action.disclosure}
                 consent={consent}
                 showStructured
-                shown={[...shown, ...otherEffects]}
               />
             ) : null}
             {consent?.disclosures == null ? (

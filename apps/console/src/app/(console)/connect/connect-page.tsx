@@ -21,7 +21,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { awaitingAddress, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -324,7 +324,7 @@ export function ConnectView({
     title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
     content: blocked || passwordMissing || !mcpUrl ? (
-      <p className="rr-g-second">{awaitingAddress(steps.length)}</p>
+      <p className="rr-g-second">{awaitingCopyValue(assistant.copyKind, steps.length)}</p>
     ) : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
@@ -333,7 +333,7 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        {assistant.id === "claude-code"
+        {assistant.copyKind === "command"
           ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}

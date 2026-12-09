@@ -546,6 +546,12 @@ test("all declared prose remains visible when there is no reader fact", () => {
     assert.match(visible.textContent ?? "", /This connection keeps your current address\./);
     assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
     assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
+    const fold = dom.window.document.querySelector("details")!;
+    assert.equal(fold.open, false);
+    fold.querySelector("summary")!.click();
+    assert.equal(fold.open, true);
+    assert.match(fold.textContent ?? "", /This connection keeps your current address\./);
+    assert.match(fold.textContent ?? "", /The relay can see the traffic\./);
   } finally {
     dom.window.close();
   }

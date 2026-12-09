@@ -580,3 +580,12 @@ test("the unavailable address step is a heading that explains the wait and canno
     }
   }
 });
+
+test("the password step tells the command-copy assistant what it will paste", () => {
+  const html = render({
+    origin: "http://localhost:18700", apps: [], appId: "claude-code", serverAddress: loopbackDesktop,
+    passwordGate: { status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} },
+  });
+  assert.match(html, /The command to paste appears here once step 1 is done\./);
+  assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
+});
