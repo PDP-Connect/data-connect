@@ -1090,6 +1090,23 @@ test("Update all installs only what the classifier would install: a release that
     assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
   }));
 
+test("a hold on one release does not stop a newer release: Update all and the console rows read it the same way", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    await state.mutate(ID, (s) => ({ ...s, held: { at: new Date(w.clock).toISOString(), digest: digestOf(2), fromDigest: digestOf(1), kinds: [], reason: "unknown" as const, version: "2.0.0" } }));
+    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    w.catalog = [entryFor(3, "3.0.0")];
+    // The console's rule, applied to the very same recorded hold.
+    const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+    const contract: {
+      updateWaitsForPerson: (view: unknown, auto: unknown, digest: string) => { held: unknown };
+    } = await import(`${consoleLib}/connector-auto-update-contract.ts`);
+    const auto = { blocked: null, held: (await state.connector(ID)).held };
+    assert.ok(contract.updateWaitsForPerson({ enabled: false }, auto, digestOf(2)).held, "the held release still waits for the person");
+    assert.equal(contract.updateWaitsForPerson({ enabled: false }, auto, digestOf(3)).held, null, "a newer release is not held by the older hold");
+    assert.equal((await service.update(ID, { bulk: true, expectDigest: digestOf(3) })).digest, digestOf(3), "and Update all installs it");
+  }));
+
 // ---- The lifecycle table (update-lifecycle.md): cells that were missing ----
 
 test("a stale manual Update for the digest an automatic update just installed leaves its verification and rollback armed", () =>

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { holdAppliesTo } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+
 /** Why an update waits for the person. Mirrors the reference server's classifier. */
 export type HeldUpdateReason = "sign_in" | "permissions" | "new_streams" | "removed_streams" | "unknown";
 
@@ -126,6 +128,6 @@ export function isSkippedRelease(auto: SourceAutoUpdateView | null, digest: stri
  * (A skipped release is not offered at all: ask `isSkippedRelease` first.)
  */
 export function updateWaitsForPerson(view: ConnectorAutoUpdateView | null, auto: SourceAutoUpdateView | null, digest: string | undefined): { held: HeldUpdateView | null; waits: boolean } {
-  const held = auto?.held && auto.held.digest === digest ? auto.held : null;
+  const held = auto?.held && holdAppliesTo(auto.held, digest) ? auto.held : null;
   return { held, waits: view?.enabled !== true || held !== null || Boolean(auto?.blocked) };
 }

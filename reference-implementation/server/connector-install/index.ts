@@ -45,7 +45,7 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { classifyUpdate, type UpdateHoldReason } from "./update-classifier.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, holdAppliesTo, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import {
   AutoUpdateStateUnreadableError,
   createAutoUpdateStateStore,
@@ -2399,7 +2399,7 @@ export function createConnectorInstallService(options: {
       if (updateOptions?.expectDigest !== undefined && updateOptions.expectDigest !== candidate.digest) {
         throw new ConnectorUpdateReleaseChangedError();
       }
-      if ((updateOptions?.bulk || updateOptions?.expectDigest === undefined) && (await autoUpdateState.connector(connectorId)).held) {
+      if ((updateOptions?.bulk || updateOptions?.expectDigest === undefined) && holdAppliesTo((await autoUpdateState.connector(connectorId)).held, candidate.digest)) {
         throw new ConnectorUpdateReleaseChangedError();
       }
       if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
