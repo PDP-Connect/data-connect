@@ -23,6 +23,7 @@ let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
 let catalogFetch: ((path: string) => Promise<Response>) | undefined;
+let statusFetch: (() => Promise<Response>) | undefined;
 let responseFixtures: Readonly<Record<string, unknown>> = {};
 
 /** Headers each request carried, newest last, as `path -> headers`. */
@@ -57,6 +58,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const path = String(url);
   if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(path); }
   sentHeaders.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), path });
+  if (statusFetch && path.endsWith("/connector-install/status")) return statusFetch();
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -78,6 +80,56 @@ const client = import("./connector-install-client.ts");
 
 const CATALOG_ROWS = connectorInstallCatalogFixture.data;
 const STATUS_ROWS = connectorInstallStatusFixture.data;
+
+test("Add data can read the catalog before deferred status succeeds or fails", async () => {
+  const { startConnectorInstallCatalogAndStatus } = await client;
+  for (const statusResponse of [Response.json(connectorInstallStatusFixture), new Response("unavailable", { status: 503 })]) {
+    const held = Promise.withResolvers<Response>();
+    const statusStarted = Promise.withResolvers<void>();
+    const pending = Symbol("still waiting for catalog");
+    statusFetch = () => {
+      statusStarted.resolve();
+      return held.promise;
+    };
+    catalogPayload = connectorInstallCatalogFixture;
+    sentHeaders.length = 0;
+    const reads = startConnectorInstallCatalogAndStatus();
+    try {
+      const started = await Promise.race([statusStarted.promise.then(() => true), new Promise<boolean>((resolve) => setImmediate(resolve, false))]);
+      assert.equal(started, true, "status began without waiting for the catalog");
+      const catalog = await Promise.race([reads.catalog, new Promise<typeof pending>((resolve) => setImmediate(resolve, pending))]);
+      assert.ok(catalog !== pending && catalog, "catalog finishes without releasing the status read");
+      assert.deepEqual(catalog.catalog.map((row) => row.connector_id), CATALOG_ROWS.map((row) => row.connector_id));
+      assert.ok(!("status" in catalog), "a catalog does not assert an installed state");
+      assert.deepEqual(sentHeaders.map(({ path }) => path.split("/").at(-1)).sort(), ["catalog", "status"]);
+      held.resolve(statusResponse);
+      const status = await reads.status;
+      if (statusResponse.ok) assert.deepEqual(status?.map((row) => row.connector_id), STATUS_ROWS.map((row) => row.connector_id));
+      else assert.equal(status, null, "failed status stays unknown, not an empty list");
+    } finally {
+      held.resolve(statusResponse);
+      await Promise.allSettled([reads.catalog, reads.status]);
+      statusFetch = undefined;
+    }
+  }
+});
+
+test("Add data keeps deterministic status errors distinct from transient or unsupported reads", async () => {
+  const { startConnectorInstallCatalogAndStatus } = await client;
+  for (const status of [400, 401, 403, 409, 408, 429, 404, 405, 501]) {
+    statusFetch = async () => new Response("unavailable", { status });
+    try {
+      const reads = startConnectorInstallCatalogAndStatus();
+      const outcome = status === 400 || status === 401 || status === 403 || status === 409
+        ? assert.rejects(reads.status, (error: unknown) => (error as { status?: number }).status === status)
+        : reads.status.then((result) => assert.equal(result, null, `HTTP ${status} remains unknown`));
+      assert.ok(await reads.catalog);
+      await outcome;
+    } finally {
+      statusFetch = undefined;
+    }
+  }
+});
 
 test("a malformed status entry fails the snapshot instead of rendering its package as not installed", async () => {
   const { getConnectorInstallSnapshot, listConnectorInstallStatus } = await client;
@@ -418,15 +470,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
   });
 }
 
-test("Add data keeps independent sources when install status fails and never offers an unverified install", async () => {
-  const { default: Page } = await import("../data-sources/add/page.tsx");
-  const { default: ConnectPage } = await import("../data-sources/add/[connector]/page.tsx");
-  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
-  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(
-    AppRouterContext.Provider,
-    { value: { refresh: () => undefined } as never },
-    createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element)),
-  ));
+function addDataStatusFixtures() {
   const registeredTemplate = {
     connector_id: "known-files",
     connector_key: "known-files",
@@ -453,10 +497,56 @@ test("Add data keeps independent sources when install status fails and never off
     display_name: "Published Browser",
     setup_modality: "browser_bound",
   };
-  responseFixtures = {
+  return {
     "/v1/owner/connector-install/catalog": { data: [packageOnly], fresh: true, object: "connector_install_catalog" },
     "/v1/owner/connector-templates": { data: [registeredTemplate] },
   };
+}
+
+test("Add data renders the catalog while package status is pending without reporting a failure", async () => {
+  const { default: Page } = await import("../data-sources/add/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const held = Promise.withResolvers<Response>();
+  const waiting = Symbol("page still waiting for status");
+  const statusStarted = Promise.withResolvers<void>();
+  responseFixtures = addDataStatusFixtures();
+  statusFetch = () => {
+    statusStarted.resolve();
+    return held.promise;
+  };
+  const page = Page({ searchParams: Promise.resolve({}) });
+  try {
+    const started = await Promise.race([statusStarted.promise.then(() => true), new Promise<boolean>((resolve) => setImmediate(resolve, false))]);
+    assert.equal(started, true, "the page started its status read");
+    const view = await Promise.race([page, new Promise<typeof waiting>((resolve) => setImmediate(resolve, waiting))]);
+    assert.ok(view !== waiting, "the page renders before the status read is released");
+    const html = renderToStaticMarkup(createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, view)),
+    ));
+    assert.match(html, /Checking what can be installed/);
+    assert.match(html, /data-testid="add-source-row-published-browser"/);
+    assert.match(html, /href="\/data-sources\/add\/known-files"/);
+    assert.doesNotMatch(html, /Couldn&#x27;t check whether Published Browser|Check again|Not installed|href="\/data-sources\/add\/published-browser"/);
+  } finally {
+    held.resolve(new Response("unavailable", { status: 503 }));
+    await Promise.allSettled([page]);
+    statusFetch = undefined;
+    responseFixtures = {};
+  }
+});
+
+test("Add data keeps independent sources when install status fails and never offers an unverified install", async () => {
+  const { default: Page } = await import("../data-sources/add/page.tsx");
+  const { default: ConnectPage } = await import("../data-sources/add/[connector]/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element)),
+  ));
+  responseFixtures = addDataStatusFixtures();
   failingRoutes = { "/status": 503 };
   sentHeaders.length = 0;
   try {
