@@ -184,7 +184,7 @@ export function recommendedWay(
 }
 
 /** What follows a way's line for an assistant on the internet: nothing when the address stays the same. */
-function addressNote(scope: WayScope, stability: AddressStability, assistant: string): string {
+function addressNote(scope: WayScope, stability: AddressStability | "unknown", assistant: string): string {
   if (scope.assistantReach !== "internet") return "";
   if (stability === "ephemeral") return ` ${newAddressNote(assistant)}`;
   if (stability === "unknown") return ` ${UNKNOWN_ADDRESS_NOTE}`;
