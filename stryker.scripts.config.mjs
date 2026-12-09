@@ -104,6 +104,14 @@ export default {
   // whose selection included that test. The script imports only Node built-ins.
   // Also include the artifact receipt module that release-checkout-history.test.ts
   // imports for its fixed baseline commit. It depends only on Node built-ins.
+  //
+  // And the desktop token inputs. `src-tauri/desktop-ui-tokens.test.ts` (a root
+  // suite test, so it runs whenever the selection is empty) imports
+  // `buildDesktopUiTokensCss` from the hosted token generator, which reads the
+  // console's two token sheets (already in the sandbox) and the brand's approval
+  // type sheet; the test also reads the brand-react component sheet. Without them
+  // its import failed and rejected the baseline of PR #1438, whose only changed
+  // script has no test of its own. The generator imports only Node built-ins.
   ignorePatterns: [
     "reference-implementation/**",
     "!reference-implementation/stryker.config.mjs",
@@ -114,6 +122,9 @@ export default {
     "!reference-implementation/vendor/*/package.json",
     "!reference-implementation/scripts/run-tests-impact-paths.ts",
     "!reference-implementation/vendor/mcp-server/scripts/artifact-receipt.ts",
+    "!reference-implementation/scripts/generate-hosted-ui-tokens.ts",
+    "!reference-implementation/vendor/brand/styles/tokens/approval-type.css",
+    "!reference-implementation/vendor/brand-react/src/components.css",
     "src-tauri/target",
     "packages/*/dist",
     "reports",
