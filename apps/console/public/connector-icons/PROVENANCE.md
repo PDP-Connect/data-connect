@@ -10,7 +10,7 @@ The icon revision is a descendant of the connector revision pinned for Collectio
 Profile 0.2.0 (`a87edcdc099284e8582d24a60c9630474bd2af8b`). These are independent pins:
 this snapshot selects SVG assets and does not change the spec's connector pin.
 
-The fallback key-to-slug allowlist was checked against `simple-icons@16.38.1`,
-the Console's lockfile version. This package is independent of both repository pins.
+The Console never guesses a brand from a connector key. When no declared or
+bundled mark is available, it shows a monogram.
 
 See [NOTICE](./NOTICE) for attribution and trademark terms.

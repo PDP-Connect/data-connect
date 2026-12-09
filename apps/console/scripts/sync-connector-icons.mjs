@@ -11,7 +11,6 @@ import { assertIconCorpusConsistent } from "../src/app/(console)/lib/connector-i
 const REPOSITORY = "PDP-Connect/data-connectors";
 const REVISION = "23aee3aaeafad3a804d504e8614763f7845add60";
 const COLLECTION_PROFILE_020_CONNECTOR_PIN = "a87edcdc099284e8582d24a60c9630474bd2af8b";
-const SIMPLE_ICONS_CHECKED_VERSION = "16.38.1";
 // Intentional tripwire: the shipped asset count moves with the icon REVISION,
 // independently of the Collection Profile 0.2.0 connector pin.
 const EXPECTED_ASSETS = 65;
@@ -86,7 +85,7 @@ if (entries.length !== EXPECTED_ASSETS) {
 }
 const serialized = `${JSON.stringify({ repo: REPOSITORY, revision: REVISION, entries }, null, 2)}\n`;
 const notice = git("show", `${REVISION}:NOTICE`);
-const provenance = `# Connector icon provenance\n\nThe console bundle uses the manifest-declared SVG files from\n[${REPOSITORY}](https://github.com/${REPOSITORY})\nrevision \`${REVISION}\`. Their connector keys, canonical IDs, source paths, and SVG markup are recorded in the generated\n\`sanitized-assets.json\` bundle under the console library. The bundle is checked\nwith the console SVG allowlist before it reaches the shared icon renderer.\n\nThe icon revision is a descendant of the connector revision pinned for Collection\nProfile 0.2.0 (\`${COLLECTION_PROFILE_020_CONNECTOR_PIN}\`). These are independent pins:\nthis snapshot selects SVG assets and does not change the spec's connector pin.\n\nThe fallback key-to-slug allowlist was checked against \`simple-icons@${SIMPLE_ICONS_CHECKED_VERSION}\`,\nthe Console's lockfile version. This package is independent of both repository pins.\n\nSee [NOTICE](./NOTICE) for attribution and trademark terms.\n`;
+const provenance = `# Connector icon provenance\n\nThe console bundle uses the manifest-declared SVG files from\n[${REPOSITORY}](https://github.com/${REPOSITORY})\nrevision \`${REVISION}\`. Their connector keys, canonical IDs, source paths, and SVG markup are recorded in the generated\n\`sanitized-assets.json\` bundle under the console library. The bundle is checked\nwith the console SVG allowlist before it reaches the shared icon renderer.\n\nThe icon revision is a descendant of the connector revision pinned for Collection\nProfile 0.2.0 (\`${COLLECTION_PROFILE_020_CONNECTOR_PIN}\`). These are independent pins:\nthis snapshot selects SVG assets and does not change the spec's connector pin.\n\nThe Console never guesses a brand from a connector key. When no declared or\nbundled mark is available, it shows a monogram.\n\nSee [NOTICE](./NOTICE) for attribution and trademark terms.\n`;
 const outputs = [
   [path.join(LIB_DIR, "sanitized-assets.json"), serialized],
   [path.join(LIB_DIR, "NOTICE"), notice],

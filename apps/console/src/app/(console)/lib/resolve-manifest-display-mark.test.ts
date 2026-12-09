@@ -83,32 +83,15 @@ test("without an own mark, the bundled mark for the identity is used with its ow
   });
 });
 
-test("a bundled mark outranks the generic simple-icons mark for the same key", async () => {
-  await withDir(async (dir) => {
-    const mark = await resolveManifestDisplayMark({ connector_id: "github", connector_key: "github" }, dir);
-    assert.equal(mark.source, "bundled");
+for (const key of ["instagram", "zz-unknown", "figma", "f-igma", "GITHUB"]) {
+  test(`a connector without a declared or bundled icon renders a monogram: ${key}`, async () => {
+    const mark = await resolveManifestDisplayMark({ connector_id: key, connector_key: key }, null);
+    assert.deepEqual(mark, { icon: null, source: undefined });
+    const rendered = renderToStaticMarkup(React.createElement(ConnectorIcon, { icon: mark.icon, name: "Example source" }));
+    assert.match(rendered, MONOGRAM_CLASS);
+    assert.doesNotMatch(rendered, SVG_TAG);
   });
-});
-
-test("simple-icons is used only when nothing else matches, and nothing leaves the monogram", async () => {
-  await withDir(async (dir) => {
-    const generic = await resolveManifestDisplayMark({ connector_id: "instagram", connector_key: "instagram" }, dir);
-    assert.equal(generic.source, "simple-icons");
-    assert.ok(generic.icon?.svg);
-    assert.deepEqual(await resolveManifestDisplayMark({ connector_id: "zz-unknown" }, dir), {
-      icon: null,
-      source: undefined,
-    });
-  });
-});
-
-test("an unlisted key that collapses to a brand slug renders a monogram", async () => {
-  const mark = await resolveManifestDisplayMark({ connector_id: "f-igma", connector_key: "f-igma" }, null);
-  assert.deepEqual(mark, { icon: null, source: undefined });
-  const rendered = renderToStaticMarkup(React.createElement(ConnectorIcon, { icon: mark.icon, name: "Example source" }));
-  assert.match(rendered, MONOGRAM_CLASS);
-  assert.doesNotMatch(rendered, SVG_TAG);
-});
+}
 
 test("an unreadable brand.icon falls through to the bundled mark", async () => {
   await withDir(async (dir) => {
