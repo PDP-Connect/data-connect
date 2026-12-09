@@ -24,7 +24,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
       ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
   return (
-    <RecordroomShellWithPalette>
+    <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
         {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">

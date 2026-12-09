@@ -344,11 +344,18 @@ export async function openInstanceSession(
 	people: Pick<PeopleStore, "list">,
 	onAmbiguous: (activePeople: number) => void,
 ): Promise<{ readonly sub: string } | null> {
+	const person = await openInstancePerson(people, onAmbiguous);
+	return person ? { sub: person.subjectId } : null;
+}
+
+export async function openInstancePerson(
+	people: Pick<PeopleStore, "list">,
+	onAmbiguous: (activePeople: number) => void = () => {},
+) {
 	const active = (await people.list()).filter(
 		(person) => person.removedAt === null && person.pausedAt == null,
 	);
-	const only = active[0];
-	if (active.length === 1 && only) return { sub: only.subjectId };
+	if (active.length === 1) return active[0] ?? null;
 	onAmbiguous(active.length);
 	return null;
 }

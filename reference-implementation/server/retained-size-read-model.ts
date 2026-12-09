@@ -593,7 +593,7 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
 }
 
 /** Storage totals use the existing retained-size facts, grouped by connection owner. */
-export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
+export async function listPeopleRetainedBytes(subjectId?: string): Promise<Map<string, number | null>> {
   const rows = await sqlAll<RetainedSizeRow & { subject_id: string }>(
     `SELECT c.owner_subject_id AS subject_id,
             SUM(r.current_record_json_bytes) AS current_record_json_bytes,
@@ -603,8 +603,9 @@ export async function listPeopleRetainedBytes(): Promise<Map<string, number | nu
             MAX(COALESCE(r.dirty, 0)) AS dirty
        FROM connector_instances c
        JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
-       WHERE c.owner_subject_id IS NOT NULL
-       GROUP BY c.owner_subject_id`
+       WHERE c.owner_subject_id IS NOT NULL${subjectId === undefined ? "" : " AND c.owner_subject_id = ?"}
+       GROUP BY c.owner_subject_id`,
+    subjectId === undefined ? [] : [subjectId],
   );
   return new Map(rows.map((row) => [
     row.subject_id,

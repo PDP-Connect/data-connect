@@ -127,13 +127,13 @@ export async function recordOidcTest(input: {
 }
 
 /** The people who sign in through the active service, each with the contact the service gave for them. */
-export async function listActiveOidcSubjects(revision: string): Promise<Map<string, string | null>> {
+export async function listActiveOidcSubjects(revision: string, subjectId?: string): Promise<Map<string, string | null>> {
 	const rows = await sqlAll<{ subject_id: string; contact: string | null }>(
 		`SELECT DISTINCT p.subject_id, i.contact FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer
 		JOIN people p ON p.person_id = i.person_id
-		WHERE c.slot = 'active' AND c.revision = ?`,
-		[revision],
+		WHERE c.slot = 'active' AND c.revision = ?${subjectId === undefined ? "" : " AND p.subject_id = ?"}`,
+		subjectId === undefined ? [revision] : [revision, subjectId],
 	);
 	return new Map(rows.map(({ subject_id, contact }) => [subject_id, contact]));
 }

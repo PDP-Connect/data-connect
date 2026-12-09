@@ -67,7 +67,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
 
   const sessions = await fetch(`${reference.asUrl}/owner/sessions`, { headers: { Accept: "application/json" } });
   assert.equal(sessions.status, 404);
-  assert.equal((await sessions.json()).error.code, "owner_sessions_disabled");
+  const sessionInventory = await sessions.json();
+  assert.equal(sessionInventory.error.code, "owner_sessions_disabled");
+  assert.equal(sessionInventory.isAdmin, true);
   const roster = await fetch(`${reference.asUrl}/owner/people`, { headers: { Accept: "application/json" } });
   assert.equal(roster.status, 200);
   assert.deepEqual((await roster.json()).people.map((person: { name: string }) => person.name), [chosenName]);
@@ -159,7 +161,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
 
   const { loadOwnerSessionInventory } = await import("./owner-sessions-data.ts");
   const realFetch = globalThis.fetch;
-  for (const body of ['{"error":{"code":"not_found"}}', "Not found"]) {
+  for (const body of ['{"error":{"code":"not_found"}}', '{"error":{"code":"owner_sessions_disabled"}}', "Not found"]) {
     const fetchMock = mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) =>
       String(input) === `${reference.asUrl}/owner/sessions`
         ? Promise.resolve(new Response(body, { status: 404 }))
@@ -253,26 +255,31 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
           fetches.restore();
         }
       }
-      const markup = pageMarkup(await Settings({}));
+      const settings = await Settings({});
+      const password = await Password({});
+      assert.equal(settings.props.gateOwnerAccount, false, "the shell shows the setup instructions without an account");
+      assert.equal(password.props.gateOwnerAccount, false);
+      const markup = pageMarkup(settings);
       assert.match(markup, /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/);
       assert.doesNotMatch(markup, /href="\/settings\/(people|data-source-updates|how-people-sign-in|remote-access)"/);
-      assert.match(pageMarkup(await Password({})), /Sign-in is off/);
+      assert.match(pageMarkup(password), /Sign-in is off/);
       for (const path of ["/owner/people", "/owner/people/first-invite"]) {
         const response = await fetch(`${reference.asUrl}${path}`, { headers: { Accept: "application/json" } });
-        assert.ok(response.status === 403 || response.status === 404, `server refuses ${path}: ${response.status}`);
+        assert.equal(response.status, 401, `server refuses ${path}`);
       }
     });
   }
 
   await t.test("the signed-in administrator sees all three people and their sign-in details", async () => {
-    await sqlAll("UPDATE people SET is_admin = 1, paused_at = NULL WHERE person_id = ? RETURNING person_id", [owner.person_id]);
+    const signInName = "maya-open-test";
+    await sqlAll("UPDATE people SET is_admin = 1, paused_at = NULL, sign_in_name = ? WHERE person_id = ? RETURNING person_id", [signInName, owner.person_id]);
     await reference.stop();
     referenceIsOpen = false;
     const password = "a fixture password for the local administrator";
     reference = await startReference({ ...referenceOptions, ownerAuthPassword: password });
     referenceIsOpen = true;
     try {
-      const cookie = await issueSessionCookie(reference.asUrl, password);
+      const cookie = await issueSessionCookie(reference.asUrl, password, signInName);
       const response = await rosterRead(`pdpp_owner_session=${cookie}`);
       assert.equal(response.status, 200);
       const { people } = await response.json() as { people: { name: string; signInName: string; signInContact: string; state: string }[] };
@@ -284,6 +291,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         assert.equal(person?.state, state);
       }
     } finally {
+      await sqlAll("UPDATE people SET sign_in_name = NULL WHERE person_id = ? RETURNING person_id", [owner.person_id]);
       await sqlAll("DELETE FROM people WHERE person_id IN (?, ?) RETURNING person_id", [paused.id, removed.id]);
       await sqlAll("DELETE FROM people_oidc_config WHERE revision = ? RETURNING revision", ["open-roster-fixture"]);
     }

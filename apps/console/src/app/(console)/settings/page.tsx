@@ -3,6 +3,7 @@
 
 import { technicalPasswordState } from "./technical/technical-words.ts";
 import type { Metadata } from "next"
+import Link from "next/link"
 import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
@@ -50,10 +51,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
-  const summary = practice ? { tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: practice.publicAddress } : await loadSettingsSummary()
+  const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
 
   return (
-    <RecordroomShellWithPalette>
+    <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || canManageServer}>
       <LegacyDeveloperModeLink />
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
@@ -65,13 +66,16 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         {canManageServer ? (
           <RowGroup label="Updates">
             <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-            <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
+            <Row href="/settings/data-source-updates" name="Data source updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
           </RowGroup>
         ) : null}
         {canManageServer ? (
           <RowGroup label="Server">
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
           </RowGroup>
+        ) : null}
+        {!ownerSessions.enabled && !canManageServer ? (
+          <p><Link href="/owner/login">Turn on sign-in to manage this server.</Link></p>
         ) : null}
         <RowGroup label="More">
           <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />

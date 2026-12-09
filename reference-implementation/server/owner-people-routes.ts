@@ -361,16 +361,20 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requirePageAdmin, async (req, res) => {
+		const subjectId = adminSubject(req);
+		const openSubject = deps.enabled ? undefined : subjectId;
 		const [people, totals, invites, activeProvider] = await Promise.all([
-			deps.people.list(),
-			listPeopleRetainedBytes(),
-			listPeopleInvites(),
+			openSubject === undefined
+				? deps.people.list()
+				: deps.people.findBySubject(openSubject).then((person) => person ? [person] : []),
+			listPeopleRetainedBytes(openSubject),
+			deps.enabled ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
 		const providerContacts = activeProvider
-			? await listActiveOidcSubjects(activeProvider.revision)
+			? await listActiveOidcSubjects(activeProvider.revision, openSubject)
 			: new Map<string, string | null>();
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
