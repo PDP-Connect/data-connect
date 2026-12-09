@@ -1,7 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { SourceName } from "../source-name.tsx";
-
 "use client";
 
 /**
@@ -32,6 +30,7 @@ import { SourceName } from "../source-name.tsx";
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { SourceName } from "../source-name.tsx";
 import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
