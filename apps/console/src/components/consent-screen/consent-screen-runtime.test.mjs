@@ -120,7 +120,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name, ["Spotify"]) }));
+  assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name) }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
   assert.ok(view.getByText(/· verified at /));
   assert.equal(view.queryByText("Verified"), null);
@@ -1433,7 +1433,9 @@ test("an unnamed app shows its missing-name notice beside its client ID", () => 
   const m = buildConsentDemoModel("one");
   m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
   const v = pickerRegressionView(m);
-  assert.ok(v.getByRole("heading", { name: approvalHeadline("unnamed-client", ["Spotify"]) }));
+  // The client ID is not a name the app gave, so the headline says "An app" and does not repeat it.
+  assert.ok(v.getByRole("heading", { name: "An app wants to read your data" }));
+  assert.equal(v.queryByRole("heading", { name: /unnamed-client/ }), null);
   assert.equal(v.getByText(/^An app that gave no name/).closest("details"), null);
 });
 

@@ -282,7 +282,7 @@ test("the approval page shows one manifest outage notice and keeps its review ac
   });
   const html = renderToStaticMarkup(shell.props.children);
   assert.match(html, /name="approval_review_revision" value="review-revision"/);
-  assert.match(html, /Receipt organizer wants to read your data/);
+  assert.match(html, /Receipt organizer(<\/bdi>)? wants to read your data/);
   assert.doesNotMatch(html, /aria-label="Allow /, "Allow names no app");
   assert.match(html, /Heb/, "the page still names the source");
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
