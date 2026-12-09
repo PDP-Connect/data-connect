@@ -155,6 +155,9 @@ function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
   };
 }
 
+/** The connection the fake admission hands the codex runs below: the default account of the test owner. */
+const admittedCodexConnection = makeDefaultAccountConnectorInstanceId("owner_local", "codex");
+
 /**
  * Minimal admission fixture for `runConnector`'s required `admitRunConnection`
  * callback: echoes back whatever connectorId/connectorInstanceId/ownerSubjectId
@@ -203,7 +206,7 @@ test("attention writes require an admitted connection and isolate identical run/
   const store = createFakeStore();
   const input = { connectorId: "shared_fixture", runId: "shared-run", store };
   assert.throws(
-    () => createAttentionWriter(input as AttentionWriterOptions),
+    () => createAttentionWriter(input as unknown as AttentionWriterOptions),
     { code: "attention_connection_required", name: "AttentionConnectionRequiredError" }
   );
   assert.throws(
@@ -573,7 +576,7 @@ test(
       // Read attention store at the moment the prompt is open. The
       // structured row should already be persisted because the writer
       // upserts before runConnector hands the interaction to onInteraction.
-      pendingProjection = await getConnectorAttentionProjection("codex");
+      pendingProjection = await getConnectorAttentionProjection("codex", { connectorInstanceId: admittedCodexConnection });
       return { request_id: "int_run", status: "success", type: "INTERACTION_RESPONSE" };
     };
 
@@ -636,7 +639,7 @@ test(
 
     // After DONE success, no open rows remain — the writer transitioned
     // the attention to resolved as part of INTERACTION_RESPONSE handling.
-    const postProjection = await getConnectorAttentionProjection("codex");
+    const postProjection = await getConnectorAttentionProjection("codex", { connectorInstanceId: admittedCodexConnection });
     assert.equal(postProjection.unreliable, false);
     assert.equal(postProjection.records.length, 0);
   })
@@ -651,7 +654,9 @@ test(
     // a regression where the structured pathway accidentally suppresses
     // the existing schedule fallback.
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-    const records = (await getConnectorAttentionProjection("codex_idle")).records;
+    const records = (await getConnectorAttentionProjection("codex_idle", {
+      connectorInstanceId: makeDefaultAccountConnectorInstanceId("owner_local", "codex_idle"),
+    })).records;
     assert.equal(records.length, 0);
 
     const snapshot = projectConnectorSummaryConnectionHealth({
