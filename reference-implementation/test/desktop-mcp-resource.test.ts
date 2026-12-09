@@ -177,6 +177,7 @@ async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>)
   for (const name of ["PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL"]) delete process.env[name];
   const service = {
     publishedOrigins: () => held,
+    mayCarryOutsideRequests: () => held.length > 0,
     reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
   };
   const server = await startServer({
@@ -273,14 +274,25 @@ test("through a held route, discovery, authorization-code and device sign-in, an
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   process.env.CONSOLE_PUBLIC_URL = "http://127.0.0.1:7664";
   for (const name of names.slice(1)) delete process.env[name];
+  // A route is open only for an install whose owner chose a password: with none, the server answers owner
+  // requests (authorize, approve) only from its own device, never through an address.
+  const password = "held route owner password 5512";
   const server = await startServer({
-    asPort: 0, rsPort: 0, dbPath: ":memory:", ownerAuthPassword: "", quiet: true, ignoreAmbientPublicUrls: false,
+    asPort: 0, rsPort: 0, dbPath: ":memory:", ownerAuthPassword: password, quiet: true, ignoreAmbientPublicUrls: false,
     ...TEST_INTROSPECTION_SERVER_OPTS,
     publishedOrigins: () => held,
   });
   const asUrl = `http://127.0.0.1:${server.asPort}`;
+  const login = await fetch(`${asUrl}/owner/login`, {
+    body: JSON.stringify({ password }), headers: { "Content-Type": "application/json" }, method: "POST", redirect: "manual",
+  });
+  const session = mustExist(
+    login.headers.getSetCookie().find(cookie => cookie.startsWith("pdpp_owner_session="))?.split(";")[0],
+    "owner session cookie"
+  );
   const rsUrl = `http://127.0.0.1:${server.rsPort}`;
   const viaRoute = { "x-forwarded-host": new URL(LOCALHOST_RUN.origin).host, "x-forwarded-proto": "http" };
+  const owner = { ...viaRoute, Cookie: session };
   // A URL the server published is served by one of the two listeners.
   const local = (url: string, listener: string) => {
     const published = new URL(url);
@@ -290,6 +302,11 @@ test("through a held route, discovery, authorization-code and device sign-in, an
   const form = (fields: Record<string, string>) => ({
     body: new URLSearchParams(fields).toString(),
     headers: { ...viaRoute, "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  const ownerJson = (fields: Record<string, string>) => ({
+    body: JSON.stringify(fields),
+    headers: { ...owner, Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
   const callMcp = (base: string, token: string, headers: Record<string, string>) =>
@@ -328,14 +345,14 @@ test("through a held route, discovery, authorization-code and device sign-in, an
       authorization_details: details, client_id: clientId, code_challenge: pkceChallenge(verifier), code_challenge_method: "S256",
       redirect_uri: "https://client.example/callback", resource, response_type: "code", state: "relay",
     })) authorize.searchParams.set(name, value);
-    const authorized = await fetch(authorize, { headers: viaRoute, redirect: "manual" });
+    const authorized = await fetch(authorize, { headers: owner, redirect: "manual" });
     assert.equal(authorized.status, 302, await authorized.clone().text());
     const requestUri = mustExist(
       new URL(mustExist(authorized.headers.get("location"), "consent redirect"), asUrl).searchParams.get("request_uri"),
       "request_uri"
     );
     const approved = await fetch(`${asUrl}/consent/approve`, {
-      ...form({ approval_review_revision: await reviewConsent(asUrl, requestUri), confirm_reviewed_decision: "1", request_uri: requestUri }),
+      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, requestUri, "owner_local", undefined, session), confirm_reviewed_decision: "1", request_uri: requestUri }),
       redirect: "manual",
     });
     assert.equal(approved.status, 302, await approved.clone().text());
@@ -357,7 +374,7 @@ test("through a held route, discovery, authorization-code and device sign-in, an
     const deviceCode = stringField(device.body, "device_code");
     const pendingUri = buildPendingConsentRequestUri(deviceCode);
     const deviceApproved = await fetch(`${asUrl}/consent/approve`, {
-      ...form({ approval_review_revision: await reviewConsent(asUrl, pendingUri), confirm_reviewed_decision: "1", request_uri: pendingUri }),
+      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, pendingUri, "owner_local", undefined, session), confirm_reviewed_decision: "1", request_uri: pendingUri }),
       redirect: "manual",
     });
     assert.equal(deviceApproved.status, 200);
