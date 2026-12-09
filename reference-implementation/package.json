@@ -23,6 +23,7 @@
     "./owner-password-owner-set": "./server/owner-password-owner-set.ts",
     "./live-topics": "./server/live-topics.ts",
     "./forgot-password-words": "./server/forgot-password-words.ts",
+    "./sign-in-service-words": "./server/sign-in-service-words.ts",
     "./hosted-mcp-grant-expiry": "./server/hosted-mcp-grant-expiry.ts",
     "./hosted-mcp-decision-digest": "./server/hosted-mcp-decision-digest.ts",
     "./deployment-diagnostics": "./server/deployment-diagnostics.ts",

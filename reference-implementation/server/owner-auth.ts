@@ -72,6 +72,7 @@ import {
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
+import { continueWithService } from "./sign-in-service-words.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
@@ -411,7 +412,7 @@ function renderLoginPage({
     providerSignInLabel ? `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
       ${renderCsrfHiddenField(csrfToken)}
       <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
-      <button type="submit" class="hosted-ui-button" data-variant="primary">Continue with ${hostedEscape(providerSignInLabel)}</button>
+      <button type="submit" class="hosted-ui-button" data-variant="primary">${hostedEscape(continueWithService(providerSignInLabel))}</button>
       ${showPassword ? "" : `<p class="pdpp-body"><a href="${hostedEscape(passwordHref)}">Use a password instead</a></p>`}
     </form>` : "",
     !providerSignInLabel && passwordRequested && providerLinkBack
