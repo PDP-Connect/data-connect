@@ -29,6 +29,7 @@ test("registration saves the browser origin without changing other devices", asy
             isAdmin: true,
             lastSignedInAt: null,
             name: "Fixture owner",
+            nameSource: "typed",
             personId: "fixture-person",
             pausedAt: null,
             purgedAt: null,

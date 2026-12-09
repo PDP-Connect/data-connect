@@ -32,6 +32,9 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -96,7 +99,7 @@ test("a fenced repair reflects an ingest that lands after discovery but before t
     seedInstance("cin_concurrent", connectorId);
 
     // First pass: create the evidence row with 0 records.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const before = mustRow(
       getDb()
         .prepare("SELECT total_records FROM connector_summary_evidence WHERE connector_instance_id = ?")
@@ -127,7 +130,7 @@ test("a fenced repair reflects an ingest that lands after discovery but before t
       stream: "messages",
     });
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 1, "the dirty row is repaired");
 
     const after = mustRow(
@@ -153,7 +156,7 @@ test("two back-to-back reconcile passes converge to the same fresh canonical sta
     });
 
     // Pass 1: creates + repairs.
-    const pass1 = await reconcileConnectorSummaryEvidence(null);
+    const pass1 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(pass1.repaired, 1);
 
     // A second record lands between pass 1 and pass 2.
@@ -167,7 +170,7 @@ test("two back-to-back reconcile passes converge to the same fresh canonical sta
     // Pass 2: discovery sees the checkpoint mismatch from msg_2's ingest
     // (which marks the row dirty via markConnectorSummaryEvidenceDirty AND
     // advances the version_counter checkpoint) and repairs again.
-    const pass2 = await reconcileConnectorSummaryEvidence(null);
+    const pass2 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.ok(pass2.repaired >= 1, "the second pass detects and repairs the new checkpoint mismatch");
 
     const finalRow = mustRow(
@@ -190,7 +193,7 @@ test("a failed terminal fold does not launder a current, correct canonical recor
       key: "msg_1",
       stream: "messages",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // Force ONLY the terminal fold's own write to fail, while the
     // record_snapshot component is already current from the repair above.
@@ -213,7 +216,7 @@ test("a failed terminal fold does not launder a current, correct canonical recor
     );
     try {
       const { reconcileDirtyConnectorSummaryEvidence } = await import("../server/connector-summary-read-model.ts");
-      await reconcileDirtyConnectorSummaryEvidence();
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     } finally {
       getDb().exec("DROP TRIGGER fault_fold_write_only");
     }
@@ -265,9 +268,9 @@ test("a declared stream reads known_zero independent of collection coverage rema
     // does — otherwise the evidence row genuinely does not exist yet and
     // the read honestly reports `summary_missing`/unreliable, which is not
     // what this test is exercising (known_zero vs. unmeasured coverage).
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
-    const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
     const summary = summaries.find((row) => row.connector_instance_id === "cin_no_coverage");
     assert.ok(summary, "the connection is visible even with zero collection history");
 

@@ -14,6 +14,7 @@
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -37,8 +38,9 @@ import {
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { listPeopleRetainedBytes, listPersonRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
@@ -49,6 +51,7 @@ import {
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
+	personDisplayName,
 	previewPeopleInvite,
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
@@ -101,6 +104,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -364,13 +368,25 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	const requireAdmin = readAuthorityMiddleware<R, S>(
-		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
-		{ purpose: "server_page", refuse: (res, refusal) => {
-			if (refusal.code === "not_admin") res.sendNotFound();
-			else error(res, refusal.status, refusal.code, refusal.message);
-		} },
-	);
+	const adminGuard = (
+		readSession: (req: R) => Promise<{ readonly sub: string } | null>,
+		recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
+	) =>
+		readAuthorityMiddleware<R, S>(
+			{
+				people: deps.people,
+				readSession: (req) => readSession(req as R),
+				...(recheckOpenAdministrator ? { recheckOpenAdministrator } : {}),
+			},
+			{ purpose: "server_page", refuse: (res, refusal) => {
+				if (refusal.code === "not_admin") res.sendNotFound();
+				else error(res, refusal.status, refusal.code, refusal.message);
+			} },
+		);
+	const requireAdmin = adminGuard(deps.readSession);
+	const requirePageAdmin = deps.readOpenAdministrator
+		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
+		: requireAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -378,17 +394,23 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requireAdmin, async (req, res) => {
+	get("/owner/people", requirePageAdmin, async (req, res) => {
+		const subjectId = adminSubject(req);
+		const rosterScope = deps.enabled
+			? systemScope("signed-in administrator's People roster")
+			: personScopeFromCheckedSubject(subjectId, "read_authority");
 		const [people, totals, invites, activeProvider] = await Promise.all([
-			deps.people.list(),
-			listPeopleRetainedBytes(),
-			listPeopleInvites(),
+			rosterScope.kind === "system"
+				? deps.people.list()
+				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
+			rosterScope.kind === "system" ? listPeopleRetainedBytes(rosterScope) : listPersonRetainedBytes(rosterScope),
+			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
 		const providerContacts = activeProvider
-			? await listActiveOidcSubjects(activeProvider.revision)
+			? await listActiveOidcSubjects(activeProvider.revision, rosterScope)
 			: new Map<string, string | null>();
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
@@ -396,7 +418,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: person.name,
+			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			signInContact: providerContacts.get(person.subjectId) ?? null,
@@ -567,7 +589,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)

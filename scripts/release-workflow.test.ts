@@ -624,12 +624,11 @@ describe("release workflow", () => {
       "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
     )
     expect(build).toContain(
-      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
     )
-    const prConfig = JSON.parse(
-      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
-    )
-    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
+    // Every event compiles the app at the release profile: opt-level 1 on
+    // pull requests measured no faster (run 48191132410).
+    expect(build).not.toContain("opt-level")
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )
@@ -652,6 +651,9 @@ describe("release workflow", () => {
     )
     expect(finalize).toMatch(
       /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /verification_args\+=\(--skip-installer --unpacked-root "\$unpacked_root"\)/
     )
     // Both verifier shortcuts run the verifier on the produced bundle.
     expect(finalize).toContain(
@@ -710,7 +712,7 @@ describe("release workflow", () => {
       "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform windows"
+      "verification_args=(--platform windows --bundle-root"
     )
     expect(workflow).toContain(
       "verification_args=(--platform macos --expected-arch"

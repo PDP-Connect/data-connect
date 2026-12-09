@@ -24,6 +24,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -67,12 +69,12 @@ test("complete unscoped pass drops evidence for a connection no longer in the au
   withTempDb(async () => {
     seedInstance("cin_keep", "gmail");
     seedInstance("cin_drop", "oura");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.ok(evidenceRowExists("cin_keep"));
     assert.ok(evidenceRowExists("cin_drop"));
 
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_drop");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     assert.ok(evidenceRowExists("cin_keep"), "the live connection survives the complete census");
     assert.equal(evidenceRowExists("cin_drop"), false, "the deleted connection is dropped by the complete census");
@@ -82,7 +84,7 @@ test("scoped pass deletes only the exact requested connection proven gone, never
   withTempDb(async () => {
     seedInstance("cin_gone", "gmail");
     seedInstance("cin_untouched_sibling", "oura");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.ok(evidenceRowExists("cin_gone"));
     assert.ok(evidenceRowExists("cin_untouched_sibling"));
 
@@ -92,7 +94,7 @@ test("scoped pass deletes only the exact requested connection proven gone, never
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_gone");
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_untouched_sibling");
 
-    const result = await reconcileConnectorSummaryEvidence(["cin_gone"]);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_gone"]);
 
     assert.equal(evidenceRowExists("cin_gone"), false, "the exact requested, now-gone connection is point-deleted");
     assert.ok(
@@ -106,7 +108,7 @@ test("scoped pass repairs the requested connection without discovering or touchi
   withTempDb(async () => {
     seedInstance("cin_scoped", "gmail");
     seedInstance("cin_other", "oura");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // Mutate canonical state for BOTH connections, but scope the pass to
     // only one. Only the scoped connection's evidence should repair.
@@ -123,7 +125,7 @@ test("scoped pass repairs the requested connection without discovering or touchi
       )
       .run(NOW, NOW);
 
-    const result = await reconcileConnectorSummaryEvidence(["cin_scoped"]);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_scoped"]);
 
     assert.equal(result.discovered, 1, "scoped discovery reads exactly the requested connection, not the full set");
     const scopedRow = getDb()
@@ -160,7 +162,7 @@ test("a scoped pass materializing evidence for a distinct (non-owner_local) subj
     // resolving one already-known connectorInstanceId). No owner predicate
     // gates the scoped path (by design — it addresses an exact instance id),
     // so this correctly creates fresh evidence for 'grant_subject'.
-    const scopedResult = await reconcileConnectorSummaryEvidence(["cin_grant_subject"]);
+    const scopedResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_grant_subject"]);
     assert.equal(scopedResult.failed, 0);
     assert.ok(evidenceRowExists("cin_grant_subject"), "the scoped pass materializes evidence for the distinct subject");
     assert.ok(
@@ -172,7 +174,7 @@ test("a scoped pass materializing evidence for a distinct (non-owner_local) subj
     // bare list route's pre-fetch — must discover and preserve BOTH
     // subjects' live connections, never delete the distinct subject's
     // evidence just because it belongs to a different owner_subject_id.
-    const completeResult = await reconcileConnectorSummaryEvidence(null);
+    const completeResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       completeResult.discovered,
       2,
@@ -193,14 +195,14 @@ test("a complete pass genuinely prunes a distinct-subject connection once its ow
   withTempDb(async () => {
     seedInstance("cin_owner_local", "gmail", OWNER);
     seedInstance("cin_grant_subject", "oura", "grant_subject");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.ok(evidenceRowExists("cin_grant_subject"));
 
     // The distinct subject's connection is genuinely deleted (not merely
     // "not owner_local") — pruning must still correctly drop its evidence,
     // proving the fix does not simply skip cross-subject pruning wholesale.
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_grant_subject");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     assert.ok(evidenceRowExists("cin_owner_local"), "the still-live owner_local connection survives");
     assert.equal(

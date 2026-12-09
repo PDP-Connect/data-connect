@@ -24,6 +24,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -58,7 +60,7 @@ test("a bounded pass repairs at most maxCandidates, discovers the complete set, 
     const n = 10;
     seedConnections(n);
 
-    const bounded = await reconcileConnectorSummaryEvidence(null, { maxCandidates: 4 });
+    const bounded = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null, { maxCandidates: 4 });
     assert.equal(bounded.discovered, n, "discovery still reads the complete canonical set regardless of the bound");
     assert.equal(bounded.repaired, 4, "exactly maxCandidates repairs happen, not all N");
     assert.equal(bounded.skipped, n - 4, "the remaining candidates are reported as skipped, not silently dropped");
@@ -70,7 +72,7 @@ test("a candidate a bounded pass skips is genuinely deferred, not lost — the n
     const n = 10;
     seedConnections(n);
 
-    const bounded = await reconcileConnectorSummaryEvidence(null, { maxCandidates: 4 });
+    const bounded = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null, { maxCandidates: 4 });
     assert.equal(bounded.repaired, 4);
     assert.equal(bounded.skipped, 6);
 
@@ -83,7 +85,7 @@ test("a candidate a bounded pass skips is genuinely deferred, not lost — the n
     // The correctness-gate barrier (an unbounded pass, exactly what every
     // real read runs) picks up every candidate the bounded pass deferred —
     // nothing was silently dropped.
-    const unbounded = await reconcileConnectorSummaryEvidence(null);
+    const unbounded = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(unbounded.discovered, n);
     assert.equal(
       unbounded.repaired,
@@ -100,7 +102,7 @@ test("a candidate a bounded pass skips is genuinely deferred, not lost — the n
 test("an unbounded call (no options, the default) never skips — every existing consumer is unaffected", () =>
   withTempDb(async () => {
     seedConnections(5);
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 5);
     assert.equal(
       result.skipped,

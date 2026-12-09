@@ -14,3 +14,5 @@ export const SIGN_OUT_ALL_DEVICES_CONFIRM = "Sign out all devices, including thi
 
 /** Asked before signing out one listed device. */
 export const SIGN_OUT_THIS_DEVICE_CONFIRM = "Sign out this device? It will need to sign in again.";
+
+export const NO_DEVICES_SIGNED_IN = "No devices are signed in.";

@@ -1,8 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "../text/plain-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+
+const APPROVAL_LANGUAGE = "en-US";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -187,7 +190,10 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
 }
 
 export function approvalHeadline(app: string, sources: readonly string[]): string {
-  const target = sources.length > 1 ? `data from ${sources.length} data sources` : sources[0] || "your data";
+  let target = sources[0] || "your data";
+  if (sources.length > 1) {
+    target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
+  }
   return `${app} wants to read ${target}`;
 }
 
@@ -201,6 +207,13 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
+const noAppAddressSentence = `${noAppAddress}.`;
+
+function identityWords(title: string, address = "", warning = "") {
+  const sentence = title.endsWith(".") ? title : `${title}.`;
+  return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
+}
 
 export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
   name?: string | null;
@@ -209,23 +222,19 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   returnHost?: string | null;
 }) {
   const label = approvalAppName(name, unknownAppName);
-  if (setUpOnServer) return { title: `${label} · set up on this server`, address: "", warning: "" };
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
   const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
     returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddress;
+  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
-    return { title: `${label} · verified at ${verifiedHost}`, address: returnHost && returnHost !== verifiedHost ? address : "", warning: "" };
+    return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return {
-    title: label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`,
-    address,
-    warning: unverifiedAppWarning,
-  };
+  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connection${count === 1 ? "" : "s"}`;
+  return countWords(count, { one: "connection", other: "connections" }, "en-US");
 }
 
 export function localAppName(name: string): string {
@@ -387,7 +396,7 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
  * `duration` is an approvalDuration or approvalEndSentence sentence ("Until 27 Feb 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;
+  const sources = countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE);
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
@@ -425,7 +434,7 @@ export function approvalTypeLabel(name: string, label?: string | null, descripti
 }
 
 export function approvalBreadth(count: number): string {
-  return `All ${count} types of data this source offers today. Types it adds later are not included.`;
+  return `All ${formatCount(count, APPROVAL_LANGUAGE)} types of data this source offers today. Types it adds later are not included.`;
 }
 
 export function approvalSelectionLimits(selection: {
@@ -438,7 +447,7 @@ export function approvalSelectionLimits(selection: {
     limits.push(`Fields: ${selection.fields.map(humanizeFieldLabel).join(", ")}.`);
   }
   if (selection.resources?.length) {
-    limits.push(`Only ${selection.resources.length} specific ${selection.resources.length === 1 ? "record" : "records"}.`);
+    limits.push(`Only ${countWords(selection.resources.length, { one: "specific record", other: "specific records" }, APPROVAL_LANGUAGE)}.`);
   }
   const time = selection.time_constraint;
   if (time?.since && time.until) {

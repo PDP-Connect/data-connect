@@ -3,6 +3,8 @@
 
 "use client";
 
+import { personDate } from "@pdpp/display/date-words";
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
@@ -13,7 +15,8 @@ import { TaskPage } from "../(console)/components/page-kinds.tsx";
 
 interface Invite {
   expiresAt: number | null;
-  invitedBy: string;
+  /** Null when the person who invited them has not set a name yet. */
+  invitedBy: string | null;
   name: string;
 }
 type PreviewScreen =
@@ -92,13 +95,18 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     return { kind: "preview-failed" };
   }
   const { name, invitedBy, expiresAt } = await response.json();
-  if (typeof name !== "string" || typeof invitedBy !== "string") {
+  if (typeof name !== "string" || !(typeof invitedBy === "string" || invitedBy === null)) {
     return { kind: "preview-failed" };
   }
   const expiry = typeof expiresAt === "number" && Number.isFinite(new Date(expiresAt * 1000).getTime())
     ? expiresAt
     : null;
   return { kind: "intro", invite: { name, invitedBy, expiresAt: expiry } };
+}
+
+function inviteExpiryDate(expiresAt: number): string {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return personDate(expiresAt * 1000, timeZone, navigator.language, Date.now());
 }
 
 export function InviteFlow() {
@@ -286,10 +294,16 @@ export function InviteFlow() {
         <TaskPage
           intro="Your own private copy of your data from the services you use."
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
-          title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
+          title={
+            screen.invite.invitedBy === null ? (
+              "You are invited to DataConnect."
+            ) : (
+              <>{screen.invite.invitedBy} invited you to DataConnect.</>
+            )
+          }
         >
           {screen.invite.expiresAt === null ? null : (
-            <p>This invite expires on {new Date(screen.invite.expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.</p>
+            <p>This invite expires on {inviteExpiryDate(screen.invite.expiresAt)}.</p>
           )}
           <HouseholdPrivacy>
             <p>Whoever controls the server could get at what it stores.</p>
@@ -305,9 +319,9 @@ export function InviteFlow() {
                 <form action="/owner/provider/invite" method="post">
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
-                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                  <Button tone="filled" type="submit">
                     Continue with {provider.label}
-                  </button>
+                  </Button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">
                   Set a password
@@ -336,10 +350,10 @@ export function InviteFlow() {
         <TaskPage title="Your name and password">
           <form className="rr-g-form" onSubmit={accept}>
             <Field id="invite-name" label="Name">
-              <input autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
+              <IcInput autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
             </Field>
             <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
-              <input
+              <IcInput
                 autoCapitalize="none"
                 autoComplete="username"
                 id="invite-sign-in-name"
@@ -349,7 +363,7 @@ export function InviteFlow() {
               />
             </Field>
             <Field id="invite-password" label="Password">
-              <input autoComplete="new-password" id="invite-password" name="password" required type="password" />
+              <IcInput autoComplete="new-password" id="invite-password" name="password" required type="password" />
             </Field>
             {problem ? <p role="alert">{problem}</p> : null}
             <Button disabled={busy} type="submit">
