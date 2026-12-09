@@ -127,8 +127,6 @@ const GO_TO_RECORD_FEEDBACK_RE =
   /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
   /The full list opens every record of this type; text search, date range, and local filters stay in Explore/;
-const HEADER_FULL_LIST_DETAILS_RE =
-  /<details className="rr-x-technical-details rr-x-explore-details">[\s\S]*fullListHref[\s\S]*<Link className="rr-link" href=\{fullListHref\}>Open the full list →/;
 const SEARCH_HAS_MORE_RE =
   /hasMoreRecords = page\.has_more === true[\s\S]*search_page_limited[\s\S]*truncated: hasMoreRecords/;
 // Slice 2: facet rows are now built by the shared FacetRow (an INCLUDE toggle +
@@ -250,6 +248,8 @@ const SELECTION_TRANSITION_RE =
 // The burst expanded rows are wrapped in the reveal container in the canvas.
 const BURST_REVEAL_WRAPPER_RE = /<div className="rr-x-burst__rows">/;
 
+const FEED_ROW_WITH_COMMITTED_SOURCE_RE = /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})(?=[^>]*\bhideKind=\{kindChosen\})(?=[^>]*\bhideSource=\{singleSource\})[^>]*\/>/;
+
 test("time-range explorer keeps connection identity instead of using connector-scoped timeline rows", async () => {
   const src = await readFile(ASSEMBLER_FILE, "utf8");
 
@@ -353,7 +353,8 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
@@ -498,7 +499,8 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));

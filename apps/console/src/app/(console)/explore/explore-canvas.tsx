@@ -178,10 +178,12 @@ import {
   exploreKindLabel,
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
+  dateFallbackRunLabel,
   exploreResultsLine,
   exploreScopeWords,
   groupDateFallbackRuns,
   isMixedFeedRow,
+  oneChosenSourceShown,
   kindLabeler,
   type KindLabeler,
 } from "./explore-presentation.ts";
@@ -1852,18 +1854,18 @@ function FeedRow({
   const account = multiAccountConnectors.has(entry.connectorId)
     ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
 function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
-  const { singleSource, zone } = useContext(ExploreRowContext);
+  const { kindOf, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
   const now = useExploreNow();
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -1896,7 +1898,7 @@ function BurstRow({
 }) {
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
-  const { kindOf, language } = useContext(ExploreRowContext);
+  const { kindOf, language, singleSource } = useContext(ExploreRowContext);
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
@@ -1923,7 +1925,7 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <ExploreBurstHeading entry={rep} kindOf={kindOf} />
+      <ExploreBurstHeading entry={rep} hideSource={singleSource} kindOf={kindOf} />
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
@@ -1944,7 +1946,7 @@ function BurstRow({
           aria-label={
             expanded
               ? `Show fewer ${kindLabel} records`
-              : `Show more ${kindLabel} records from ${sourceName}`
+              : `Show more ${kindLabel} records${singleSource ? "" : ` from ${sourceName}`}`
           }
           className="rr-x-burst__toggle"
           onClick={onToggle}
@@ -2500,10 +2502,10 @@ function FeedBody({
       kindOf: kindLabeler(data.connections),
       language,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
-      singleSource: data.selectedConnectionIds.length === 1,
+      singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
       zone,
     };
-  }, [data.connections, data.selectedConnectionIds, kindChosen, language, zone]);
+  }, [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);

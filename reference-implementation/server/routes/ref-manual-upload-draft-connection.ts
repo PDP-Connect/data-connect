@@ -1991,8 +1991,12 @@ function bodyAsBuffer(body: unknown): Buffer | null {
 }
 
 function normalizeFileName(raw: string | null | undefined): string | null {
-  if (!raw || PATH_SEP_RE.test(raw) || /[\x00-\x1f\x7f:]/.test(raw)) {
+  if (!raw || PATH_SEP_RE.test(raw) || raw.includes(":")) {
     return null;
+  }
+  for (let index = 0; index < raw.length; index += 1) {
+    const unit = raw.charCodeAt(index);
+    if (unit <= 0x1f || unit === 0x7f) return null;
   }
   return raw.trim().length > 0 && raw !== "." && raw !== ".." ? raw : null;
 }

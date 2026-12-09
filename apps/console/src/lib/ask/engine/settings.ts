@@ -181,7 +181,8 @@ export function createSettingsStore(
 		},
 		markVerified(id, record) {
 			const stored = read(storage);
-			const { [id]: _gone, ...rest } = stored.verified ?? {};
+			const rest = { ...stored.verified };
+			delete rest[id];
 			write({ ...stored, verified: record ? { ...rest, [id]: record } : rest });
 		},
 		select(id) {

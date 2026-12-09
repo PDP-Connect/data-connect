@@ -30,15 +30,26 @@ function declaration() {
 	) as any;
 }
 
-function retainStreams(decl: any, predicate: (stream: any) => boolean): void {
+type FixtureStream = {
+	consent_time_field?: string;
+	name: string;
+	primary_key: readonly string[];
+	selection: { fields?: boolean; resources?: boolean };
+};
+type FixturePreset = { streams: { name: string }[] };
+
+function retainStreams(
+	decl: { streams: FixtureStream[]; selection_presets?: FixturePreset[] | undefined },
+	predicate: (stream: FixtureStream) => unknown,
+): void {
 	decl.streams = decl.streams.filter(predicate);
-	const retainedNames = new Set(decl.streams.map((stream: any) => stream.name));
+	const retainedNames = new Set(decl.streams.map((stream) => stream.name));
 	decl.selection_presets = decl.selection_presets
-		?.map((preset: any) => ({
+		?.map((preset) => ({
 			...preset,
-			streams: preset.streams.filter((stream: any) => retainedNames.has(stream.name)),
+			streams: preset.streams.filter((stream) => retainedNames.has(stream.name)),
 		}))
-		.filter((preset: any) => preset.streams.length > 0);
+		.filter((preset) => preset.streams.length > 0);
 }
 
 const SINCE = "2026-03-01T00:00:00.000Z";

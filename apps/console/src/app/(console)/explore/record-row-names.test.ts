@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
+import { dateFallbackRunLabel, exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -227,6 +227,28 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
 });
 
+test("a record from a single filtered source omits that source; the otherwise identical unfiltered row keeps it", async () => {
+  const React = await import("react");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  const entry = {
+    connectionId: "fixture-connection", connectorId: "fixture-connector", connectionDisplayName: "Northwind Workspace",
+    displayAt: "2026-12-01T20:00:00Z", emittedAt: "2026-12-01T20:00:00Z", recordId: "entry-1", stream: "messages",
+    preview: { kind: "titled", title: "Plan for Friday" },
+  } as ExplorerFeedEntry;
+  const renderRow = (hideSource: boolean) => renderToStaticMarkup(React.createElement(RecordRow, {
+    account: "Northwind Workspace", entry, hideSource, language: "en-US", now: NOW_ROW, zone: 0,
+  }));
+  assert.match(renderRow(false), /Northwind Workspace/u);
+  assert.doesNotMatch(renderRow(true), /Northwind Workspace/u);
+  assert.match(renderRow(true), /Plan for Friday/u);
+  const run = groupDateFallbackRuns([{ ...entry, preview: undefined }, { ...entry, recordId: "entry-2", preview: undefined }])[0];
+  assert.ok(run && "run" in run);
+  assert.equal(run.label, "2 messages from Northwind Workspace");
+  assert.equal(dateFallbackRunLabel(run.run, "en-US", null), "2 messages");
+});
+
 test("records saved from a removed data source name it once, whole, next to a live account of the same service", async () => {
   const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: [], ...extra });
   const sources = [
@@ -353,4 +375,50 @@ test("a row on a paged view is named from its own connection, never a sibling of
     const home = await presentTimelineRecords([row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], [page], world(page, offPage));
     assert.deepEqual(named(home), expected, `Home, ${at_}`);
   }
+});
+
+test("one chosen connection hides the source only where every row's connection is known: an older search hit without one keeps it", async () => {
+  const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
+  const sources = [steam("steam-a"), steam("steam-b")];
+  const at = "2026-12-05T10:00:00Z";
+  const hit = (key: string, connection?: string) => ({ ...(connection ? { connection_id: connection } : {}), connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: key, stream: "owned_games" });
+  const world = (hits: readonly object[]) => new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string) => ({ data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    searchRecordsLexical: async () => ({ data: hits, has_more: false, object: "list" }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const chosen = { connection: "steam-a", q: "game" };
+
+  const exact = await assembleExplorerData(chosen, world([hit("game-1", "steam-a")]), "https://rs.test");
+  assert.deepEqual(exact.feed.map(entry => entry.connectionId), ["steam-a"]);
+  assert.equal(oneChosenSourceShown(exact.selectedConnectionIds, [...exact.feed, ...exact.upcoming]), true, "every hit names its connection: one source");
+
+  const older = await assembleExplorerData(chosen, world([hit("game-1", "steam-a"), hit("game-2")]), "https://rs.test");
+  assert.deepEqual(older.feed.map(entry => entry.connectionId), ["steam-a", "steam-a"], "the unnamed hit is matched to the chosen connection by its service alone");
+  assert.deepEqual(older.feed.map(entry => entry.connectionInferred === true), [false, true]);
+  assert.equal(oneChosenSourceShown(older.selectedConnectionIds, [...older.feed, ...older.upcoming]), false, "it may be the other account's: rows keep their source");
+  assert.equal(oneChosenSourceShown([], []), false, "no chosen connection is not one source");
+});
+
+test("the Newest search of one chosen connection keeps the same connection rule: another account's hit is dropped, an unnamed one is inferred and says so", async () => {
+  const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
+  const sources = [steam("steam-a"), steam("steam-b")];
+  const at = "2026-12-05T10:00:00Z";
+  const hit = (key: string, connection?: string) => ({ ...(connection ? { connection_id: connection } : {}), connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: key, stream: "owned_games" });
+  const world = new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string) => ({ data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    searchRecordsLexical: async () => ({ data: [hit("game-a", "steam-a"), hit("game-b", "steam-b"), hit("game-none")], has_more: false, object: "list" }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const result = await assembleExplorerData({ connection: "steam-a", q: "game", search_sort: "recent" }, world, "https://rs.test");
+  assert.deepEqual(result.feed.map(entry => [entry.recordId, entry.connectionId, entry.connectionInferred === true]), [["game-a", "steam-a", false], ["game-none", "steam-a", true]]);
+  assert.equal(oneChosenSourceShown(result.selectedConnectionIds, [...result.feed, ...result.upcoming]), false, "an unnamed hit may be the other account's: rows keep their source");
 });

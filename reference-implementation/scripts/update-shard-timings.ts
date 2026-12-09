@@ -16,6 +16,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { stripAnsiCsi } from "./report-test-step-buckets.ts";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
 import {
   medianOf,
@@ -37,8 +38,6 @@ const TIMING_HISTORY_LIMIT = 5;
 const TIMING_LINE = /PDPP_TEST_FILE_TIMING (\{.*\})\s*$/;
 const HEADER_LINE = /(?:^|Z )==> (\S+)\s*$/;
 const WORKERS_LINE = /PDPP_TEST_FILE_WORKERS (\{.*\})\s*$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: CI logs encode ANSI colors with ESC sequences.
-const ANSI_ESCAPE = /\u001B\[[0-?]*[ -/]*[@-~]/g;
 const SHARD_NAME = /shard (\d+)$/;
 const RUN_ID = /^\d+$/;
 
@@ -78,7 +77,7 @@ export function parseShardJobLog(log: string): ShardJobTimings {
   const headers = new Set<string>();
   const milliseconds = new Map<string, number>();
   let workers: number | undefined;
-  for (const line of log.replace(ANSI_ESCAPE, "").split("\n")) {
+  for (const line of stripAnsiCsi(log).split("\n")) {
     const timing = TIMING_LINE.exec(line);
     if (timing) {
       const { file, milliseconds: ms } = parseTimingEntry(timing[1] as string);

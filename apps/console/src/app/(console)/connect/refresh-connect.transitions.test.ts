@@ -120,6 +120,9 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   const answers = [pending, connected];
   const { LiveProvider } = await provider;
   let channel: EventTarget | undefined;
+  const setTestChannel = (source?: EventTarget) => {
+    channel = source;
+  };
   const firstRead = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.parse("2026-11-28T00:00:00Z") };
   let latest: LatestAppRead = order === "read first" ? firstRead : null;
   const questions = { questions: ["What’s new in my saved tracks?"] };
@@ -128,10 +131,10 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   class TestEventSource extends EventTarget {
     constructor() {
       super();
-      channel = this;
+      setTestChannel(this);
     }
     close() {
-      channel = undefined;
+      setTestChannel();
     }
   }
   Object.assign(globalThis, { EventSource: TestEventSource });

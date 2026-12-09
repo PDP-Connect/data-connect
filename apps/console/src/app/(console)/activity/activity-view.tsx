@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { compareNames, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -15,6 +15,7 @@ import { DEFAULT_LANGUAGE, dayLabel, historyHref, personHistoryTime, visibleDays
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
+import { appFilterOptions } from "./app-filter.ts";
 import { connectorRemovalSentence, type ConnectorRemovalDay } from "./connector-removal-activity.ts";
 
 const TIMES = { one: "time", other: "times" };
@@ -143,14 +144,7 @@ export function ActivityDays({ removalsTruncated = false, ...props }: Parameters
     <RowGroups groups={activityDayGroups(props)} />
   </>;
 }
-/**
- * The apps the Activity filter offers: those that can read now and every app that once could. The
- * first page holds one day, so offering only the apps on it would hide an app that read earlier in
- * the week; an app that never could read has nothing to filter for.
- */
-export function appFilterOptions(apps: AppAccess[]) {
-  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>compareNames(a.name,b.name)).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
-}
+export { appFilterOptions } from "./app-filter.ts";
 export function ActivityView({ rows, changes, apps, sources, removals, removalsTruncated, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
   rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; removals?: ConnectorRemovalDay[]; removalsTruncated?: boolean | undefined; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;

@@ -36,14 +36,12 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   if (practice) return <RecordroomShellWithPalette><NotificationsFrame><WebPushSettings plain practice={practice} deviceZone={deviceZone} deviceNow={deviceNow} config={{ object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null }} subscriptions={[]} /></NotificationsFrame></RecordroomShellWithPalette>;
   let state: Awaited<ReturnType<typeof loadNotificationState>> | null = null;
   let unreachable = false;
-  let loadError = "Notifications could not be loaded";
 
   try {
     state = await loadNotificationState();
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       unreachable = true;
-      loadError = err.message;
     } else {
       throw err;
     }
