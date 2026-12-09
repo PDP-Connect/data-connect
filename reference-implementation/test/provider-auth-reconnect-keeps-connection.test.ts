@@ -8,6 +8,8 @@
  * Risk: the second sign-in marks the existing connection unfinished before it saves the new tokens. If saving
  * fails, the owner's working connection stays unfinished and stops collecting.
  *
+ * A sign-in that finds several accounts connects each on its own and says how many were connected when one fails.
+ *
  * Oracle: the real server, connection store and credential store, on SQLite and on PostgreSQL, with the provider
  * replaced by a test double. The first sign-in saves its tokens in the real credential store; the second stops
  * between its two writes: after the connection's account details are written, before its tokens are. The
@@ -180,6 +182,104 @@ async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
     }
   }
 }
+
+/** A provider double whose sign-in finds two accounts; saving the second account's tokens fails. */
+function twoAccountDouble(): { exchanger: ProviderAuthExchanger; states: string[] } {
+  const states: string[] = [];
+  const exchanger: ProviderAuthExchanger = {
+    exchangeCode: ({ code }) => ({ accessToken: `token-${code}`, tokenKind: "bearer" }),
+    initiateAuthorization: ({ state }) => {
+      states.push(state);
+      return { authorizationUrl: `https://provider.example/authorize?state=${state}` };
+    },
+    runInventoryOrTest: () => [
+      { accountId: "account-1", displayLabel: "first account" },
+      { accountId: "account-2", displayLabel: "second account" },
+    ],
+    storeTokens: ({ sourceBinding }) => {
+      if (JSON.stringify(sourceBinding ?? {}).includes("account-2")) {
+        throw new Error("the second account's tokens could not be saved");
+      }
+    },
+  };
+  return { exchanger, states };
+}
+
+async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void> {
+  const connectorKey = `two-accounts-${name}-${Date.now()}`;
+  const manifest = providerManifest(connectorKey);
+  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
+  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
+  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
+  const uninstall = await installReleasesForServer([manifest]);
+  const { exchanger, states } = twoAccountDouble();
+  const server = await startServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : {}),
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    ownerAuthSubjectId: OWNER,
+    providerAuthExchanger: exchanger,
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    const started = await fetch(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
+    assert.equal(started.status, 201, await started.text());
+    const finished = await fetch(
+      `${asUrl}/_ref/provider-auth/callback?code=c1&state=${encodeURIComponent(states.at(-1) ?? "")}`
+    );
+    const body = (await finished.json()) as { error?: { code?: string; message?: string } };
+    const connections = (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
+      (connection: { connectorId: string }) => connection.connectorId === connectorKey
+    );
+    assert.deepEqual(
+      connections.map((connection: { displayName?: string | null; status: string }) => [connection.displayName, connection.status]),
+      [["first account", "active"]],
+      "the first account is connected; the second is not listed"
+    );
+    assert.equal(finished.status, 500);
+    assert.equal(body.error?.code, "provider_auth_accounts_incomplete", JSON.stringify(body));
+    assert.match(String(body.error?.message), /^1 of 2 accounts was connected/);
+  } finally {
+    await closeTestServer(server);
+    await closePostgresStorage();
+    closeDb();
+    uninstall();
+    for (const [key, value] of [
+      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
+      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+test("a sign-in that connects one of two accounts says so, on SQLite", async () => {
+  await runTwoAccounts("sqlite");
+});
+
+test(
+  "a sign-in that connects one of two accounts says so, on PostgreSQL",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is required" },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await runTwoAccounts("postgres", configuredPostgresTestUrl);
+  }
+);
 
 test("a reconnect stopped between its two writes keeps the working connection and its tokens, on SQLite", async () => {
   await runReconnect("sqlite");
