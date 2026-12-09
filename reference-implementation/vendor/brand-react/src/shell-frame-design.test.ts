@@ -285,7 +285,7 @@ test("frame styles use shared tokens and contain no literal colours", async () =
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.pdpp-dialog\.rr-drawer \.rr-side__theme\s*\{\s*width:\s*44px;\s*min-height:\s*44px/s);
   assert.match(cssBlock(css, ".rr-nav-item"), /min-height:\s*44px/);
   const sectionLabel = cssBlock(css, ".rr-side__group");
-  assert.equal(declaration(sectionLabel, "font-size"), "13px");
+  assert.equal(declaration(sectionLabel, "font-size"), "var(--text-body)");
   assert.equal(declaration(sectionLabel, "font-weight"), "500");
   assert.equal(declaration(sectionLabel, "color"), "var(--muted-foreground)");
   assert.doesNotMatch(sectionLabel, /text-transform|letter-spacing:\s*(?:0\.[1-9]|[1-9])/);
