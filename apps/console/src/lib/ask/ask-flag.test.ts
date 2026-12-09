@@ -16,7 +16,7 @@ test("Chat is off unless the deployment sets PDPP_ENABLE_CHAT=1", () => {
 test("with Chat off the wrapped endpoint is a plain 404 and never runs the handler", async () => {
 	const previous = process.env.PDPP_ENABLE_CHAT;
 	let ran = 0;
-	const handler = whenAskEnabled((_request: Request) => {
+	const handler = whenAskEnabled<[Request]>(() => {
 		ran += 1;
 		return new Response("ok");
 	});

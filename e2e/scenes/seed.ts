@@ -21,6 +21,7 @@ import { type ClientRegistry, registeredClient, rememberClient } from "./client-
 import { sceneGrantReturnUri, setupFormDestination } from "./fixture-navigation.ts"
 import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
+import { verifiedSceneClient } from "./verified-client.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
 import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
@@ -552,7 +553,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   }
 
   async function pendingRequest(step: Extract<SceneStep, { request: unknown }>["request"]) {
-    const client = await registerApprovalApp(step.client)
+    const client = step.verifiedDomain ? verifiedSceneClient : await registerApprovalApp(step.client)
     const details = []
     for (const entry of step.extra ? [step, step.extra] : [step]) {
       await register(entry.source)
@@ -708,6 +709,10 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       }
     }
     else if ("request" in step) await pendingRequest(step.request)
+    else if ("approveRequest" in step) {
+      if (!approvals[step.approveRequest]) throw new SceneError("scene", "No owner-visible approval for the staged request", "Review the request before approving it in the scene setup")
+      await approveRequest(step.approveRequest)
+    }
     else if ("picker" in step) await pendingPicker(step.picker)
     else if ("providerApp" in step)
       must(

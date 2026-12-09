@@ -130,7 +130,7 @@ function readExactFilters(searchParams: Record<string, string | string[] | undef
     if (!match) {
       continue;
     }
-    const [_, field] = match;
+    const [, field] = match;
     const raw = Array.isArray(value) ? value[0] : value;
     if (field && typeof raw === "string" && raw.length > 0) {
       filters[field] = raw;
@@ -165,22 +165,22 @@ export default async function StreamPage({
   let connectionId = routeId;
   let sourceLabel = routeId;
   let streamLabel = sourceRecordLabel(streamName);
-  let connectorInstanceId: string | null = null;
+  let connectorInstanceId: string | null;
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
-  let manifestUnavailable = false;
-  let streamRecordTotal: number | null = null;
-  let latestSourceRun: RefConnectorRunSummary | null = null;
-  let streamCollectionFacts: StreamCollectionFacts | null = null;
+  let manifestUnavailable: boolean;
+  let streamRecordTotal: number | null;
+  let latestSourceRun: RefConnectorRunSummary | null;
+  let streamCollectionFacts: StreamCollectionFacts | null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
   let fieldSchemas: Record<string, unknown> = {};
   let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
-  let fieldCapabilities: ExplorerFieldCapability[] = [];
+  let fieldCapabilities: ExplorerFieldCapability[];
   let listStreamMetadata: ListStreamMetadata = null;
-  let connectorIcon: ConnectorManifest["icon"] = null;
+  let connectorIcon: ConnectorManifest["icon"];
   try {
     const connection = await resolveConnectionForRecordsRoute(routeId);
     if (!connection) {

@@ -30,6 +30,7 @@ import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTE
 import type { ServerAddress } from "./server-address.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
+import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
@@ -192,8 +193,8 @@ export function ConnectView({
   ]} /> : null;
   const questionRows = questions.length ? (
     <RowGroup label="Try asking">
-      {questions.map((question, index) => (
-        <QuestionRow key={JSON.stringify([question, index])} question={question} />
+      {questions.map((question) => (
+        <QuestionRow key={question} question={question} />
       ))}
     </RowGroup>
   ) : null;
@@ -259,7 +260,7 @@ export function ConnectView({
             <Row
               key={app.hrefId}
               name="What it can read"
-              second={accessSummary(app)}
+              second={completionSourceSummary(app.sources, language)}
               href={`/apps/${encodeURIComponent(app.hrefId)}`}
             />
           ))}
