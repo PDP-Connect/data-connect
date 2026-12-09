@@ -27,11 +27,20 @@ export type RouteDisplayInput = {
   properties?: { address?: { portInAddress?: boolean | null; portNote?: string | null } };
 };
 
+/**
+ * Whether a check of this route passed. The server's label is its proof outcome when it gives one:
+ * a route it does not call Verified (lost, failed, or a check that finished after the route was
+ * withdrawn) can still carry an older verified row. Without a label, the row's own verified and
+ * published state. How long the proof stays valid is a separate question (`hasCurrentRouteProof`).
+ */
+export function routeCheckPassed(route: Pick<RouteDisplayInput, "verification" | "presentation"> & { published: string | null }): boolean {
+  if (route.presentation) return route.presentation.label === "Verified";
+  return route.verification.status === "verified" && Boolean(route.published);
+}
+
 /** A route can be offered only while published and verified. */
 export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification" | "presentation"> & { published: string | null }, now = Date.now()): boolean {
-  // The server's label is its proof outcome. A route it does not call Verified (lost, failed, or a
-  // check that finished after the route was withdrawn) can still carry an older verified row.
-  if (route.presentation && route.presentation.label !== "Verified") return false;
+  if (!routeCheckPassed(route)) return false;
   const until = route.verification.validUntil;
   return route.verification.status === "verified" && Boolean(route.published) &&
     until?.known === true && Date.parse(until.value) > now;

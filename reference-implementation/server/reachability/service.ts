@@ -897,6 +897,10 @@ export class ReachabilityService {
     // it: the outcome is unknown, exactly as for a close that throws. No caller installs it.
     const closing = this.api.closeRoute({ handle, home: this.host.query.home, mode: "remove" }).then((reply) => {
       if (!closeReplyNames(reply, handle)) throw new ReachabilityError("close_reply_mismatch");
+      // The outcome replaces the held row before this close leaves the in-flight map, so a later
+      // stop of the same handle reads it instead of the row from before the close.
+      const held = this.routes.get(handle.id);
+      if (held && sameHandle(held.handle, handle)) this.routes.set(handle.id, reply);
       return reply;
     });
     this.closing.set(key, closing);
@@ -1462,9 +1466,18 @@ export class ReachabilityService {
     await this.host.acknowledgeDisconnect(acknowledged);
   }
   async stop(id: string, generation: number, acknowledged: boolean): Promise<Route> {
-    const route = this.route(id, generation);
+    const seen = this.route(id, generation);
     await this.host.acknowledgeDisconnect(acknowledged);
+    // Another close of this exact handle (a start closing its own route, shutdown) may have
+    // finished while the acknowledgment was awaited. Read the route again: a cleanup that was
+    // confirmed meanwhile stands, and nothing closes it a second time.
+    const route = this.route(id, generation);
     this.withdrawProof(route.handle);
+    if (seen.cleanup.state !== "confirmed" && route.cleanup.state === "confirmed") {
+      this.watchers.get(id)?.abort();
+      this.watchers.delete(id);
+      return route;
+    }
     if (route.cleanup.state === "confirmed") {
       this.watchers.get(id)?.abort();
       this.watchers.delete(id);

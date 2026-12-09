@@ -6,6 +6,7 @@ import {
   attentionSentence,
   expiryLine,
   hasCurrentRouteProof,
+  routeCheckPassed,
   journalUnreadableWarning,
   listedRoutes,
   proofLine,
@@ -50,6 +51,15 @@ test("a check answer the server does not call Verified is not a proof, even with
   assert.equal(hasCurrentRouteProof({ ...checked, presentation: { label: "Unpublished", actions: [], reason: null } }, now), false);
   assert.equal(hasCurrentRouteProof({ ...checked, presentation: { label: "Verified", actions: [], reason: null } }, now), true);
   assert.equal(hasCurrentRouteProof(checked, now), true, "a route with no server label falls back to its own proof");
+  // What the re-check loop counts as a pass: the server's label, else the row's verified and
+  // published state. A check that answered with an old proof window still passed; whether the
+  // card shows On is the separate validity question above.
+  assert.equal(routeCheckPassed({ ...checked, presentation: { label: "Unpublished", actions: [], reason: null } }), false);
+  assert.equal(routeCheckPassed({ ...checked, presentation: { label: "Verified", actions: [], reason: null } }), true);
+  const pastWindow = Date.parse("2026-11-18T07:09:00.000Z");
+  assert.equal(hasCurrentRouteProof(checked, pastWindow), false);
+  assert.equal(routeCheckPassed(checked), true, "an unlabeled verified, published answer passed even after its window");
+  assert.equal(routeCheckPassed({ ...checked, published: null }), false);
 })
 
 test("the proof line says how long ago it was checked and never shows an expiry notice", () => {

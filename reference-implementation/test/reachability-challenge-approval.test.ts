@@ -260,7 +260,12 @@ test("a desktop's first Turn on, with no check yet, is offered by discovery and 
   await withFixture(async (fixture) => {
     const service = await fixture.newService("boot-1", { desktop: true })
     fixture.use(service)
-    const shown = await review(service, "tailscale-funnel", { kind: "attached" })
+    // Tailscale Funnel offers session and durable routes, not attached ones: asking for attached is
+    // refused as setup_required before any provider runs. The durable recipe is the one this
+    // fixture runs elsewhere; the test needs only a usage the provider advertises.
+    const provider = (await service.inventory()).providers.find((item) => item.providerId === "tailscale-funnel")
+    assert.equal(provider?.availability.durable?.state, "available", "the provider advertises the usage the test asks for")
+    const shown = await review(service, "tailscale-funnel", { kind: "durable", routeId: "owner-route" })
     const applying = service.apply("operation-1", shown.id, consent(shown))
     await fixture.gate.reached
     fixture.gate.release()
@@ -553,14 +558,27 @@ async function stubbedStart(t: import("node:test").TestContext, input: {
   const closes: unknown[] = []
   let statusReads = 0
   const settingsApplied: string[] = []
+  // `closeGate`, when set, holds every provider close until it settles; `closeStarted` resolves
+  // at the first close. `onAcknowledge` sees every disconnect acknowledgment, in order.
+  const controls = {
+    closeGate: null as Promise<void> | null,
+    onAcknowledge: async () => {},
+  }
+  let closeBegan = () => {}
+  const closeStarted = new Promise<void>(resolve => { closeBegan = resolve })
+  let allocated = started
   const service = new ReachabilityService({
-    expose: () => new Promise<FakeRoute>(resolve => {
-      answer = (route) => { answered = true; resolve(route) }
+    expose: (call: { operationId: string }) => new Promise<FakeRoute>(resolve => {
+      // The allocation names its operation, as the library's does.
+      allocated = { ...started, operationId: call.operationId }
+      answer = (route) => { answered = true; resolve({ ...route, operationId: call.operationId }) }
       exposed()
     }),
     closeRoute: async (call: { handle: unknown }) => {
       closes.push(call.handle)
-      return { ...started, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
+      closeBegan()
+      if (controls.closeGate) await controls.closeGate
+      return { ...allocated, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
     },
     listProviders: async () => ({ providers: [] }),
     routeStatus: async () => (statusReads++, started),
@@ -569,7 +587,7 @@ async function stubbedStart(t: import("node:test").TestContext, input: {
       yield* []
     })(),
   } as never, {
-    acknowledgeDisconnect: async () => undefined,
+    acknowledgeDisconnect: () => controls.onAcknowledge(),
     currentTarget: async () => (answered && input.targetRead ? input.targetRead() : listener),
     hostSettings: {
       read: async () => ({ revision: "settings-1" }),
@@ -608,7 +626,7 @@ async function stubbedStart(t: import("node:test").TestContext, input: {
   // The start's journal record once the start has settled either way.
   const recorded = async () => (await journal.idle(), journal.read(operationId))
   const notVerified = () => service.state().routes.every(route => service.presentation(route).label !== "Verified")
-  return { answer: () => answer(started), closes, exposeCalled, notVerified, origin: new URL(started.published!).origin, recorded, service, settingsApplied, statusReads: () => statusReads }
+  return { answer: () => answer(started), closeStarted, closes, controls, exposeCalled, journal, notVerified, origin: new URL(started.published!).origin, recorded, service, settingsApplied, statusReads: () => statusReads }
 }
 
 // The desktop host's query names no target. A first Turn on whose start returns a passing proof of
@@ -661,6 +679,64 @@ test("an Off saved while a finished start reads its listener: the start alone cl
   assert.equal(record.cleanupConfirmed, true)
   assert.deepEqual(start.service.publishedOrigins(), [])
   assert.ok(start.notVerified())
+})
+
+// A start that a port save replaced is closing its own route, and remote access is turned Off
+// meanwhile. Off's stop of the same route waits on the disconnect acknowledgment while the start's
+// close confirms: it must keep that confirmation and not close the route again.
+test("an Off that arrives while a replaced start's close is running keeps that close's confirmation and closes nothing more", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  let releaseClose = () => {}
+  start.controls.closeGate = new Promise<void>(resolve => { releaseClose = resolve })
+  start.answer()
+  await start.closeStarted
+  // Off: its own acknowledgment passes; the one its stop of the route awaits is held.
+  let acknowledgments = 0
+  let releaseAck = () => {}
+  let stopWaiting = () => {}
+  const stopAcknowledging = new Promise<void>(resolve => { stopWaiting = resolve })
+  start.controls.onAcknowledge = async () => {
+    acknowledgments += 1
+    if (acknowledgments === 2) {
+      stopWaiting()
+      await new Promise<void>(resolve => { releaseAck = resolve })
+    }
+  }
+  const off = start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "off", port: null }, true)
+  await stopAcknowledging
+  releaseClose()
+  const record = await start.recorded()
+  releaseAck()
+  await off
+  assert.equal(start.closes.length, 1, "the route is closed once, by the start")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded")
+  const route = start.service.state().routes[0]
+  assert.equal(route?.cleanup.state, "confirmed", "Off kept the confirmed cleanup")
+  assert.deepEqual(start.service.publishedOrigins(), [])
+})
+
+// Shutdown begins while a replaced start is closing its own route. Shutdown shares that close and
+// records the confirmation before the start's failure is recorded.
+test("a shutdown that records a replaced start's confirmed close first still leaves the start reading as not turned on", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  let releaseClose = () => {}
+  start.controls.closeGate = new Promise<void>(resolve => { releaseClose = resolve })
+  start.answer()
+  await start.closeStarted
+  const shutdown = start.service.shutdown(5_000, start.journal)
+  releaseClose()
+  await shutdown
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "shutdown shared the start's close")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded", "the start's failure survives the earlier confirmation")
 })
 
 // After an earlier settings save the host's query names the old listener. If the live read then
