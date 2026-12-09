@@ -123,7 +123,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
-    assert.match(html, state === "refused" ? /You did not allow Example/ : /That request ran out/);
+    assert.match(html, state === "refused" ? /You did not allow Example/ : /The request from Example ran out/);
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
 });
@@ -220,6 +220,8 @@ test("an unverified pending request leads with review and offers setup steps", (
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/apps\/approvals\/request-1"/);
+  // The request sits in the group body as a stack, so it keeps the row spacing under "Review requests".
+  assert.match(html, /<h2 class="rr-g-group__label">Review requests<\/h2><\/div><div class="rr-g-group__body"><div class="rr-g-stack"><p class="rr-g-second">[^<]*says it is ChatGPT/);
 });
 
 test("a verified pending request shows the verified address and offers setup steps", () => {

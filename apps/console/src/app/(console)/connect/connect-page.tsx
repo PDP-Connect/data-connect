@@ -13,7 +13,7 @@ import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.ts
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
-import { approvalAppName } from "@pdpp/display";
+import { approvalAppName, approvalLabels } from "@pdpp/display";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
@@ -93,12 +93,18 @@ export function ConnectView({
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
-  if (outcome?.state === "refused" || outcome?.state === "expired") {
-    const refused = outcome.state === "refused";
+  if (outcome?.state === "expired") {
+    // Only the app can send a new request, so the page names it and sends the person there, or on to Home.
+    return <TaskPage
+      title={`The request from ${approvalAppName(outcome.name, "this app")} ran out.`}
+      intro={`Nothing was shared. Go back to ${approvalAppName(outcome.name, "the app")} and ask again.`}
+      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>} />;
+  }
+  if (outcome?.state === "refused") {
     const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
-      title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
-      intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      title={`You did not allow ${approvalAppName(outcome.name, "this app")}.`}
+      intro={`${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.`}
       submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
   }
   if (!assistant)
@@ -148,8 +154,9 @@ export function ConnectView({
   const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
+      {/* Each request is one stack, so it keeps the group's row spacing under "Review requests". */}
       {pending.map((app) => (
-        <div key={app.pendingId}>
+        <div className="rr-g-stack" key={app.pendingId}>
           <p className="rr-g-second">{waitingRequestLine(app)}</p>
           <Link className={primaryActionClass} href={`/apps/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
             const url = new URL(window.location.href);
