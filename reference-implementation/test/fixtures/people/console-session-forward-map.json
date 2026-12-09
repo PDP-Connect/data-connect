@@ -1180,7 +1180,9 @@
 			"AS POST /owner/provider/admission",
 			"AS POST /owner/provider/admission/allow-again",
 			"AS POST /owner/provider/admission/preview",
-			"AS POST /owner/provider/config"
+			"AS POST /owner/provider/config",
+			"AS POST /owner/provider/disable",
+			"AS POST /owner/provider/enable"
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",
