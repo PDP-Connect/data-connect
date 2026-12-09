@@ -42,7 +42,10 @@ export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise
     })
   );
   if (response.status === 404) {
-    return { enabled: false, isAdmin: false, sessions: [], bearers: [] };
+    const body = await response.json().catch(() => null) as { error?: { code?: unknown } } | null;
+    if (body?.error?.code === "owner_sessions_disabled") {
+      return { enabled: false, isAdmin: false, sessions: [], bearers: [] };
+    }
   }
   if (response.status === 401) {
     await redirectToOwnerLogin(returnTo);

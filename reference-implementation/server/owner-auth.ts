@@ -1960,7 +1960,7 @@ export function createOwnerAuthPlaceholder({
           if (person) {
             res.status(200).json({
               object: "owner_account",
-              name: null,
+              name: personDisplayName(person),
               csrfToken: null,
               preferencesScope: accountPreferencesScope(person),
             });

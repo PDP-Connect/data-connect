@@ -87,7 +87,7 @@ afterEach(async () => {
 test("an admitted open person gets a preference scope without sign-out controls", async () => {
   mount(async () => Response.json({
     object: "owner_account",
-    name: null,
+    name: "Maya",
     csrfToken: null,
     preferencesScope: "scope-local",
   }), undefined, { kind: "open", preferencesScope: "scope-local" });

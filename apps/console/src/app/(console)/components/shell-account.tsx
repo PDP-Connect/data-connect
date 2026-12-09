@@ -75,11 +75,11 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   const preferencesScope = typeof account.preferencesScope === "string" && /^[A-Za-z0-9_-]+$/u.test(account.preferencesScope)
     ? account.preferencesScope
     : null;
-  if (account.name === null && account.csrfToken === null && preferencesScope) {
-    return { name: null, csrfToken: null, preferencesScope };
-  }
-  // A signed-in person who has not chosen a name yet has none (null); an empty name is not an answer.
+  // A person who has not chosen a name has none (null); an empty name is not an answer.
   const name = account.name === null ? null : typeof account.name === "string" && account.name.trim() ? account.name : undefined;
+  if (name !== undefined && account.csrfToken === null && preferencesScope) {
+    return { name, csrfToken: null, preferencesScope };
+  }
   if (
     name === undefined ||
     typeof account.csrfToken !== "string" ||
