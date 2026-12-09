@@ -622,6 +622,67 @@ async function handOnUsesOneHeir() {
   assert.deepEqual(credited, [[holder, 50]], "the source credited with the file is the one that now holds it");
 }
 
+/**
+ * The heir is chosen after the file's lock is held, from what is committed then. Source A stored a file but no longer
+ * uses it; B and C still do, and B sorts first. B's delete locks the file (C still uses it, so it stays) and has not
+ * committed when A's delete reaches its hand-on and waits for that lock. Once B commits, B no longer uses the file, so
+ * A's hand-on must give it to C, not to B.
+ */
+async function handOnSkipsHeirDeletedWhileWaiting() {
+  await insertConnector("postgres");
+  for (const [id, person] of [["cin_a", "person_a"], ["cin_b", "person_b"], ["cin_c", "person_c"]] as const) {
+    await seedConnection("postgres", id, person);
+    await seedMeasuredRow(id, 0);
+  }
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_s', $1, 'cin_a', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  for (const id of ["cin_b", "cin_c"]) {
+    await postgresQuery(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_s', $1, $2, 'items', 'k')",
+      [CONNECTOR_ID, id]
+    );
+  }
+  let releaseB!: () => void;
+  const bMayCommit = new Promise<void>((resolve) => {
+    releaseB = resolve;
+  });
+  let bHoldsTheLock!: () => void;
+  const bLocked = new Promise<void>((resolve) => {
+    bHoldsTheLock = resolve;
+  });
+  const deleteB = withPostgresTransaction(async (client) => {
+    await deleteConnectionRecordRowsPostgres(client as never, "cin_b");
+    bHoldsTheLock();
+    await bMayCommit;
+  });
+  await bLocked;
+  const deleteA = withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_a"));
+  // Commit B only once A's delete is waiting for the file's lock, so A has already started that statement.
+  let waiting = false;
+  for (let attempt = 0; attempt < 500 && !waiting; attempt += 1) {
+    const { rows } = await postgresQuery<{ waiting: string }>(
+      "SELECT COUNT(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    );
+    waiting = Number(rows[0]?.waiting) > 0;
+    if (!waiting) {
+      // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  assert.ok(waiting, "A's delete waits for the file B's delete has locked");
+  releaseB();
+  await deleteB;
+  await deleteA;
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
+    "SELECT connector_instance_id FROM blobs WHERE blob_id = 'blob_s'"
+  );
+  assert.equal(rows[0]?.connector_instance_id, "cin_c", "the file goes to the one source that still uses it");
+  assert.equal(Number((await ownedRow("cin_c")).blob_owned_bytes), 50, "and that source is credited with it");
+  assert.equal(Number((await ownedRow("cin_b")).blob_owned_bytes), 0, "the source deleted meanwhile is not");
+}
+
 /** A server with no data source stores nothing: its total is a known 0, not "never measured". */
 async function freshServerTotal() {
   assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 0);
@@ -669,6 +730,7 @@ for (const [name, body] of [
 for (const [name, body] of [
   ["a failed stored-by debit marks the connection for a recount", failedOwnedDebitLeavesWitness],
   ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
+  ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
 ] as const) {
   // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
   // a delete, and its size deltas run inside the write's own transaction with no separate fallback.
