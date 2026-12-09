@@ -4256,6 +4256,13 @@
 			"reason": "Index maintenance over derived rows; no subject chosen.",
 			"kind": "search_index"
 		},
+		"job handle reachabilityRecoveryDone": {
+			"class": "admin",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Startup promise that settles when host reachability finishes reading its saved routes; returns nothing and touches no person's content.",
+			"kind": "install_maintenance"
+		},
 		"job handle schedulerManager": {
 			"class": "person",
 			"evidence": "test",

@@ -8,11 +8,11 @@ import { ownerPasswordOwnerSet } from "../owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../remote-access-config.ts";
 import { createRemoteAccessConfigStore } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
-import type { OwnerReachabilityContext } from "../routes/owner-reachability.ts";
 import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
 import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
+import type { StartedReachability } from "./host.ts";
 import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
@@ -90,6 +90,38 @@ export function homeRefusal(problem: unknown): ReachabilityError {
   return error;
 }
 
+/**
+ * When the desktop may open a route, and where it points. Two gates sit in front of every route:
+ * the owner must have chosen a password (a route with no password would put an open install on
+ * the internet), and the saved remote access posture must be off (the older tunnel settings own
+ * the console's address while they are on). `prepare` runs when a route is reviewed and
+ * `currentTarget` when it is reviewed and again when it is applied, so a password that is gone by
+ * apply time refuses the route there. The target is always the supervised console's loopback port.
+ */
+export function desktopRoutePolicy(input: {
+  passwordReady: () => Promise<boolean>;
+  posture: () => Promise<string>;
+  observe: () => Promise<{ port: number } | null>;
+  socketHomeUsable: () => void;
+}): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
+  const requireGates = async () => {
+    if (!await input.passwordReady()) throw new ReachabilityError("owner_password_required");
+    if (await input.posture() !== "off") throw new ReachabilityError("host_policy_denied");
+  };
+  return {
+    prepare: async () => {
+      input.socketHomeUsable();
+      await requireGates();
+    },
+    currentTarget: async () => {
+      await requireGates();
+      const listener = await input.observe();
+      if (!listener) throw new ReachabilityError("host_supervisor_unavailable");
+      return `127.0.0.1:${listener.port}`;
+    },
+  };
+}
+
 export async function startDesktopReachability(input: {
   dataDir: string;
   bindHost: string;
@@ -97,7 +129,7 @@ export async function startDesktopReachability(input: {
   passwordConfigured: boolean;
   /** Test seam; when omitted the service keeps its production recovery policy. */
   recoveryRetry?: Partial<RecoveryRetry>;
-}): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> | undefined> {
+}): Promise<StartedReachability | undefined> {
   const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
   const dataDir = await realpath(input.dataDir);
@@ -168,18 +200,12 @@ export async function startDesktopReachability(input: {
       target: "",
     },
     ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
-    prepare: async () => {
-      requireUsableSocketHome(home);
-      if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
-      if ((await config.load()).posture !== "off") throw new ReachabilityError("host_policy_denied");
-    },
-    currentTarget: async () => {
-      if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
-      if ((await config.load()).posture !== "off") throw new ReachabilityError("host_policy_denied");
-      const listener = await observe();
-      if (!listener) throw new ReachabilityError("host_supervisor_unavailable");
-      return `127.0.0.1:${listener.port}`;
-    },
+    ...desktopRoutePolicy({
+      passwordReady,
+      posture: async () => (await config.load()).posture,
+      observe,
+      socketHomeUsable: () => requireUsableSocketHome(home),
+    }),
     acknowledgeDisconnect: async (acknowledged) => {
       if (!acknowledged) throw new ReachabilityError("remote_disconnect_acknowledgment_required");
     },

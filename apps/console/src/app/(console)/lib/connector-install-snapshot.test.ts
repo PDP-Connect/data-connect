@@ -34,6 +34,7 @@ mock.module("next/headers", {
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getOwnerToken: async () => "token",
     getOwnerSessionCookieHeader: async () => "pdpp_owner_session=session-value",
     getAsInternalUrl: () => "http://authorization.invalid",

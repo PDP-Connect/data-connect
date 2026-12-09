@@ -179,6 +179,7 @@ mock.module("server-only", { exports: {} });
 const ownerSessionCookie = "pdpp_owner_session=token-page-test";
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => "http://localhost",
     getOwnerSessionCookieHeader: async () => ownerSessionCookie,
     getReferencePublicOrigin: async () => "http://localhost",
