@@ -265,6 +265,8 @@ export function useProviderSettings(testResult?: string) {
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
   const [feedback, setFeedback] = useState<string | ProviderProblemMessage | null>(() => initialFeedback(testResult));
+  // The address's test result is read once, on arrival; the first load needs to know whether it was a failure.
+  const [arrivedWithTestFailure] = useState(() => initialFeedback(testResult) !== null);
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
@@ -311,7 +313,7 @@ export function useProviderSettings(testResult?: string) {
     readConfig(controller.signal).then(
       (nextConfig) => {
         if (!controller.signal.aborted) {
-          setLoaded(nextConfig, initialFeedback(testResult) !== null);
+          setLoaded(nextConfig, arrivedWithTestFailure);
         }
       },
       (error: unknown) => {
@@ -321,7 +323,7 @@ export function useProviderSettings(testResult?: string) {
       }
     );
     return () => controller.abort();
-  }, []);
+  }, [arrivedWithTestFailure]);
 
   const config = load && "config" in load ? load.config : null;
   const existingSecret = (config?.draft ?? config?.active)?.hasClientSecret === true;
