@@ -41,12 +41,7 @@ type StorageTarget =
   | null
   | undefined;
 
-/**
- * Current time as an ISO-8601 string. Single definition shared by both stores.
- */
-export function nowIso(): string {
-  return new Date().toISOString();
-}
+export { nowIso } from "./utc-timestamp.ts";
 
 function normalizeConnectorId(value: unknown): string | null {
   const trimmed = typeof value === "string" ? value.trim() : null;

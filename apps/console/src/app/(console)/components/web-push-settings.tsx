@@ -1,5 +1,6 @@
 "use client";
 import { labelOwnerSession } from "@pdpp/display";
+import { personDateTime, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -308,17 +309,17 @@ function browserSubscriptionRow(endpoint: string | null, matchesThisBrowser: boo
   };
 }
 
-function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined): DiagnosticRow {
+function deliveryHealthRow(lastSubscription: WebPushSubscriptionSummary | undefined, when: (at: string | null | undefined) => string): DiagnosticRow {
   const label = "Last delivery health";
   if (lastSubscription?.last_failure_reason) {
     return {
-      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${lastSubscription.last_failure_at ?? "unknown time"}). Use Turn on notifications on the affected device to re-subscribe.`,
+      detail: `Most recent failure: ${lastSubscription.last_failure_reason} (${when(lastSubscription.last_failure_at)}). Use Turn on notifications on the affected device to re-subscribe.`,
       label,
       state: "warn",
     };
   }
   if (lastSubscription?.last_success_at) {
-    return { detail: `Last success: ${lastSubscription.last_success_at}.`, label, state: "ok" };
+    return { detail: `Last success: ${when(lastSubscription.last_success_at)}.`, label, state: "ok" };
   }
   return { detail: "No delivery attempt recorded yet.", label, state: "unknown" };
 }
@@ -525,6 +526,7 @@ function buildDiagnostics({
   matchesThisBrowser,
   subscriptions,
   lastSubscription,
+  when,
 }: {
   unavailable: WebPushUnavailableCause | null;
   swState: "registered" | "absent" | "unknown" | "unsupported";
@@ -533,6 +535,8 @@ function buildDiagnostics({
   matchesThisBrowser: boolean;
   subscriptions: WebPushSubscriptionSummary[];
   lastSubscription: WebPushSubscriptionSummary | undefined;
+  /** A server time as the person's own date; the time is not available before the page knows the person's clock. */
+  when: (at: string | null | undefined) => string;
 }): DiagnosticRow[] {
   return [
     secureContextRow(),
@@ -566,7 +570,7 @@ function buildDiagnostics({
       label: "Notification devices the server has for you",
       state: subscriptions.length > 0 ? "ok" : "warn",
     },
-    deliveryHealthRow(lastSubscription),
+    deliveryHealthRow(lastSubscription, when),
   ];
 }
 
@@ -871,6 +875,7 @@ export function WebPushSettings({
     subscriptions: currentSubscriptions,
     swState,
     unavailable,
+    when: (at) => (now === undefined || !at ? TIME_NOT_AVAILABLE : personDateTime(at, deviceZone, language, now)),
   });
 
   const enabled = matchesThisBrowser && !unavailable;

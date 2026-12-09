@@ -11,11 +11,12 @@ mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,get
 mock.module("server-only",{namedExports:{}});
 import * as navigation from "next/navigation";
 mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});
-mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
+mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonClock: async () => ({ offset: 120, timeZone: "Europe/Helsinki" })}});
 mock.module("../../history/load-sources.ts",{exports:{loadHistorySources:async()=>[{id:"mail-account",connector:"gmail",name:"Gmail (work)",interruptedRunId}],sourceName:()=>"Gmail (work)"}});
 test("an old sync remains readable without retained events and does not invent kinds or a trigger",async()=>{
   const {loadOneSync}=await import("./load-one-sync.ts");
-  const {model,offset}=await loadOneSync("old-sync",{});
+  const {model,offset,zone}=await loadOneSync("old-sync",{});
+  assert.equal(zone, "Europe/Helsinki");
   assert.equal(offset,120); assert.equal(model?.outcome,"finished"); assert.equal(model?.total,14);
   assert.equal(model?.kinds,null); assert.equal(model?.trigger,null); assert.equal(model?.connection,"mail-account");
 });

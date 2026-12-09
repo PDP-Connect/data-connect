@@ -3,6 +3,8 @@
 // Pure display mapping for one live route card. It reads only fields the server
 // already reports; it never creates publication, proof or cleanup claims.
 
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
 import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
@@ -146,17 +148,16 @@ export function expiryLine(route: RouteDisplayInput, options: TimeOptions): stri
   return route.handle?.kind === "session" ? "Temporary address; it may turn off or change" : null;
 }
 
-/** "just now", "5 min ago", "2 hr ago", "3 days ago". */
-export function relativeAge(value: string | null, now: number): string | null {
-  const then = value ? Date.parse(value) : Number.NaN;
-  if (!Number.isFinite(then)) return null;
-  const minutes = Math.floor(Math.max(0, now - then) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "1 day ago" : `${days} days ago`;
+/** The phrase for how long ago a check ran ("just now", "5 minutes ago"), or null when no check time is reported. The person's language and zone are always passed in. */
+export function relativeAge(value: string | null, now: number, person: Pick<TimeOptions, "language" | "zone">): string | null {
+  if (!value) return null;
+  const phrase = relativeTime(value, { now, language: person.language, zone: person.zone });
+  return phrase === TIME_NOT_AVAILABLE ? null : phrase;
+}
+
+/** Where a verified address works from: the first part of the proof line, with no time in it. */
+export function proofWhere(route: RouteDisplayInput): string {
+  return route.verification.vantage === "public" ? "Works from the internet" : "Works on your devices";
 }
 
 // "verified" is the last observed result. The app re-checks before its window
@@ -164,12 +165,12 @@ export function relativeAge(value: string | null, now: number): string | null {
 export function proofLine(
   route: RouteDisplayInput,
   now: number,
-  options: { synthetic?: boolean } = {}
+  options: { synthetic?: boolean } & Pick<TimeOptions, "language" | "zone">
 ): string {
-  const { status, vantage, observedAt } = route.verification;
-  const age = relativeAge(observedAt, now);
+  const { status, observedAt } = route.verification;
+  const age = relativeAge(observedAt, now, options);
   const when = age ? `checked ${age}` : "check time unknown";
-  const where = vantage === "public" ? "Works from the internet" : "Works on your devices";
+  const where = proofWhere(route);
   const verified = route.presentation ? route.presentation.label === "Verified" : status === "verified";
   const base = verified ? `${where} · ${when}` : `Not confirmed yet · ${when}`;
   return `${options.synthetic ? "Test data: " : ""}${base}`;
@@ -181,7 +182,7 @@ export function proofLine(
 export function routeCardProofLine(
   route: RouteDisplayInput,
   now: number,
-  options: { synthetic?: boolean } = {}
+  options: { synthetic?: boolean } & Pick<TimeOptions, "language" | "zone">
 ): string | null {
   if (route.state === "released" && route.cleanup.state === "confirmed") return null;
   const verified = route.presentation ? route.presentation.label === "Verified" : route.verification.status === "verified";

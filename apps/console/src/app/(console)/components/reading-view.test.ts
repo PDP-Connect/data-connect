@@ -137,7 +137,7 @@ test("shipped WhatsApp exports show local sent times, and no sender yet, in mess
     { id: "msg-1", data: whatsappMessage },
     { id: "msg-2", data: { id: "msg-2", chat_id: "chat-1", author: null, content: "System event", has_attachment: false, sent_at: "invalid" } },
   ], edge);
-  const html = render({ items: shown, sourceName: "WhatsApp", zone: "America/Chicago" });
+  const html = render({ items: shown, language: "en-GB", sourceName: "WhatsApp", zone: "America/Chicago" });
   const message = html.match(/<li[^>]+id="record-msg-1"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
   assert.doesNotMatch(message, /Practice Example/);
   assert.match(message, localSentTime);

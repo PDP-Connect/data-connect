@@ -146,6 +146,13 @@ test("a declared owner and service are named by class; steps between messages ar
   ]);
 });
 
+test("retains the written time next to a conversation message", () => {
+  const eventAt = "2026-11-25T00:30:00";
+  assert.deepEqual(readingEntries([record("c:1", { content: "See you soon.", create_time: eventAt, role: "user" })], edge), [
+    { by: { who: "self" }, eventAt, id: "c:1", kind: "message", text: "See you soon." },
+  ]);
+});
+
 test("steps separated by a message are separate groups, and an empty step is not counted", () => {
   const groups = readingEntries(
     [

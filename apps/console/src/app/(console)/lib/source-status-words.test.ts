@@ -269,7 +269,7 @@ test("row 16 words another degraded result", () => assertRow(16, "The last sync 
 test("row 17 words an old copy of a source that is checked only on request", () => assertRow(17, "Last synced 2 hours ago. DataConnect checks Example source only when you ask.", "plain", { kind: "sync_now", label: "Sync now", filled: false }));
 test("row 17 says a refresh is due only when a schedule is on", () => {
   const due = { ...fixture(17), schedule: automaticSchedule };
-  assert.equal(sourceStatusWords(due, { now: NOW }).words, "Hasn’t synced in 2 hours");
+  assert.equal(sourceStatusWords(due, { now: NOW }).words, "Last synced 2 hours ago");
   assert.equal(sourceStateSentence(due, { now: NOW, name: "Example source" }).text, "Last synced 2 hours ago. It should sync about every hour.");
 });
 test("row 18 words a completed import", () => assertRow(18, "Imported 2 hours ago", "plain"));
@@ -654,11 +654,11 @@ test("an idle source that only syncs when asked is not broken", () => {
     last_run: { event_count: 0, failure_reason: null, finished_at: "2026-11-14T12:00:00Z", first_at: "2026-11-14T12:00:00Z", last_at: "2026-11-14T12:00:00Z", run_id: "run-test", started_at: "2026-11-14T12:00:00Z", status: "succeeded" } as never,
   });
   const manual = sourceStatusWords({ ...idle, schedule: null }, { now: NOW });
-  assert.equal(manual.words, "Last synced 10 days ago. DataConnect checks Steam only when you ask.");
+  assert.equal(manual.words, "Last synced Nov 14. DataConnect checks Steam only when you ask.");
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Sync now", filled: false });
   assert.equal(sourceStateSentence({ ...idle, schedule: null }, { now: NOW, name: "Steam" }).text, manual.words);
   const scheduled = sourceStatusWords({ ...idle, schedule: automaticSchedule }, { now: NOW });
-  assert.equal(scheduled.words, "Hasn’t synced in 10 days");
+  assert.equal(scheduled.words, "Last synced Nov 14");
   assert.deepEqual(scheduled.action, { kind: "sync_now", label: "Sync now", filled: false });
 });
 

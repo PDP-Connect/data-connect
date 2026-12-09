@@ -172,6 +172,15 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   assert.doesNotMatch(html, />Thursday, November 26<|>Tuesday, November 24<|>18:00</);
 });
 
+test("Home keeps a written day and clock before the viewer zone is known", () => {
+  const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-24", eventAt: "2026-11-25T00:30:00" };
+  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+    entries: [ride], failed: false, language: "en-US", now: NOW, timezoneOffset: null,
+  }));
+  assert.match(html, /Nov 25.*12:30 AM/u);
+  assert.doesNotMatch(html, /Nov 24|ago/u);
+});
+
 test("the subtitle's count of today's records is exact only when the read returned every record", () => {
   const todays = (count: number, source = "Library") => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
   const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>

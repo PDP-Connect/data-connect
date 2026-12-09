@@ -61,6 +61,7 @@ import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
+import { DEFAULT_LANGUAGE, personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -128,13 +129,6 @@ function todayPlusDays(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
-
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
 // never disagrees with the picker's own browser-native display next to it.
 // The <input type="date"> element's `value` stays ISO — that's the HTML
@@ -147,7 +141,7 @@ function humanDate(iso: string): string {
   if (!(year && month && day)) {
     return iso;
   }
-  return HUMAN_DATE_FMT.format(new Date(Date.UTC(year, month - 1, day)));
+  return personDateWithYear(iso, DEFAULT_LANGUAGE, true);
 }
 
 function exactCutoffSentence(end: string | number, timeZone?: string): string {

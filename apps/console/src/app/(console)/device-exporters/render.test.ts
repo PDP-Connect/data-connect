@@ -8,7 +8,6 @@ import {
   classifyHeartbeatFreshness,
   formatIngestCount,
   formatLastError,
-  formatRelativeTime,
   sourceLabel,
   summarizeIngestCounts,
 } from "./render.ts";
@@ -71,15 +70,6 @@ test("formatLastError prefers message, then code, then generic state", () => {
   );
   assert.equal(formatLastError({ code: "rate_limited" }), "rate_limited");
   assert.equal(formatLastError({ detail: "opaque" }), "error reported");
-});
-
-test("formatRelativeTime handles missing, invalid, and recent timestamps", () => {
-  const now = new Date("2026-04-30T12:00:00.000Z");
-
-  assert.equal(formatRelativeTime(null, now), "never");
-  assert.equal(formatRelativeTime("not-a-date", now), "unknown");
-  assert.equal(formatRelativeTime("2026-04-30T11:45:00.000Z", now), "15m ago");
-  assert.equal(formatRelativeTime("2026-04-30T13:00:00.000Z", now), "1h from now");
 });
 
 test("sourceLabel uses display name before local binding and id", () => {

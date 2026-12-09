@@ -10,7 +10,8 @@ import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { startedAgo } from "../../history/day-cut.ts";
+import { relativeTime } from "@pdpp/display/relative-time";
+import type { PersonZone } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 import { resolveSyncCause, startedByHandWords, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
@@ -19,9 +20,9 @@ import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, oneSyncHeading, recordKindName, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
+export function OneSyncView({ model, offset, zone = offset, language, now = Date.now(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed);
-  const heading = oneSyncHeading(m, offset, language);
+  const heading = oneSyncHeading(m, zone, language, now);
   // The one sentence and tone the source page uses for this state, from the shared status words.
   const answer = m.currentSource?.currentAnswer;
   const sourceHref = practice && m.connection
@@ -34,7 +35,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name });
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
-    : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
+    : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${relativeTime(m.started, { now, zone, language })}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)

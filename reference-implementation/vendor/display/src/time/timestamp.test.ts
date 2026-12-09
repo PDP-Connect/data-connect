@@ -40,13 +40,15 @@ test("accepts a calendar-date prefix only when explicitly requested", () => {
   assert.equal(parsed.dateTime, "2024-03-15");
 });
 
-test("normalizes offset-less SQL and ISO date-times as UTC instants", () => {
+test("keeps offset-less SQL and ISO date-times as written wall times", () => {
   const sql = parseTimestampValue("2024-01-02 03:04:05");
   const iso = parseTimestampValue("2024-01-02T03:04:05");
   assert.ok(sql);
   assert.ok(iso);
-  assert.equal(sql.date.toISOString(), "2024-01-02T03:04:05.000Z");
-  assert.equal(iso.date.toISOString(), "2024-01-02T03:04:05.000Z");
+  assert.equal(sql.kind, "wall-time");
+  assert.equal(iso.kind, "wall-time");
+  assert.equal(sql.dateTime, "2024-01-02T03:04:05");
+  assert.equal(iso.dateTime, sql.dateTime);
 });
 
 test("uses UTC output before mount for SSR-stable absolute labels and titles", () => {
@@ -58,8 +60,13 @@ test("uses UTC output before mount for SSR-stable absolute labels and titles", (
 });
 
 test("formats relative labels at the established cutoffs", () => {
-  const now = Date.UTC(2024, 0, 1, 0, 0, 0);
-  assert.equal(formatRelative(new Date(now - 44_999), now), "just now");
-  assert.equal(formatRelative(new Date(now - 45_000), now), "1 minute ago");
-  assert.equal(formatRelative(new Date(now + 2 * 60 * 60_000), now), "in 2 hours");
+  const now = Date.UTC(2024, 0, 1, 12, 0, 0);
+  const person = { language: "en-US", zone: "UTC" };
+  assert.equal(formatRelative(new Date(now - 59_999), now, person), "just now");
+  assert.equal(formatRelative(new Date(now - 60_000), now, person), "1 minute ago");
+  assert.equal(formatRelative(new Date(now - 2 * 60 * 60_000), now, person), "2 hours ago");
+  // A time still to come keeps its own phrase: callers say "will try again in 2 hours".
+  assert.equal(formatRelative(new Date(now + 2 * 60 * 60_000), now, person), "in 2 hours");
+  // From 7 days back, a date.
+  assert.equal(formatRelative(new Date(now - 7 * 86_400_000), now, person), "Dec 25, 2023");
 });

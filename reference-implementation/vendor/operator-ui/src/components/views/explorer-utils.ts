@@ -10,6 +10,7 @@
  */
 
 import type { RecordKind, RecordPreview } from "@pdpp/display";
+import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -581,15 +582,6 @@ export interface ExplorerFeedDayGroup {
   label: string;
 }
 
-// Server-deterministic day label. Locale-pinned so SSR and client agree.
-const DAY_LABEL_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  weekday: "short",
-  year: "numeric",
-});
-
 function dayKeyFromDisplayAt(displayAt: string): string {
   if (typeof displayAt !== "string" || displayAt.length < 10) {
     return "";
@@ -609,7 +601,8 @@ function labelForDayKey(day: string): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  return DAY_LABEL_FMT.format(new Date(ms));
+  // Server-deterministic day label. Locale-pinned so SSR and client agree; no current year is passed, so the year always shows.
+  return personDayHeading(day, "en-US", "");
 }
 
 export function groupFeedByDay(entries: ExplorerFeedEntry[]): ExplorerFeedDayGroup[] {

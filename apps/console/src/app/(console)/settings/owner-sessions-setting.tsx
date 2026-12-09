@@ -5,7 +5,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { formatRelative } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
 import {
   revokeAllOwnerSessionsAction,
   revokeOtherOwnerSessionsAction,
@@ -14,6 +14,8 @@ import {
 } from "./owner-sessions-actions.ts";
 import type { OwnerBearerView, OwnerSessionView } from "./owner-sessions-data.ts";
 import { Button } from "../components/button.tsx";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import { useViewerTimeZone } from "../explore/use-viewer-time-zone.ts";
 
 interface OwnerSessionsSettingProps {
   bearersOnly?: boolean;
@@ -21,14 +23,12 @@ interface OwnerSessionsSettingProps {
   bearers: OwnerBearerView[];
 }
 
-function formatTimestamp(value: number | string): string {
-  const milliseconds = typeof value === "number" ? value * 1000 : Date.parse(value);
-  if (!Number.isFinite(milliseconds)) return "Unknown time";
-  return formatRelative(new Date(milliseconds), Date.now());
-}
-
 export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }: OwnerSessionsSettingProps) {
   const router = useRouter();
+  const zone = useViewerTimeZone(0);
+  const { language } = usePersonDate();
+  const [now] = useState(() => Date.now());
+  const formatTimestamp = (value: number | string) => relativeTime(typeof value === "number" ? value * 1000 : value, { now, language, zone });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingAction, setConfirmingAction] = useState<string | null>(null);
