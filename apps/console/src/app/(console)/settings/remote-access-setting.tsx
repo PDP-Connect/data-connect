@@ -13,7 +13,7 @@ import type {
   projectRoute,
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
@@ -86,6 +86,11 @@ import { readSameWifiPauseReason } from "../lib/same-wifi-paused.ts";
 // The desktop preserves the Console URL across a managed stack restart, even if
 // the origin changes. This marker opens the list only: it carries no way or approval.
 const CHOOSE_REMOTE_ACCESS_WAY = "choose-remote-access-way";
+// The marker is read once per mount from the URL the desktop restart preserves; this page
+// rewrites it only alongside its own state, so nothing needs to subscribe to URL changes.
+const noUrlSubscription = () => () => {};
+const readChooseWayFromUrl = () => new URLSearchParams(window.location.search).get(CHOOSE_REMOTE_ACCESS_WAY) === "1";
+const serverHasNoUrl = () => null;
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -299,10 +304,9 @@ export function RemoteAccessSetting({
   const [pinned, setPinned] = useState<string | null>(null);
   // The server render cannot read the browser URL. Do not choose a default until
   // the first client read, or a remount could prepare it ahead of the marker.
-  const [chooseWayManually, setChooseWayManually] = useState<boolean | null>(null);
-  useEffect(() => {
-    setChooseWayManually(new URLSearchParams(window.location.search).get(CHOOSE_REMOTE_ACCESS_WAY) === "1");
-  }, []);
+  const urlChoosesWayManually = useSyncExternalStore(noUrlSubscription, readChooseWayFromUrl, serverHasNoUrl);
+  const [choseWayManuallyHere, setChoseWayManuallyHere] = useState(false);
+  const chooseWayManually: boolean | null = choseWayManuallyHere ? true : urlChoosesWayManually;
   // Ways whose own setup ended blocked on an administrator step.
   const [blocks, setBlocks] = useState<Blocks>({});
   // Why the console moved off a way the owner was on.
@@ -1275,7 +1279,7 @@ export function RemoteAccessSetting({
         setPrep({ status: "idle" });
         setPrepError(null);
         setChanged(null);
-        setChooseWayManually(true);
+        setChoseWayManuallyHere(true);
       }
       const updated = await send<HostSettings>("/host-settings", {
         expectedRevision: host.value.revision,
