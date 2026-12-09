@@ -122,8 +122,8 @@ permissions:
 # a push, and must never wait in, be replaced in, or be cancelled with either
 # of the groups above.
 concurrency:
-  group: ${{ inputs.publish_tag != '' && format('installers-publish-{0}', github.run_id) || github.event_name == 'push' && 'installers-integration' || github.event_name == 'pull_request' && format('installers-pr-{0}', github.event.pull_request.number) || format('installers-{0}', github.run_id) }}
-  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' }}
+  group: ${{ inputs.publish_tag != '' && format('release-run-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'push' && 'installers-integration' || inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('release-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('release-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 env:
   CARGO_TERM_COLOR: always
