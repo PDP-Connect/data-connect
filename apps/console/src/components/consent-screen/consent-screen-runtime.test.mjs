@@ -69,6 +69,17 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
+/** The person's own steps to allow: tick "This is what I want to share." (Allow stays greyed without it), then press Allow. */
+function confirmShare(view) {
+  const tick = within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  if (!tick.checked) fireEvent.click(tick);
+}
+
+function pressAllow(view) {
+  confirmShare(view);
+  fireEvent.click(view.getByRole("button", { name: "Allow" }));
+}
+
 function pickerCapabilities() {
   return {
     canonicalConnectorKey: () => "spotify",
@@ -193,6 +204,7 @@ test("many-source state keeps search and filters the source rows", () => {
   fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
   assert.ok(view.getByRole("checkbox", { name: "person1@example.com" }).checked);
   assert.ok(view.getByRole("checkbox", { name: "person2@example.com" }).checked);
+  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "Source 12" } });
@@ -201,6 +213,61 @@ test("many-source state keeps search and filters the source rows", () => {
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   assert.ok(view.getByText("2 more ticked, not shown."));
   assertPlainCopy(view.container);
+});
+
+test("a tick stands only for the choice it was given for: any later edit needs a fresh tick before Allow works", async () => {
+  const template = model.sources[0];
+  const twoModel = structuredClone(model);
+  twoModel.sources = [1, 2].map((n) => ({
+    ...template,
+    id: `spotify:account-${n}`,
+    connectionId: `account-${n}`,
+    name: `Source ${n}`,
+    account: `Source ${n} - person${n}@example.com`,
+    accountLabel: `person${n}@example.com`,
+    streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
+  }));
+  const decisions = [];
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async (decision) => {
+        decisions.push(decision);
+        return { ok: true, redirectUrl: "" };
+      },
+      model: twoModel,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const tick = () => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  const edits = [
+    ["the sources", () => fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }))],
+    ["the length", () => fireEvent.click(view.getByRole("button", { name: "24 hours" }))],
+  ];
+  fireEvent.click(view.getByRole("checkbox", { name: "person1@example.com" }));
+  for (const [what, edit] of edits) {
+    fireEvent.click(tick());
+    assert.ok(tick().checked, "ticked for the choice on screen");
+    assert.equal(allow().disabled, false, "Allow is ready once ticked");
+    edit();
+    assert.equal(tick().checked, false, `editing ${what} after the tick clears it`);
+    assert.equal(allow().disabled, true, `Allow waits for a fresh tick after editing ${what}`);
+    fireEvent.click(allow());
+    assert.equal(decisions.length, 0, `pressing the greyed Allow after editing ${what} sends nothing`);
+  }
+  // Undoing an edit does not bring an old tick back: only a new tick counts.
+  fireEvent.click(tick());
+  assert.equal(allow().disabled, false);
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  assert.equal(tick().checked, false, "going back to an earlier choice still needs a new tick");
+  assert.equal(allow().disabled, true);
+  fireEvent.click(tick());
+  await act(async () => {
+    fireEvent.click(allow());
+  });
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].confirmed, true, "the tick sent is the one given for the choice that was allowed");
 });
 
 test("the demo model provides stable normal, trust, and many-source render states", () => {
@@ -250,7 +317,7 @@ test("demo decisions never call a server action", () => {
     })
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
-  fireEvent.click(view.getByRole("button", { name: "Allow" }));
+  pressAllow(view);
   fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
   assert.equal(accepted, false);
   assert.equal(rejected, false);
@@ -285,6 +352,7 @@ test("normal state renders Spotify's declared record label and description", asy
   assert.ok(view.getByRole("checkbox", { name: "Your playlists" }));
   const playlists = manifest.streams.find((stream) => stream.name === "playlists");
   assert.ok(view.getByText(playlists.display.detail));
+  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /1 data source/);
   assertPlainCopy(view.container);
 });
@@ -364,7 +432,7 @@ async function journey() {
     },
     async submit() {
       await act(async () => {
-        fireEvent.click(view.getByRole("button", { name: "Allow" }));
+        pressAllow(view);
       });
       assert.ok(decision);
       return decision;
@@ -809,6 +877,7 @@ for (const button of ["Allow", "Don't allow"]) {
         })
       );
       fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+      if (button === "Allow") fireEvent.click(view.getByRole("checkbox", { name: /This is what I want to share/ }));
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: button }));
       });
@@ -844,7 +913,7 @@ test("a failed decision gives a plain next step and leaves both decisions usable
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Allow" }));
+    pressAllow(view);
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
@@ -895,8 +964,40 @@ test("Allow is greyed with its reason in plain words directly above the buttons 
   await act(async () => fireEvent.click(allow()));
   assert.equal(accepted, 0, "a greyed Allow posts nothing");
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
-  assert.equal(allow().disabled, false, "one source ticked: Allow can be pressed");
+  assert.equal(allow().disabled, true, "one source ticked but not confirmed: Allow stays greyed");
   assert.equal(view.queryByText("Tick at least one data source."), null);
+  const confirmReason = view.getByText("Tick the box above first.");
+  assert.ok(confirmReason.nextElementSibling?.contains(allow()), "the confirmation reason sits directly above the buttons");
+  await act(async () => fireEvent.click(allow()));
+  assert.equal(accepted, 0, "Allow alone posts nothing, and posts no confirmation");
+  fireEvent.click(view.getByRole("checkbox", { name: "This is what I want to share." }));
+  assert.equal(allow().disabled, false, "ticked: Allow can be pressed");
+  assert.equal(view.queryByText("Tick the box above first."), null);
+});
+
+test("the posted decision carries the confirmation only while the person's own tick is set", async () => {
+  const decisions = [];
+  const view = render(
+    createElement(ConsentScreen, {
+      model: buildConsentDemoModel("normal"),
+      acceptAction: async (decision) => {
+        decisions.push(decision.confirmed);
+        return { ok: false, message: "unused" };
+      },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    })
+  );
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  const tick = view.getByRole("checkbox", { name: "This is what I want to share." });
+  assert.equal(tick.checked, false, "the tick starts unticked");
+  fireEvent.click(tick);
+  fireEvent.click(tick);
+  assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "unticking greys Allow again");
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.deepEqual(decisions, [], "nothing is posted with the tick off");
+  fireEvent.click(tick);
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.deepEqual(decisions, [true]);
 });
 
 test("Everything below posts the same decision as ticking each data source", async () => {
@@ -919,7 +1020,7 @@ test("Everything below posts the same decision as ticking each data source", asy
         fireEvent.click(view.getByRole("checkbox", { name: name }));
       }
     }
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    await act(async () => pressAllow(view));
     cleanup();
     return posted;
   }
@@ -1000,12 +1101,12 @@ test("Limit fields or dates hides narrowing until pressed and preserves the deci
   );
   const controls = view.getAllByRole("button", { name: "Limit fields or dates" });
   assert.equal(view.queryByText("Choose fields to share"), null);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   await act(async () => fireEvent.click(controls[0]));
   assert.equal(view.queryByText("Choose fields to share"), null);
   assert.equal(view.queryByText("Each record’s id is always included."), null);
   assert.equal(view.getByRole("checkbox", {name:/Record identifier/}).disabled, true);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   assert.equal(JSON.stringify(decisions[0]), JSON.stringify(decisions[1]));
 });
 
@@ -1019,7 +1120,7 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
  fireEvent.click(view.getByRole("button",{name:"Clear shown"}));
  assert.ok(view.getByText("1 more ticked, not shown."));
- await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-1"]);
  fireEvent.click(view.getByRole("button",{name:"Show all"}));
  assert.equal(view.getByRole("searchbox").value,"");
@@ -1053,7 +1154,7 @@ test("grouped accounts retain separate choices and account accessible names", as
  assert.ok(view.getByRole("checkbox", { name: "Second account" }));
  assert.ok(view.getByRole("checkbox", { name: first.account?.split(" - ").at(-1) }));
  fireEvent.click(view.getByRole("button",{name:"Select all"}));
- await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
  assert.equal(posted.reviewDigest,sample.reviewDigest);
 });
@@ -1088,7 +1189,7 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
   fireEvent.change(view.getByRole("searchbox"), {target:{value:"person-0"}});
   const bulk = view.getByRole("button", {name:"Select shown"});
   fireEvent.click(bulk);
-  await act(async () => fireEvent.click(view.getByRole("button", {name:"Allow"})));
+  await act(async () => pressAllow(view));
   assert.deepEqual(posted.sources.map(s=>s.sourceId), ["account-0"]);
  });
 
@@ -1222,10 +1323,10 @@ test("B2 a folded technical kind stays out of source ticks, Select all and Enter
  fireEvent.click(v.getByRole("button",{name:"Select all"}));
  assert.equal(tech.checked,false);
  assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,true);
- await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(v));
  assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("archive_metadata"));
  fireEvent.click(tech);
- await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(v));
  assert.ok(sent.sources[0].streamNames.includes("archive_metadata"));
 });
 test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
@@ -1237,7 +1338,7 @@ test("Enter on a found source ticks its ordinary lists only, and the search stil
  fireEvent.change(box,{target:{value:"Person 3"}});
  fireEvent.keyDown(box,{key:"ArrowDown"});fireEvent.keyDown(box,{key:"Enter"});
  assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,true);
- await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-3"]);
  assert.ok(!posted.sources[0].streamNames.includes("archive_metadata"));
  fireEvent.keyDown(box,{key:"Enter"});
@@ -1372,8 +1473,9 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
    assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
    const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
-   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
-   date=bounds.min;fireEvent.change(input,{target:{value:date}});
+   // Each edit needs a fresh tick, so tick after it: a refused day is greyed for the day, not for the missing tick.
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});confirmShare(v);assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});confirmShare(v);
    assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
@@ -1383,7 +1485,7 @@ test("every duration posts the displayed terms and custom dates enforce server b
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
   else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
   else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
-  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
+  await act(async()=>pressAllow(v));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
   assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
  }
@@ -1517,7 +1619,7 @@ for (const selected of [false, true]) {
         .filter(input => input.id || input.getAttribute("aria-label"))
         .map(input => [input.id || input.getAttribute("aria-label"), input.checked]);
       const before = ticks();
-      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      if (selected) await act(async () => pressAllow(view));
       fireEvent.change(view.getByRole("searchbox"), { target: { value: "total" } });
       assert.ok(view.getByText("1 of 9 data sources match"));
       assert.equal(panel.hidden, false);
@@ -1527,14 +1629,14 @@ for (const selected of [false, true]) {
       assert.equal(field.checked, !(selected && previouslyOpen));
       assert.equal(within(panel).getByText("Grand total").closest("mark")?.textContent, "Grand total");
       assert.deepEqual(ticks(), before);
-      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      if (selected) await act(async () => pressAllow(view));
       fireEvent.click(view.getByRole("button", { name: "Clear search" }));
       assert.equal(panel.hidden, !previouslyOpen);
       assert.equal(disclosure.getAttribute("aria-expanded"), String(previouslyOpen));
       assert.equal(within(panel).queryByRole("checkbox", { name: "Grand total" }) !== null, selected && previouslyOpen);
       assert.deepEqual(ticks(), before);
       if (selected) {
-        await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+        await act(async () => pressAllow(view));
         assert.deepEqual(decisions[1], decisions[0]);
         assert.deepEqual(decisions[2], decisions[0]);
       }
@@ -1609,6 +1711,8 @@ test("a review pins the same decision bar as the picker, with the duration in it
   );
   const pickerBar = picker.container.querySelector(".rr-g-page__submit[data-sticky]");
   assert.ok(pickerBar);
+  confirmShare(view);
+  confirmShare(picker);
   // Both bars say how long, in the words of the "For how long" sentence.
   assert.match(bar.textContent ?? "", /1 data source · .+/);
   assert.match(pickerBar.textContent ?? "", /· /);
@@ -1786,6 +1890,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         await act(async () => {});
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
+        confirmShare(view);
         const sentence = durationMs
           ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
@@ -1821,6 +1926,7 @@ test("fixed duration previews keep the stated length when the browser time zone 
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    confirmShare(view);
     assert.ok(view.getByText("For 24 hours."));
     assert.ok(view.container.querySelector(".rr-g-page__submit")?.textContent?.includes("for 24 hours"));
     now += 60_000;
@@ -1843,6 +1949,7 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    confirmShare(view);
     const before = view.container.querySelector(".rr-g-page__submit")?.textContent;
     now += 60_000;
     act(() => window.dispatchEvent(new window.Event("focus")));
@@ -1866,14 +1973,17 @@ test("a picked day ends at the end of that day in the owner's time zone, and the
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
     const input = view.getByLabelText("End date");
     fireEvent.change(input, { target: { value: "2027-03-01" } });
+    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
     fireEvent.change(input, { target: { value: "2027-03-02" } });
+    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
     fireEvent.change(input, { target: { value: "2027-03-03" } });
+    confirmShare(view);
     assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
     assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    await act(async () => pressAllow(view));
     assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
     // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
     assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
@@ -1901,10 +2011,10 @@ test("a time zone that changed after the day was chosen holds Allow, heard or no
       fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
       process.env.TZ = "Pacific/Auckland";
       if (heard) act(() => window.dispatchEvent(new window.Event("focus")));
-      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      await act(async () => pressAllow(view));
       assert.equal(sent.length, 0, `heard=${heard}: nothing is sent for a zone the day was not chosen in`);
       assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
-      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      await act(async () => pressAllow(view));
       assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
       cleanup();
     }
@@ -1984,11 +2094,11 @@ test("approval has one last counted technical fold; Select all leaves it out unt
   assert.ok(view.getByText("Daily entries").compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING);
   assert.ok(within(fold).getByText("Archive metadata"));
   fireEvent.click(view.getByRole("button", { name: "Select all" }));
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   assert.ok(posted);
   assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["daily_entries"]);
   fireEvent.click(within(fold).getByRole("checkbox", { name: /Archive metadata/ }));
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["archive_metadata", "daily_entries"]);
 });
 
@@ -2029,7 +2139,7 @@ test("folding a technical list leaves the submitted approval unchanged", async (
       rejectAction: async () => ({ ok: false, message: "unused" }),
     }));
     if (selectAll) fireEvent.click(view.getByRole("button", { name: "Select all" }));
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    await act(async () => pressAllow(view));
     cleanup();
     assert.ok(posted);
     return posted;
@@ -2127,7 +2237,7 @@ test("identical archived captions are two independent choices, and the second se
   assert.deepEqual(twins.map((box) => box.checked), [false, false]);
   fireEvent.click(twins[1]);
   assert.deepEqual(twins.map((box) => box.checked), [false, true]);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   assert.ok(chosen);
   assert.deepEqual(chosen.sources.map((source) => source.sourceId), [second.id]);
 
