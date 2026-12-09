@@ -6,7 +6,7 @@
 // stayOnStatus); this file only turns it into the words a person reads. No page writes its own.
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions } from "./plain-text.ts";
-import { TEMPORARY_STOPPED_SENTENCE } from "./route-display.ts";
+import { CLEANUP_UNCONFIRMED_SENTENCE, TEMPORARY_STOPPED_SENTENCE } from "./route-display.ts";
 
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
 export type StayOnState =
@@ -88,7 +88,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
     case "cleanup-unconfirmed":
       return {
         headline: NEEDS_YOU,
-        sentence: "We couldn't confirm your address closed. It may still work. Turn it off to try again.",
+        sentence: CLEANUP_UNCONFIRMED_SENTENCE,
         action: null,
         newAddress: null,
         oldAddress: null,
