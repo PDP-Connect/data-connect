@@ -30,6 +30,7 @@ export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
     "execNamedOn",
     "execDynamicSqlAcknowledged",
     "execOn",
+    "execReturningMany",
     "execReturningOne",
     "getMany",
     "getOne",
