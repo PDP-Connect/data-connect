@@ -49,6 +49,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-18T00:00:00.000Z";
@@ -160,8 +162,8 @@ test(
     await seedHealthyConnection(id);
     try {
       // Cold-start repair lands a healthy, non-dirty row.
-      await reconcileDirtyConnectorSummaryEvidence([id]);
-      const before = await getConnectorSummaryEvidence(id);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
+      const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(before, "cold-start repair creates the evidence row");
       assert.equal(before.record_snapshot.state, "current");
       assert.equal(before.dirty, false, "the row is clean before the direct write");
@@ -174,10 +176,10 @@ test(
       // `dirty` flag is still 0 at this point. The next reconcile pass must
       // discover the drift on its own, via source_revision, not via any
       // "someone flagged it" signal.
-      const result = await reconcileDirtyConnectorSummaryEvidence(null);
+      const result = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.incomplete, false, "an ordinary reconcile pass with no contention completes cleanly");
 
-      const repaired = await getConnectorSummaryEvidence(id);
+      const repaired = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(repaired);
       assert.equal(
         repaired.record_snapshot.state,

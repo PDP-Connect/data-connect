@@ -309,6 +309,8 @@ import {
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
+  personScopeForConnectionOwner,
+  detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -710,7 +712,7 @@ import {
   listAttemptsForSubscription,
 } from "./stores/client-event-subscription-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
-import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ConfirmCoverageHorizonInput, getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { getDefaultConnectorInstanceConfigStore } from "./stores/connector-instance-config-store.ts";
 import {
@@ -740,6 +742,7 @@ import {
 } from "./stores/manual-upload-artifact-store.ts";
 import {
   getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
   prepareManualImportRun,
@@ -799,6 +802,7 @@ import {
   type WebPushConfig,
   type WebPushSubscriptionStore,
 } from "./web-push-notifications.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 // ─── Shared types ─────────────────────────────────────────────────────────────
 
@@ -1257,6 +1261,8 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+// The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
+const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
 const RS_PORT = Number.parseInt(process.env.RS_PORT || "7663", 10);
 
@@ -1908,10 +1914,10 @@ async function ensureReferenceConnectorCatalogEntry(
   };
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      `INSERT INTO connectors(connector_id, manifest)
-       VALUES($1, $2::jsonb)
+      `INSERT INTO connectors(connector_id, manifest, created_at)
+       VALUES($1, $2::jsonb, $3)
        ON CONFLICT(connector_id) DO NOTHING`,
-      [connectorKey, JSON.stringify(manifest)]
+      [connectorKey, JSON.stringify(manifest), nowIso()]
     );
     return;
   }
@@ -1922,7 +1928,7 @@ async function ensureReferenceConnectorCatalogEntry(
   // read a manifest stripped of its runtime bindings. This matches the
   // postgres branch's DO NOTHING semantics. (Without this guard the shared
   // authConnectorsUpsert query DO-UPDATEs the manifest.)
-  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest)]);
+  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest), nowIso()]);
 }
 
 function handleError(res: ResLike, error: Error) {
@@ -5940,7 +5946,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,
-    getOwnerSubjectId,
+    getOwnerScope: ownerPersonScope,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6388,18 +6394,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerGaps?: OwnerGapReader; readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }) =>
-      getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+    getConnectorSummaryForRoute: (
+      routeId: string,
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
+    ) => getConnectorSummaryForRoute(routeId, controller, options),
+    getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
-      const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
+      const inventory = await listOwnerVisibleConnectorInstances(scope.personId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
-        ownerSubjectId,
+        scope,
         visibleConnections: inventory,
       });
       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
@@ -6421,7 +6429,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     invalidateConnectorSummariesCache,
     listConnectorSummaryPage: async (
-      ownerSubjectId: string,
+      scope: PersonScope,
       page: {
         connectorId?: string | readonly string[] | null;
         cursor: unknown;
@@ -6444,7 +6452,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           ...(ownerGaps ? { ownerGaps } : {}),
         });
         return envelope;
@@ -6469,7 +6477,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
@@ -6478,7 +6486,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else {
@@ -6487,7 +6495,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           ...(ownerGaps ? { ownerGaps } : {}),
         });
       }
@@ -6529,7 +6537,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     parkSearchIndexDirtyScope,
     pdppError,
     rearmSearchIndexDirtyScope,
-    reconcileDirtyConnectorSummaryEvidence,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
@@ -6585,7 +6592,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
           .awaitRun(options.runId)
-          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .then(() =>
+            cleanRetryableManualImportSets(
+              systemScope("remove the import sets a finished run no longer needs"),
+              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+            )
+          )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
       }
       return handle;
@@ -6826,10 +6838,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
-    confirmCoverageHorizon: (input: unknown) =>
-      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(
-        input as Parameters<ReturnType<typeof getDefaultConnectorCoverageHorizonStore>["confirmCoverageHorizon"]>[0]
-      ),
+    confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) =>
+      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(scope, input),
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
@@ -6918,8 +6928,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
-      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+    getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
@@ -8528,8 +8538,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, scope: PersonScope) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { scope }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
@@ -9274,7 +9284,7 @@ async function startServerOwned(
   // boot over it would take every VISIBLE record offline too. Runs here, with
   // the other boot reconciliations and before HTTP routes mount, so a restart
   // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(logger);
+  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9302,7 +9312,11 @@ async function startServerOwned(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const sweepManualUploadStaging = () =>
-    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+    cleanExpiredManualUploadStaging(
+      systemScope("sweep import files that no import set claims"),
+      importBaseDir,
+      createRequestManualUploadArtifactStore()
+    );
   await sweepManualUploadStaging();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
@@ -9621,7 +9635,9 @@ async function startServerOwned(
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
         connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
-          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, {
+            scope: personScopeForConnectionOwner(DEVICE_SILENCE_PUSH_SCOPE, ownerSubjectId),
+          });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
@@ -9647,7 +9663,7 @@ async function startServerOwned(
       );
     },
     runEvidenceSweep: (args) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(systemScope("bounded summary evidence sweep across every connection"), {
         ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
         ...(args.firstTranche === undefined ? {} : { firstTranche: args.firstTranche }),
         maxDurationMs: args.maxDurationMs,
@@ -10464,7 +10480,7 @@ async function startServerOwned(
   const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion({
+      void runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
         batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
         maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
       })
@@ -10560,7 +10576,10 @@ async function startServerOwned(
   }
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+      Promise.all([
+        cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
+        sweepManualUploadStaging(),
+      ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
     },
@@ -11322,8 +11341,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair a new connection's summary evidence");
+          await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]));
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

@@ -1620,3 +1620,23 @@ test("an early sign-in page failure sends USAA to Needs you without prompting to
   assert.equal(answer.words, "USAA needs you to get past a page.");
   assert.equal(answer.action, null);
 });
+
+// Risk: a coming time ("Next sync in 4 hours", "will try again in 20 minutes") was worded in en-US whatever language the page was asked in.
+test("coming times are worded in the page's language, and a past one in the viewer's own day", () => {
+  const scheduleOf = fixture(12).schedule;
+  assert.ok(scheduleOf);
+  const schedulerBackoff = scheduleOf.scheduler_backoff;
+  assert.ok(schedulerBackoff);
+  const inFourHours = new Date(NOW.getTime() + 4 * 60 * 60 * 1000).toISOString();
+  const inTwentyMinutes = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const refreshing = source({ ...fixture(17), schedule: { ...scheduleOf, ineligibility_reason: null, scheduler_backoff: null, next_due_at: inFourHours } });
+  assert.match(sourceStateSentence(refreshing, { now: NOW, name: "Example source" }).text, /Next sync in 4 hours/);
+  assert.match(sourceStateSentence(refreshing, { now: NOW, name: "Example source", language: "de-DE" }).text, /Next sync in 4 Stunden/);
+  const retrying = source({ ...fixture(12), schedule: { ...scheduleOf, scheduler_backoff: { ...schedulerBackoff, next_run_at: inTwentyMinutes } } });
+  assert.equal(sourceStateSentence(retrying, { now: NOW, name: "Example source", language: "de-DE" }).text, "The last sync did not finish. DataConnect will try again on its own in 20 Minuten.");
+  // A last sync more than a week old reads as the viewer's own day: 03:00Z on Nov 30 is still Nov 29 in Los Angeles.
+  const oldSync = source({ ...fixture(17), connection_health: health({ last_success_at: "2026-11-30T03:00:00.000Z" }) });
+  const later = new Date("2026-12-08T20:00:00Z");
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov 29/);
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov 30/);
+});

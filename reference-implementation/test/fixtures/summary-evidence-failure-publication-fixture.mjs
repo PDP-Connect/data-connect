@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import { reconcileConnectorSummaryEvidence } from "../../server/connector-summary-evidence-engine.ts";
 import { closeDb, initDb } from "../../server/db.ts";
 import { closePostgresStorage, initPostgresStorage } from "../../server/postgres-storage.ts";
+import { systemScope } from "../../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const dbPath = process.env.PDPP_SUMMARY_FAILURE_FIXTURE_DB_PATH;
 const connectorInstanceId = process.env.PDPP_SUMMARY_FAILURE_FIXTURE_CONNECTOR_INSTANCE_ID;
@@ -35,7 +37,7 @@ process.stdout.write(`${JSON.stringify({ ready: true })}\n`);
 
 await new Promise((resolve) => input.once("line", resolve));
 try {
-  const result = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
   process.stdout.write(`${JSON.stringify({ result })}\n`);
   if (postgresUrl) {
     await closePostgresStorage();

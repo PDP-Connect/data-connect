@@ -58,6 +58,8 @@ import { fileURLToPath } from "node:url";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { ingestRecord } from "../server/records.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -242,7 +244,7 @@ test("two genuine OS processes racing repairCandidateSqlite for the same connect
         // the second repair must wait for the exact-instance fence.
         process.env.PDPP_TEST_REPAIR_CANDIDATE_SQLITE_DELAY_MS = String(DELAY_MS);
         fixture.child.stdin.write("go\n");
-        const parentResultPromise = reconcileConnectorSummaryEvidence([connectorInstanceId]);
+        const parentResultPromise = reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
 
         const resultLine = await fixture.nextLine();
         const childOutcome = JSON.parse(resultLine);
@@ -320,7 +322,7 @@ test("two genuine OS processes racing repairCandidateSqlite for the same connect
       // Cross-check against a THIRD, uncontested repair pass: if the
       // persisted state were internally consistent, a fresh repair must be
       // a true no-op (0 repaired) because discovery finds nothing to fix.
-      const verifyPass = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+      const verifyPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
       assert.equal(
         verifyPass.repaired,
         0,

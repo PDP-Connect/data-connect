@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { sourceStreamRecordCount } from "../../apps/console/src/app/(console)/lib/source-record-count.ts"
 
 /**
  * Runs a scene's steps against a running stack, the way the owner would:
@@ -16,6 +15,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
+import { sourceStreamRecordCount } from "../../apps/console/src/app/(console)/lib/source-record-count.ts"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
 import { SceneError, type Stack } from "./stack.ts"
