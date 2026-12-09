@@ -3077,11 +3077,11 @@ function resolvePeekConnection(
   // Prefer the concrete `connection_id` carried in the peek param.
   if (parsed.connectionId) {
     const direct = byConnectionId.get(parsed.connectionId);
-    if (direct) {
+    if (direct?.connector_id === parsed.connectorId) {
       return direct;
     }
     for (const summary of byConnectionId.values()) {
-      if (summary.connector_instance_id === parsed.connectionId) {
+      if (summary.connector_id === parsed.connectorId && summary.connector_instance_id === parsed.connectionId) {
         return summary;
       }
     }
@@ -3108,19 +3108,31 @@ export async function buildPeek(
   if (!parsed) {
     return null;
   }
-  const connection = resolvePeekConnection(parsed, byConnectionId);
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-  const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
-
-  const readUrl = buildPeekReadUrl({
-    connectorId: parsed.connectorId,
-    connectorInstanceId,
-    recordId: parsed.recordId,
-    rsBaseUrl,
-    stream: parsed.stream,
-  });
+  let connection = resolvePeekConnection(parsed, byConnectionId);
+  let readUrl = "";
 
   try {
+    // The facet rail is only one page. Resolve an off-page row by its own id,
+    // not by connector type; the summary route can return a canonical sibling.
+    if (parsed.connectionId && !connection) {
+      const exactPage = await dataSource.listConnectorSummaries({
+        connectionRouteId: parsed.connectionId,
+        profile: "identity_inventory",
+      }).catch(() => null);
+      connection = exactPage ? resolvePeekConnection(parsed, summaryByConnectionId(exactPage.data)) : null;
+      if (!connection) {
+        throw new Error("The record address is currently unavailable.");
+      }
+    }
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
+    const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
+    readUrl = buildPeekReadUrl({
+      connectorId: parsed.connectorId,
+      connectorInstanceId,
+      recordId: parsed.recordId,
+      rsBaseUrl,
+      stream: parsed.stream,
+    });
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
@@ -3151,7 +3163,7 @@ export async function buildPeek(
         bodyJson: null,
         connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-        connectionId: connection?.connection_id ?? null,
+        connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
         emittedAt: record.emitted_at,
         // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
@@ -3178,7 +3190,7 @@ export async function buildPeek(
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-      connectionId: connection?.connection_id ?? null,
+      connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
       emittedAt: record.emitted_at,
       error: null,
@@ -3193,7 +3205,7 @@ export async function buildPeek(
       bodyJson: null,
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-      connectionId: connection?.connection_id ?? null,
+      connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
       emittedAt: "",
       error: err instanceof Error ? err.message : String(err),
