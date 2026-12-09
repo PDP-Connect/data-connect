@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { dataSourceServiceName } from "./data-source-service-name.ts";
+import { archivedSourceName, dataSourceServiceName } from "./data-source-service-name.ts";
 
 const shipped = new URL("../../../../test/fixtures/shipped-manifests/connectors/", import.meta.url);
 const manifests = readdirSync(shipped, { withFileTypes: true }).filter((dir) => dir.isDirectory()).map(({ name }) => ({
@@ -16,6 +16,13 @@ test("use the authored service name, then package display name, then generic key
   assert.equal(dataSourceServiceName({ source: { display: { name: " Example Service " } }, display_name: "Package (Browser Sign-In)" }, "example"), "Example Service");
   assert.equal(dataSourceServiceName({ source: { display: { name: " " } }, display_name: "Package (Browser Sign-In)" }, "example"), "Package (Browser Sign-In)");
   assert.equal(dataSourceServiceName(undefined, "my_new-connector"), "My New Connector");
+});
+
+test("an archived entry is called by its service's authored name, else Removed data source, never by a key", () => {
+  assert.equal(archivedSourceName({ source: { display: { name: "Example Service" } } }), "Example Service");
+  assert.equal(archivedSourceName({ display_name: "Package" }), "Package");
+  assert.equal(archivedSourceName({ display_name: " " }), "Removed data source");
+  assert.equal(archivedSourceName(null), "Removed data source");
 });
 
 test("every shipped manifest gives a nonempty name and no dashed or underscored raw key leaks", () => {

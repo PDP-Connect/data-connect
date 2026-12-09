@@ -31,6 +31,24 @@ const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 
 
 Object.assign(globalThis, { React });
 
+test("Home puts the app's own words and the caution on separate lines under the request", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  for (const returnHost of [null, "callback.example", "localhost"]) {
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: { display_name: "Field Journal Assistant", registered_at: null, return_host: returnHost, verified_domain: null } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "It runs on this computer." : "After you approve, you go back to callback.example.";
+    assert.ok(html.includes(`<span class="rr-g-need-note"><bdi>Says it is Field Journal Assistant. ${address}</bdi></span>`), html);
+    assert.ok(html.includes('<span class="rr-g-need-note">Approve only if you started this yourself a moment ago.</span>'), html);
+    assert.match(html, /Asks to read [^<]*·[^<]*<span class="rr-g-need-note"><bdi>Says it is/);
+  }
+});
+
 for (const identity of [
   { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
   { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
@@ -170,4 +188,18 @@ test("Home after skipping setup has no Add a data source link in the Data source
   assert.ok(html.includes("No data sources yet."));
   const group = html.slice(html.indexOf(">Data sources<"));
   assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
+});
+
+test("a grouped Needs you row puts its button in the shared row so a phone stacks it under the words", () => {
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
+  data.needsVisible = true;
+  data.needs = [{
+    detail: "Travel laptop and Household", items: [],
+    id: "group:collector", kind: "group", needKind: "collector",
+    name: "3 data sources couldn’t copy records from your devices.", syncNote: null,
+  }];
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  assert.match(html, /<li class="rr-g-need-row"[^>]*data-need-kind="collector"[\s\S]*<button[^>]*class="[^"]*rr-g-need-action[^"]*"[^>]*>Check your devices<\/button>/);
+  // The words keep the full width: the button is no longer the row's trailing cell.
+  assert.doesNotMatch(html, /rr-g-row__action/);
 });

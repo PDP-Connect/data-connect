@@ -27,12 +27,12 @@ test("reports literal COPY sources that are missing from the build context", () 
   const repoRoot = makeRepo();
   writeFileSync(
     path.join(repoRoot, "Dockerfile"),
-    ["FROM scratch", "COPY package.json package-lock.json ./", "COPY missing.ts /app/missing.ts"].join("\n")
+    ["FROM scratch", "COPY package.json pnpm-lock.yaml ./", "COPY missing.ts /app/missing.ts"].join("\n")
   );
   writeFileSync(path.join(repoRoot, "package.json"), "{}\n");
 
   assert.deepEqual(checkDockerfile("Dockerfile", repoRoot), [
-    { dockerfile: "Dockerfile", line: 2, path: "package-lock.json" },
+    { dockerfile: "Dockerfile", line: 2, path: "pnpm-lock.yaml" },
     { dockerfile: "Dockerfile", line: 3, path: "missing.ts" },
   ]);
 });
@@ -66,12 +66,12 @@ test("reports a root file: dependency the first install needs but no earlier COP
       "FROM scratch",
       "COPY package.json ./",
       "COPY vendor/runtime-*.tgz vendor/",
-      "RUN npm install --ignore-scripts",
+      "RUN pnpm install --frozen-lockfile --ignore-scripts",
     ].join("\n")
   );
   writeFileSync(
     path.join(repoRoot, "prod.Dockerfile"),
-    ["FROM scratch", "COPY vendor/runtime-*.tgz vendor/", "RUN npm install --omit=dev"].join("\n")
+    ["FROM scratch", "COPY vendor/runtime-*.tgz vendor/", "RUN pnpm install --frozen-lockfile --prod"].join("\n")
   );
 
   assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [
@@ -93,12 +93,12 @@ test("a COPY in an unrelated stage does not satisfy another stage's install", ()
       "FROM node:24 AS tools",
       "COPY vendor/tool-*.tgz vendor/",
       "FROM node:24 AS deps",
-      "RUN --mount=type=cache,target=/root/.npm npm ci",
+      "RUN --mount=type=cache,target=/root/.npm pnpm install --frozen-lockfile",
     ].join("\n")
   );
   writeFileSync(
     path.join(repoRoot, "inherited.Dockerfile"),
-    ["FROM node:24 AS base", "COPY vendor/tool-*.tgz vendor/", "FROM base AS deps", "RUN npm ci"].join("\n")
+    ["FROM node:24 AS base", "COPY vendor/tool-*.tgz vendor/", "FROM base AS deps", "RUN pnpm install --frozen-lockfile"].join("\n")
   );
 
   assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [

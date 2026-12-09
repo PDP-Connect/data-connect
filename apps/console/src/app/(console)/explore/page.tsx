@@ -50,7 +50,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getAsInternalUrl, getRsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, getRsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
@@ -65,7 +65,7 @@ import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-sav
 async function canOpenRememberedView(scope: string | string[]): Promise<boolean> {
   if (typeof scope !== "string") return false;
   try {
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
+    const response = await referenceFetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
       cache: "no-store",
       headers: { Accept: "application/json" },
       redirect: "manual",

@@ -1157,13 +1157,12 @@ async function seedPerson(
 		snapshot: { defects: [], facts: [], truncated: false },
 	});
 	ids.challenge = `challenge_people_${Label}`;
-	await createConsentChallengeStore().create({
+	await createConsentChallengeStore().create(scopeFor(P.subject), {
 		authorizeParams: {},
 		client: {},
 		createdAt: Date.now(),
 		expiresAt: Date.now() + 600_000,
 		id: ids.challenge,
-		ownerSubjectId: P.subject,
 		renderModelInputs: {},
 	});
 	await emitSpineEvent({
@@ -1228,8 +1227,8 @@ async function seedTargets(
 	// Marking rewrote the rows the stored dataset figures are measured from, and the figure rows themselves. The
 	// figures are derived, so they are measured again from the marked rows: the answers the replay compares
 	// against what the seeded rows give then agree with them.
-	await rebuildPersonalRetainedSize(world.people.A.subject);
-	await rebuildPersonalRetainedSize(world.people.B.subject);
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.A.subject, "owner_session"));
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.B.subject, "owner_session"));
 	for (const person of [world.people.A, world.people.B])
 		await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"));
 	const witnessesA = witnessValues(markedA.skipped);
@@ -1317,6 +1316,8 @@ function build(
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
+	if (template === "/_ref/app-access/connect-questions")
+		query = new URLSearchParams({ client_id: A.app.clientId }).toString();
 	if (/\/runs\/:runId\/observations/.test(template))
 		query = `connector_id=gmail&connector_instance_id=${A.connectionId}`;
 	if (template === "/_ref/dataset/size") query = "grain=connection";
@@ -1405,7 +1406,9 @@ function build(
 	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
 		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
-		body = { request_uri: A.pendingConsent.requestUri };
+		body = template === "/consent/approve"
+			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
+			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };

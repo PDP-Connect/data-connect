@@ -20,6 +20,7 @@ interface PostgresTransactionClient {
 interface ProviderAppConfigStoreRead {
   getRaw: (args: { identityGroup: string; logicalKey: string }) => Promise<ProviderAppConfigRow | null>;
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  listGroup: (identityGroup: string) => Promise<readonly ProviderAppConfigRow[]>;
 }
 
 interface ProviderAppConfigStoreRun {
@@ -54,6 +55,11 @@ export interface ProviderAppConfigStore {
   delete: (args: { identityGroup: string; logicalKey: string }) => Promise<void>;
   get: (args: { identityGroup: string; logicalKey: string }) => Promise<string | null>;
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  /**
+   * Every saved value in one identity group, read in one query: one snapshot of the group as the owner last saved
+   * it with `setMany`, never part of one save and part of another.
+   */
+  readGroup: (identityGroup: string) => Promise<ReadonlyMap<string, string>>;
   set: (args: { identityGroup: string; logicalKey: string; value: string; updatedAt: string }) => Promise<void>;
   /**
    * Atomic multi-row upsert: every entry commits together, or (on any
@@ -138,6 +144,14 @@ function maybeSetManyFault(rowsWrittenSoFar: number): void {
   setManyFaultHook?.(rowsWrittenSoFar);
 }
 
+// Test-only: runs after each read of saved values, so a test can land a save between two reads. No-op when unset.
+type ReadHook = (read: { identityGroup: string; logicalKey: string | null }) => Promise<void> | void;
+let readHook: ReadHook | null = null;
+
+export function __setProviderAppConfigReadHookForTest(hook: unknown): void {
+  readHook = typeof hook === "function" ? (hook as ReadHook) : null;
+}
+
 function buildStore({
   run,
   read,
@@ -178,6 +192,7 @@ function buildStore({
     async get({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }) {
       assertKeyArgs({ identityGroup, logicalKey });
       const row = await read.getRaw({ identityGroup, logicalKey });
+      await readHook?.({ identityGroup, logicalKey });
       if (!row) {
         return null;
       }
@@ -190,6 +205,20 @@ function buildStore({
         throw new Error("identityGroup is required.");
       }
       return read.listConfiguredKeys(identityGroup);
+    },
+
+    async readGroup(identityGroup: string) {
+      if (typeof identityGroup !== "string" || !identityGroup) {
+        throw new Error("identityGroup is required.");
+      }
+      const rows = await read.listGroup(identityGroup);
+      await readHook?.({ identityGroup, logicalKey: null });
+      if (rows.length === 0) {
+        // Like `get`: nothing saved needs no key, so environment-only settings work without one.
+        return new Map();
+      }
+      const c = cipher();
+      return new Map(rows.map((row) => [row.logical_key, c.open(row.sealed_value)]));
     },
 
     async set({
@@ -264,6 +293,13 @@ export function createSqliteProviderAppConfigStore({
         );
         return Promise.resolve(rows.map((row) => row.logical_key));
       },
+      listGroup(identityGroup: string) {
+        return Promise.resolve(
+          allowUnboundedReadAcknowledged<ProviderAppConfigRow>(referenceQueries.providerAppConfigListByIdentityGroup, [
+            identityGroup,
+          ])
+        );
+      },
     },
     run: {
       insertIfAbsent(row) {
@@ -336,6 +372,16 @@ export function createPostgresProviderAppConfigStore({
           [identityGroup]
         );
         return result.rows.map((row) => row.logical_key);
+      },
+      async listGroup(identityGroup: string): Promise<readonly ProviderAppConfigRow[]> {
+        const result = await postgresQuery<ProviderAppConfigRow>(
+          `SELECT identity_group, logical_key, sealed_value, updated_at
+           FROM provider_app_config
+           WHERE identity_group = $1
+           ORDER BY logical_key ASC`,
+          [identityGroup]
+        );
+        return result.rows;
       },
     },
     run: {

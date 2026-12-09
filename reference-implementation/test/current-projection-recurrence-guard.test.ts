@@ -44,6 +44,7 @@ import test from "node:test";
 // biome-ignore lint/correctness/noUnresolvedImports: the test runner resolves this runtime fixture import outside Biome static resolution.
 import type BetterSqlite3 from "better-sqlite3";
 
+import { writeTransaction } from "../lib/db.ts";
 import { closeDb as closeDbUntyped, getDb as getDbUntyped, initDb as initDbUntyped } from "../server/db.ts";
 import {
   deleteAllRecordsForConnector as deleteAllRecordsForConnectorUntyped,
@@ -515,9 +516,8 @@ test("deleteConnectionRecordRowsSqlite leaves no drift on success", async () => 
     await upsert("a", { v: 1 });
     await upsert("b", { v: 1 });
     const cin = instanceIdFor();
-    // Phase-2 helper is normally composed inside the store's writeTransaction;
-    // invoked directly here it still clears both tables for the instance.
-    deleteConnectionRecordRowsSqlite(cin);
+    // Match the store: the durable record and blob cleanup shares the caller's write transaction.
+    writeTransaction(() => deleteConnectionRecordRowsSqlite(cin));
     assertNoCurrentProjectionDrift();
   } finally {
     teardown();

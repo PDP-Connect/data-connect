@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PAGE_LOST_CONTACT } from "../../../../lib/connect-error-words.ts";
+import { BoundedLoading, BROWSER_OPENING_DELAY_MS } from "../../../../components/bounded-loading.tsx";
 import { Button, buttonClass } from "../../../../components/button.tsx";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import Link from "next/link";
@@ -159,7 +160,7 @@ export function BrowserSessionLaunchPanel({
 
 export function LaunchPresentation({ connectorId, displayName, icon, onRetry, state }: { connectorId: string; displayName: string; icon?: ConnectorIconLike | null; onRetry: () => void; state: LaunchState }) {
   const title = state.starting ? `Opening ${displayName}…` : state.networkLost ? PAGE_LOST_CONTACT : `${displayName}'s sign-in page couldn't be opened.`;
-  return <ConnectTask connectorKey={connectorId} icon={icon} name={displayName} title={title} step="Step 1 of 2: sign in">
+  const task = <ConnectTask connectorKey={connectorId} icon={icon} name={displayName} title={title} step="Step 1 of 2: sign in">
     <section className="grid max-w-xl gap-4">
       {state.starting ? <ConnectWorkingMark label={`Opening ${displayName}`} /> : null}
       {state.starting ? <p className="text-muted-foreground">This can take a minute. Keep this page open.</p> : null}
@@ -168,4 +169,5 @@ export function LaunchPresentation({ connectorId, displayName, icon, onRetry, st
       {state.error && !state.networkLost ? <WentWrong message={state.error.replaceAll(/secure browser/giu, "browser")} /> : null}
     </section>
   </ConnectTask>;
+  return state.starting ? <BoundedLoading delayMs={BROWSER_OPENING_DELAY_MS}>{task}</BoundedLoading> : task;
 }

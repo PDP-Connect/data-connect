@@ -41,7 +41,7 @@ Whichever tag the template names, the GHCR package must be anonymously pullable
 before the template is published:
 
 ```sh
-npm run railway:ghcr-public -- --tag <version-tag>
+pnpm run railway:ghcr-public --tag <version-tag>
 ```
 
 ## Topology
@@ -141,9 +141,9 @@ as the supervisor's recorded start deadline, which grows with the database file.
 ### The separate reference image keeps the server's identity on a volume
 
 The `reference` image (`reference.Dockerfile`) keeps the server's identity file,
-`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Invitation
-links and attached desktops depend on that file, so it must sit on a volume: in the container's
-own folder it is new after every redeploy. The Core image already keeps it on its own volume.
+`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Attached
+desktops depend on that file, so it must sit on a volume: in the container's own folder it is lost
+on every redeploy, and the server then refuses to start (see `deploy/server-identity.md`). The Core image already keeps it on its own volume.
 
 A Railway service takes one volume, so that one volume holds the identity file and, with
 SQLite, the database:
@@ -156,8 +156,8 @@ SQLite, the database:
 
 **Upgrading a reference service that already exists.** Before this image the identity file was
 in the container's own folder, `/app/data/instance-identity.json` (or under your `PDPP_DATA_DIR`,
-if you had set one), and a redeploy made a new one. To keep the invitation links you have already
-sent, take the file with you. It holds the server's private key: keep it private, and delete your
+if you had set one), and a redeploy made a new one. To keep attached desktops trusting the server,
+take the file with you. It holds the server's private key: keep it private, and delete your
 copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`.
 
 1. Before changing anything, read the file out of the running service:
@@ -206,9 +206,9 @@ The `railway` commands are not run by any test.
 Run local checks before requesting or publishing a live Railway template:
 
 ```sh
-npm run railway:template:test
-npm run railway:env-check:test
-npm run railway:mcp-query-smoke:test
+pnpm run railway:template:test
+pnpm run railway:env-check:test
+pnpm run railway:mcp-query-smoke:test
 ```
 
 (pdpp's original gate also ran `pnpm docker:smoke`, a composed-origin metadata
@@ -247,7 +247,7 @@ For a live source project or scratch template deploy:
 Use [`template.md`](./template.md) for the publication handoff. The button is
 ready for user-facing placement after the 2026-06-06 live gate:
 
-- `npm run railway:ghcr-public` passed against the tag current at that gate
+- `pnpm run railway:ghcr-public` passed against the tag current at that gate
   (`sha-6581820`, since superseded and no longer published).
 - A source project with exactly `core` plus Postgres passes the live gate above.
 - Railway generates and publishes the template.

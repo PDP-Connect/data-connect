@@ -1,4 +1,6 @@
+import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
+import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
@@ -21,6 +23,7 @@ import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
@@ -80,13 +83,16 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
-  const note = [need.identityTitle, need.who ?? need.syncNote].filter(Boolean).join(" ");
+  const { identity } = need;
   return (
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
         name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
-        second={<>{second}{note ? <span className="rr-g-need-note">{note}</span> : null}</>}
+        second={<>{second}
+          {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
+          {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
+          {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
       {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
@@ -252,9 +258,9 @@ export function AppsBlock({ data }: { data: HomeData }) {
 /** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
 export function AppsPending({ appsHref }: { appsHref: string }) {
   return (
-    <div aria-busy="true" className="rr-home-apps__pending">
+    <div className="rr-home-apps__pending">
       <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
-        <div className="rr-g-stack"><p className="rr-g-second">Checking app access…</p></div>
+        <div className="rr-g-stack"><BoundedLoading><p aria-busy="true" className="rr-g-second">Checking app access…</p></BoundedLoading></div>
       </RowGroup>
     </div>
   );
@@ -276,7 +282,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
 
 export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null, language }: { data: HomeData; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
-    return <ListPage title="Today">
+    return <ListPage title={productPageNames.today}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
     </ListPage>;
   }
@@ -285,14 +291,23 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
   const addSourceFirst = data.firstRun || data.noSources;
   // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
   const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
+  // The empty state's all-clear is a readiness claim, so it stands only when
+  // the server checks say everything is working. A check that needs attention,
+  // a blocked check, or a headline Home could not read uses the Server checks
+  // words for that state instead; adding a source is still offered either way.
+  const emptySummary = data.needsVisible
+    ? "No data sources yet"
+    : data.serverChecksHeadline === EVERYTHING_WORKING
+      ? `${needsYouOf("Nothing")} · No data sources yet`
+      : <>{data.serverChecksHeadline ?? CHECKING_DATACONNECT}{" "}<Link className="text-primary underline-offset-4 hover:underline" href={data.deploymentHref}>Check server status</Link></>;
 
   return (
     <ListPage
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
-      title="Today"
+      summary={addSourceFirst ? emptySummary : activitySlot ?? data.subtitle}
+      title={productPageNames.today}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {summarySlot ?? <HomeSummaryFeedback data={data} />}

@@ -6,27 +6,28 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { compilePatterns, parsePatterns } from "./ci/changed-paths.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workflowPath = path.join(repoRoot, ".github/workflows/rust-unit-tests.yml");
 const rustRoot = path.join(repoRoot, "src-tauri/src");
 
+// The path list of the workflow's changed-paths step: the `paths: |` block
+// lines indented deeper than the key. The test runs before `npm ci`, so it
+// reads the text rather than parsing YAML.
 function pathFilterPatterns(workflow) {
-  const paths = workflow.match(/^    paths:\n((?:      - .*\n)+)/m)?.[1];
-  assert.ok(paths, "Rust workflow must define pull_request paths");
-
-  return [...paths.matchAll(/^      - ["']?([^"'\n]+)["']?$/gm)].map(
-    ([, pattern]) => pattern,
-  );
-}
-
-function globMatches(pattern, filePath) {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*/g, "\u0000")
-    .replace(/\*/g, "[^/]*")
-    .replace(/\u0000/g, ".*");
-  return new RegExp(`^${escaped}$`).test(filePath);
+  const lines = workflow.split("\n");
+  const start = lines.findIndex((line) => /^\s+uses: \.\/\.github\/actions\/changed-paths$/.test(line));
+  assert.ok(start !== -1, "Rust workflow must decide its jobs with the changed-paths action");
+  const key = lines.findIndex((line, index) => index > start && /^\s+paths: \|$/.test(line));
+  assert.ok(key !== -1, "The changed-paths step must list its paths");
+  const indent = lines[key].search(/\S/);
+  const block = [];
+  for (const line of lines.slice(key + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) <= indent) break;
+    block.push(line);
+  }
+  return parsePatterns(block.join("\n"));
 }
 
 function rustRepositoryInputs() {
@@ -72,9 +73,8 @@ function rustRepositoryInputs() {
 }
 
 function assertRustInputsAreFiltered(patterns, inputs) {
-  const uncovered = inputs.filter(
-    (input) => !patterns.some((pattern) => globMatches(pattern, input)),
-  );
+  const included = compilePatterns(patterns);
+  const uncovered = inputs.filter((input) => !included(input));
   assert.deepEqual(uncovered, [], "Rust test repository inputs missing from workflow paths");
 }
 

@@ -30,6 +30,9 @@ const DATABASE_URL = dedicatedPostgresTestUrl(
 );
 const OWNER_TABLES =
 	"TRUNCATE connectors, connector_instances, grants, records, connector_state CASCADE";
+// Each case runs a server with a new data folder, and so a new instance identity. The database remembers
+// the identity it was first started with, so each case starts from a database that has not met one.
+const FORGET_IDENTITY = "UPDATE people_install_state SET instance_identity_fingerprint = NULL";
 const SKIP = DATABASE_URL ? false : "dedicated PDPP_TEST_POSTGRES_URL unset";
 
 async function withFreshPostgres(body: (databaseUrl: string) => Promise<void>) {
@@ -38,6 +41,7 @@ async function withFreshPostgres(body: (databaseUrl: string) => Promise<void>) {
 	try {
 		// The per-file database is dedicated to this file; start each case from empty owner tables.
 		await postgresQuery(OWNER_TABLES);
+		await postgresQuery(FORGET_IDENTITY);
 		await body(databaseUrl);
 	} finally {
 		// The test-database guard refuses a database that still holds records at admission.

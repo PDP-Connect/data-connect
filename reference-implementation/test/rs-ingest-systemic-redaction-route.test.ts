@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -108,7 +109,7 @@ async function seedConnection(): Promise<void> {
 }
 
 function seedCancelledRun(): void {
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId: CONNECTOR_ID,
     connectorInstanceId: CONNECTOR_INSTANCE_ID,
@@ -118,7 +119,7 @@ function seedCancelledRun(): void {
     runId: INTERNAL_RUN_ID,
     status: "started",
   });
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId: CONNECTOR_ID,
     connectorInstanceId: CONNECTOR_INSTANCE_ID,

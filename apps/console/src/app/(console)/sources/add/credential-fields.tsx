@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { fieldLabelWords, splitHelpText } from "./credential-help.ts";
+import { fieldLabelWords, helpLinkLabel, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { type ReactNode, useState } from "react";
 import { signInCopy } from "./connect-copy.ts";
@@ -18,12 +18,13 @@ function helpWithLinks(text: string): ReactNode {
   let end = 0;
   for (const match of text.matchAll(HELP_URL)) {
     const href = match[0].replace(/[.,;:!?]+$/, "");
+    const label = helpLinkLabel(href);
     parts.push(text.slice(end, match.index));
-    parts.push(
+    parts.push(label ? (
       <OpenExternalLink className="rr-g-inline underline" href={href} key={match.index} rel="noopener noreferrer" target="_blank">
-        this page
-      </OpenExternalLink>,
-    );
+        {label}
+      </OpenExternalLink>
+    ) : null);
     end = match.index + href.length;
   }
   return parts.length ? [...parts, text.slice(end)] : text;
@@ -73,7 +74,7 @@ export function CredentialFields({
             ) : undefined}
             id={`${idPrefix}-${field.name}`}
             key={field.name}
-            label={fieldLabelWords(field.label, field.name)}
+            label={<>{fieldLabelWords(field.label, field.name)}{field.required === false ? <span className="rr-g-second"> optional</span> : null}</>}
           >
             <IcInput
               aria-describedby={[help ? `${idPrefix}-${field.name}-help` : null, errorId ?? null].filter(Boolean).join(" ") || undefined}

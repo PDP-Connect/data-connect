@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { zoneDayOfMs } from "@pdpp/display/zone";
+import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -57,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel } = await import(
+const { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -67,10 +69,8 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
-const model = await buildHostedMcpConsentChallengeModel(
-  "challenge",
-  "owner",
-  {
+function pickerCapabilities() {
+  return {
     canonicalConnectorKey: () => "spotify",
     encodeHostedMcpSelection: () => "source",
     encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
@@ -81,10 +81,9 @@ const model = await buildHostedMcpConsentChallengeModel(
     listRegisteredConnectorIds: async () => [manifest.connector_id],
     listStreamsWithRecords: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
-  },
-  {},
-  null
-);
+  };
+}
+const model = await buildHostedMcpConsentChallengeModel("challenge", "owner", pickerCapabilities(), {}, null);
 
 afterEach(cleanup);
 after(() => dom.window.close());
@@ -321,7 +320,7 @@ test("field titles label controls without exposing raw names", async () => {
   const source = view.getByRole("checkbox", { name: "Spotify" });
   fireEvent.click(source);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const stream = titledModel.sources[0].streams[0];
   const panel = view.getByRole("checkbox", { name: stream.label }).parentElement;
@@ -350,7 +349,7 @@ async function journey() {
   const view = render(createElement(ConsentScreen, props));
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const saved = model.sources[0].streams.find((stream) => stream.name === "saved_tracks");
   const panel = view.getByRole("checkbox", { name: saved.label }).parentElement;
@@ -520,7 +519,7 @@ async function kindAccessibilityFixture() {
   const label = description.closest("label");
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   return { view, stream, sentence, description, tick };
 }
@@ -687,7 +686,7 @@ test("a kind's description shares its tick target while More remains a separate 
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   assert.equal(tick.checked, false);
   assert.equal(view.queryByRole("button", { name: "Limit fields or dates" }), null);
-  fireEvent.click(view.getByRole("button", {name:/^Show kinds of data for/}));
+  fireEvent.click(view.getByRole("button", {name:/^Show types of data for/}));
   await act(async () => fireEvent.click(description));
   assert.equal(tick.checked, true);
   assert.ok(view.getByRole("button", { name: "Limit fields or dates" }));
@@ -870,6 +869,34 @@ test("no connected data sources says to connect one, then return to the app", ()
   );
   assert.ok(view.getByText(/You have no data sources yet/));
   assert.equal(view.queryByRole("button", { name: "Allow" }), null);
+  // Two ways on: add a source, or leave the request for Home.
+  assert.equal(view.getByRole("link", { name: "Add a data source" }).getAttribute("href"), "/data-sources/add");
+  assert.equal(view.getByRole("link", { name: "Go to Home" }).getAttribute("href"), "/");
+});
+
+test("Allow is greyed with its reason in plain words directly above the buttons until a data source is ticked", async () => {
+  let accepted = 0;
+  const view = render(
+    createElement(ConsentScreen, {
+      model: buildConsentDemoModel("normal"),
+      acceptAction: async () => {
+        accepted++;
+        return { ok: false, message: "unused" };
+      },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    })
+  );
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  assert.equal(allow().disabled, true, "nothing ticked: Allow cannot be pressed");
+  const reason = view.getByText("Tick at least one data source.");
+  assert.equal(reason.tagName, "P");
+  assert.equal(reason.querySelector("a") ?? reason.closest("a"), null, "the reason is not a link");
+  assert.ok(reason.nextElementSibling?.contains(allow()), "the reason sits directly above the buttons");
+  await act(async () => fireEvent.click(allow()));
+  assert.equal(accepted, 0, "a greyed Allow posts nothing");
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  assert.equal(allow().disabled, false, "one source ticked: Allow can be pressed");
+  assert.equal(view.queryByText("Tick at least one data source."), null);
 });
 
 test("Everything below posts the same decision as ticking each data source", async () => {
@@ -1030,13 +1057,19 @@ test("grouped accounts retain separate choices and account accessible names", as
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
  assert.equal(posted.reviewDigest,sample.reviewDigest);
 });
+test("the app's own purpose is quoted word for word, as the server-drawn page quotes it", () => {
+  // reference-implementation/test/hosted-mcp-picker-render.test.ts asserts this same sentence for the same words.
+  const view = pickerRegressionView({ ...buildConsentDemoModel("one"), purpose: { code: "assist.search", declared: true, description: "Rank my client streams, then tokens!" } });
+  assert.ok(view.getByText("ChatGPT says: “Rank my client streams, then tokens!”"));
+});
+
 test("only a declared purpose is attributed to the app", () => {
  const sample=structuredClone(buildConsentDemoModel("normal"));
  const props={acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})};
  const view=render(createElement(ConsentScreen,{...props,model:sample}));
  assert.equal(view.queryByText(/It says it will:/),null);
  view.rerender(createElement(ConsentScreen,{...props,model:{...sample,purpose:{...sample.purpose,declared:true,description:"Help me plan meals."}}}));
- assert.ok(view.getByText("ChatGPT says this is for: Help me plan meals."));
+ assert.ok(view.getByText("ChatGPT says: “Help me plan meals.”"));
 });
 
 test("unlabelled accounts keep IDs inside their disclosure, without a redundant browse count", () => {
@@ -1297,7 +1330,7 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
 test("separate expand button has aria wiring and never ticks the account",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
  const tick=v.getByRole("checkbox",{name:"Spotify"});
- const expand=v.getByRole("button",{name:/Hide kinds of data for/});
+ const expand=v.getByRole("button",{name:/Hide types of data for/});
  const panel=document.getElementById(expand.getAttribute("aria-controls"));
  fireEvent.click(expand);assert.equal(tick.checked,false);assert.equal(panel.hidden,true);
  fireEvent.click(tick);assert.equal(expand.getAttribute("aria-expanded"),"false");
@@ -1311,7 +1344,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
  assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
- assert.ok(v.getByText("2 of 2 kinds · some limited"));
+ assert.ok(v.getByText("2 of 2 types · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
   action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
@@ -1330,30 +1363,29 @@ test("every duration posts the displayed terms and custom dates enforce server b
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(expiry==="custom") {
-   const input=v.getByLabelText("End date (UTC)");
-   assert.ok(v.getByText("End date (UTC)"));
-   const tomorrow=new Date();tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
-   assert.equal(input.min,tomorrow.toISOString().slice(0,10));
-   const max=new Date();max.setUTCDate(max.getUTCDate()+1824);assert.equal(input.max,max.toISOString().slice(0,10));
-   fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
-   date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
+   // The page knows the person's zone, so the day ends there and the field does not say UTC.
+   const input=v.getByLabelText("End date");
+   assert.ok(v.getByText("End date"));
+   const bounds=approvalEndDayBounds(Date.now(),zone,5*365);
+   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
+   assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
+   const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});
+   assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") {
-   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-GB", {
-    day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
-   }).format(new Date(date + "T23:59:59.999Z"));
-   assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
-  }
-  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
+  else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
-  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
+  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
+  assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
  }
 });
 
@@ -1366,10 +1398,10 @@ test("N1 verified domain never describes a different return host",()=>{
 });
 test("N2 a purpose shows only when the requester declared it",()=>{
  const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
- const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
+ const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says: “Read your data to answer your questions.”"));
  cleanup();
  m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
- assert.equal(pickerRegressionView(m).queryByText(/says this is for/),null);
+ assert.equal(pickerRegressionView(m).queryByText(/says: “|says it wants your data/),null);
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
@@ -1531,7 +1563,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   await act(async () => {});
-  fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
+  fireEvent.click(view.getByRole("button", { name: /^Hide types of data/ }));
   fireEvent.click(view.getByRole("button", { name: "24 hours" }));
   const allow = view.getByRole("button", { name: "Allow" });
   const walker = document.createTreeWalker(view.container, window.NodeFilter.SHOW_TEXT);
@@ -1539,11 +1571,11 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (let node = walker.nextNode(); node && (node.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING); node = walker.nextNode()) {
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
-  assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
+  assert.match(visible.replace(/\s+/g, " "), /1 of 7 types/);
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1604,7 +1636,7 @@ test("a review of one data source with one kind shows no kind count", () => {
   });
   assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
   const two = renderReview("review");
-  assert.match(two.container.textContent ?? "", /2 kinds/);
+  assert.match(two.container.textContent ?? "", /2 types of data/);
 });
 
 test("one service with two data sources says '2 data sources' once", () => {
@@ -1642,7 +1674,8 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     return root.textContent ?? "";
   };
   const declared = renderReview("review");
-  assert.match(shown(declared), /says this is for: /);
+  assert.match(shown(declared), /says(?:: “| it wants your data )/);
+  assert.doesNotMatch(shown(declared), /says this is for/);
   assert.doesNotMatch(shown(declared), /Used for:/);
   cleanup();
   const assigned = render(createElement(ConsentScreen, {
@@ -1653,10 +1686,93 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     },
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
+  assert.doesNotMatch(shown(assigned), /Used for:|says: “|says it wants your data|context for your AI assistant/);
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
+
+test("Pick a date starts on the same calendar day in Console and hosted approval", async () => {
+  const hostedUi = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const html = await renderHostedMcpSourceSelection("owner", null, "fixture", "DataConnect", pickerCapabilities(), hostedUi);
+  const savedZone = process.env.TZ;
+  const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  try {
+    for (const [zone, now, expected, chooseYearFirst, unknownZone] of [
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-03", false],
+      ["Asia/Tokyo", "2026-12-03T15:05:00Z", "2027-03-04", true],
+      // The browser zone is unknown at an instant whose Phoenix day differs from
+      // its UTC day, so both pages must prefill the UTC day (2027-03-04), not
+      // the Phoenix day (2027-03-03) the first case pins.
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-04", false, true],
+    ]) {
+      const label = unknownZone ? "unknown zone" : zone;
+      const endDateLabel = unknownZone ? "End date (UTC)" : "End date";
+      process.env.TZ = zone;
+      if (unknownZone) {
+        Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+          configurable: true,
+          value: function () { return { ...resolvedOptions.value.call(this), timeZone: "" }; },
+        });
+      }
+      mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const hosted = new JSDOM(html, {
+        pretendToBeVisual: true,
+        runScripts: "dangerously",
+        beforeParse(window) {
+          window.Date.now = () => Date.parse(now);
+          if (unknownZone && window.Intl) {
+            const hostedResolvedOptions = window.Intl.DateTimeFormat.prototype.resolvedOptions;
+            Object.defineProperty(window.Intl.DateTimeFormat.prototype, "resolvedOptions", {
+              configurable: true,
+              value: function () { return { ...hostedResolvedOptions.call(this), timeZone: "" }; },
+            });
+          }
+        },
+      });
+      try {
+        const view = pickerRegressionView(model);
+        await act(async () => {});
+        const hostedPicker = hosted.window.document;
+        const hostedDate = hostedPicker.querySelector('input[name="grant_end_date"]');
+        const hostedCustom = hostedPicker.querySelector('input[name="grant_duration"][value="custom"]');
+        const hostedYear = hostedPicker.querySelector('input[name="grant_duration"][value="1y"]');
+        assert.ok(hostedDate && hostedCustom && hostedYear);
+        assert.equal(hostedDate.getAttribute("aria-label"), endDateLabel, `${label}: hosted end date label`);
+        if (chooseYearFirst) {
+          hostedYear.click();
+          fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        }
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        const consoleDate = view.getByLabelText(endDateLabel);
+        assert.equal(hostedDate.value, expected, `${label}: hosted prefill`);
+        assert.equal(consoleDate.value, hostedDate.value, `${label}: Console displays the same day`);
+
+        const typed = "2027-04-08";
+        hostedDate.value = typed;
+        hostedDate.dispatchEvent(new hosted.window.Event("change", { bubbles: true }));
+        fireEvent.change(consoleDate, { target: { value: typed } });
+        hostedYear.click();
+        fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        assert.equal(hostedDate.value, typed, `${label}: hosted keeps the edited date`);
+        assert.equal(view.getByLabelText(endDateLabel).value, typed, `${label}: Console keeps the edited date`);
+      } finally {
+        hosted.window.close();
+        cleanup();
+        mock.timers.reset();
+        if (unknownZone && resolvedOptions) {
+          Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", resolvedOptions);
+        }
+      }
+    }
+  } finally {
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("fixed duration previews show prospective local end dates in any time zone", async () => {
   const savedZone = process.env.TZ;
   try {
@@ -1669,7 +1785,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
         const sentence = durationMs
-          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
@@ -1735,20 +1851,61 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
   }
 });
 
-test("a custom date preview uses the saved end instant in the owner's time zone", async () => {
+test("a picked day ends at the end of that day in the owner's time zone, and the zone is sent with it", async () => {
   const savedZone = process.env.TZ;
   try {
+    // 12:00 UTC on 1 Mar is already 01:00 on 2 Mar in Auckland.
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
-    const view = pickerRegressionView(buildConsentDemoModel("one"));
+    let sent;
+    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent = decision; return { ok: false, message: "Captured." }; });
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("End date (UTC)"));
-    assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
+    const input = view.getByLabelText("End date");
+    fireEvent.change(input, { target: { value: "2027-03-01" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
+    fireEvent.change(input, { target: { value: "2027-03-02" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
+    fireEvent.change(input, { target: { value: "2027-03-03" } });
+    assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
+    assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
+    // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
+    assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a time zone that changed after the day was chosen holds Allow, heard or not: the page shows the end in the new zone and asks again", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 3 Mar is a day in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    // The page may hear the change (coming back to the window) or not at all. Either way the end of 3 Mar moved
+    // 21 hours earlier, and the words "Until the end of Mar 3, 2027." do not show it, so the person must be asked.
+    for (const heard of [false, true]) {
+      process.env.TZ = "America/Los_Angeles";
+      const sent = [];
+      const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      fireEvent.click(view.getByRole("button", { name: "Select all" }));
+      fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+      fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
+      process.env.TZ = "Pacific/Auckland";
+      if (heard) act(() => window.dispatchEvent(new window.Event("focus")));
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.equal(sent.length, 0, `heard=${heard}: nothing is sent for a zone the day was not chosen in`);
+      assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
+      cleanup();
+    }
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
@@ -1770,9 +1927,9 @@ test("an approval review uses the same date style for the data limit and the acc
     }));
     await act(async () => {});
     const screen = view.container.textContent;
-    assert.match(screen, /From 4 Mar 2027/);
-    assert.match(screen, /Until 4 Mar 2027/);
-    assert.doesNotMatch(screen, /Mar 4, 2027/);
+    assert.match(screen, /From Mar 4, 2027 onward/);
+    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
+    assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;

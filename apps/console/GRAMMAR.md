@@ -84,7 +84,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | Rule ID | What it forbids | One home | Scan rule | Status |
 | --- | --- | --- | --- | --- |
 | `rel-time` | Writing a separate relative-time phrase. | `reference-implementation/vendor/display/src/time/relative-time.ts` | `apps/console/src/app/scan-rules/rel-time.rule.ts` | pending |
-| `dates` | Formatting a human-facing date outside the date helper. | `reference-implementation/vendor/display/src/time/date-words.ts` | `apps/console/src/app/scan-rules/dates.rule.ts` | pending |
+| `dates` | Formatting a human-facing date outside the date helper or passing a locally parsed Date to it. The scan follows local initializers and direct calls. A parse inside another helper needs review. | `reference-implementation/vendor/display/src/time/date-words.ts` | `apps/console/src/app/scan-rules/dates.rule.ts` | pending |
 | `counts` | Writing number grouping, singular and plural counts, or lists by hand. | `reference-implementation/vendor/display/src/text/plain-words.ts` | `apps/console/src/app/scan-rules/counts.rule.ts` | pending |
 | `total-records` | Reading the raw record total outside the helper that knows when it is authoritative. | `reference-implementation/vendor/operator-ui/src/lib/total-records-label.ts` | `apps/console/src/app/scan-rules/total-records.rule.ts` | pending |
 | `needs-you` | Writing a separate version of “Needs you”. | `reference-implementation/vendor/display/src/identity/standing-words.ts` | `apps/console/src/app/scan-rules/needs-you.rule.ts` | pending |
@@ -97,7 +97,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `dialog` | Building a one-off dialog instead of using the shared dialog. | `reference-implementation/vendor/brand-react/src/dialog.tsx` | `apps/console/src/app/scan-rules/dialog.rule.ts` | pending |
 | `raw-controls` | Using raw controls where the console already has a shared control. | `apps/console/src/app/(console)/components/` | `apps/console/src/app/scan-rules/raw-controls.rule.ts` | pending |
 | `z-index` | Setting layer order outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/primitive.css` | `apps/console/src/app/scan-rules/z-index.rule.ts` | pending |
-| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/semantic.css` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
+| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/breakpoints.json` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
 | `vendor-tokens` | Writing app styling values that belong in the brand design-variable files. | `apps/console/src/styles/ink-carbon.css` | `apps/console/src/app/scan-rules/vendor-tokens.rule.ts` | pending |
 | `connector-names` | Branching on a connector name in app or display code. | the connector's manifest (no data file, no alias list) | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
 | `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |

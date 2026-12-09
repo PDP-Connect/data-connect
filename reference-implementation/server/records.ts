@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -177,6 +177,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
 import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -3870,7 +3871,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
   if (!constraint) {
@@ -3883,12 +3885,23 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${julianExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(?)`);
-    whereBinds.push(constraint.since);
+    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(?)`);
-    whereBinds.push(constraint.until);
+    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+  }
+}
+
+export function appendSqliteGrantVisibilityClauses(
+  whereParts: string[],
+  whereBinds: BindValue[],
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
+): void {
+  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
+  if (effective.resources && effective.resources.length > 0) {
+    const placeholders = effective.resources.map((resource) => placeholder(whereBinds.push(resource)));
+    whereParts.push(`record_key IN (${placeholders.join(", ")})`);
   }
 }
 
@@ -4085,12 +4098,7 @@ function fetchVisibleRecordRowsInMemory({
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4150,12 +4158,7 @@ function buildPaginatedSqlParts(
 
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds: BindValue[] = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   let seekSql = "";
   const seekBinds: BindValue[] = [];
@@ -6500,15 +6503,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
-          exec(referenceQueries.recordsDeleteDeleteBlobBindingsByStream, [connectorInstanceId, stream]);
-          // Reclaim blobs the binding delete above just orphaned. Refcount-gated
-          // (see delete-blobs-by-stream.sql) because content-addressed blob rows
-          // are shared across connections and the FK cascades. Postgres parity:
-          // the same pair runs in `postgresDeleteAllRecordsForConnector` -- but
-          // only the Postgres arm keys candidates on the just-unbound ids; this
-          // arm still keys on the first uploader. See the KNOWN GAP note in
-          // `deleteConnectionRecordRowsSqlite`.
-          exec(referenceQueries.recordsDeleteDeleteBlobsByStream, [connectorInstanceId, stream]);
+          deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -6830,19 +6825,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   const count = countRow?.count || 0;
   exec(referenceQueries.recordsDeleteDeleteRecordChangesByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteVersionCounterByInstance, [connectorInstanceId]);
-  exec(referenceQueries.recordsDeleteDeleteBlobBindingsByInstance, [connectorInstanceId]);
-  // Blob rows are content-addressed and can have a binding from a sibling
-  // connection. The registered delete query removes only unreferenced rows,
-  // after this connection's bindings are gone, so the sibling binding remains
-  // valid under SQLite's blob_bindings foreign key.
-  //
-  // KNOWN GAP (Postgres arm repaired, SQLite arm not): candidates are keyed on
-  // `blobs.connector_instance_id`, which names the FIRST uploader of globally
-  // content-addressed bytes. A row this connection was the LAST to reference
-  // but did not upload is left with zero bindings and no way to ever be seen
-  // again. Repairing this needs a returning-many read primitive the bounded
-  // `lib/db.ts` layer does not expose yet.
-  exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  deleteSqliteBlobBindingsAndOrphans(connectorInstanceId);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
   return count;
@@ -9300,12 +9283,128 @@ function planSemanticTimeRepairs(
 }
 
 
+/** The manifest facts the semantic-time derivation reads for one declared stream. */
+export interface SemanticTimeStreamFacts {
+  readonly consentTimeField: string | null;
+  readonly cursorField: string | null;
+  readonly stream: string;
+}
+
+/** The facts of one declared stream, or null for a stream without a name. */
+export function semanticTimeStreamFacts(stream: unknown): SemanticTimeStreamFacts | null {
+  const declared = stream as { consent_time_field?: unknown; cursor_field?: unknown; name?: unknown } | null | undefined;
+  if (typeof declared?.name !== "string" || !declared.name) {
+    return null;
+  }
+  return {
+    consentTimeField: typeof declared.consent_time_field === "string" ? declared.consent_time_field : null,
+    cursorField: typeof declared.cursor_field === "string" ? declared.cursor_field : null,
+    stream: declared.name,
+  };
+}
+
+/**
+ * The read of the repair of stored semantic times: live rows of one stream of one connection, in record-key order,
+ * after a key when there is one. The key is its own clause, not `(? IS NULL OR record_key > ?)`: SQLite cannot seek
+ * an index with the second form, and every page would then scan the stream from its start.
+ */
+export function semanticTimePageSql(afterRecordKey: string | null): string {
+  return `SELECT record_key, record_json, emitted_at, semantic_time
+            FROM records
+           WHERE connector_id = ? AND connector_instance_id = ? AND stream = ? AND deleted = 0
+             ${afterRecordKey === null ? "" : "AND record_key > ?"}
+           ORDER BY record_key
+           LIMIT ?`;
+}
+
+/** Up to `limit` live rows after `afterRecordKey` (`null` limit: all of them), whole stream or one page. */
+function readSemanticTimeRows(
+  connectorId: string,
+  connectorInstanceId: string,
+  stream: string,
+  afterRecordKey: string | null,
+  limit: number | null
+): unknown[] {
+  const key = afterRecordKey === null ? [] : [afterRecordKey];
+  return getDb()
+    .prepare(semanticTimePageSql(afterRecordKey))
+    .all(connectorId, connectorInstanceId, stream, ...key, limit ?? -1);
+}
+
+/** The one write the repair of stored semantic times makes. The caller holds the connection's write turn. */
+function writeSemanticTimes(
+  connectorInstanceId: string,
+  stream: string,
+  updates: readonly SemanticTimeRepairUpdate[]
+): void {
+  const update = getDb().prepare(
+    `UPDATE records SET semantic_time = ?
+        WHERE connector_instance_id = ? AND stream = ? AND record_key = ? AND deleted = 0`
+  );
+  for (const entry of updates) {
+    update.run(entry.semanticTime, connectorInstanceId, stream, entry.recordKey);
+  }
+}
+
+/**
+ * Re-derive the stored `semantic_time` of up to `pageRows` live rows of one stream after `afterRecordKey`. Reading
+ * the page, deriving from those rows as they are now, writing, and `withinPage` (the durable checkpoint) are one
+ * SQLite write transaction, so they commit together or not at all: a throw from `withinPage` rolls the page back.
+ * Synchronous on purpose, so no other JavaScript runs between the read and the commit.
+ *
+ * `system` is the install-wide scope of the round that works the queue; one person's scope is refused.
+ *
+ * The caller holds the connection's write turn (`withConnectorInstanceWrite`) for this one call and gives it back
+ * before the next page; that is what keeps a sync of the same connection from waiting for the whole stream.
+ */
+export function sqliteRepairSemanticTimesPage(
+  system: SystemScope,
+  input: {
+    readonly afterRecordKey: string | null;
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly facts: SemanticTimeStreamFacts;
+    readonly pageRows: number;
+    /** Runs inside the page's transaction, after its writes, with the last key the page covered (not for an empty page). */
+    readonly withinPage?: (lastRecordKey: string) => void;
+  }
+): { readonly done: boolean; readonly lastRecordKey: string | null; readonly updated: number } {
+  // The queue is install-wide: the page refuses one person's scope before it reads or writes anything.
+  requireSystemScope(system);
+  const { connectorId, connectorInstanceId, facts } = input;
+  return writeTransaction(() => {
+    const rows = readSemanticTimeRows(
+      connectorId,
+      connectorInstanceId,
+      facts.stream,
+      input.afterRecordKey,
+      input.pageRows
+    );
+    const plan = planSemanticTimeRepairs(connectorId, facts, rows, "drift");
+    writeSemanticTimes(connectorInstanceId, facts.stream, plan.updates);
+    const lastRecordKey = (rows.at(-1) as { record_key: string } | undefined)?.record_key ?? null;
+    if (lastRecordKey !== null) {
+      input.withinPage?.(lastRecordKey);
+    }
+    return {
+      done: rows.length < input.pageRows,
+      lastRecordKey: lastRecordKey ?? input.afterRecordKey,
+      updated: plan.updates.length,
+    };
+  });
+}
+
 // Registration changes can alter the manifest-derived sort facts of already
 // accepted SQLite rows. SQLite deliberately stores only semantic_time (cursor
 // and primary-key positions are derived from canonical record JSON at read
 // time), so repair that persisted fact under the same instance fence used by
 // every writer. This is version-free: a manifest evolution must not append a
 // record change or emit a client notification.
+//
+// This is the DIRECT registration path (registerConnector with derived repair on, and the offline
+// ingest-stamp repair script): it holds one instance's write turn across all of that instance's streams and
+// writes each stream in one transaction. The queued repair after a connector update does not come through here:
+// it works one page of one stream per write turn (`sqliteRepairSemanticTimesPage`).
 export async function backfillSqliteRecordSemanticTimesForManifest(
   manifest: StoredManifest,
   options: { dryRun?: boolean; mode?: SemanticTimeBackfillMode; signal?: AbortSignal } = {}
@@ -9321,16 +9420,8 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
     return { streams: [] as SemanticTimeBackfillStreamOutcome[], updated: 0 };
   }
   const streamFacts = manifest.streams.flatMap((stream) => {
-    if (typeof stream?.name !== "string" || !stream.name) {
-      return [];
-    }
-    return [
-      {
-        consentTimeField: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
-        cursorField: typeof stream.cursor_field === "string" ? stream.cursor_field : null,
-        stream: stream.name,
-      },
-    ];
+    const facts = semanticTimeStreamFacts(stream);
+    return facts ? [facts] : [];
   });
   if (streamFacts.length === 0) {
     return { streams: [] as SemanticTimeBackfillStreamOutcome[], updated: 0 };
@@ -9366,13 +9457,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
       });
       for (const facts of streamFacts) {
         signal?.throwIfAborted();
-        const rows = getDb()
-          .prepare(
-            `SELECT record_key, record_json, emitted_at, semantic_time
-               FROM records
-              WHERE connector_id = ? AND connector_instance_id = ? AND stream = ? AND deleted = 0`
-          )
-          .all(connectorId, connectorInstanceId, facts.stream);
+        const rows = readSemanticTimeRows(connectorId, connectorInstanceId, facts.stream, null, null);
         // Planned first, applied second, so a dry run walks exactly the code
         // that a real run would and reports what it would have written —
         // rather than a separate estimator that can drift from the writer.
@@ -9390,15 +9475,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
         if (dryRun || planned.length === 0) {
           continue;
         }
-        writeTransaction(() => {
-          const update = getDb().prepare(
-            `UPDATE records SET semantic_time = ?
-                WHERE connector_instance_id = ? AND stream = ? AND record_key = ? AND deleted = 0`
-          );
-          for (const entry of planned) {
-            update.run(entry.semanticTime, connectorInstanceId, facts.stream, entry.recordKey);
-          }
-        });
+        writeTransaction(() => writeSemanticTimes(connectorInstanceId, facts.stream, planned));
       }
     }, undefined, { purpose: "other" });
   });

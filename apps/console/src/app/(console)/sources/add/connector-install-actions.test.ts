@@ -28,6 +28,7 @@ mock.module("next/headers", {
 });
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => "http://as.invalid",
     getOwnerSessionCookieHeader: async () => "pdpp_owner_session=fixture-session",
     getOwnerToken: async () => "fixture-owner",
