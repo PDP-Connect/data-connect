@@ -100,3 +100,6 @@ export async function peopleInviteTarget() {
   }
   return { kind: "unavailable" as const };
 }
+
+/** Where a link made for another device can be opened, when there is such an address. */
+export type ReachableLinkTarget = Exclude<Awaited<ReturnType<typeof peopleInviteTarget>>, { kind: "unavailable" }>;

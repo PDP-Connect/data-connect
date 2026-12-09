@@ -20,6 +20,12 @@ import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } fro
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { dismissSignInHelpNoticeAction } from "./settings/sign-in-help/sign-in-help-actions.ts";
+import { loadSignInHelp } from "./settings/sign-in-help/sign-in-help-data.ts";
+import { SignInHelpNotice } from "./settings/sign-in-help/sign-in-help-notice.tsx";
+import { noticeSentence } from "./settings/sign-in-help/sign-in-help-words.ts";
+import { personDate } from "./history/day-cut.ts";
+import { readPersonDateSettings } from "./history/server-day.ts";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
@@ -378,7 +384,12 @@ export default async function DashboardPage({
     return { ...(await loadHomeInputs(params)), notice: undefined };
   })() as Promise<HomeContext>;
   const cookieStore = await cookies();
+  const [signInHelp, dateSettings] = demo ? [null, null] : await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
   return <RecordroomShellWithPalette>
+    {signInHelp?.notice && dateSettings ? <SignInHelpNotice
+      dismiss={dismissSignInHelpNoticeAction}
+      sentence={noticeSentence(signInHelp.notice.helperName, personDate(signInHelp.notice.usedAt * 1000, dateSettings.zone, dateSettings.language))}
+    /> : null}
     <Suspense fallback={<HomePending />}>
       <HomeBody
         contextRead={contextRead}

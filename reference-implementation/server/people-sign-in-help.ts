@@ -22,10 +22,13 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { type OwnerPasswordVerifier, parseOwnerPasswordVerifier } from "./owner-password-verifier.ts";
+import type { OwnerPasswordVerifier, } from "./owner-password-verifier.ts";
+import { parseOwnerPasswordVerifier } from "./owner-password-verifier.ts";
+import type {
+	FenceTransaction,
+} from "./stores/people-store.ts";
 import {
 	createPeopleStore,
-	type FenceTransaction,
 	LIVE_HELP_LINK,
 	passwordResetEndStatements,
 	sqlAll,
@@ -74,7 +77,7 @@ export async function readSignInHelp(subjectId: string): Promise<SignInHelpState
 		 WHERE p.subject_id = ?`,
 		[subjectId],
 	);
-	if (!row) return null;
+	if (!row) { return null; }
 	return {
 		available: Boolean(row.available),
 		on: Number(row.on) === 1,
@@ -96,9 +99,9 @@ export async function setSignInHelp(subjectId: string, on: boolean): Promise<Set
 			 FROM people WHERE subject_id = ?`,
 			[subjectId],
 		);
-		if (!person) return "unavailable";
-		if (on && !person.available) return "unavailable";
-		if ((Number(person.on) === 1) === on) return "unchanged";
+		if (!person) { return "unavailable"; }
+		if (on && !person.available) { return "unavailable"; }
+		if ((Number(person.on) === 1) === on) { return "unchanged"; }
 		const now = nowSeconds();
 		await tx.exec(
 			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1 WHERE person_id = ?",
@@ -134,14 +137,14 @@ export async function issueSignInHelpLink(adminSubject: string, personId: string
 			`SELECT h.person_id FROM people h WHERE h.subject_id = ? AND ${ACTIVE_ADMIN}`,
 			[adminSubject],
 		);
-		if (!helper) return { kind: "forbidden" };
+		if (!helper) { return { kind: "forbidden" }; }
 		const [person] = await tx.query<{ name: string; can_be_helped: number | boolean; revision: number | string }>(
 			`SELECT p.name, (${CAN_BE_HELPED}) AS can_be_helped, p.sign_in_help_revision AS revision
 			 FROM people p WHERE p.person_id = ? AND p.purged_at IS NULL AND p.person_id <> ?`,
 			[personId, helper.person_id],
 		);
-		if (!person) return { kind: "not_found" };
-		if (!person.can_be_helped) return { kind: "unavailable" };
+		if (!person) { return { kind: "not_found" }; }
+		if (!person.can_be_helped) { return { kind: "unavailable" }; }
 		const now = nowSeconds();
 		await tx.exec(
 			`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'replaced' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
@@ -178,7 +181,7 @@ interface UsableRow {
 export async function previewSignInHelpLink(
 	token: string,
 ): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | null> {
-	if (!TOKEN_PATTERN.test(token)) return null;
+	if (!TOKEN_PATTERN.test(token)) { return null; }
 	const [row] = await sqlAll<UsableRow>(USABLE_LINK, [hashToken(token), nowSeconds()]);
 	return row ? { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name } : null;
 }
@@ -192,18 +195,18 @@ export async function useSignInHelpLink(input: {
 	readonly token: string;
 	readonly newVerifier: OwnerPasswordVerifier;
 }): Promise<{ readonly signInName: string | null } | null> {
-	if (!TOKEN_PATTERN.test(input.token)) return null;
+	if (!TOKEN_PATTERN.test(input.token)) { return null; }
 	const verifierJson = JSON.stringify(parseOwnerPasswordVerifier(input.newVerifier));
 	return await fence(async (tx) => {
 		const now = nowSeconds();
 		const [link] = await tx.query<UsableRow>(USABLE_LINK, [hashToken(input.token), now]);
-		if (!link) return null;
+		if (!link) { return null; }
 		await tx.exec("UPDATE people_sign_in_help_links SET used_at = ? WHERE link_id = ? AND used_at IS NULL", [now, link.link_id]);
 		await tx.exec(
 			"UPDATE people SET verifier_json = ?, sign_in_help_notice_link_id = ? WHERE person_id = ?",
 			[verifierJson, link.link_id, link.person_id],
 		);
-		for (const [sql, params] of passwordResetEndStatements(link.subject_id, now)) await tx.exec(sql, params);
+		for (const [sql, params] of passwordResetEndStatements(link.subject_id, now)) { await tx.exec(sql, params); }
 		return { signInName: link.sign_in_name };
 	});
 }
@@ -259,9 +262,9 @@ export async function listSignInHelpActivity(subjectId: string): Promise<SignInH
 		const event = (kind: SignInHelpEventKind, at: number, reason: SignInHelpEndReason | null = null) =>
 			events.push({ at, id: `${row.link_id}:${kind}`, kind, otherName, reason, role });
 		event("issued", Number(row.issued_at));
-		if (row.used_at !== null) event("used", Number(row.used_at));
-		else if (row.ended_at !== null) event("cancelled", Number(row.ended_at), row.ended_reason);
-		else if (Number(row.expires_at) <= now) event("expired", Number(row.expires_at));
+		if (row.used_at !== null) { event("used", Number(row.used_at)); }
+		else if (row.ended_at !== null) { event("cancelled", Number(row.ended_at), row.ended_reason); }
+		else if (Number(row.expires_at) <= now) { event("expired", Number(row.expires_at)); }
 	}
 	return events.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
 }

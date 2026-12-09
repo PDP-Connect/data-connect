@@ -10,6 +10,9 @@ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
+import { setSignInHelpAction } from "../sign-in-help/sign-in-help-actions.ts"
+import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
+import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: "Password and sign-in" }
@@ -26,6 +29,8 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           loadOwnerPasswordSet(),
         ])
   const ownerPasswordSource = ownerPasswordState.source
+  // Offered only to a person whose password is their own here; a sign-in service handles its own way back in.
+  const signInHelp = practice ? null : await loadSignInHelp()
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
@@ -38,6 +43,11 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
               practice={!!practice}
               source={ownerPasswordSource}
             />
+          </RowGroup>
+        ) : null}
+        {signInHelp?.available ? (
+          <RowGroup id="sign-in-help" label="Recovery">
+            <SignInHelpSetting on={signInHelp.on} setHelp={setSignInHelpAction} />
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (

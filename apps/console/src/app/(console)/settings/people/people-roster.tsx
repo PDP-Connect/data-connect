@@ -17,13 +17,16 @@ import {
   DialogTitle,
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
+import { CopyField } from "../../components/copy-field.tsx";
+import { helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
+import type { HelpSignInResult, PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
 interface Props {
   cancelInvite: (id: string) => Promise<PeopleActionResult>;
   changePerson: (id: string, change: PeopleChange) => Promise<PeopleActionResult>;
+  helpSignIn: (id: string) => Promise<HelpSignInResult>;
   inviteAction: ReactNode;
   roster: PeopleRosterModel;
 }
@@ -84,10 +87,12 @@ function PersonActions({
   person,
   pending,
   onChange,
+  onHelp,
 }: {
   person: PeopleRosterModel["people"][number];
   pending: boolean;
   onChange: (change: PeopleChange) => void;
+  onHelp: () => void;
 }) {
   if (person.current) {
     return null;
@@ -101,6 +106,8 @@ function PersonActions({
             label: person.role === "admin" ? "Remove admin" : "Make admin",
             onChoose: () => onChange(person.role === "admin" ? "remove-admin" : "make-admin"),
           },
+          // Only for a person who turned on admin help (DESIGN-DRAFT3 §B).
+          ...(person.canHelpSignIn ? [{ label: helpActionLabel(person.name), onChoose: onHelp }] : []),
           { label: "Pause", onChoose: () => onChange("pause") },
           { label: "Remove", onChoose: () => onChange("remove") },
         ]}
@@ -125,9 +132,10 @@ function PersonActions({
   );
 }
 
-export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite }: Props) {
+export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite, helpSignIn }: Props) {
   const router = useRouter();
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
 
@@ -149,6 +157,26 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       router.refresh();
     } else {
       setFailure(result.message);
+    }
+  }
+
+  async function makeHelpLink(person: PeopleRosterModel["people"][number]) {
+    if (pending) {
+      return;
+    }
+    setPending(true);
+    setFailure(undefined);
+    try {
+      const result = await helpSignIn(person.id);
+      if (result.ok) {
+        setHelpLink({ name: person.name, link: result.link });
+      } else {
+        setFailure(result.message);
+      }
+    } catch {
+      setFailure("Could not make a link for this person. Try again.");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -204,7 +232,12 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                 </p>
               </div>
               <div className={styles.actions}>
-                <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
+                <PersonActions
+                  onChange={(change) => choose(person, change)}
+                  onHelp={() => void makeHelpLink(person)}
+                  pending={pending}
+                  person={person}
+                />
               </div>
             </li>
           ))}
@@ -241,6 +274,28 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
           </ul>
         </section>
       ) : null}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) {
+            setHelpLink(undefined);
+          }
+        }}
+        open={helpLink !== undefined}
+      >
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogPopup>
+            <DialogTitle>{helpLink ? helpActionLabel(helpLink.name) : "Help sign in again"}</DialogTitle>
+            <DialogDescription>{helpLink ? linkMadeSentence(helpLink.name) : ""}</DialogDescription>
+            {helpLink ? <CopyField label="Link" value={helpLink.link} /> : null}
+            <div className={styles.dialogActions}>
+              <Button onClick={() => setHelpLink(undefined)} tone="filled" type="button">
+                Done
+              </Button>
+            </div>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
       <Dialog
         onOpenChange={(open) => {
           if (!(open || pending)) {

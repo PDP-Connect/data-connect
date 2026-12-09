@@ -7,15 +7,17 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
-import { peopleInviteTarget, requestPeople } from "./people-data.ts";
+import { peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
   type CreateInvitationResult,
   createdInvitation,
   firstInviteOutcome,
+  type HelpSignInResult,
   PEOPLE_PATH,
   type PeopleActionResult,
   type PeopleChange,
+  signInHelpLink,
 } from "./people-model.ts";
 
 const personIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
@@ -95,6 +97,40 @@ export async function checkFirstInvite(signInName: string): Promise<CheckFirstIn
   return { ok: true, ...outcome.data };
 }
 
+/** A link the server made (an invitation or a help link), on the address another device can reach. */
+async function shareableLink(target: ReachableLinkTarget, issued: string): Promise<string> {
+  const link = await toReferencePublicUrl(issued);
+  if (target.kind === "desktop") {
+    const parsed = new URL(link);
+    return new URL(parsed.pathname + parsed.hash, target.origin).href;
+  }
+  return link;
+}
+
+/** "Help Maya sign in again": a one-use link, shown to the admin to pass on. */
+export async function helpSignIn(id: string): Promise<HelpSignInResult> {
+  if (typeof id !== "string" || !personIdPattern.test(id)) {
+    return { ok: false, message: "Could not make a link for this person." };
+  }
+  await requireDashboardAccess(PEOPLE_PATH);
+  const target = await peopleInviteTarget();
+  if (target.kind === "unavailable") {
+    return {
+      ok: false,
+      message: "Set up an address another device can open in Remote access before making a link.",
+    };
+  }
+  const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, {});
+  if (response.status !== 201) {
+    return failure(response, "Could not make a link for this person. Try again.");
+  }
+  const made = signInHelpLink.safeParse(await response.json().catch(() => null));
+  if (!made.success) {
+    return { ok: false, message: "Could not show the link. Try again." };
+  }
+  return { ok: true, link: await shareableLink(target, made.data.link), expiresAt: made.data.expiresAt };
+}
+
 export async function createInvite(name: string): Promise<CreateInvitationResult> {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
@@ -115,14 +151,9 @@ export async function createInvite(name: string): Promise<CreateInvitationResult
   if (!invite.success) {
     return { ok: false, message: "Could not show the invitation. Try again." };
   }
-  const link = await toReferencePublicUrl(invite.data.link);
+  const link = await shareableLink(target, invite.data.link);
   if (target.kind === "desktop") {
-    const issued = new URL(link);
-    return {
-      ok: true,
-      link: new URL(issued.pathname + issued.hash, target.origin).href,
-      hasOutsideAddress: target.outside,
-    };
+    return { ok: true, link, hasOutsideAddress: target.outside };
   }
   return { ok: true, ...invite.data, link };
 }

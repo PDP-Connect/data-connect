@@ -26,6 +26,18 @@ import {
 	startPeopleWorld,
 } from "./helpers/people/world.ts";
 
+/**
+ * The console reads these answers through its own schemas and writes their sentences from them; both are checked
+ * on the real answers here. Loaded at run time: the console is its own package with its own type settings.
+ */
+interface ConsoleWords {
+	activitySentence: (event: unknown) => string;
+	signInHelpActivity: { parse: (body: unknown) => { events: unknown[] } };
+	signInHelpState: { parse: (body: unknown) => { notice: unknown } };
+}
+const CONSOLE_WORDS = new URL("../../apps/console/src/app/(console)/settings/sign-in-help/sign-in-help-words.ts", import.meta.url).href;
+let words: ConsoleWords;
+
 let world: PeopleWorld;
 let a: string;
 /** B's password changes as links are used. */
@@ -33,6 +45,7 @@ let bPassword = B_PASSWORD;
 let passwordTurn = 0;
 
 before(async () => {
+	words = (await import(CONSOLE_WORDS)) as ConsoleWords;
 	world = await startPeopleWorld({ appManagedPassword: true });
 	console.log(`people-sign-in-help: running on ${world.backend}`);
 	a = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
@@ -60,7 +73,7 @@ async function call(cookie: string, path: string, body?: Record<string, unknown>
 		redirect: "manual",
 	});
 	const text = await response.text();
-	let parsed: Record<string, unknown> | null = null;
+	let parsed: Record<string, unknown> | null;
 	try {
 		parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
 	} catch {
@@ -205,7 +218,8 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	const b3 = await signInB();
 	const b4 = await signInB();
 	for (const cookie of [b3, b4]) {
-		const notice = (await call(cookie, "/owner/sign-in-help")).body?.notice as { helperName: string; usedAt: number };
+		const state = words.signInHelpState.parse((await call(cookie, "/owner/sign-in-help")).body);
+		const notice = state.notice as { helperName: string; usedAt: number };
 		assert.equal(notice?.helperName, "Admin");
 		assert.ok(notice.usedAt >= now);
 	}
@@ -217,6 +231,12 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 
 	const forB = await activity(b4);
 	const forA = await activity(a);
+	const sentences = (cookie: string) =>
+		call(cookie, "/owner/sign-in-help/activity").then((answer) => words.signInHelpActivity.parse(answer.body).events.map(words.activitySentence));
+	assert.ok((await sentences(b4)).includes("Admin made a link for you to choose a new password."));
+	assert.ok((await sentences(b4)).includes("You chose a new password with Admin’s link. You were signed out everywhere."));
+	assert.ok((await sentences(a)).includes("You made a link for B to choose a new password."));
+	assert.ok((await sentences(a)).includes("B chose a new password with your link."));
 	for (const [events, role, otherName] of [[forB, "person", "Admin"], [forA, "helper", "B"]] as const) {
 		const kinds = events.filter((event) => event.role === role && event.otherName === otherName).map((event) => event.kind);
 		assert.ok(kinds.includes("issued") && kinds.includes("used"), `${role} sees the link made and used`);

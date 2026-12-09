@@ -10,6 +10,11 @@ import { CopyField } from "../(console)/components/copy-field.tsx";
 import { Field } from "../(console)/components/field.tsx";
 import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
+import {
+  JOIN_HELP_FAILED,
+  joinHelpDetail,
+  joinHelpLabel,
+} from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
 
 interface Invite {
   expiresAt: number | null;
@@ -25,7 +30,7 @@ type Screen =
   | { kind: "loading" }
   | { kind: "method"; invite: Invite }
   | { kind: "password"; invite: Invite }
-  | { kind: "recovery"; code: string; signedIn: boolean };
+  | { kind: "recovery"; code: string; signedIn: boolean; invitedBy: string };
 
 type ProviderChoice =
   | { kind: "loading" }
@@ -34,7 +39,7 @@ type ProviderChoice =
   | { kind: "available"; label: string; csrfToken: string };
 
 function postOwner(
-  path: "/owner/invite/preview" | "/owner/invite/accept" | "/owner/logout",
+  path: "/owner/invite/preview" | "/owner/invite/accept" | "/owner/logout" | "/owner/sign-in-help",
   body: object,
   signal?: AbortSignal
 ) {
@@ -111,6 +116,8 @@ export function InviteFlow() {
   const [problem, setProblem] = useState("");
   const [provider, setProvider] = useState<ProviderChoice>({ kind: "unavailable" });
   const providerRequest = useRef<AbortController | null>(null);
+  // Kept only until the recovery-code step, where turning on admin help asks for it (it is her password, just typed).
+  const chosenPassword = useRef("");
 
   useEffect(() => {
     const { hash, pathname, search } = window.location;
@@ -194,6 +201,7 @@ export function InviteFlow() {
     setBusy(true);
     setProblem("");
     const fields = new FormData(event.currentTarget);
+    const invitedBy = screen.kind === "password" ? screen.invite.invitedBy : "";
     try {
       const response = await postOwner("/owner/invite/accept", {
         token,
@@ -231,7 +239,9 @@ export function InviteFlow() {
         throw new Error("Invalid invite acceptance");
       }
       setToken("");
-      setScreen({ kind: "recovery", code: recoveryCode, signedIn });
+      const password = fields.get("password");
+      chosenPassword.current = typeof password === "string" ? password : "";
+      setScreen({ kind: "recovery", code: recoveryCode, signedIn, invitedBy });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
     } finally {
@@ -359,17 +369,62 @@ export function InviteFlow() {
         </TaskPage>
       );
     default:
-      return <SaveRecoveryCode code={screen.code} signedIn={screen.signedIn} />;
+      return (
+        <SaveRecoveryCode
+          code={screen.code}
+          invitedBy={screen.invitedBy}
+          password={chosenPassword}
+          signedIn={screen.signedIn}
+        />
+      );
   }
 }
 
-function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean }) {
+function SaveRecoveryCode({
+  code,
+  invitedBy,
+  password,
+  signedIn,
+}: {
+  code: string;
+  invitedBy: string;
+  password: { current: string };
+  signedIn: boolean;
+}) {
   const [saved, setSaved] = useState(false);
+  // Off unless she ticks it (DESIGN-DRAFT3 §B). Offered only while she is signed in as herself, with the password she just chose.
+  const [help, setHelp] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const offerHelp = signedIn && Boolean(invitedBy) && Boolean(password.current);
+
+  async function continueWithHelp() {
+    setBusy(true);
+    setProblem("");
+    try {
+      const response = await postOwner("/owner/sign-in-help", { on: true, currentPassword: password.current });
+      if (response.status !== 204) {
+        throw new Error("Admin help was not turned on");
+      }
+      password.current = "";
+      window.location.replace("/");
+    } catch {
+      setProblem(JOIN_HELP_FAILED);
+      setHelp(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <TaskPage
       intro="If you lose your password and have no device still signed in, you’ll need this code. This is the only time this code is shown."
       submit={
-        saved ? (
+        saved && help && offerHelp ? (
+          <Button disabled={busy} onClick={() => void continueWithHelp()}>
+            {busy ? "Saving…" : "Continue"}
+          </Button>
+        ) : saved ? (
           <Link
             className={buttonClass({ tone: "filled" })}
             href={signedIn ? "/" : "/owner/login"}
@@ -396,6 +451,14 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
           <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved
           it
         </label>
+        {offerHelp ? (
+          <label>
+            <input checked={help} onChange={(event) => setHelp(event.currentTarget.checked)} type="checkbox" />{" "}
+            {joinHelpLabel(invitedBy)}
+            <span className="rr-g-second"> {joinHelpDetail(invitedBy)}</span>
+          </label>
+        ) : null}
+        {problem ? <p role="alert">{problem}</p> : null}
       </div>
     </TaskPage>
   );
