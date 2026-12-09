@@ -25,6 +25,7 @@
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 /**
  * A storage target: a bare connector-id string, or an object carrying the
@@ -41,7 +42,7 @@ type StorageTarget =
   | null
   | undefined;
 
-export { nowIso } from "./utc-timestamp.ts";
+export { nowIso };
 
 let firstCopyClockForTest: ((emittedAt: string) => string) | null = null;
 
