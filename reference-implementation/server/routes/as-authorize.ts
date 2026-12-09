@@ -161,12 +161,16 @@ function serializeAuthorizeParams(query: Record<string, unknown>): Record<string
  * to, so the caller shows this server's own approval page. Nothing here
  * guesses an address.
  */
-function consentConsoleUrl(challenge: string): string | null {
-  const base = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
-  if (!base) {
+// The console answers at the address the request came through when the server names that address
+// for it (a held route's published address on a desktop), else at the configured one: the same
+// rule, `publicBase`, that writes the issuer. A fixed configured address sent a browser that signed
+// in through a Temporary address to this computer's loopback console.
+function consentConsoleUrl(challenge: string, publicBase: (configured: string) => string): string | null {
+  const configured = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
+  if (!configured) {
     return null;
   }
-  const url = new URL("/consent", base);
+  const url = new URL("/consent", publicBase(configured));
   url.searchParams.set("challenge", challenge);
   return url.toString();
 }
@@ -1813,7 +1817,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
             ownerSubjectId,
           },
         });
-        const consoleUrl = consentConsoleUrl(id);
+        const consoleUrl = consentConsoleUrl(id, (configured) => ctx.resolvePublicUrl(req, configured));
         if (consoleUrl) {
           return res.redirect(302, consoleUrl);
         }

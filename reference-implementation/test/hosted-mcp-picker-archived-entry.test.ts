@@ -258,7 +258,7 @@ onBothStores("a submitted choice of another person's or a non-archived paused da
   }
 });
 
-onBothStores("after recovery, archived entries of one service are told apart by what they saved; only those alike in every shown fact are withheld", async (postgresUrl) => {
+onBothStores("after recovery, all archived entries with saved records are offered even when their captions are identical", async (postgresUrl) => {
   const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -313,7 +313,11 @@ onBothStores("after recovery, archived entries of one service are told apart by 
     const rows = (await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id })).sources.filter((row) => row.connectorId === connectorId);
     const offered = rows.map((row) => String(row.connectionId));
     assert.ok(offered.includes(liveId), "the live data source is still offered");
-    assert.deepEqual(offered.filter((id) => [...twins, different].includes(id)), [different], `only the entry its count tells apart is offered (rows: ${JSON.stringify(rows)})`);
+    assert.deepEqual(offered.filter((id) => [...twins, different].includes(id)).sort(), [...twins, different].sort());
+    const [firstTwin, secondTwin] = twins.map((id) => mustExist(rows.find((row) => row.connectionId === id), id));
+    assert.ok(firstTwin && secondTwin);
+    assert.deepEqual([firstTwin.name, firstTwin.account], [secondTwin.name, secondTwin.account]);
+    assert.match(String(secondTwin.account), /^Saved from a data source that was removed\. 1 record, saved /u);
     const told = rows.find((row) => row.connectionId === different);
     assert.equal(told?.name, "Spotify", "named by its service; it had no account");
     assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2} \d{1,2}(, \d{4})?\.$/u, "its line says what it saved and when");

@@ -28,7 +28,7 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
-import { readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
+import { assertStoredAutoUpdateTimes, assertUnreadableDecisionKeepsSkip, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 
 type Manifest = Parameters<RegisterInstalledManifest>[0];
@@ -112,6 +112,18 @@ test("SQLite: holds and blocks with unreadable dates stay visible and can be cle
   }
 });
 
+test("SQLite: automatic-update display and decision times read as strict instants", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-decision-times-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    await assertStoredAutoUpdateTimes(createDbAutoUpdateStateStore(), "decision_times_sqlite");
+    await assertUnreadableDecisionKeepsSkip(createDbAutoUpdateStateStore(), "sqlite_unreadable_skip");
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("released pair: amazon 0.2.17 to 0.2.18 installs on its own through the production registration, and a failed first sync goes back and registers 0.2.17 again", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-pair-"));
   initDb(join(dir, "pdpp.sqlite"));
@@ -164,11 +176,17 @@ test("released pair: amazon 0.2.17 to 0.2.18 installs on its own through the pro
     catalog = [e2];
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
     assert.equal(await registeredVersion(), v2.version, "the registered manifest follows the install");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    syncs.push({ runId: "r1", sourceId: "src", startedAt: new Date().toISOString(), status: "failed" });
+    const pending = await service.autoUpdateState!.read(id);
+    const first = pending.state.phase;
+    assert.ok(first);
+    assert.equal(await service.autoUpdateState!.compareAndWrite(id, pending.version, {
+      ...pending.state, phase: { ...first, updatedAt: "2026-02-30T09:00:00Z" },
+    }), true);
+    syncs.push({ runId: "r1", sourceId: "src", startedAt: first.since, status: "failed" });
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
     assert.equal(await registeredVersion(), v1.version, "the older manifest is registered again");
     assert.equal((await service.status())[0]?.digest, e1.digest);
+    assert.equal((await service.autoUpdateState!.connector(id)).phase?.updatedAt, null, "rollback does not invent the update date");
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
