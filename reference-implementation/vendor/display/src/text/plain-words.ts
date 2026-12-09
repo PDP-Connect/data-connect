@@ -64,3 +64,12 @@ const nameCollator = new Intl.Collator("en", { numeric: true, sensitivity: "acce
 export function compareNames(left: string, right: string): number {
   return nameCollator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0);
 }
+
+/** Like `joinList`, but without the comma before the last conjunction ("A, B and C") where the language puts one. */
+export function joinListWithoutSerialComma(items: readonly string[], language: string): string {
+  const parts = new Intl.ListFormat(language, { type: "conjunction" }).formatToParts(
+    items.filter(item => item.trim() !== ""),
+  );
+  const lastSeparator = parts.findLastIndex(part => part.type === "literal");
+  return parts.map((part, index) => index === lastSeparator ? part.value.replace(/^,(?=\s)/u, "") : part.value).join("");
+}
