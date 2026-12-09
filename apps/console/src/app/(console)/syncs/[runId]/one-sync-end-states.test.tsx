@@ -116,6 +116,17 @@ test("a failed sync keeps the records it saved, as its own line beside the cause
   assert.doesNotMatch(none.body, /Nothing to copy|Copied/, "a failed sync that saved none makes no claim about the source");
 });
 
+test("a failed sync that saved records of a kind needing the person still shows every saved count", async () => {
+  const page = await render({
+    outcome: "failed", trigger: "scheduled", id: "run-9", evidence: { reason: "session_expired", error: null, connector_error: null },
+    kinds: [{ kind: "orders", count: 60 }, { kind: "photos", count: 40 }], total: 100, retryHref: "/data-sources/northwind",
+    missing: [{ name: "Photos", stream: "photos", canRetry: true, reason: "Northwind asked for a new sign-in." }],
+    currentSource: { lastRunId: "run-9", latestGapClasses: [{ stream: "photos", kind: "needs_person" }] },
+  });
+  assert.match(page.body, /\b60\b/, `the saved count of the kind that copied is shown: ${page.body}`);
+  assert.match(page.body, /\b40\b/, `the saved count of the kind that needs the person is shown: ${page.body}`);
+});
+
 test("the source's present line adds what happens next without saying the cause again, and is not dropped for sharing it", async () => {
   const { resolveSyncCause } = await import("../../lib/sync-cause.ts");
   const cause = resolveSyncCause({ reason: "session_expired", error: null, connector_error: null } as never, "Northwind").sentence;
