@@ -302,7 +302,7 @@ export const peopleScenes = [
       signedOut: true,
       // No sign-in service is set up in this world, so Continue goes straight to the password step.
       actions: [{ role: "button", name: "Continue" }],
-      expect: "Your name and password",
+      expect: "Set a password",
     }],
   }),
   defineScene({
