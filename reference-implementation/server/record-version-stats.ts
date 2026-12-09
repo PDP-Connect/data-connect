@@ -24,7 +24,6 @@ import {
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import { listRetainedSizeStreams } from "./retained-size-read-model.ts";
 import {
   type CompactionClass,
   classifyVersionDisposition,
@@ -783,7 +782,7 @@ export async function buildRecordVersionStatsEnvelope(
   } = {},
   {
     connectorInstanceStore = null,
-    listStreams = listRetainedSizeStreams,
+    listStreams,
     listGroundTruthStreams,
     listGroundTruthForKeys,
     getProjection,
@@ -791,7 +790,8 @@ export async function buildRecordVersionStatsEnvelope(
   }: {
     // biome-ignore lint/suspicious/noExplicitAny: injected connector-instance store is a duck-typed external dependency.
     connectorInstanceStore?: any;
-    listStreams?: (params?: StreamFilter) => Row[] | Promise<Row[]>;
+    /** The caller's own retained-size streams. Required: no default may reach install-wide rows. */
+    listStreams: (params?: StreamFilter) => Row[] | Promise<Row[]>;
     listGroundTruthStreams?: (params?: StreamFilter) => Row[] | Promise<Row[]>;
     listGroundTruthForKeys?: (params?: { keys?: StreamKey[] }) => Row[] | Promise<Row[]>;
     /** The caller's own retained-size totals. Required: no default may reach install-wide rows. */

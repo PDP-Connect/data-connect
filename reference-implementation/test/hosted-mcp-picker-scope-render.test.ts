@@ -20,6 +20,7 @@
  * get all of it — is unchanged.
  */
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
@@ -39,6 +40,8 @@ import {
   listHostedMcpPickerRows,
   renderHostedMcpSourceSelection,
 } from "../server/routes/as-consent-ui-helpers.ts";
+
+const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const ui: ConsentUiRenderer = {
   escapeHtml,
@@ -111,7 +114,7 @@ function makeCaps(): ConsentPickerCapabilities {
 }
 
 function renderPicker(): Promise<string> {
-  return renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", makeCaps(), ui, {});
+  return renderHostedMcpSourceSelection(OWNER, AUTHORIZE_QUERY, "csrf-token", "PDPP", makeCaps(), ui, {});
 }
 
 test("consent preserves shipped stream display labels, scope details, and field descriptions", async () => {
@@ -126,8 +129,8 @@ test("consent preserves shipped stream display labels, scope details, and field 
       }>;
     };
     const caps = { ...makeCaps(), getConnectorManifest: async () => manifest };
-    const rows = await listHostedMcpPickerRows(caps, "owner_local");
-    const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
+    const rows = await listHostedMcpPickerRows(caps, OWNER);
+    const model = await buildHostedMcpConsentChallengeModel("challenge", OWNER, caps, ui, null);
     for (const declaration of manifest.streams) {
       const stream = model.sources[0]?.streams.find((candidate) => candidate.name === declaration.name);
       assert.ok(stream, `${entry.file}: ${declaration.name}`);
@@ -160,7 +163,7 @@ test("consent falls back honestly when display metadata is absent or blank", asy
     ...MANIFEST,
     streams: MANIFEST.streams.map((stream) => ({ ...stream, display: { label: "  ", detail: " " } })),
   });
-  const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
+  const model = await buildHostedMcpConsentChallengeModel("challenge", OWNER, caps, ui, null);
   const stream = model.sources[0]?.streams[0];
   assert.equal(stream?.label, "Your conversations");
   assert.equal(stream?.sentence, "Your conversations");
@@ -183,7 +186,7 @@ test("consent uses JSON Schema field titles without changing field identifiers",
       },
     }],
   });
-  const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
+  const model = await buildHostedMcpConsentChallengeModel("challenge", OWNER, caps, ui, null);
   assert.deepEqual(model.sources[0]?.streams[0]?.fields, [
     { description: "Who wrote this message.", label: "Author", name: "author_id", required: false },
     { name: "empty_title", required: false },

@@ -1,11 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { unverifiedAppWarning } from "@pdpp/display";
 import { resolveOperatorTrustConfig } from "../server/client-trust-registry.ts";
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
 import { buildConsentClientDisplay, renderPendingGrantConsentHtml, renderHostedMcpSourceSelection, renderSingleConsentIdentity, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
+
+const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 const ui: ConsentUiRenderer = {
   escapeHtml, renderKeyValueList,
   renderActionRow: () => "", renderHostedDocument: ({ body }) => body,
@@ -46,7 +49,7 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
   test(`production approval screens render ${verified ? "the verified domain" : "one unverified app warning"}`, async () => {
     const pending = { returnHost: "client.example", request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
     const single = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-    const picker = await renderHostedMcpSourceSelection("owner", {}, "csrf", "DataConnect", {
+    const picker = await renderHostedMcpSourceSelection(OWNER, {}, "csrf", "DataConnect", {
       listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [],
     } as never, ui, { client });
     for (const html of [single, picker]) {

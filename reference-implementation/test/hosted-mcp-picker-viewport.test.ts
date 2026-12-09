@@ -15,6 +15,7 @@
  * browser test beside it does (`patchright install chromium`).
  */
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -47,6 +48,8 @@ import {
   type ConsentUiRenderer,
   renderHostedMcpSourceSelection,
 } from "../server/routes/as-consent-ui-helpers.ts";
+
+const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("patchright") as typeof import("patchright");
@@ -120,7 +123,7 @@ const PINNED_MAX_HEIGHT = 132;
 let browser: Browser;
 let html = "";
 before(async () => {
-  const page = await renderHostedMcpSourceSelection("owner_local", QUERY, "csrf-token", "DataConnect", caps, ui, {
+  const page = await renderHostedMcpSourceSelection(OWNER, QUERY, "csrf-token", "DataConnect", caps, ui, {
     client: { client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
     registeredRedirectUris: [QUERY.redirect_uri],
   });

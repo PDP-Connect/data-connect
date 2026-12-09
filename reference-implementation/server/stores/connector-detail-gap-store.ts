@@ -192,6 +192,12 @@ import { DEFAULT_QUARANTINE_POLICY } from "../../runtime/recovery-quarantine.ts"
 import { getDb } from "../db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
 import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   postgresQuery,
@@ -994,6 +1000,271 @@ function normalizePendingGapScope(
   };
 }
 
+/** Options of the pending-gap listing; both backends and both entry points take the same shape. */
+export interface PendingGapListOptions {
+  connectorId: string;
+  grantId?: string | null;
+  streams?: string[] | null;
+  limit?: number;
+  now?: string;
+  connectorInstanceId?: string | null;
+  /** Read-only inspection: also list explicit-false (permanent) rows. Never feeds a claim. */
+  includeNonRetryable?: boolean;
+}
+
+/** Narrows a read to one person's connections; `null` is the unscoped read. */
+type SqliteOwnerFilter = ReturnType<typeof sqlitePersonConnectionFilter>;
+/** The PostgreSQL form: it takes the `$n` that will hold the person id, because each statement numbers its own. */
+type PostgresOwnerFilter = (parameterIndex: number) => ReturnType<typeof postgresPersonConnectionFilter>;
+
+function readPendingGapsSqlite(options: PendingGapListOptions, owner: SqliteOwnerFilter | null): DetailGap[] {
+  const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
+  const scope = normalizePendingGapScope(options, connectorId, grantId, streams, limit, now);
+  const streamPlaceholders = optionalSqlPlaceholders(scope.streamList);
+  // REVIEWED-DYNAMIC: bounded pending-gap recovery selection over the
+  // store-owned table. The order rotates with age: newer zero-attempt
+  // work stays near the front, but older eligible rows gain priority over
+  // time so a steady stream of fresh work cannot starve already-waiting
+  // gaps. `next_attempt_after` still gates eligibility before the order
+  // applies.
+  const rows = [
+    ...iterateDynamicSqlAcknowledged<DetailGapRow>(
+      `
+        SELECT * FROM connector_detail_gaps
+        WHERE connector_instance_id = ?
+          ${owner ? `AND ${owner.sql}` : ""}
+          AND connector_id = ?
+          AND (? IS NULL OR grant_id = ?)
+          AND status = 'pending'
+          AND (? = 1 OR retryable IS NULL OR retryable <> 0)
+          AND (next_attempt_after IS NULL OR next_attempt_after <= ? OR retryable = 0)
+          ${streamPlaceholders ? `AND stream IN (${streamPlaceholders})` : ""}
+        ORDER BY ${pendingGapOrderBySql(false)}
+        LIMIT ?
+      `,
+      [
+        scope.connectorInstanceId,
+        ...(owner?.binds ?? []),
+        scope.connectorId,
+        scope.grantId,
+        scope.grantId,
+        scope.includeNonRetryable ? 1 : 0,
+        scope.eligibleAt,
+        ...(scope.streamList ?? []),
+        scope.eligibleAt,
+        scope.limit,
+      ]
+    ),
+  ];
+  return rows.map((row) => rowToGap(row) as DetailGap);
+}
+
+async function readPendingGapsPostgres(
+  options: PendingGapListOptions,
+  ownerAt: PostgresOwnerFilter | null
+): Promise<DetailGap[]> {
+  const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
+  const connectorInstanceId =
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+    nonEmptyString(options?.connectorInstanceId) || defaultConnectorInstanceId(connectorId);
+  const eligibleAt = nonEmptyString(now) || nowIso();
+  const owner = ownerAt ? ownerAt(8) : null;
+  const result = await postgresQuery<DetailGapRow>(
+    `
+        SELECT * FROM connector_detail_gaps
+        WHERE connector_instance_id = $1
+          ${owner ? `AND ${owner.sql}` : ""}
+          AND connector_id = $2
+          AND ($3::text IS NULL OR grant_id = $3)
+          AND status = 'pending'
+          AND ($7::boolean OR retryable IS NULL OR retryable <> 0)
+          AND (next_attempt_after IS NULL OR next_attempt_after <= $4 OR retryable = 0)
+          AND ($5::text[] IS NULL OR stream = ANY($5::text[]))
+        ORDER BY ${pendingGapOrderBySql(true)}
+        LIMIT $6
+      `,
+    [
+      connectorInstanceId,
+      connectorId,
+      grantId,
+      eligibleAt,
+      Array.isArray(streams) && streams.length ? streams : null,
+      Math.max(1, Math.min(limit, 500)),
+      options.includeNonRetryable === true,
+      ...(owner ? [owner.param] : []),
+    ]
+  );
+  return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+}
+
+type GapCountByStreamOptions = { status: string; connectorInstanceId?: string | null };
+type GapCountOptions = { status: string; reasons?: string[] | null; connectorInstanceId?: string | null };
+type TerminalGapListOptions = { connectorInstanceId?: string | null; limit?: number };
+
+function readGapCountsByStreamSqlite(
+  connectorId: string,
+  { status, connectorInstanceId = null }: GapCountByStreamOptions,
+  owner: SqliteOwnerFilter | null
+): CountByStream[] {
+  if (!VALID_STATUSES.has(status)) {
+    throw new Error(`Unsupported connector detail gap status: ${status}`);
+  }
+  const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
+  // REVIEWED-DYNAMIC: bounded grouped count-by-status aggregate over the
+  // store-owned detail-gap table; only stream names and counts are returned.
+  const rows = [
+    ...iterateDynamicSqlAcknowledged<{ stream: string; gap_count: number }>(
+      `
+        SELECT stream, COUNT(*) AS gap_count FROM connector_detail_gaps
+        WHERE connector_id = ?
+          AND status = ?
+          AND (? IS NULL OR connector_instance_id = ?)
+          ${owner ? `AND ${owner.sql}` : ""}
+        GROUP BY stream
+        ORDER BY stream
+      `,
+      [connectorId, status, scopedConnectorInstanceId, scopedConnectorInstanceId, ...(owner?.binds ?? [])]
+    ),
+  ];
+  return rows.map((row) => ({ count: coerceCount(row.gap_count ?? 0), stream: row.stream }));
+}
+
+async function readGapCountsByStreamPostgres(
+  connectorId: string,
+  { status, connectorInstanceId = null }: GapCountByStreamOptions,
+  ownerAt: PostgresOwnerFilter | null
+): Promise<CountByStream[]> {
+  if (!VALID_STATUSES.has(status)) {
+    throw new Error(`Unsupported connector detail gap status: ${status}`);
+  }
+  const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
+  const owner = ownerAt ? ownerAt(4) : null;
+  const result = await postgresQuery(
+    `
+        SELECT stream, COUNT(*) AS gap_count FROM connector_detail_gaps
+        WHERE connector_id = $1
+          AND status = $2
+          AND ($3::text IS NULL OR connector_instance_id = $3)
+          ${owner ? `AND ${owner.sql}` : ""}
+        GROUP BY stream
+        ORDER BY stream
+      `,
+    [connectorId, status, scopedConnectorInstanceId, ...(owner ? [owner.param] : [])]
+  );
+  return (result.rows as { stream: string; gap_count: number }[]).map((row) => ({
+    count: coerceCount(row.gap_count ?? 0),
+    stream: row.stream,
+  }));
+}
+
+function readGapCountSqlite(
+  connectorId: string,
+  { status, reasons = null, connectorInstanceId = null }: GapCountOptions,
+  owner: SqliteOwnerFilter | null
+): number {
+  assertValidGapStatus(status);
+  const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
+  const reasonScope = normalizeReasonScope(reasons);
+  const reasonPlaceholders = optionalSqlPlaceholders(reasonScope);
+  // REVIEWED-DYNAMIC: bounded reason-scoped count-by-status aggregate over
+  // the store-owned detail-gap table; only a scalar count is returned.
+  const row = firstSqliteRow(
+    `
+        SELECT COUNT(*) AS gap_count FROM connector_detail_gaps
+        WHERE connector_id = ?
+          AND status = ?
+          AND (? IS NULL OR connector_instance_id = ?)
+          ${owner ? `AND ${owner.sql}` : ""}
+          ${reasonScope ? `AND reason IN (${reasonPlaceholders})` : ""}
+      `,
+    [
+      connectorId,
+      status,
+      scopedConnectorInstanceId,
+      scopedConnectorInstanceId,
+      ...(owner?.binds ?? []),
+      ...(reasonScope ?? []),
+    ]
+  );
+  return coerceCount((row as unknown as { gap_count?: number } | null)?.gap_count ?? 0);
+}
+
+async function readGapCountPostgres(
+  connectorId: string,
+  { status, reasons = null, connectorInstanceId = null }: GapCountOptions,
+  ownerAt: PostgresOwnerFilter | null
+): Promise<number> {
+  assertValidGapStatus(status);
+  const reasonScope = normalizeReasonScope(reasons);
+  const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
+  const owner = ownerAt ? ownerAt(5) : null;
+  // `$3::text[]` is `NULL` when no reason scope is given, so the predicate
+  // counts every reason; otherwise it restricts to the supplied reasons.
+  const result = await postgresQuery(
+    `
+        SELECT COUNT(*) AS gap_count FROM connector_detail_gaps
+        WHERE connector_id = $1
+          AND status = $2
+          AND ($3::text[] IS NULL OR reason = ANY($3::text[]))
+          AND ($4::text IS NULL OR connector_instance_id = $4)
+          ${owner ? `AND ${owner.sql}` : ""}
+      `,
+    [connectorId, status, reasonScope, scopedConnectorInstanceId, ...(owner ? [owner.param] : [])]
+  );
+  return coerceCount(result.rows[0]?.gap_count ?? 0);
+}
+
+function readTerminalGapsSqlite(
+  connectorId: string,
+  options: TerminalGapListOptions,
+  owner: SqliteOwnerFilter | null
+): DetailGap[] {
+  const scopedConnectorInstanceId = nonEmptyString(options.connectorInstanceId);
+  const limit = Math.max(1, Math.min(Math.floor(Number(options.limit) || 500), 1000));
+  // REVIEWED-DYNAMIC: bounded status='terminal' read over the store-owned
+  // detail-gap table, scoped to one connector (and optionally one
+  // instance). Feeds the unfillable-proof classifier only — no
+  // lease/CAS semantics, read-only.
+  const rows = [
+    ...iterateDynamicSqlAcknowledged<DetailGapRow>(
+      `
+        SELECT * FROM connector_detail_gaps
+        WHERE connector_id = ?
+          AND status = 'terminal'
+          AND (? IS NULL OR connector_instance_id = ?)
+          ${owner ? `AND ${owner.sql}` : ""}
+        ORDER BY stream, gap_id
+        LIMIT ?
+      `,
+      [connectorId, scopedConnectorInstanceId, scopedConnectorInstanceId, ...(owner?.binds ?? []), limit]
+    ),
+  ];
+  return rows.map((row) => rowToGap(row) as DetailGap);
+}
+
+async function readTerminalGapsPostgres(
+  connectorId: string,
+  options: TerminalGapListOptions,
+  ownerAt: PostgresOwnerFilter | null
+): Promise<DetailGap[]> {
+  const scopedConnectorInstanceId = nonEmptyString(options.connectorInstanceId);
+  const limit = Math.max(1, Math.min(Math.floor(Number(options.limit) || 500), 1000));
+  const owner = ownerAt ? ownerAt(4) : null;
+  const result = await postgresQuery<DetailGapRow>(
+    `
+        SELECT * FROM connector_detail_gaps
+        WHERE connector_id = $1
+          AND status = 'terminal'
+          AND ($2::text IS NULL OR connector_instance_id = $2)
+          ${owner ? `AND ${owner.sql}` : ""}
+        ORDER BY stream, gap_id
+        LIMIT $3
+      `,
+    [connectorId, scopedConnectorInstanceId, limit, ...(owner ? [owner.param] : [])]
+  );
+  return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+}
+
 function normalizeGapStatusMutation(gapId: string, status: string, options: MarkGapStatusOptions): GapStatusMutation {
   assertValidGapStatus(status);
   const now = gapInstantOrNow(options.now);
@@ -1606,34 +1877,18 @@ export function createSqliteConnectorDetailGapStore() {
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async countGapsByStatusByStreamForConnector(
       connectorId: string,
-      {
-        status,
-        connectorInstanceId = null,
-      }: {
-        status: string;
-        connectorInstanceId?: string | null;
-      }
+      options: GapCountByStreamOptions
     ): Promise<CountByStream[]> {
-      if (!VALID_STATUSES.has(status)) {
-        throw new Error(`Unsupported connector detail gap status: ${status}`);
-      }
-      const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
-      // REVIEWED-DYNAMIC: bounded grouped count-by-status aggregate over the
-      // store-owned detail-gap table; only stream names and counts are returned.
-      const rows = [
-        ...iterateDynamicSqlAcknowledged<{ stream: string; gap_count: number }>(
-          `
-        SELECT stream, COUNT(*) AS gap_count FROM connector_detail_gaps
-        WHERE connector_id = ?
-          AND status = ?
-          AND (? IS NULL OR connector_instance_id = ?)
-        GROUP BY stream
-        ORDER BY stream
-      `,
-          [connectorId, status, scopedConnectorInstanceId, scopedConnectorInstanceId]
-        ),
-      ];
-      return rows.map((row) => ({ count: coerceCount(row.gap_count ?? 0), stream: row.stream }));
+      return readGapCountsByStreamSqlite(connectorId, options, null);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async countGapsByStatusByStreamForPerson(
+      person: PersonScope,
+      connectorId: string,
+      options: GapCountByStreamOptions
+    ): Promise<CountByStream[]> {
+      return readGapCountsByStreamSqlite(connectorId, options, sqlitePersonConnectionFilter(requirePersonScope(person)));
     },
 
     countGapsByStatusByStreamForConnectorInstanceIds(
@@ -1659,35 +1914,17 @@ export function createSqliteConnectorDetailGapStore() {
     // the same connector-wide + reason scope the `pending` projection reads.
     // Throws on a malformed count so the caller can keep `recovered` `null`.
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async countGapsByStatusForConnector(
+    async countGapsByStatusForConnector(connectorId: string, options: GapCountOptions): Promise<number> {
+      return readGapCountSqlite(connectorId, options, null);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async countGapsByStatusForPerson(
+      person: PersonScope,
       connectorId: string,
-      {
-        status,
-        reasons = null,
-        connectorInstanceId = null,
-      }: {
-        status: string;
-        reasons?: string[] | null;
-        connectorInstanceId?: string | null;
-      }
+      options: GapCountOptions
     ): Promise<number> {
-      assertValidGapStatus(status);
-      const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
-      const reasonScope = normalizeReasonScope(reasons);
-      const reasonPlaceholders = optionalSqlPlaceholders(reasonScope);
-      // REVIEWED-DYNAMIC: bounded reason-scoped count-by-status aggregate over
-      // the store-owned detail-gap table; only a scalar count is returned.
-      const row = firstSqliteRow(
-        `
-        SELECT COUNT(*) AS gap_count FROM connector_detail_gaps
-        WHERE connector_id = ?
-          AND status = ?
-          AND (? IS NULL OR connector_instance_id = ?)
-          ${reasonScope ? `AND reason IN (${reasonPlaceholders})` : ""}
-      `,
-        [connectorId, status, scopedConnectorInstanceId, scopedConnectorInstanceId, ...(reasonScope ?? [])]
-      );
-      return coerceCount((row as unknown as { gap_count?: number } | null)?.gap_count ?? 0);
+      return readGapCountSqlite(connectorId, options, sqlitePersonConnectionFilter(requirePersonScope(person)));
     },
 
     countGapsByStatusForConnectorInstanceIds(
@@ -1726,55 +1963,17 @@ export function createSqliteConnectorDetailGapStore() {
     },
 
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async listPendingGaps(
-      options: {
-        connectorId: string;
-        grantId?: string | null;
-        streams?: string[] | null;
-        limit?: number;
-        now?: string;
-        connectorInstanceId?: string | null;
-        /** Read-only inspection: also list explicit-false (permanent) rows. Never feeds a claim. */
-        includeNonRetryable?: boolean;
-      } = { connectorId: "" }
+    async listPendingGaps(options: PendingGapListOptions = { connectorId: "" }): Promise<DetailGap[]> {
+      return readPendingGapsSqlite(options, null);
+    },
+
+    /** The same read for one person's request path: a connection another person owns lists nothing. */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async listPendingGapsForPerson(
+      person: PersonScope,
+      options: PendingGapListOptions = { connectorId: "" }
     ): Promise<DetailGap[]> {
-      const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
-      const scope = normalizePendingGapScope(options, connectorId, grantId, streams, limit, now);
-      const streamPlaceholders = optionalSqlPlaceholders(scope.streamList);
-      // REVIEWED-DYNAMIC: bounded pending-gap recovery selection over the
-      // store-owned table. The order rotates with age: newer zero-attempt
-      // work stays near the front, but older eligible rows gain priority over
-      // time so a steady stream of fresh work cannot starve already-waiting
-      // gaps. `next_attempt_after` still gates eligibility before the order
-      // applies.
-      const rows = [
-        ...iterateDynamicSqlAcknowledged<DetailGapRow>(
-          `
-        SELECT * FROM connector_detail_gaps
-        WHERE connector_instance_id = ?
-          AND connector_id = ?
-          AND (? IS NULL OR grant_id = ?)
-          AND status = 'pending'
-          AND (? = 1 OR retryable IS NULL OR retryable <> 0)
-          AND (next_attempt_after IS NULL OR next_attempt_after <= ? OR retryable = 0)
-          ${streamPlaceholders ? `AND stream IN (${streamPlaceholders})` : ""}
-        ORDER BY ${pendingGapOrderBySql(false)}
-        LIMIT ?
-      `,
-          [
-            scope.connectorInstanceId,
-            scope.connectorId,
-            scope.grantId,
-            scope.grantId,
-            scope.includeNonRetryable ? 1 : 0,
-            scope.eligibleAt,
-            ...(scope.streamList ?? []),
-            scope.eligibleAt,
-            scope.limit,
-          ]
-        ),
-      ];
-      return rows.map((row) => rowToGap(row) as DetailGap);
+      return readPendingGapsSqlite(options, sqlitePersonConnectionFilter(requirePersonScope(person)));
     },
 
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
@@ -1786,6 +1985,32 @@ export function createSqliteConnectorDetailGapStore() {
       const query = scopedInstance ? SQLITE_LATEST_PENDING_REASON_SCOPED : SQLITE_LATEST_PENDING_REASON;
       // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
       return [...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(query.sql, query.bind(connectorId, scopedInstance))];
+    },
+
+    // The same read for one exact connection and one person: a connection
+    // another person owns reads as having no pending gaps.
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async latestPendingGapReasonsForPerson(
+      person: PersonScope,
+      connectorId: string,
+      { connectorInstanceId }: { connectorInstanceId: string }
+    ): Promise<LatestPendingGapReason[]> {
+      const owner = sqlitePersonConnectionFilter(requirePersonScope(person));
+      const visible = firstSqliteRow(
+        `SELECT 1 AS visible FROM (SELECT ? AS connector_instance_id) WHERE ${owner.sql}`,
+        [connectorInstanceId, ...owner.binds]
+      );
+      if (!visible) {
+        return [];
+      }
+      const query = SQLITE_LATEST_PENDING_REASON_SCOPED;
+      // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
+      return [
+        ...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(
+          query.sql,
+          query.bind(connectorId, connectorInstanceId)
+        ),
+      ];
     },
 
     // Page-scoped summary evidence. Each map is keyed only by the durable
@@ -1889,28 +2114,18 @@ export function createSqliteConnectorDetailGapStore() {
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async listTerminalGapsForConnector(
       connectorId: string,
-      options: { connectorInstanceId?: string | null; limit?: number } = {}
+      options: TerminalGapListOptions = {}
     ): Promise<DetailGap[]> {
-      const scopedConnectorInstanceId = nonEmptyString(options.connectorInstanceId);
-      const limit = Math.max(1, Math.min(Math.floor(Number(options.limit) || 500), 1000));
-      // REVIEWED-DYNAMIC: bounded status='terminal' read over the store-owned
-      // detail-gap table, scoped to one connector (and optionally one
-      // instance). Feeds the unfillable-proof classifier only — no
-      // lease/CAS semantics, read-only.
-      const rows = [
-        ...iterateDynamicSqlAcknowledged<DetailGapRow>(
-          `
-        SELECT * FROM connector_detail_gaps
-        WHERE connector_id = ?
-          AND status = 'terminal'
-          AND (? IS NULL OR connector_instance_id = ?)
-        ORDER BY stream, gap_id
-        LIMIT ?
-      `,
-          [connectorId, scopedConnectorInstanceId, scopedConnectorInstanceId, limit]
-        ),
-      ];
-      return rows.map((row) => rowToGap(row) as DetailGap);
+      return readTerminalGapsSqlite(connectorId, options, null);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async listTerminalGapsForPerson(
+      person: PersonScope,
+      connectorId: string,
+      options: TerminalGapListOptions = {}
+    ): Promise<DetailGap[]> {
+      return readTerminalGapsSqlite(connectorId, options, sqlitePersonConnectionFilter(requirePersonScope(person)));
     },
 
     // Quarantine is decided from a prior row snapshot. Keep that decision's status
@@ -2374,33 +2589,18 @@ export function createPostgresConnectorDetailGapStore() {
 
     async countGapsByStatusByStreamForConnector(
       connectorId: string,
-      {
-        status,
-        connectorInstanceId = null,
-      }: {
-        status: string;
-        connectorInstanceId?: string | null;
-      }
+      options: GapCountByStreamOptions
     ): Promise<CountByStream[]> {
-      if (!VALID_STATUSES.has(status)) {
-        throw new Error(`Unsupported connector detail gap status: ${status}`);
-      }
-      const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
-      const result = await postgresQuery(
-        `
-        SELECT stream, COUNT(*) AS gap_count FROM connector_detail_gaps
-        WHERE connector_id = $1
-          AND status = $2
-          AND ($3::text IS NULL OR connector_instance_id = $3)
-        GROUP BY stream
-        ORDER BY stream
-      `,
-        [connectorId, status, scopedConnectorInstanceId]
-      );
-      return (result.rows as { stream: string; gap_count: number }[]).map((row) => ({
-        count: coerceCount(row.gap_count ?? 0),
-        stream: row.stream,
-      }));
+      return readGapCountsByStreamPostgres(connectorId, options, null);
+    },
+
+    async countGapsByStatusByStreamForPerson(
+      person: PersonScope,
+      connectorId: string,
+      options: GapCountByStreamOptions
+    ): Promise<CountByStream[]> {
+      const scope = requirePersonScope(person);
+      return readGapCountsByStreamPostgres(connectorId, options, (index) => postgresPersonConnectionFilter(scope, index));
     },
 
     async countGapsByStatusByStreamForConnectorInstanceIds(
@@ -2427,36 +2627,17 @@ export function createPostgresConnectorDetailGapStore() {
       return result;
     },
 
-    async countGapsByStatusForConnector(
+    async countGapsByStatusForConnector(connectorId: string, options: GapCountOptions): Promise<number> {
+      return readGapCountPostgres(connectorId, options, null);
+    },
+
+    async countGapsByStatusForPerson(
+      person: PersonScope,
       connectorId: string,
-      {
-        status,
-        reasons = null,
-        connectorInstanceId = null,
-      }: {
-        status: string;
-        reasons?: string[] | null;
-        connectorInstanceId?: string | null;
-      }
+      options: GapCountOptions
     ): Promise<number> {
-      assertValidGapStatus(status);
-      const reasonScope = normalizeReasonScope(reasons);
-      const scopedConnectorInstanceId = nonEmptyString(connectorInstanceId);
-      // Bounded reason-scoped count-by-status aggregate (Postgres analogue of
-      // the SQLite path). `$3::text[]` is `NULL` when no reason scope is given,
-      // so the predicate counts every reason; otherwise it restricts to the
-      // supplied source-pressure reasons. Only a scalar count is returned.
-      const result = await postgresQuery(
-        `
-        SELECT COUNT(*) AS gap_count FROM connector_detail_gaps
-        WHERE connector_id = $1
-          AND status = $2
-          AND ($3::text[] IS NULL OR reason = ANY($3::text[]))
-          AND ($4::text IS NULL OR connector_instance_id = $4)
-      `,
-        [connectorId, status, reasonScope, scopedConnectorInstanceId]
-      );
-      return coerceCount(result.rows[0]?.gap_count ?? 0);
+      const scope = requirePersonScope(person);
+      return readGapCountPostgres(connectorId, options, (index) => postgresPersonConnectionFilter(scope, index));
     },
 
     async countGapsByStatusForConnectorInstanceIds(
@@ -2492,47 +2673,17 @@ export function createPostgresConnectorDetailGapStore() {
       return result.rows[0] ? rowToGap(result.rows[0]) : null;
     },
 
-    async listPendingGaps(
-      options: {
-        connectorId: string;
-        grantId?: string | null;
-        streams?: string[] | null;
-        limit?: number;
-        now?: string;
-        connectorInstanceId?: string | null;
-        /** Read-only inspection: also list explicit-false (permanent) rows. Never feeds a claim. */
-        includeNonRetryable?: boolean;
-      } = { connectorId: "" }
+    async listPendingGaps(options: PendingGapListOptions = { connectorId: "" }): Promise<DetailGap[]> {
+      return readPendingGapsPostgres(options, null);
+    },
+
+    /** The same read for one person's request path: a connection another person owns lists nothing. */
+    async listPendingGapsForPerson(
+      person: PersonScope,
+      options: PendingGapListOptions = { connectorId: "" }
     ): Promise<DetailGap[]> {
-      const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
-      const connectorInstanceId =
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        nonEmptyString(options?.connectorInstanceId) || defaultConnectorInstanceId(connectorId);
-      const eligibleAt = nonEmptyString(now) || nowIso();
-      const result = await postgresQuery<DetailGapRow>(
-        `
-        SELECT * FROM connector_detail_gaps
-        WHERE connector_instance_id = $1
-          AND connector_id = $2
-          AND ($3::text IS NULL OR grant_id = $3)
-          AND status = 'pending'
-          AND ($7::boolean OR retryable IS NULL OR retryable <> 0)
-          AND (next_attempt_after IS NULL OR next_attempt_after <= $4 OR retryable = 0)
-          AND ($5::text[] IS NULL OR stream = ANY($5::text[]))
-        ORDER BY ${pendingGapOrderBySql(true)}
-        LIMIT $6
-      `,
-        [
-          connectorInstanceId,
-          connectorId,
-          grantId,
-          eligibleAt,
-          Array.isArray(streams) && streams.length ? streams : null,
-          Math.max(1, Math.min(limit, 500)),
-          options.includeNonRetryable === true,
-        ]
-      );
-      return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+      const scope = requirePersonScope(person);
+      return readPendingGapsPostgres(options, (index) => postgresPersonConnectionFilter(scope, index));
     },
 
     async latestPendingGapReasonsByStream(
@@ -2544,6 +2695,28 @@ export function createPostgresConnectorDetailGapStore() {
         scopedInstance ? POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL : POSTGRES_LATEST_PENDING_REASON_SQL,
         scopedInstance ? [connectorId, scopedInstance] : [connectorId]
       );
+      return result.rows as LatestPendingGapReason[];
+    },
+
+    // The same read for one exact connection and one person: a connection
+    // another person owns reads as having no pending gaps.
+    async latestPendingGapReasonsForPerson(
+      person: PersonScope,
+      connectorId: string,
+      { connectorInstanceId }: { connectorInstanceId: string }
+    ): Promise<LatestPendingGapReason[]> {
+      const owner = postgresPersonConnectionFilter(requirePersonScope(person), 2);
+      const visible = await postgresQuery(
+        `SELECT 1 AS visible FROM (SELECT $1::text AS connector_instance_id) AS requested WHERE ${owner.sql}`,
+        [connectorInstanceId, owner.param]
+      );
+      if (!visible.rows.length) {
+        return [];
+      }
+      const result = await postgresQuery<LatestPendingGapReason>(POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL, [
+        connectorId,
+        connectorInstanceId,
+      ]);
       return result.rows as LatestPendingGapReason[];
     },
 
@@ -2647,22 +2820,18 @@ export function createPostgresConnectorDetailGapStore() {
 
     async listTerminalGapsForConnector(
       connectorId: string,
-      options: { connectorInstanceId?: string | null; limit?: number } = {}
+      options: TerminalGapListOptions = {}
     ): Promise<DetailGap[]> {
-      const scopedConnectorInstanceId = nonEmptyString(options.connectorInstanceId);
-      const limit = Math.max(1, Math.min(Math.floor(Number(options.limit) || 500), 1000));
-      const result = await postgresQuery<DetailGapRow>(
-        `
-        SELECT * FROM connector_detail_gaps
-        WHERE connector_id = $1
-          AND status = 'terminal'
-          AND ($2::text IS NULL OR connector_instance_id = $2)
-        ORDER BY stream, gap_id
-        LIMIT $3
-      `,
-        [connectorId, scopedConnectorInstanceId, limit]
-      );
-      return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+      return readTerminalGapsPostgres(connectorId, options, null);
+    },
+
+    async listTerminalGapsForPerson(
+      person: PersonScope,
+      connectorId: string,
+      options: TerminalGapListOptions = {}
+    ): Promise<DetailGap[]> {
+      const scope = requirePersonScope(person);
+      return readTerminalGapsPostgres(connectorId, options, (index) => postgresPersonConnectionFilter(scope, index));
     },
 
     // Quarantine is decided from a prior row snapshot. Keep that decision's status

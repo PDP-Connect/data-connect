@@ -433,7 +433,7 @@ import {
 import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
-  listRetainedSizeStreams,
+  listPersonalRetainedSizeStreams,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -5329,11 +5329,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listStreamsWithRecords: async ({
       connectorId,
       connectorInstanceId,
+      person,
     }: {
       connectorId: string;
       connectorInstanceId: string | null;
+      person: PersonScope;
     }): Promise<string[]> => {
-      const rows = await listRetainedSizeStreams({
+      const rows = await listPersonalRetainedSizeStreams(person, {
         connectorId,
         ...(connectorInstanceId ? { connectorInstanceId } : {}),
       });

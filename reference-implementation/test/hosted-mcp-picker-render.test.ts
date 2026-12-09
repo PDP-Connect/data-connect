@@ -26,6 +26,7 @@
  * than brittle whitespace.
  */
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
@@ -61,6 +62,8 @@ import {
   renderPurposeLines,
   renderPendingGrantConsentHtml,
 } from "../server/routes/as-consent-ui-helpers.ts";
+
+const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 // ── Presentational renderer (pass-through) ───────────────────────────────────
 // The real document/surface wrappers only add brand chrome around the picker
@@ -181,7 +184,7 @@ async function renderPicker(
   caps: ConsentPickerCapabilities = makeCaps(),
   opts: Parameters<typeof renderHostedMcpSourceSelection>[6] = {}
 ): Promise<string> {
-  return renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", caps, ui, {
+  return renderHostedMcpSourceSelection(OWNER, AUTHORIZE_QUERY, "csrf-token", "PDPP", caps, ui, {
     registeredRedirectUris: [AUTHORIZE_QUERY.redirect_uri],
     ...opts,
   });
@@ -403,7 +406,7 @@ test("a filtered review keeps the account label it had in the picker", async () 
     listActiveBindingsForGrant: async () => [...bindings].reverse(),
     listRegisteredConnectorIds: async () => [SPOTIFY_ID],
   });
-  const picker = await listHostedMcpPickerRows(caps, "owner_local");
+  const picker = await listHostedMcpPickerRows(caps, OWNER);
   const secondId = "cin_second5678";
   const expected = picker.find(row => row.connectionId === secondId)?.connectionName;
   assert.equal(expected, "Work · Account 2");
@@ -437,7 +440,7 @@ test("picker row meta never repeats a URL-shaped connector id as the technical k
 // ── listHostedMcpPickerRows: internal connectors excluded, labels canonical ──
 
 test("listHostedMcpPickerRows skips internal connectors and emits canonical owner labels", async () => {
-  const rows = await listHostedMcpPickerRows(makeCaps(), "owner_local");
+  const rows = await listHostedMcpPickerRows(makeCaps(), OWNER);
 
   // Internal connector excluded; Spotify (1 binding) + GitHub (3 bindings) = 4 rows.
   assert.equal(rows.length, 4, "internal connector excluded; one row per active binding");
@@ -483,7 +486,7 @@ test("a connector with zero bindings yields no picker row at all", async () => {
       throw new Error("listStreamsWithRecords must not be called for an unheld connector");
     },
   });
-  const rows = await listHostedMcpPickerRows(caps, "owner_local");
+  const rows = await listHostedMcpPickerRows(caps, OWNER);
   assert.deepEqual(rows, [], "a registered-but-unconnected connector must render no picker row");
 });
 
@@ -493,7 +496,7 @@ test("a mix of held and unheld connectors renders rows only for the held ones", 
       connectorId === SPOTIFY_ID ? (BINDINGS[SPOTIFY_ID] ?? []) : [],
     listRegisteredConnectorIds: async () => [SPOTIFY_ID, GITHUB_ID],
   });
-  const rows = await listHostedMcpPickerRows(caps, "owner_local");
+  const rows = await listHostedMcpPickerRows(caps, OWNER);
   assert.equal(rows.length, 1, "only the connected connector (Spotify) yields a row");
   const row = mustExist(rows[0], "the Spotify row must exist");
   assert.equal(row.connectorId, SPOTIFY_ID);
@@ -513,7 +516,7 @@ test("an active-binding storage failure is not rendered as an unconnected source
   });
 
   await assert.rejects(
-    listHostedMcpPickerRows(caps, "owner_local"),
+    listHostedMcpPickerRows(caps, OWNER),
     ActiveBindingLookupError,
     "a failed active-binding lookup must remain distinguishable from an honest empty binding list"
   );
@@ -524,7 +527,7 @@ test("a connected source with no held types omits its count and retains selectab
     listRegisteredConnectorIds: async () => [SPOTIFY_ID],
     listStreamsWithRecords: async () => [],
   });
-  const [row] = await listHostedMcpPickerRows(caps, "owner_local");
+  const [row] = await listHostedMcpPickerRows(caps, OWNER);
   assert.ok(row);
   assert.equal(row.meta, "");
   const html = await renderPicker(caps);
@@ -552,7 +555,7 @@ test("a held connector's 'streams available' count reflects real per-connection 
     listStreamsWithRecords: async ({ connectorInstanceId }: { connectorInstanceId: string | null }) =>
       Promise.resolve((connectorInstanceId && heldByConnection[connectorInstanceId]) || []),
   });
-  const rows = await listHostedMcpPickerRows(caps, "owner_local");
+  const rows = await listHostedMcpPickerRows(caps, OWNER);
   assert.equal(rows.length, 1, "GitHub's single connected binding yields one row");
   const row = mustExist(rows[0], "the GitHub connection row must exist");
 
@@ -879,7 +882,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
 
 test("the picker omits an unregistered callback from the rendered page", async () => {
   const html = await renderHostedMcpSourceSelection(
-    "owner_local",
+    OWNER,
     { ...AUTHORIZE_QUERY, redirect_uri: "https://other.example.test/callback" },
     "csrf-token",
     "PDPP",
@@ -1512,7 +1515,7 @@ test("N6 declaration field text wins and language maps fall back without guessin
  const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};
  const caps=makeCaps({listRegisteredConnectorIds:async()=>[SPOTIFY_ID],getConnectorManifest:async()=>manifest});
  const {buildHostedMcpConsentChallengeModel}=await import("../server/routes/as-consent-ui-helpers.ts");
- const m=await buildHostedMcpConsentChallengeModel("test","owner_local",caps,ui,null);
+ const m=await buildHostedMcpConsentChallengeModel("test",OWNER,caps,ui,null);
  const stream=m.sources[0]!.streams[0]!;
  assert.equal(stream.fields.find(f=>f.name==="when")?.label,"Owner date");
  assert.equal(stream.fields.find(f=>f.name==="when")?.description,"the day assigned in your local time");
@@ -1524,7 +1527,7 @@ test("N7 HTML isolates connector and account names",async()=>{
  const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
- const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
+ const html=await renderHostedMcpSourceSelection(OWNER,AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
  assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
 });
 
