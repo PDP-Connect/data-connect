@@ -701,6 +701,12 @@ test("the server's refusal removes the retry from a stopped, a verified-empty, a
   }
 });
 
+test("a cooldown's time on a failed first sync is said in the person's own language and zone", () => {
+  const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const german = firstSyncOutcome(failed, "Amazon", { ...noCounts, manualStart, now: new Date("2026-12-01T13:10:00Z"), language: "de-DE", zone: "Europe/Berlin" });
+  assert.match(german.note ?? "", /DataConnect can sync it again in 20 Minuten\./);
+});
+
 test("an install the server will not run says so on a failed first sync, in the current words, with no retry", () => {
   const facts = (reason: string): FirstSyncFacts => ({ ...noCounts, manualStart: { admitted: false, reason, until: null } });
   const invalid = firstSyncOutcome(failed, "Amazon", facts("connector_install_invalid"));
