@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalIdentity, connectedAppAddress, connectedAppIdentity } from "@pdpp/display";
+import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
@@ -40,10 +40,6 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
 
 export function knownAppPlace(place: string | null | undefined): string | null {
   return place && place !== "no address given" ? place : null;
-}
-
-export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
-  return app.verifiedHost ? connectedAppAddress(app.verifiedHost) : "";
 }
 
 export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "verifiedHost">): string {

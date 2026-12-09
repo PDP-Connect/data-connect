@@ -2018,6 +2018,16 @@ export function buildConsentClientDisplay(
   };
 }
 
+/** The review artifact owns the client identity. Server-setup evidence stays on the matching request. */
+function buildReviewedClientDisplay(
+  reviewed: NonNullable<PendingGrantRequest["client"]>,
+  submitted: PendingGrantRequest["client"],
+  ui: ConsentUiRenderer,
+): ConsentClientDisplay {
+  const setUpOnServer = submitted?.client_id === reviewed.client_id && submitted?.set_up_on_server === true;
+  return buildConsentClientDisplay({ ...reviewed, set_up_on_server: setUpOnServer }, ui);
+}
+
 /**
  * Render top-level `client_claims.commitments` as a distinct, disclaimed
  * client-authored block. These are the client's own commitments; the server
@@ -2623,7 +2633,7 @@ function renderReviewedBatchConsentHtml(
       })
     )
     .join("\n");
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
   const actions = [
@@ -2968,7 +2978,7 @@ function renderReviewedSingleConsentHtml(
   sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
   const title = approvalHeadline(clientDisplay.displayName, [service]);
   const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);

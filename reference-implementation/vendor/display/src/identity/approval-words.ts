@@ -236,7 +236,7 @@ export function appNameSharedLine(name: string): string {
   return `Another app also calls itself ${name}.`;
 }
 
-export function connectedAppAddress(host: string): string {
+function connectedAppAddress(host: string): string {
   return `Connected through ${host}`;
 }
 

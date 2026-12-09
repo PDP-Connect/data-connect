@@ -42,7 +42,6 @@ export {
   appConnectionsLine,
   appIdentityDescription,
   appNameSharedLine,
-  connectedAppAddress,
   connectedAppIdentity,
   localAppName,
   unknownAppName,
