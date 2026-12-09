@@ -39,7 +39,7 @@ test("a hint given as a bare string is read the same as one given as { action }"
 
 test("not_retriable and retry_by_runtime have their own words for any code, and offer no step", () => {
   const notRetriable = failed({ code: "some_unlisted_code", recovery_hint: { action: "not_retriable" } });
-  assert.equal(notRetriable.sentence, "Jellyfin said this sync can't succeed by trying again.");
+  assert.equal(notRetriable.sentence, "Jellyfin said this sync can't succeed by trying again. Nothing for you to do.");
   assert.equal(notRetriable.stop?.retry, false);
   assert.equal(notRetriable.stop?.button, false);
   const byRuntime = failed({ code: "some_unlisted_code", recovery_hint: { action: "retry_by_runtime" } });
@@ -70,7 +70,7 @@ test("hints inside the gaps array are read as they are on the error", () => {
   assert.equal(step.sentence, "Jellyfin is waiting for you to finish a step.");
   assert.equal(step.needsPerson, true);
   assert.equal(gaps("update_selector").stop?.needsUpdate, true);
-  assert.equal(gaps("not_retriable").sentence, "Jellyfin said this sync can't succeed by trying again.");
+  assert.equal(gaps("not_retriable").sentence, "Jellyfin said this sync can't succeed by trying again. Nothing for you to do.");
 });
 
 test("a hint outside the closed vocabulary, and unknown, say nothing", () => {

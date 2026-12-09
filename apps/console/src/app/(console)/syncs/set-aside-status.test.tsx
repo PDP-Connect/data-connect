@@ -63,7 +63,7 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   const { OneSyncView } = await import("./[runId]/one-sync-view.tsx");
   const model = { ...oneSyncPractice("finished", Date.now()), missing: [{ name: "Messages", canRetry: false }], setAside: ["Messages"] };
   const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true })));
-  assert.match(run, /Finished with gaps\./);
+  assert.match(run, /finished with gaps\./);
   assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
   assert.doesNotMatch(run, /quarantined|not retriable|diagnosis|Retry/);
   const usaa = { ...model, connector: "usaa", name: "USAA", setAside: ["usaa transactions"] };

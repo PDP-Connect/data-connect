@@ -1001,7 +1001,7 @@ export function ConnectorPageView({
               currentLabel={connectionLabelSeed}
               typeName={formatConnectorKeyForDisplay(connectorId)}
             /> : null}
-            {revoked && !neverConnected ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
+            {revoked && !neverConnected && sourceStatus.action?.kind !== "set_up_again" ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
             {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} /> : null}
             <CredentialRepairLinks
@@ -1816,8 +1816,9 @@ function syncOutcome(sync: RunSummary): string {
   if (["succeeded", "completed", "success", "succeeded_with_gaps"].includes(sync.status)) return "Finished";
   if (["cancelled", "canceled", "rejected"].includes(sync.status)) return "Stopped";
   if (["failed", "error"].includes(sync.status)) return "Failed";
+  // A sync that is waiting for the person is not "In progress": the run is still open, but nothing moves until they act.
+  if (sync.needs_input || ["waiting_for_input", "needs_input", "waiting_for_owner"].includes(sync.status)) return "Waiting for you";
   if (isRunningSync(sync)) return "In progress";
-  if (["waiting_for_input", "needs_input", "waiting_for_owner"].includes(sync.status)) return "Needs you";
   return "Stopped";
 }
 

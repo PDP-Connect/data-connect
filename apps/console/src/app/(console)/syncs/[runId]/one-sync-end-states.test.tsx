@@ -1,0 +1,108 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+mock.module("server-only", { namedExports: {} });
+import * as navigation from "next/navigation";
+mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {}, replace() {} }) } });
+
+/**
+ * The page of one sync, in every end state: one sentence says who started it and how it ended, what it copied has its
+ * own heading, what was not copied says why, there is one next step, and the link to the data source is one row at the
+ * foot named for where it goes.
+ */
+type Model = Parameters<typeof import("./one-sync-view.tsx").OneSyncView>[0]["model"];
+
+async function render(overrides: Record<string, unknown>) {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const model = { ...oneSyncPractice("failed", Date.now()), viewerIsRunOwner: true, trigger: "scheduled", ...overrides } as unknown as Model;
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
+  const { window } = new JSDOM(html);
+  const document = window.document;
+  const text = (node: Element | null | undefined) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const state = document.querySelector('[data-testid="sync-state"]');
+  return {
+    document,
+    text,
+    sentence: text(state?.querySelector("p")),
+    state: text(state),
+    body: text(document.body),
+    // The controls a person can press inside the state block: the single next step.
+    steps: [...(state?.querySelectorAll("a, button") ?? [])].map(text),
+    foot: [...document.querySelectorAll("a")].map(text).filter((label) => label.startsWith("Open ")),
+    time: text(document.querySelector(".rr-g-page__intro")),
+  };
+}
+
+const NEXT_STEP = { currentState: "Now: Northwind still needs setup.", currentAnswer: { action: { kind: "continue_setup", label: "Continue setup" }, words: "Northwind still needs setup.", row: 2, tone: "attention", needsYou: true, problem: true, sentence: { slot: null, text: "Northwind still needs setup." } } };
+const KINDS = [{ kind: "orders", count: 3 }];
+
+function assertQuiet(page: { body: string; state: string }, label: string) {
+  assert.doesNotMatch(page.body, /You started it|Now:|\bSee\b|Some records didn.t come|What it brought/, label);
+}
+
+test("finished: who started it and that it finished, what it copied, and one link to the source", async () => {
+  const page = await render({ outcome: "finished", trigger: "scheduled", missing: [], kinds: KINDS, total: 3, currentSource: undefined });
+  assert.match(page.sentence, /^DataConnect started this sync on schedule\. It finished\./);
+  assert.match(page.time, /^(Today|Yesterday|[A-Z][a-z]{2} \d)/, "the time line starts with a capital");
+  assert.match(page.body, /What it copied/);
+  assert.deepEqual(page.steps, [], "a finished sync has no next step");
+  assert.deepEqual(page.foot, ["Open Northwind"]);
+  assertQuiet(page, "finished");
+});
+
+test("finished with some kinds not copied: each kind says why, or says DataConnect does not know", async () => {
+  const page = await render({ outcome: "finished", trigger: "manual", kinds: KINDS, total: 3, missing: [{ name: "Messages", canRetry: false, reason: null }, { name: "Photos", canRetry: true, reason: "Northwind asked for a new sign-in." }], currentSource: undefined });
+  assert.match(page.sentence, /^You started this sync\. It finished with gaps\./);
+  assert.match(page.body, /Not copied/);
+  assert.match(page.body, /Messages\s*DataConnect doesn’t know why\./);
+  assert.match(page.body, /Photos\s*Northwind asked for a new sign-in\./);
+  assert.doesNotMatch(page.body, /Didn’t come|didn’t come/);
+  assertQuiet(page, "finished with gaps");
+});
+
+test("stopped by the person: one sentence for who started and stopped it, the rest says why it was not copied, one step", async () => {
+  const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "records", canRetry: false }], retryHref: "/connect/browser-session/northwind", currentSource: NEXT_STEP });
+  assert.equal(page.sentence, "You started this sync and stopped it before it finished.");
+  assert.match(page.body, /The rest was not copied because the sync was stopped\./);
+  assert.match(page.state, /Northwind still needs setup\./, "the one line above the step says what the step is for");
+  assert.deepEqual(page.steps, ["Continue setup"], "one next step, and no sentence that sends the person to another page");
+  assert.deepEqual(page.foot, ["Open Northwind"]);
+  assertQuiet(page, "stopped");
+  const other = await render({ outcome: "stopped", trigger: "scheduled", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, missing: [], currentSource: undefined });
+  assert.equal(other.sentence, "DataConnect started this sync on schedule. You stopped it before it finished.");
+});
+
+test("failed with a known reason: the reason is in the one sentence, said once", async () => {
+  const page = await render({ outcome: "failed", trigger: "scheduled", evidence: { reason: "session_expired", error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: "/connect/browser-session/northwind", currentSource: undefined });
+  assert.match(page.sentence, /^DataConnect started this sync on schedule\. It could not finish: .+\.$/);
+  const reason = page.sentence.replace(/^.*It could not finish: /, "");
+  assert.equal(page.body.split(reason).length - 1, 1, `the reason is said once: ${page.body}`);
+  assertQuiet(page, "failed known");
+});
+
+test("failed with an unknown reason: it says so, and the one step follows", async () => {
+  const page = await render({ outcome: "failed", trigger: "manual", evidence: { reason: null, error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: "/data-sources/northwind", currentSource: { currentState: "Now: The last sync stopped and DataConnect doesn’t know why. Your records are kept.", currentAnswer: { action: { kind: "link", label: "Try again" }, words: "The last sync stopped.", row: 16, tone: "plain", needsYou: false, problem: true, sentence: { slot: null, text: "The last sync stopped." } } } });
+  assert.equal(page.sentence, "You started this sync. It could not finish. DataConnect doesn’t know why.");
+  assert.deepEqual(page.steps, ["Try again"]);
+  assertQuiet(page, "failed unknown");
+});
+
+test("waiting for the person: who started it, that it waits, and the one step", async () => {
+  const page = await render({ outcome: "needs_you", trigger: "manual", kinds: null, total: null, missing: [], currentSource: undefined });
+  assert.match(page.sentence, /^You started this sync\. .*(needs you|waiting|Needs you)/i);
+  assert.equal(page.steps.length, 1, "one way forward");
+  assertQuiet(page, "waiting");
+});
+
+test("a person who did not start the sync is not told they did", async () => {
+  const page = await render({ outcome: "finished", trigger: "manual", viewerIsRunOwner: false, missing: [], kinds: KINDS, total: 3, currentSource: undefined });
+  assert.match(page.sentence, /^This sync was started by hand\. It finished\./);
+  assert.doesNotMatch(page.body, /You started/);
+});

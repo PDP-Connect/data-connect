@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 import { HistoryDateFilter } from "./history-date-filter.tsx";
-import { HistoryRuns } from "./history-runs.tsx";
+import { HistoryRuns, historyActionLabel } from "./history-runs.tsx";
 import type { SyncEntry } from "../lib/ref-client.ts";
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
@@ -37,9 +37,9 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
   }
   if (row.last_outcome === "failed" && resolved) {
     const cause = resolved.sentence;
-    // "Now" must not repeat the cause, nor send a step that is the person's to the maintainers.
+    // "Now" must not repeat the cause.
     // When "Now" starts with the same words as the cause, the line says them once.
-    const now = row.currentState?.replace(/^Now: /,"").replace(/\. See .* for the next step\.$/,".") ?? "";
+    const now = row.currentState?.replace(/^Now: /,"") ?? "";
     const causeWords = cause.replace(/\.$/, "");
     const nowWords = now.replace(/\.$/, "");
     const repeats = nowWords === causeWords || nowWords.startsWith(`${causeWords}.`);
@@ -61,10 +61,7 @@ export function currentActionShown(row: CurrentSyncDay): boolean {
 export function syncDayProblem(row: CurrentSyncDay): boolean {
   return row.currentProblem === true || row.failed + row.stopped + row.interrupted > 0 || Boolean(row.missing?.length) || row.could_not_start > 0;
 }
-/** The history row opens the data source's page and does not do the step itself, so the button says that. */
-export function historyActionLabel(label: string): string {
-  return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
-}
+export { historyActionLabel };
 export function SyncHistoryDays({rows,sources,offset,zone=offset,language,demo,onlyProblems=false,expand=false}: {rows:CurrentSyncDay[];sources:HistorySource[];offset:number;zone?:PersonZone;language:string;demo?:string;onlyProblems?:boolean;expand?:boolean}) {
   const name=(row:SyncDay)=>sourceName(sources,row.connection_id,row.connector_id);
   const sourceIds=new Set(rows.map(row=>row.connection_id));

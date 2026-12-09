@@ -18,7 +18,8 @@ export interface OneSyncModel {
   kindNames?: Record<string,string>;
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
-  missing: { name: string; canRetry: boolean }[];
+  /** `reason`: the plain cause DataConnect knows for this kind not copying, or null when it does not know. */
+  missing: { name: string; canRetry: boolean; reason?: string | null }[];
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
@@ -31,10 +32,82 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
   const source = model.currentSource?.presentation ?? sourcePresentationName({
     id: model.connection ?? "", serviceId: model.connector, service: model.name,
   });
+  // The line stands alone under the title, so it starts with a capital like every other line there.
   const time = model.at && Number.isFinite(Date.parse(model.at))
-    ? `${sentenceDayLabel(personDay(model.at, offset), offset, language)} at ${clockLabel(model.at, offset)}`
+    ? sentenceCase(`${sentenceDayLabel(personDay(model.at, offset), offset, language)} at ${clockLabel(model.at, offset)}`)
     : null;
   return { ...source, time };
+}
+
+function sentenceCase(words: string): string {
+  return words.charAt(0).toLocaleUpperCase() + words.slice(1);
+}
+
+/** Who started the sync, as the start of its one sentence; null when the run does not say. */
+function startedBy(trigger: string | null, viewerIsRunOwner: boolean): string | null {
+  if (trigger === "manual") return viewerIsRunOwner ? "You started this sync" : "This sync was started by hand";
+  if (trigger === "scheduled") return "DataConnect started this sync on schedule";
+  if (trigger === "retry") return "DataConnect started this sync again after a failure";
+  return null;
+}
+
+export interface OneSyncSentenceFacts {
+  outcome: OneSyncModel["outcome"];
+  trigger: string | null;
+  viewerIsRunOwner: boolean;
+  /** How long it ran, in words, when both ends are known. */
+  took: string | null;
+  finishedWithGaps: boolean;
+  /** The cause as `resolveSyncCause` read it. */
+  cause: { sentence: string; known: boolean; stoppedByYou?: true; stopHead: string | null };
+  /** The words for a sync that waits for the person, when the source has them. */
+  waiting: string | null;
+  /** "3 minutes ago", for a sync still running. */
+  startedAgo: string | null;
+  /** The words for a stop the table has none of its own for: this sync was stopped. */
+  genericStop: string;
+}
+
+/**
+ * The one sentence under the page's title: who started the sync and how it ended, in the same order for every end
+ * state. Said once: the cause rides in this sentence, never in a second line under it.
+ */
+export function oneSyncSentence(f: OneSyncSentenceFacts): string {
+  const starter = startedBy(f.trigger, f.viewerIsRunOwner);
+  // With a starter the ending speaks of "it"; without one, of "this sync".
+  const it = starter ? "It" : "This sync";
+  const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
+  switch (f.outcome) {
+    case "finished":
+      return then(`${it} finished${f.finishedWithGaps ? " with gaps" : ""}.${f.took ? ` It took ${f.took}.` : ""}`);
+    case "syncing":
+      return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
+    case "needs_you":
+      return then(f.waiting ?? `${it} needs you to finish signing in.`);
+    case "could_not_start":
+      return "DataConnect could not start this sync.";
+    case "interrupted":
+      return then(CUT_OFF_BY_CLOSE);
+    case "stopped": {
+      if (f.cause.stoppedByYou) {
+        return starter === "You started this sync" ? "You started this sync and stopped it before it finished." : then("You stopped it before it finished.");
+      }
+      const head = f.cause.stopHead && f.cause.stopHead !== f.genericStop ? f.cause.stopHead : null;
+      return then(head ?? `${it} was stopped before it finished.`);
+    }
+    default:
+      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. DataConnect doesn’t know why.`);
+  }
+}
+
+/** Why one kind did not copy: the person stopping the sync explains it; otherwise the kind's own cause, or an honest "does not know". */
+export function missingRowReason(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
+  return outcome === "stopped" ? "Not copied because the sync was stopped." : (reason ?? "DataConnect doesn’t know why.");
+}
+
+/** The same for records no kind is named for. */
+export function missingRecordsSentence(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
+  return outcome === "stopped" ? "The rest was not copied because the sync was stopped." : `Some records were not copied. ${reason ?? "DataConnect doesn’t know why."}`;
 }
 
 export function durationWords(started: string | null, completed: string | null): string | null {
