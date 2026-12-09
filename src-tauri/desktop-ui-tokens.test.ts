@@ -18,7 +18,7 @@ const tokenNames = new Set([...generated.matchAll(/^\s*(--[\w-]+):/gm)].map(([, 
 test("the desktop tokens are generated from the current console tokens", () => {
   expect(
     generated,
-    "Run npm --prefix reference-implementation run refresh:hosted-ui-tokens"
+    "Run pnpm --dir reference-implementation run refresh:hosted-ui-tokens"
   ).toBe(buildDesktopUiTokensCss())
 })
 

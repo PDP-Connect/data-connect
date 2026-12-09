@@ -9,7 +9,9 @@ describe("client mutation runner configuration", () => {
     const { default: strykerConfig } = await import(strykerConfigPath)
 
     expect(strykerConfig.testRunner).toBe("vitest")
-    expect(strykerConfig.plugins).toBeUndefined()
+    // Naming the stock runner is not a custom one: pnpm's strict layout leaves
+    // Stryker's default `@stryker-mutator/*` glob no runner to load.
+    expect(strykerConfig.plugins).toEqual(["@stryker-mutator/vitest-runner"])
     expect(strykerConfig.coverageAnalysis).toBe("perTest")
     // No `vitest` options: the runner reads the root vite.config.ts (the
     // project `npm test` runs) and Vitest's default related-test selection.

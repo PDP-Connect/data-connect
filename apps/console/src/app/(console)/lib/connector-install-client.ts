@@ -180,6 +180,11 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
   return selectConnectorReadiness(parseConnectorReadinessResponse(payload), connectorId);
 }
 
+function isTransientInstallStatusReadError(error: unknown): boolean {
+  return error instanceof ReferenceServerUnreachableError ||
+    (error instanceof ResourceServerHttpError && [408, 429, 500, 502, 503, 504].includes(error.status));
+}
+
 /**
  * One read of the three install facts, or `null` when the server predates the
  * install route family (the page then shows no package facts at all). Local
@@ -187,10 +192,22 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * when asked for.
  */
 export async function getConnectorInstallSnapshot(
-  { boundedCatalog = false, retryToken, includeLocalSources = false, preferKept = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean; preferKept?: boolean } = {}
+  {
+    allowUnknownStatus = false,
+    boundedCatalog = false,
+    retryToken,
+    includeLocalSources = false,
+    preferKept = false,
+  }: {
+    allowUnknownStatus?: boolean;
+    boundedCatalog?: boolean;
+    retryToken?: string;
+    includeLocalSources?: boolean;
+    preferKept?: boolean;
+  } = {}
 ): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept);
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept, allowUnknownStatus);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -199,8 +216,9 @@ export async function getConnectorInstallSnapshot(
   }
 }
 
-async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false, allowUnknownStatus = false): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
+  let statusUnavailable = false;
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
@@ -217,7 +235,13 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
       }
       return Promise.reject(err);
     }),
-    fetchInstallStatus(),
+    fetchInstallStatus().catch((err: unknown) => {
+      if (allowUnknownStatus && isTransientInstallStatusReadError(err)) {
+        statusUnavailable = true;
+        return { entries: [], skipped: 0 };
+      }
+      throw err;
+    }),
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
     includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
@@ -248,6 +272,7 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
     ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
     ...(skippedEntries > 0 ? { skippedEntries } : {}),
     status: status.entries,
+    ...(statusUnavailable ? { statusUnavailable: true } : {}),
   };
 }
 

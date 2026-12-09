@@ -4229,9 +4229,37 @@ interface LocalDeviceMigrationContext {
   upsertInstance: SqliteStatement;
 }
 
-interface LocalDeviceMigrationIdentity {
+interface LocalDeviceMigrationBinding {
   bindingKey: string;
   connectorKey: string;
+  representative: LocalDeviceSourceRow;
+  updatedAt: string;
+}
+
+function groupLocalDeviceMigrationRows(rows: LocalDeviceSourceRow[]) {
+  const groups = new Map<string, LocalDeviceMigrationBinding>();
+  return rows.map((row) => {
+    const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
+    const connectorKey = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
+    const key = JSON.stringify([row.owner_subject_id, connectorKey, bindingKey]);
+    const updatedAt = row.updated_at || row.created_at || "";
+    const existing = groups.get(key);
+    if (existing) {
+      // Keep the same last row the ordered sweep used to leave behind, but
+      // only project that row's binding onto the shared connection.
+      existing.representative = row;
+      if (updatedAt > existing.updatedAt) {
+        existing.updatedAt = updatedAt;
+      }
+      return { binding: existing, row };
+    }
+    const binding = { bindingKey, connectorKey, representative: row, updatedAt };
+    groups.set(key, binding);
+    return { binding, row };
+  });
+}
+
+interface LocalDeviceMigrationIdentity {
   currentInstanceId: string | null;
   existingBindingInstanceId: string | null;
   legacyInstanceId: string | null;
@@ -4240,10 +4268,9 @@ interface LocalDeviceMigrationIdentity {
 
 function resolveLocalDeviceMigrationIdentity(
   context: LocalDeviceMigrationContext,
-  row: LocalDeviceSourceRow
+  row: LocalDeviceSourceRow,
+  { bindingKey, connectorKey }: LocalDeviceMigrationBinding
 ): LocalDeviceMigrationIdentity | null {
-  const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
-  const connectorKey: string = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
   const oldConnectorId = legacyLocalDeviceConnectorId(row.connector_id, row.source_instance_id);
   const legacyRows = context.legacyInstanceRows.all<ConnectorInstanceIdRow>(
     oldConnectorId,
@@ -4305,17 +4332,22 @@ function resolveLocalDeviceMigrationIdentity(
     }
   }
 
-  return { bindingKey, connectorKey, currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
+  return { currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
 }
 
-function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, row: LocalDeviceSourceRow): number {
+function migrateLocalDeviceConnectorRow(
+  context: LocalDeviceMigrationContext,
+  row: LocalDeviceSourceRow,
+  binding: LocalDeviceMigrationBinding
+): number {
+  const { bindingKey, connectorKey, representative } = binding;
   const sourceBinding = {
-    device_id: row.device_id,
+    device_id: representative.device_id,
     kind: "local_device",
-    local_binding_name: row.local_binding_id,
-    source_instance_id: row.source_instance_id,
+    local_binding_name: representative.local_binding_id,
+    source_instance_id: representative.source_instance_id,
   };
-  const identity = resolveLocalDeviceMigrationIdentity(context, row);
+  const identity = resolveLocalDeviceMigrationIdentity(context, row, binding);
   if (!identity) {
     return 0;
   }
@@ -4324,35 +4356,39 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
     identity.currentInstanceId ||
     identity.existingBindingInstanceId ||
     identity.legacyInstanceId ||
-    canonicalConnectorInstanceId(row.owner_subject_id, identity.connectorKey, "local_device", identity.bindingKey);
+    canonicalConnectorInstanceId(row.owner_subject_id, connectorKey, "local_device", bindingKey);
   const createdAt = row.created_at || context.now;
-  const updatedAt = row.updated_at || context.now;
+  const updatedAt = row.updated_at || row.created_at || binding.updatedAt || context.now;
   const displayName = row.display_name || row.local_binding_id || row.connector_id;
+  const needsSourceBackfill = identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== connectorKey;
+  // A bound, undated legacy row does not create a newer timestamp simply by booting.
+  const projectedUpdatedAt =
+    binding.updatedAt || (needsSourceBackfill || !identity.existingBindingInstanceId ? updatedAt : "");
   const status = row.status === "revoked" ? "revoked" : "active";
   const manifest = stableJson({
-    connector_id: identity.connectorKey,
+    connector_id: connectorKey,
     display_name: displayName,
     streams: [],
   });
 
-  context.upsertConnector.run(identity.connectorKey, manifest, createdAt);
+  context.upsertConnector.run(connectorKey, manifest, createdAt);
   context.upsertInstance.run(
     resolvedInstanceId,
     row.owner_subject_id,
-    identity.connectorKey,
-    displayName,
+    connectorKey,
+    representative.display_name || representative.local_binding_id || representative.connector_id,
     status,
-    identity.bindingKey,
+    bindingKey,
     stableJson(sourceBinding),
     createdAt,
-    updatedAt,
+    projectedUpdatedAt,
     status === "revoked" ? (row.revoked_at ?? updatedAt) : null
   );
   let backfilledRows = 0;
-  if (identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== identity.connectorKey) {
+  if (needsSourceBackfill) {
     context.updateSourceInstance.run(
       resolvedInstanceId,
-      identity.connectorKey,
+      connectorKey,
       updatedAt,
       row.device_id,
       row.source_instance_id
@@ -4364,7 +4400,7 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
       context.raw,
       table,
       identity.oldConnectorId,
-      identity.connectorKey,
+      connectorKey,
       resolvedInstanceId
     );
   }
@@ -4545,8 +4581,8 @@ function migrateLocalDeviceConnectorInstances(scope: SystemScope, raw: SqliteDat
       upsertInstance,
     };
     let backfilledRows = 0;
-    for (const row of rows) {
-      backfilledRows += migrateLocalDeviceConnectorRow(context, row);
+    for (const { binding, row } of groupLocalDeviceMigrationRows(rows)) {
+      backfilledRows += migrateLocalDeviceConnectorRow(context, row, binding);
     }
     return { backfilledRows, rebuilt: false };
   });

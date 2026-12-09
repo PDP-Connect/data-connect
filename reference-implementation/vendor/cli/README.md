@@ -77,7 +77,7 @@ supports four command namespaces:
 npx -y @pdpp/cli --help
 ```
 
-From a checkout of this repository, after `npm install` at the root, the npm
+From a checkout of this repository, after `pnpm install` at the root, the pnpm
 workspace links the binary into the root `node_modules/.bin`:
 
 ```bash
