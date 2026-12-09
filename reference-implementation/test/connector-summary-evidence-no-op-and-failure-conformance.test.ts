@@ -42,6 +42,8 @@ import {
   drainConnectorInstanceIndexWork,
   ingestRecord,
 } from "../server/records.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -138,7 +140,7 @@ test("semantic no-op (byte-identical re-ingest) advances neither the checkpoint 
       stream: "messages",
     });
     assert.equal(first.changed, true, "fixture premise: the first write is a genuine change");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointAfterFirst = checkpointFor("cin_semantic_noop");
 
     // Byte-identical re-ingest of the exact same payload: records.js's
@@ -152,7 +154,7 @@ test("semantic no-op (byte-identical re-ingest) advances neither the checkpoint 
     });
     assert.equal(replay.changed, false, "byte-identical re-ingest is a genuine no-op, not a new version");
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 0, "a semantic no-op triggers zero repair work — the checkpoint never moved");
     assert.equal(
       checkpointFor("cin_semantic_noop"),
@@ -174,7 +176,7 @@ test("deleting an absent record is a no-op that advances neither the checkpoint 
     seedInstance("cin_absent_delete", connectorId);
     const target = storageTargetFor(connectorId, "cin_absent_delete");
 
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointBefore = checkpointFor("cin_absent_delete");
 
     // Delete a record that was never ingested — records.js's
@@ -183,7 +185,7 @@ test("deleting an absent record is a no-op that advances neither the checkpoint 
     const outcome = await deleteRecord(target, "messages", "never_existed");
     assert.equal(outcome, 0, "deleting an absent record is a genuine no-op");
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 0, "an absent delete triggers zero repair work");
     assert.equal(
       checkpointFor("cin_absent_delete"),
@@ -207,7 +209,7 @@ test("repeated delete of the same record is a no-op on the second call and advan
     });
     const firstDelete = await deleteRecord(target, "messages", "msg_1");
     assert.equal(firstDelete, 1, "fixture premise: the first delete is a genuine change");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointAfterFirstDelete = checkpointFor("cin_repeated_delete");
 
     // Deleting the already-deleted record a second time: `current.deleted`
@@ -215,7 +217,7 @@ test("repeated delete of the same record is a no-op on the second call and advan
     const secondDelete = await deleteRecord(target, "messages", "msg_1");
     assert.equal(secondDelete, 0, "deleting an already-deleted record is a genuine no-op");
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 0, "a repeated delete triggers zero repair work");
     assert.equal(
       checkpointFor("cin_repeated_delete"),
@@ -234,7 +236,7 @@ test("an accepted replay of an already-committed batch prefix advances neither t
     // A "batch" of two records lands and commits durably.
     await ingestRecord(target, { data: { id: "msg_1" }, emitted_at: NOW, key: "msg_1", stream: "messages" });
     await ingestRecord(target, { data: { id: "msg_2" }, emitted_at: NOW, key: "msg_2", stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointAfterBatch = checkpointFor("cin_accepted_replay");
 
     // The client retries the exact same batch (e.g. it never saw the 200
@@ -255,7 +257,7 @@ test("an accepted replay of an already-committed batch prefix advances neither t
     assert.equal(replay1.changed, false);
     assert.equal(replay2.changed, false);
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 0, "an accepted replay triggers zero repair work");
     assert.equal(
       checkpointFor("cin_accepted_replay"),
@@ -282,7 +284,7 @@ test("resuming a partial batch prefix repairs only the genuinely new suffix, not
     // primitive has already converged on that prefix.
     await ingestRecord(target, { data: { id: "msg_1" }, emitted_at: NOW, key: "msg_1", stream: "messages" });
     await ingestRecord(target, { data: { id: "msg_2" }, emitted_at: NOW, key: "msg_2", stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointAfterPrefix = checkpointFor("cin_partial_prefix");
 
     // The client resumes by re-sending the WHOLE original batch: the first
@@ -310,7 +312,7 @@ test("resuming a partial batch prefix repairs only the genuinely new suffix, not
     assert.equal(resumeReplay2.changed, false, "the already-committed prefix replays as a no-op");
     assert.equal(resumeNew.changed, true, "only the genuinely new suffix record is a change");
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       result.repaired,
       1,
@@ -338,7 +340,7 @@ test("a direct changed write (bypassing ingestRecord) is detected and repaired b
     const connectorId = "https://test.pdpp.dev/connectors/direct-write";
     seedManifestConnector(connectorId, ["messages"]);
     seedInstance("cin_direct_write", connectorId);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // A direct writer (e.g. a bulk-import script, migration, or another
     // process) inserts a canonical record without going through
@@ -364,7 +366,7 @@ test("a direct changed write (bypassing ingestRecord) is detected and repaired b
       )
       .run(connectorId, "cin_direct_write", NOW);
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       result.repaired,
       1,
@@ -385,7 +387,7 @@ test("a direct changed delete (bypassing deleteRecord) is detected and repaired 
     seedInstance("cin_direct_delete", connectorId);
     const target = storageTargetFor(connectorId, "cin_direct_delete");
     await ingestRecord(target, { data: { id: "msg_1" }, emitted_at: NOW, key: "msg_1", stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // A direct writer marks the record deleted and advances the version
     // counter without going through `deleteRecord` — no dirty marker fires.
@@ -402,7 +404,7 @@ test("a direct changed delete (bypassing deleteRecord) is detected and repaired 
       )
       .run(connectorId, "cin_direct_delete", NOW);
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       result.repaired,
       1,
@@ -422,7 +424,7 @@ test("a post-commit index-maintenance failure cannot prevent the summary primiti
     seedManifestConnector(connectorId, ["messages"]);
     seedInstance("cin_index_failure", connectorId);
     const target = storageTargetFor(connectorId, "cin_index_failure");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // Force the post-commit lexical-index phase to throw. records.js's
     // durable commit (and checkpoint advance) already happened by the time
@@ -453,7 +455,7 @@ test("a post-commit index-maintenance failure cannot prevent the summary primiti
     // — the record was durably committed. The summary primitive's own
     // checkpoint comparison (not the dirty marker) must still detect and
     // repair it.
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(
       result.repaired,
       1,

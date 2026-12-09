@@ -65,6 +65,8 @@ import {
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR = "amazon";
 const CONNECTION = "cin_policy_freshness";
@@ -255,7 +257,7 @@ async function seedConnectionEvidence(registeredConnectorId: string, status: "ac
         connector_instance_id: CONNECTION,
       })
     );
-  await reconcileDirtyConnectorSummaryEvidence([CONNECTION]);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [CONNECTION]);
 }
 
 function readManifestGeneration(): number {

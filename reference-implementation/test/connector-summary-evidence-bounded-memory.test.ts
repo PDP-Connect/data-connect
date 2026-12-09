@@ -9,6 +9,8 @@ import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-12T00:00:00.000Z";
 const PAGE_SIZE = 25;
@@ -80,7 +82,7 @@ test("unscoped reconciliation converges a high-cardinality fleet with page-bound
     seedConnections(count);
 
     await withResultCardinalityGuard(PAGE_SIZE, async () => {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.discovered, count);
       assert.equal(result.candidatesInspected, count);
       assert.equal(result.repaired, count);

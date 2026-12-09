@@ -10,6 +10,7 @@ import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
 import { getStorageBackendKind } from "../server/postgres-storage.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
   OWNER_PASSWORD,
   type SoloOwnerWorld,
@@ -156,7 +157,7 @@ test("the preview says what the recovery kit unlocks: nothing without a credenti
 test("the restore step cancels invites present in the backup", async () => {
   const { token } = await issue("Before restore");
   assert.equal((await request(previewPath, { token })).status, 200);
-  await beginStorageEpochAfterRestore();
+  await beginStorageEpochAfterRestore(systemScope("test"));
   assert.equal((await request(previewPath, { token })).status, 404);
 });
 

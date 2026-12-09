@@ -44,7 +44,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -3988,18 +3988,28 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // this run to forward collection instead of draining recovery, which is a
   // strictly worse failure mode than occasionally missing one debt-bounded
   // forward run — the next tick/run re-evaluates.
-  async function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
-    try {
-      const schedule = await getScheduleRecord(connectorInstanceId);
-      const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
-      await reconcileDirtyConnectorSummaryEvidence([connectorInstanceId]);
-      const evidence = await getConnectorSummaryEvidence(connectorInstanceId);
-      return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
-      return false;
-    }
+  //
+  // A manual run reaches this probe while the request that asked for it is still
+  // being handled. The repair acts for the connection's owner, which a request
+  // may not do (it acts for the person who sent it), so the probe runs apart from
+  // the request. Inside the request the repair would be refused and the
+  // connection's evidence marked failed, and the run would divert to forward
+  // collection.
+  function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
+    return detachFromRequest(async () => {
+      try {
+        const schedule = await getScheduleRecord(connectorInstanceId);
+        const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
+        const repairScope = systemScope("repair summary evidence before the controller checks for forward evidence debt");
+        await reconcileDirtyConnectorSummaryEvidence(repairScope, [connectorInstanceId]);
+        const evidence = await getConnectorSummaryEvidence(repairScope, connectorInstanceId);
+        return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
+        return false;
+      }
+    });
   }
 
   // Recovery-first work selection for `runNow` (shared policy:

@@ -40,8 +40,9 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - malformed body (bad basis/reason/actor/timestamp) -> invalid_request (400)
 
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { CoverageHorizonBasis, CoverageHorizonReason } from "../../runtime/coverage-horizon.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { ConfirmCoverageHorizonInput } from "../stores/connector-coverage-horizon-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -91,7 +92,7 @@ interface TraceContext {
 
 export interface MountRefConnectionConfirmCoverageHorizonContext {
   readonly canonicalConnectorKey: (connectorId: string) => string | null;
-  readonly confirmCoverageHorizon: (input: ConfirmCoverageHorizonInput) => Promise<unknown>;
+  readonly confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) => Promise<unknown>;
   readonly createTraceContext: () => { readonly scenario_id: string; readonly trace_id: string };
   readonly emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   readonly ensureRequestId: (res: RouteResponse) => string;
@@ -307,7 +308,8 @@ export function mountRefConnectionConfirmCoverageHorizon(
       let parsedReason: string | null = null;
       let parsedStream: string | null = null;
       try {
-        ownerSubjectId = ownDataOwner(req);
+        const scope = ownPersonScope(req);
+        ownerSubjectId = scope.personId;
         // Second argument is `null`, matching acknowledge-loss: passing `res`
         // here makes the resolver read it as the connector-id argument and
         // report a mismatch against `[object Object]`.
@@ -344,7 +346,7 @@ export function mountRefConnectionConfirmCoverageHorizon(
         parsedReason = parsed.record.reason;
         parsedStream = parsed.record.stream ?? null;
 
-        const horizon = await ctx.confirmCoverageHorizon({
+        const horizon = await ctx.confirmCoverageHorizon(scope, {
           ...parsed.record,
           connectorInstanceId: namespace.connectorInstanceId,
         });
