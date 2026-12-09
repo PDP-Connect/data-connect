@@ -654,7 +654,7 @@ test("needs-you rows contain their source or request details and follow the requ
   // DIRECTION.md, Home § Needs you: oldest items appear first inside each kind.
   assert.deepEqual(
     data.needs.map((need) => need.name),
-    ["2 data sources are waiting for you to finish a step.", "Atlas Mortgage", "Northstar HR", "Amazon"],
+    ["2 data sources are waiting for you to finish a step.", "Says it is Atlas Mortgage.", "Says it is Northstar HR.", "Amazon"],
   );
   assert.equal(data.moreSourceNeeds, "1 more data source needs you");
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
@@ -696,12 +696,13 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const rows = buildHomeViewModel({ ...(base({ approvals: [nameless, verified, named] })), language: "en-US" }).needs;
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
-  assert.equal(byId("a9")?.name, "An app that gave no name");
+  assert.equal(byId("a9")?.name, "An app that gave no name.");
   assert.equal(byId("a9")?.href, "/apps/approvals/a9");
-  assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
-  assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
-  assert.equal(byId("a7")?.name, "Acme Notes");
-  assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
+  assert.equal(byId("a9")?.who, "After you approve, you go back to tools.example. Approve only if you started this yourself a moment ago.");
+  assert.equal(byId("a8")?.name, "An app that gave no name · verified at claude.ai");
+  assert.equal(byId("a8")?.who, null);
+  assert.equal(byId("a7")?.name, "Says it is Acme Notes.");
+  assert.match(byId("a7")?.who ?? "", /No address given/);
 });
 
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
@@ -709,8 +710,8 @@ test("a waiting request's app name is shortened when very long and treated as mi
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
   const rows = buildHomeViewModel({ ...(base({ approvals: [long, blank] })), language: "en-US" }).needs;
   const name = (id: string) => rows.find((need) => need.id === `approval:${id}`)?.name ?? "";
-  assert.ok(name("a6").length <= 60 && name("a6").endsWith("…"), `shortened: ${name("a6").length}`);
-  assert.equal(name("a5"), "An app that gave no name");
+  assert.ok(name("a6") === `Says it is ${"A".repeat(59)}….`, `shortened: ${name("a6").length}`);
+  assert.equal(name("a5"), "An app that gave no name.");
 });
 
 test("Needs you lists sources with a current action and leaves out retired setup attempts", () => {
@@ -773,7 +774,7 @@ test("Home names a waiting request from the app name in its grants read", () => 
     })), language: "en-US" });
 
   // round5 item 1: Home uses the known app name from the data already read for Apps.
-  assert.equal(data.needs.find((need) => need.kind === "approval")?.name, "Listening recap");
+  assert.equal(data.needs.find((need) => need.kind === "approval")?.name, "Says it is Listening recap.");
 });
 
 test("each seeded sample's counts agree with its own rows", () => {

@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
@@ -202,6 +203,7 @@ interface GrantSelection {
 }
 
 interface PendingRequestClient {
+  set_up_on_server?: true | undefined;
   client_display?: ClientDisplay | null;
   client_id: string;
   registration_mode?: string;
@@ -1720,6 +1722,7 @@ function applyRegisteredClientToPendingRequestClient(
     client_display: buildClientDisplayFromRegistration(registeredClient.metadata),
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
+    set_up_on_server: registeredClient.trust_signal?.method === "same_origin_document" ? true : undefined,
   });
 }
 
@@ -11568,6 +11571,13 @@ function recoverIssuedOAuthAuthorizationCode(
     throw buildOAuthAuthorizationCodeError("invalid_grant", "OAuth authorization code delivery is not recoverable");
   }
   return authorizationCodeDelivery(row);
+}
+
+/** The recorded callback, if this consent was opened through OAuth authorize. */
+export async function pendingOAuthReturnHost(deviceCode: string, clientId: string): Promise<string | null> {
+  const row = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  if (row?.client_id !== clientId || row.status !== "pending" || isExpired(row)) return null;
+  return knownRedirectHost([row.redirect_uri]);
 }
 
 async function issueOrRecoverOAuthAuthorizationCode(
