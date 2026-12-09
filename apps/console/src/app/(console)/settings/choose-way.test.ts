@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The recommended way and the Other ways list: a projection of the catalog.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
@@ -222,6 +225,16 @@ test("the page lists the ways the library offers, in its order, with the way's o
   const { featured, more } = wayList(libraryTen(), caps);
   assert.deepEqual(featured.map((row) => row.providerId), ["localhost-run", "tailscale-funnel", "own-address"]);
   assert.equal(more.length, 6);
+});
+
+// The table above is a copy for hand-built rows. Each way's words are read from the installed library's
+// own definition, so a library release that changes them fails here until the copy follows.
+test("the words table is the installed relay library's own words, way by way", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  for (const [providerId, words] of Object.entries(approvedWayWords)) {
+    const definition = JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8"));
+    assert.deepEqual(definition.adapter.person, words, providerId);
+  }
 });
 
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {
