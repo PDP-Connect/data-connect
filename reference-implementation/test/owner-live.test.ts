@@ -31,7 +31,7 @@ async function liveRouteRequest() {
     people: {
       findBySubject: async (subjectId) => ({
         createdAt: 0, hasRecoveryCode: false, hasVerifier: true, isAdmin: true,
-        lastSignedInAt: null, name: "Live test person", personId: "live-test-person-id",
+        lastSignedInAt: null, name: "Live test person", nameSource: "typed", personId: "live-test-person-id",
         pausedAt: null, purgedAt: null, removedAt: null, signInName: null, subjectId,
       }),
     },

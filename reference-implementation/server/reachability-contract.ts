@@ -10,6 +10,7 @@
  */
 
 import { BlockList, isIP } from "node:net"
+import { requestHeadersStayOnThisDevice } from "./request-locality.ts"
 import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
@@ -44,6 +45,7 @@ export interface ReachabilityContract {
 export interface ReachabilityRequest {
   headers?: Readonly<Record<string, string | string[] | undefined>>
   get?: (name: string) => string | undefined
+  method?: string
   path?: string
   protocol?: string
   raw?: {
@@ -718,77 +720,28 @@ export function getReachabilityRequestContext(
   )
 }
 
-const CLIENT_ADDRESS_HEADERS = [
-  "x-forwarded-for",
-  "x-real-ip",
-  "cf-connecting-ip",
-  "true-client-ip",
-] as const
-
-function isThisDeviceAddress(value: string): boolean {
-  const unquoted = value.trim().replace(/^"|"$/g, "")
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(unquoted)
-  const withoutPort = bracketed?.[1] ?? (/^[^:]+:\d+$/.test(unquoted) ? (unquoted.split(":")[0] ?? "") : unquoted)
-  return isLoopbackRemoteAddress(withoutPort)
-}
-
 /**
  * Whether this request is proven to come from the device the server runs on.
  * The server uses it where it has no password to ask for: with owner auth off,
  * only such a request may act as the owner.
  *
- * Proven means all of: the connection comes from a loopback address; the Host
- * header and any forwarded host name this device; and no client address a proxy
- * or tunnel reports (X-Forwarded-For, Forwarded, X-Real-IP, CF-Connecting-IP,
- * True-Client-IP) is anything but loopback. A tunnel to localhost (localhost.run,
- * ngrok, cloudflared) arrives from a loopback peer but carries its public host,
- * a client address, or both; a DNS-rebinding page carries the attacker's host.
+ * Proven means the connection comes from a loopback address and the headers
+ * say the request stays on this device (`requestHeadersStayOnThisDevice`):
+ * Host, forwarded hosts and client addresses all name this device, a browser
+ * did not send it for another site's page, and the console did not mark it as
+ * made on behalf of a request from elsewhere (`x-pdpp-for-remote-request`).
  *
- * It cannot prove a request that a tunnel rewrites to `Host: localhost` and
- * strips of every client address. Only an owner password closes that.
+ * It cannot prove anything about a request that something on this device relays
+ * with `Host: localhost` and no client address. Only an owner password covers that.
  *
  * Reads the headers as they arrived, so call it before
  * `discardUntrustedForwardedHeaders`.
  */
 export function isProvenLocalRequest(req: ReachabilityRequest): boolean {
-  if (!isLoopbackRemoteAddress(peerAddress(req) ?? undefined)) {
-    return false
-  }
-  const host = headerValue(req, "host")
-  if (host === undefined) {
-    return false
-  }
-  for (const raw of [host, headerValue(req, "x-forwarded-host")]) {
-    if (raw === undefined) {
-      continue
-    }
-    for (const entry of raw.split(",")) {
-      const parsed = parseRequestHost(entry)
-      if (!(parsed && isThisDeviceHost(parsed.hostname))) {
-        return false
-      }
-    }
-  }
-  for (const name of CLIENT_ADDRESS_HEADERS) {
-    const raw = headerValue(req, name)
-    if (raw !== undefined && !raw.split(",").every(isThisDeviceAddress)) {
-      return false
-    }
-  }
-  const forwarded = headerValue(req, "forwarded")
-  if (forwarded !== undefined) {
-    const clients = [...forwarded.matchAll(/for=([^;,]+)/gi)].map((match) => match[1] ?? "")
-    if (clients.length === 0 || !clients.every(isThisDeviceAddress)) {
-      return false
-    }
-    for (const match of forwarded.matchAll(/host=([^;,]+)/gi)) {
-      const parsed = parseRequestHost((match[1] ?? "").trim().replace(/^"|"$/g, ""))
-      if (!(parsed && isThisDeviceHost(parsed.hostname))) {
-        return false
-      }
-    }
-  }
-  return true
+  return (
+    isLoopbackRemoteAddress(peerAddress(req) ?? undefined) &&
+    requestHeadersStayOnThisDevice((name) => headerValue(req, name), req.method ?? "GET")
+  )
 }
 
 export function evaluateReachabilityRequest(

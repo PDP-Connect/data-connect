@@ -9,6 +9,7 @@ mock.module("server-only", { exports: {} });
 mock.module("../lib/verify-session.ts", { exports: { verifyDashboardSession: async () => undefined } });
 mock.module("../lib/owner-token.ts", {
   exports: {
+    referenceFetch: (input, init) => globalThis.fetch(input, init),
     getAsInternalUrl: () => asUrl,
     withOwnerSessionCookie: async (init = {}) => init,
     ReferenceServerUnreachableError: class extends Error {},

@@ -57,10 +57,11 @@ export interface HttpTransportDeps {
   fetchImpl?: typeof fetch;
 }
 
-// The sanctioned local-development callback exception, kept in lockstep with
-// `validateCallbackUrl` in operations/as-client-event-subscriptions/index.ts.
-// Create-time validation permits `http://` ONLY for these literal hostnames, so
-// a `169.254.x`/rebinding attacker cannot enter through this path — it is not an
+// The sanctioned local-development callback exception. Create-time validation
+// (`validateCallbackUrl` in operations/as-client-event-subscriptions/index.ts)
+// asks the same `isThisDeviceHost` question: plain http reaches only this
+// device's literal loopback hosts, so a `169.254.x`/rebinding attacker cannot
+// enter through this path — it is not an
 // SSRF vector and MUST stay reachable (the e2e delivery tests post to a real
 // loopback receiver). The SSRF vector is exclusively a public-looking callback
 // whose host resolves/rebinds to a forbidden address; that is what we guard.
