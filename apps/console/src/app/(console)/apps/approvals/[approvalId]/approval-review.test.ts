@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
@@ -88,7 +89,7 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
 }
 
 function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow }));
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -221,14 +222,14 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named(null))), /gave no name/);
   // A name the page could not read says so, with the id from the exact request.
   const unread = text(render(OWNER_DEVICE_REQUEST, false, null, true));
-  assert.match(unread, /its name couldn't be read/);
+  assert.match(unread, /An app that gave no name\./);
   assert.match(unread, /client_dev/);
 });
 
 test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
-  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Desk Helper \(the app's own name, not checked\)/);
+  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Says it is Desk Helper\./);
   const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
-  assert.match(verified, /Desk Helper \(verified domain: desk\.example\)/);
+  assert.match(verified, /Desk Helper · verified at desk\.example/);
   assert.doesNotMatch(verified, /not checked/);
 });
 
@@ -285,6 +286,7 @@ test("the headline names the source with the current manifest name, not a stale 
       denyAction: noAction,
       detail: renamed,
       nameSource: () => "Spotify Music",
+      now: Date.parse("2026-08-11T12:00:00Z"),
     })
   );
   assert.match(visibleMarkup(html), /Spotify Music/);
@@ -298,13 +300,13 @@ test("a request from an app that gave no name says who it is on the review page 
   const html = visibleMarkup(
     render(nameless, false, {
       display_name: null,
-      registered_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+      registered_at: "2026-08-11T11:57:00Z",
       return_host: "tools.example",
       verified_domain: null,
     })
   );
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, />Registered 3 minutes ago</);
+  assert.match(html, /After you approve, you go back to tools\.example\./);
+  assert.doesNotMatch(html, /Registered 3 minutes ago/);
   assert.doesNotMatch(html, /not verified/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
 });
@@ -325,7 +327,7 @@ test("the review page does not label the app website as a return destination", (
     }),
   });
   const visible = visibleMarkup(render(detail));
-  assert.equal(visible.includes("Sends you back to website.example.test"), false);
+  assert.equal(visible.includes("After you approve, you go back to website.example.test"), false);
 });
 
 test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
@@ -335,8 +337,8 @@ test("a verified domain the server sends is not shown when the request's own cli
   const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
   const html = visibleMarkup(render(dynamic, false, claimed));
   assert.doesNotMatch(html, /verified domain/);
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /could not confirm who runs this app/);
+  assert.match(html, /After you approve, you go back to tools\.example\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago/);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {
@@ -345,7 +347,7 @@ test("an HTTPS display id without verification evidence retains the identity war
   for (const confirm of [false, true]) {
     const visible = visibleMarkup(render(detail, confirm));
     assert.doesNotMatch(visible, /not verified/);
-    assert.match(visible, /DataConnect could not confirm who runs this app/);
+    assert.match(visible, /Approve only if you started this yourself a moment ago/);
   }
 });
 
@@ -379,9 +381,11 @@ test("review mode shows the choices as made: no ticks, no select-all, no filter 
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
-  assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
-  assert.ok(html.indexOf("After you allow") < html.indexOf("What it can read"));
-  assert.ok(html.indexOf("What it can read") < html.indexOf("Allow</button>"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = Array.from(html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, heading]) => heading)
+    .filter(heading => heading !== undefined && expected.includes(heading));
+  assert.deepEqual(headings, expected);
+  assert.ok(html.indexOf(approvalLabels.read) < html.indexOf("Allow</button>"));
 });
 
 test("a review of more than 12 data sources gets a filter box and still no ticks", () => {

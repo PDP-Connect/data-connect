@@ -10,8 +10,8 @@ import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
-import { pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
-import { AppsGroups } from "./apps-groups.tsx";
+import { appsReadingConnection, pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { AppsForSource, AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
@@ -25,14 +25,14 @@ const currentTime = () => Date.now();
 export default async function AppsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string }>;
+  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string; source?: string | string[] }>;
 }) {
   const query = await searchParams;
   const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
   async function denyPracticeAction() {
     "use server";
   }
-  const [{ apps, approvals, clock, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
+  const [{ apps, approvals, clock, connectorDetailsUnavailable, sourceNames }, refusedApp] = await Promise.all([
     loadApps(demo),
     !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
   ]);
@@ -49,6 +49,9 @@ export default async function AppsPage({
   const zone = await readPersonZone();
   const language = await readPersonLanguage();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
+  // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
+  // source id or repeated source parameter leaves the normal page unfiltered.
+  const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
   const fullAccess: ListGroupData = {
     id: "full-access",
     heading: "Full access",
@@ -72,7 +75,7 @@ export default async function AppsPage({
             Connect an app
           </Link>
         )}
-        intro={empty ? "Apps you’ve allowed to read your data." : undefined}
+        intro={!forSource && empty ? "Apps you’ve allowed to read your data." : undefined}
         state={refusedApp ? <RefusalStatus {...refusedApp} /> : undefined}
         technical="/apps/technical"
         title="Apps"
@@ -82,13 +85,16 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
-        {empty ? (
+        {!forSource && keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {forSource ? (
+          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} language={language} now={now} sourceName={forSource.name} />
+        ) : null}
+        {!forSource && empty ? (
           <RowGroup>
             <EmptyRows note="No app can read your data yet." />
           </RowGroup>
         ) : null}
-        {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
+        {!forSource && !empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
           <AppsGroups
             apps={apps}
             clock={clock}
@@ -108,7 +114,6 @@ export default async function AppsPage({
                     approval={approval}
                     denyAction={demo ? denyPracticeAction : denyPendingGroupAction}
                     key={key}
-                    place={app?.place}
                     requests={requests}
                     sourceName={app?.sources[0]}
                     reviewHref={demo ? "/consent?demo=one" : undefined}

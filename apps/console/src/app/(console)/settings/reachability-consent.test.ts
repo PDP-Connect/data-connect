@@ -1,19 +1,29 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { before, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Action as SetupAction } from "@tnunamak/gozar";
 import { projectAction, projectCandidate, projectDraft } from "pdpp-reference-implementation/reachability-projection";
 import * as React from "react";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
   type: "json",
 };
 import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
-import { AllowCard, TurnOnCard } from "./turn-on.tsx";
+import { DiagnosticsContext } from "./diagnostics.tsx";
+
+const openSource = mock.fn(async () => true);
+mock.module(new URL("../../../../../../src/lib/open-resource.ts", import.meta.url).href, {
+  exports: { openResource: openSource },
+});
+let AllowCard: typeof import("./turn-on.tsx").AllowCard;
+let TurnOnCard: typeof import("./turn-on.tsx").TurnOnCard;
+before(async () => {
+  ({ AllowCard, TurnOnCard } = await import("./turn-on.tsx"));
+});
 
 // The shared Button (vendored, classic JSX runtime) reads the React global while rendering.
 Object.assign(globalThis, { React });
@@ -261,12 +271,18 @@ function inputDraft(actions: SetupAction[], inputRequirements: RawDraft["configu
   return JSON.parse(JSON.stringify(projected)) as typeof projected;
 }
 
-function renderAllowCard(draft: ReturnType<typeof projectDraft>, index = 0) {
-  return new JSDOM(renderToStaticMarkup(createElement(AllowCard, {
+function allowCard(draft: ReturnType<typeof projectDraft>, index = 0) {
+  return createElement(AllowCard, {
     action: draft.configuration.actions[index]!,
     draft,
     busy: false, onAllow: () => {}, onOther: () => {}, onRetry: () => {},
-  })));
+  });
+}
+
+function renderAllowCard(draft: ReturnType<typeof projectDraft>, index = 0, technical = false) {
+  return new JSDOM(renderToStaticMarkup(createElement(
+    DiagnosticsContext.Provider, { value: { technical } }, allowCard(draft, index),
+  )));
 }
 
 // The real-shapes fixture has no domain action. These are the fields shown in walk 1.
@@ -315,7 +331,7 @@ test("a domain setup shows one help line and keeps the full approval in a closed
     assert.equal(visibleText.split(help).length - 1, 1);
     assert.deepEqual(
       [...visible.children].map((node) => node.textContent),
-      [inputAction.label, help, inputAction.valueLabel, reader, "AllowChoose another way"],
+      [inputAction.label, help, inputAction.valueLabel, `Who can read the traffic ${reader}`, "AllowChoose another way"],
     );
     const input = visible.querySelector("input")!;
     assert.equal(input.labels?.[0]?.textContent, inputAction.valueLabel);
@@ -448,6 +464,10 @@ test("a way with several inputs shows only the current field and keeps its appro
       const fold = document.querySelector("details");
       assert.equal(fold?.open, false);
       assert.ok(fold?.textContent?.includes(label!));
+      const visible = document.body.cloneNode(true) as HTMLElement;
+      visible.querySelector("details")?.remove();
+      assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+      assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
     } finally {
       dom.window.close();
     }
@@ -501,8 +521,8 @@ test("a setup shows both directions once when the field's help differs from the 
     assert.equal(text.split(nameRequirement.help).length - 1, 1);
     assert.equal(text.split(helpAction.help).length - 1, 1);
     assert.equal(visible.querySelector("input")?.parentElement?.querySelector(".pdpp-field__hint")?.textContent, nameRequirement.help);
-    assert.match(text, /This way does not say who can read what passes through\./);
-    assert.doesNotMatch(text, /This connection keeps your current address\./);
+    assert.doesNotMatch(text, /This way does not say/);
+    assert.match(text, /This connection keeps your current address\./);
   } finally {
     dom.window.close();
   }
@@ -526,21 +546,122 @@ test("an HTTPS source for an input is linked, using the field's source before th
   }
 });
 
-test("non-HTTPS input sources are shown as text and an absent source leaves no line", () => {
-  for (const address of ["http://example.test/profile", "javascript:void(0)", null]) {
-    const dom = renderAllowCard(inputDraft([actionWithConsent(helpAction, [])], [{ ...nameRequirement, obtainUrl: address }]));
-    try {
-      const { document } = dom.window;
-      assert.equal(document.querySelector("a"), null);
-      if (address) {
-        assert.ok([...document.querySelectorAll("p")].some((line) =>
-          line.textContent?.includes("Where to get it") && line.textContent.includes(address)
-        ), address);
-      } else {
-        assert.doesNotMatch(document.body.textContent ?? "", /Where to get it/);
+test("rejected input sources leave only the source label, including in the technical view", () => {
+  const marker = "fixture-source-private";
+  for (const address of [
+    `https://user:${marker}@example.test/profile`,
+    `https://${marker}@example.test/profile`,
+    `http://example.test/${marker}`,
+    `data:text/plain,${marker}`,
+    `javascript:void("${marker}")`,
+    `/profile/${marker}`,
+    `https://exa mple.test/${marker}`,
+  ]) {
+    for (const action of [actionWithConsent({ ...helpAction, obtainUrl: address }, []), { ...helpAction, obtainUrl: address }]) {
+      const draft = inputDraft([action], [{ ...nameRequirement, obtainUrl: address }]);
+      assert.doesNotMatch(JSON.stringify(draft), new RegExp(marker));
+      const dom = renderAllowCard(draft, 0, true);
+      try {
+        const { document } = dom.window;
+        assert.equal(document.querySelector("a"), null);
+        assert.ok([...document.querySelectorAll("p")].some((line) => line.textContent === "Where to get it"));
+        assert.doesNotMatch(dom.serialize(), new RegExp(marker));
+        const diagnostics = document.querySelector("[data-diagnostics] pre");
+        assert.ok(diagnostics);
+        assert.doesNotMatch(diagnostics.textContent ?? "", new RegExp(marker));
+      } finally {
+        dom.window.close();
       }
-    } finally {
-      dom.window.close();
     }
+  }
+});
+
+test("a console given an unfiltered source keeps it out of the link and technical view", () => {
+  const draft = inputDraft([helpAction], [nameRequirement]);
+  draft.configuration.actions[0]!.obtainUrl = "https://user:fixture-source-private@example.test/profile";
+  const dom = renderAllowCard(draft, 0, true);
+  try {
+    assert.equal(dom.window.document.querySelector("a"), null);
+    assert.match(dom.window.document.body.textContent ?? "", /Where to get it/);
+    assert.doesNotMatch(dom.serialize(), /fixture-source-private/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("an absent source leaves no line and the privacy fallback requires an absent declaration", () => {
+  const action = actionWithConsent({ ...helpAction, disclosure: { ...helpAction.disclosure, text: "" } }, []);
+  const dom = renderAllowCard(inputDraft([action], [nameRequirement]));
+  try {
+    const { document } = dom.window;
+    assert.doesNotMatch(document.body.textContent ?? "", /Where to get it/);
+    assert.match(document.body.textContent ?? "", /This way does not say who can read what passes through\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("all declared prose remains visible when there is no reader fact", () => {
+  const action = actionWithConsent({ ...helpAction }, []);
+  action.consent!.disclosures.action.disclosure = {
+    ...helpAction.disclosure, text: "The relay can see the traffic.",
+  };
+  const dom = renderAllowCard(inputDraft([action], [nameRequirement]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /This connection keeps your current address\./);
+    assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
+    const fold = dom.window.document.querySelector("details")!;
+    assert.equal(fold.open, false);
+    fold.querySelector("summary")!.click();
+    assert.equal(fold.open, true);
+    assert.match(fold.textContent ?? "", /This connection keeps your current address\./);
+    assert.match(fold.textContent ?? "", /The relay can see the traffic\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("a reader fact still has a labelled line when it repeats the help", () => {
+  const reader = "The relay can see the traffic.";
+  const action = actionWithConsent({
+    ...helpAction, help: reader, disclosure: { ...helpAction.disclosure, text: reader },
+  }, [{
+    id: "payload-readers", group: "privacy", known: true, value: reader, label: "Payload readers",
+    source: "fixture", asOf: null, affectsConsent: true,
+  }]);
+  action.disclosure = helpAction.disclosure;
+  const dom = renderAllowCard(inputDraft([action], [{ ...nameRequirement, help: reader }]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /Who can read the traffic The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /This connection keeps your current address/);
+    assert.match(dom.window.document.querySelector("details")?.textContent ?? "", /This connection keeps your current address\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("clicking the validated source calls the shared opener", async () => {
+  const address = "https://example.test/caf%C3%A9?q=a%20b";
+  const draft = inputDraft([actionWithConsent({ ...helpAction, obtainUrl: address }, [])], [nameRequirement]);
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example.test" });
+  const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const save = { window: globals.window, document: globals.document, IS_REACT_ACT_ENVIRONMENT: globals.IS_REACT_ACT_ENVIRONMENT };
+  Object.assign(globals, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.window.document.querySelector("#root")!);
+  try {
+    await act(async () => root.render(allowCard(draft)));
+    openSource.mock.resetCalls();
+    dom.window.document.querySelector("a")!.click();
+    assert.deepEqual(openSource.mock.calls.map(({ arguments: args }) => args), [[address, { kind: "external-url" }]]);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globals, save);
+    dom.window.close();
   }
 });

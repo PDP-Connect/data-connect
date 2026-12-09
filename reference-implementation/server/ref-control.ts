@@ -21,7 +21,6 @@ import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } fr
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
 import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
@@ -118,6 +117,7 @@ import {
   getPendingConsent,
   getRegisteredClient,
   readPendingConsentRequest,
+  pendingOAuthReturnHost,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -1353,7 +1353,7 @@ interface PendingOwnerDeviceRow {
 }
 
 interface ConsentRequestEnvelope {
-  client?: { client_id?: string };
+  client?: { client_id?: string; set_up_on_server?: true };
   entries?: unknown[];
   request_kind?: string;
   selection?: {
@@ -1413,6 +1413,10 @@ interface OwnerDeviceApproval {
 }
 
 type Approval = ConsentApproval | OwnerDeviceApproval;
+type PendingConsentApproval = ConsentApproval & {
+  readonly setUpOnServer?: true;
+  readonly requestReturnHost: string | null;
+};
 
 export interface TimelineOptions {
   connectorId?: string | null;
@@ -7484,16 +7488,11 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // assertion depends on. Re-testing `known` here would downgrade real counts
   // for want of a denominator they never needed.
   const manifestStreamsByName = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
-  const observedCheckpointStreams = parseObservedCheckpointStreams(evidence?.record_checkpoint);
-  const retainsZeroProof = (stream: string): boolean =>
-    observedCheckpointStreams.has(stream) ||
-    persistedZeroRetainsCoverageProof(
-      authoritativeLatestStreamFacts?.get(stream)?.fact ?? null,
-      manifestStreamsByName.get(stream)
-    );
+  const { streams: storedStreamRecords, retainsZeroProof, totalState: storedTotalState } =
+    projectStoredRecordCounts(evidence, manifest, instance);
   const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
-  const previousStreamRecords: readonly StreamRecordSummary[] = evidence
-    ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
+  const previousStreamRecords: readonly StreamRecordSummary[] = storedStreamRecords
+    ? storedStreamRecords.map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
           recordCount: entry.record_count,
@@ -7532,25 +7531,9 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
         })),
       ];
   const totalRecords = liveTotal ?? (evidence ? evidence.total_records : ownerLiveTotalRecords);
-  // Same downgrade `streamRecords` above already applies per-stream (Sol
-  // P1.3): a non-current record_snapshot means the stored `totalRecords`
-  // value predates the failure, so it must never read as an authoritative
-  // exact count alongside it. `unobserved` (no evidence row at all) is
-  // distinct from `stale` (an evidence row exists but its snapshot is not
-  // current) — both are non-authoritative, but `stale` additionally implies
-  // "we once knew a real value, unverified since." A zero total on a current
-  // snapshot additionally needs positive per-stream proof before it can claim
-  // `known_zero` — see `aggregateCountState`. It reads the READ-CORRECTED
-  // `streamRecords` rather than the raw `evidence.stream_records`, so a
-  // per-stream `known_zero` withdrawn for want of coverage proof cannot be
-  // re-asserted at the connection level by the aggregate.
-  const previousTotalState: ConnectorSummary["total_records_state"] = evidence
-    ? // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-      recordCountsCurrent
-      ? aggregateCountState(streamRecords, totalRecords)
-      : "stale"
-    : "unobserved";
-  const totalRecordsState = liveTotal === null ? previousTotalState : aggregateCountState(streamRecords, totalRecords);
+  const totalRecordsState = liveTotal === null
+    ? storedTotalState
+    : aggregateCountState(streamRecords, totalRecords);
   const retainedBytes = evidence ? evidence.retained_bytes : live.retainedBytes;
   let totalRetainedBytes: number | null;
   if (evidence) {
@@ -9190,67 +9173,39 @@ function recordCountsAreCurrent(evidence: ConnectorSummaryEvidenceRow): boolean 
   return evidence.record_snapshot.state === "current" && evidence.dirty !== true;
 }
 
-/**
- * Project an already-authorized identity page under the `retained_count_summary`
- * profile (design doc add-source-perf-design-agy-0730.md; Fable ruling
- * terminal-read-architecture-fable-0730.md R4/R5): identity + the exact three
- * fields Add Source's existing-sources card renders — `total_records`,
- * `total_records_state`, and `acquisition_coverage.latest_batch`. Dependency
- * matrix: the identity page (already read by the caller) + one evidence-row
- * batch (canonical `total_records`/`record_snapshot.state`) + one
- * acquisition-batch-store batch (latest batch per instance, `limit: 1`) — the
- * SAME two page-scoped batch reads `loadPageProductEvidence` already proves
- * flat per page, minus the other nine families the full profile also loads.
- * Zero spine/runtime/browser-surface/schedule/run-history, zero writes.
- *
- * `total_records`/`total_records_state` mirror `projectConnectorSummaryForInstance`'s
- * evidence-first derivation exactly (ref-control.ts lines ~5142-5158): when an
- * evidence row exists, its canonical `total_records` is authoritative and
- * `total_records_state` is `known`/`known_zero` when the row's
- * `record_snapshot.state === "current"`, else `stale` (a non-authoritative
- * carried-over hint); no evidence row yet is `total_records: 0`,
- * `total_records_state: "unobserved"` — never a fabricated exact zero. This
- * profile does NOT fall back to the live per-connection record projection the
- * full profile uses when evidence is absent: that fallback is itself a
- * per-connection read this profile exists to avoid, and `unobserved` is
- * already the honest, typed answer for "no evidence yet."
- */
-// Mirrors `projectConnectorSummaryForInstance`'s evidence-first total_records_state
-// derivation (ref-control.ts lines ~5142-5158) exactly, extracted so
-// `projectConnectorRetainedCountSummaryPage`'s per-row closure stays under the
-// cognitive-complexity budget.
-// The `known_zero` coverage-proof re-test applies here for the same reason it
-// applies in the full profile: this aggregate is built from persisted
-// per-stream states that were derived once at write time. The runtime facts it
-// needs (`stream_latest_facts`) live on the SAME evidence row this profile
-// already loads, so the correction costs no additional read and the profile's
-// flat-read-matrix guarantee is preserved. The manifest is deliberately not
-// loaded here, so streams are judged on their runtime facts alone — a stricter
-// test than the full profile's, never a laxer one.
-function deriveRetainedCountState(
+function projectStoredRecordCounts(
   evidence: ConnectorSummaryEvidenceRow | null,
-  totalRecords: number
-): ConnectorRetainedCountSummary["total_records_state"] {
+  manifest: ConnectorManifest,
+  instance: ConnectorInstanceRow
+): {
+  readonly streams: ConnectorSummaryEvidenceRow["stream_records"] | null;
+  readonly retainsZeroProof: (stream: string) => boolean;
+  readonly totalState: CountStateValue;
+} {
   if (!evidence) {
-    return "unobserved";
+    return { streams: null, retainsZeroProof: () => false, totalState: "unobserved" };
   }
-  if (!recordCountsAreCurrent(evidence)) {
-    return "stale";
-  }
-  const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
-  const observedCheckpointStreams = parseObservedCheckpointStreams(evidence.record_checkpoint);
-  const corrected = evidence.stream_records.map((entry) => ({
+  const streams = ownerStreamRecords(instance, manifest, evidence.stream_records);
+  const declaredStreams = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
+  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
+  // Scheduler run facts cannot prove counts for a local-device connection.
+  const facts = isLocalDeviceConnection(instance) ? null : parseLatestStreamFactsMap(evidence.stream_latest_facts);
+  const retainsZeroProof = (stream: string) => observed.has(stream) ||
+    persistedZeroRetainsCoverageProof(facts?.get(stream)?.fact ?? null, declaredStreams.get(stream));
+  // Judge the saved count before applying staleness. A pending recount can
+  // qualify an earlier measurement, but cannot establish one.
+  const corrected = streams.map((entry) => ({
     count_state: downgradePersistedCountState({
       countState: entry.count_state,
       recordCount: entry.record_count,
       recordSnapshotCurrent: true,
-      retainsZeroProof: (stream) =>
-        observedCheckpointStreams.has(stream) ||
-        persistedZeroRetainsCoverageProof(facts.get(stream)?.fact ?? null, undefined),
+      retainsZeroProof,
       stream: entry.stream,
     }),
   }));
-  return aggregateCountState(corrected, totalRecords);
+  const state = aggregateCountState(corrected, evidence.total_records);
+  const totalState = (state === "known" || state === "known_zero") && !recordCountsAreCurrent(evidence) ? "stale" : state;
+  return { streams, retainsZeroProof, totalState };
 }
 
 /**
@@ -9285,26 +9240,25 @@ function parseObservedCheckpointStreams(raw: unknown): ReadonlySet<string> {
  * a value derived once at write time and served verbatim ever since can
  * drift from what the run's own facts now prove, in EITHER direction.
  *
- *   1. The record snapshot is no longer `current`: any exact-count claim
- *      (`known`/`known_zero`) predates the failure, so it reads `stale` while
- *      the original count is kept as a non-authoritative hint.
- *   2. The claim is `known_zero` but its runtime facts no longer carry
+ *   1. The claim is `known_zero` but its evidence no longer carries
  *      positive coverage evidence: an exact-zero assertion with no proof —
  *      and, for a stream with no runtime fact at all, no observation
  *      whatsoever — is `unobserved`, the honest "no count claim".
+ *   2. The record snapshot is no longer `current`: a proven exact count
+ *      (`known`/`known_zero`) reads `stale` while the original number is kept.
  *   3. The claim is `unobserved` with a persisted zero record_count, but the
  *      run's own facts DO carry positive coverage evidence the write path
  *      never consulted (`buildRepairedRow` derives `observed` solely from
  *      the record-source checkpoint, which a stream that legitimately
  *      enumerated to zero never populates — see
  *      connector-summary-evidence-engine.ts's `deriveStreamCountState`).
- *      `retainsZeroProof` is the SAME predicate rule 2 uses to withdraw an
+ *      `retainsZeroProof` is the SAME predicate rule 1 uses to withdraw an
  *      unproven `known_zero`; used here to grant one a completed,
  *      zero-result requested enumeration already earned. A genuinely
  *      unrequested/never-run stream has no runtime fact at all, so
  *      `retainsZeroProof` returns false and it correctly stays `unobserved`.
  *
- * Rule 2 never touches `known`: a counted record is its own measurement.
+ * Rule 1 never touches `known`: a counted record is its own measurement.
  * Rule 3 never touches `known`/`stale`/`unknown`: it only ever upgrades the
  * specific "zero record_count, no count claim" combination `unobserved`
  * represents.
@@ -9322,11 +9276,11 @@ function downgradePersistedCountState({
   readonly retainsZeroProof: (stream: string) => boolean;
   readonly stream: string;
 }): CountStateValue {
-  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
-    return "stale";
-  }
   if (countState === "known_zero" && !retainsZeroProof(stream)) {
     return "unobserved";
+  }
+  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
+    return "stale";
   }
   if (countState === "unobserved" && recordCount === 0 && recordSnapshotCurrent && retainsZeroProof(stream)) {
     return "known_zero";
@@ -9380,20 +9334,20 @@ async function readSummaryPageLiveCounts(pageIds: readonly string[]) {
 }
 
 function seededRetainedCountState(
-  evidence: ConnectorSummaryEvidenceRow | null,
+  { streams, retainsZeroProof }: ReturnType<typeof projectStoredRecordCounts>,
   totalRecords: number
 ): ConnectorRetainedCountSummary["total_records_state"] {
   if (totalRecords > 0) return "known";
-  if (!evidence) return "unobserved";
-  const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
-  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
-  const retainsZeroProof = (stream: string) =>
-    observed.has(stream) || persistedZeroRetainsCoverageProof(facts.get(stream)?.fact ?? null, undefined);
-  return aggregateCountState(evidence.stream_records.map(({ stream }) => ({
+  return aggregateCountState(streams?.map(({ stream }) => ({
     count_state: liveStreamCountState(0, stream, retainsZeroProof),
   })), totalRecords);
 }
 
+/**
+ * The retained-count profile reads the manifest, saved evidence, live-count
+ * override and latest acquisition batch in page-wide batches. It shares the
+ * stored-count projection with the full profile.
+ */
 async function projectConnectorRetainedCountSummaryPage(
   rows: readonly ConnectorInstanceRow[]
 ): Promise<readonly ConnectorRetainedCountSummary[]> {
@@ -9420,9 +9374,10 @@ async function projectConnectorRetainedCountSummaryPage(
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
     const measured = liveCounts.get(instance.connectorInstanceId) ?? null;
     const totalRecords = measured?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? evidence?.total_records ?? 0;
+    const storedCounts = projectStoredRecordCounts(evidence, manifest, instance);
     const totalRecordsState = measured === null
-      ? deriveRetainedCountState(evidence, totalRecords)
-      : seededRetainedCountState(evidence, totalRecords);
+      ? storedCounts.totalState
+      : seededRetainedCountState(storedCounts, totalRecords);
     const latestBatch = latestBatchByInstanceId.get(instance.connectorInstanceId)?.[0] ?? null;
     return [
       {
@@ -10280,7 +10235,7 @@ export async function getOwnerConnectionDiagnostics(
   };
 }
 
-function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
+async function buildConsentApproval(row: PendingConsentRow): Promise<PendingConsentApproval | null> {
   // approval_id is populated for every row created after the
   // device-code-exposure fix. Pre-existing rows from an older DB schema
   // have approval_id = NULL; we drop those from the projection rather
@@ -10297,11 +10252,16 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   }
   const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
+  const requestReturnHost = request.client?.client_id
+    ? await pendingOAuthReturnHost(row.device_code, request.client.client_id).catch(() => null)
+    : undefined;
   return {
     approval_id: row.approval_id,
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
     client: null,
     client_id: request.client?.client_id || null,
+    ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
+    requestReturnHost: requestReturnHost ?? null,
     created_at: row.created_at,
     damaged: stored === null,
     grant_preview: {
@@ -10349,7 +10309,7 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
 interface RegisteredClientFacts {
   readonly client_id: string;
   readonly created_at: string | null;
-  readonly metadata: { client_name?: string | null; redirect_uris?: unknown };
+  readonly metadata: { client_name?: string | null };
   readonly registration_mode: string;
 }
 
@@ -10358,7 +10318,7 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   return {
     display_name: registered.metadata.client_name?.trim() || null,
     registered_at: registered.created_at,
-    return_host: redirectHost(registered.metadata.redirect_uris),
+    return_host: null,
     verified_domain: resolveClientTrust({
       client_id: registered.client_id,
       registration_mode: registered.registration_mode,
@@ -10408,12 +10368,25 @@ export async function listPendingApprovals(
       })
     )
   );
-  return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
+  return approvals.map((approval) => {
+    const client = clients.get(approval.client_id ?? "") ?? null;
+    if (approval.kind !== "consent") return { ...approval, client };
+    const { requestReturnHost, setUpOnServer, ...row } = approval;
+    if (!client) return { ...row, client };
+    return {
+      ...row,
+      client: {
+        ...client,
+        return_host: requestReturnHost,
+        ...(client.verified_domain && setUpOnServer ? { set_up_on_server: setUpOnServer } : {}),
+      },
+    };
+  });
 }
 
-function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
+function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
   const now = new Date().toISOString();
-  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
     const [consentRows, deviceRows] = await Promise.all([
       Promise.all(consents.map(async (row) =>
         (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null

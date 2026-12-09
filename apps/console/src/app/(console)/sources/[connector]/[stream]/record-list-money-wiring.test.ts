@@ -62,9 +62,9 @@ const LIST_IMPORTS_FORMAT = /formatRecordFieldValue[\s\S]*from "@pdpp\/display"/
 // structured-value tier for arrays/objects, `formatStructuredCell` from
 // `@pdpp/display`).
 const LIST_FORMATS_CELL_AMOUNT =
-  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data\)/;
+  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data, language\)/;
 const LIST_CELL_FALLS_BACK = /structured\.text : stringifyCell\(value\)/;
-const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data\)/;
+const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data, language\)/;
 // Grouping reads the JSON-Schema type; the declared presentation type never carries `integer`.
 const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(streamMetadata\)/;
 const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;

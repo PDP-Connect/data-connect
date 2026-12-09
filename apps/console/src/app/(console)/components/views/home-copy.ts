@@ -4,6 +4,9 @@
 export const ADD_SOURCE_INTRO =
 	"DataConnect keeps a copy of your own data on a computer you choose.";
 
+/** The same step for someone invited to a server another person runs: they did not choose the computer. */
+export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own data on this server.";
+
 export const HOME_REVIEW = "Review";
 
 export function homeOldestLine(when: string): string {

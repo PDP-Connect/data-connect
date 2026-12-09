@@ -3,14 +3,18 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
+import { readServerData } from "../lib/server-read.ts";
 
 // The package catalog comes from a remote registry. Offline, or with a slow
 // registry, that read can take tens of seconds. The "updates ready" read is
 // optional, so it must give up quickly instead of holding the page open.
 const neverSettles = new Promise<never>(() => {});
+let keptSnapshot: ConnectorInstallSnapshot | undefined;
 const updatesRead = (async () => {
   mock.module("../lib/connector-install-client.ts", {
-    exports: { getConnectorInstallSnapshot: () => neverSettles },
+    exports: { getConnectorInstallSnapshot: ({ preferKept }: { preferKept?: boolean }) =>
+      preferKept && keptSnapshot ? Promise.resolve(keptSnapshot) : neverSettles },
   });
   mock.module("../components/existing-sources-by-connector.ts", {
     exports: {
@@ -37,4 +41,17 @@ test("a data source page marks its update check unavailable when the catalog tim
   const { readConnectorUpdates } = await updatesRead;
   const { buildSourceUpdateModel } = await import("./[connector]/source-update-view-model.ts");
   assert.equal(await buildSourceUpdateModel("spotify", "Spotify", () => readConnectorUpdates({ deadlineMs: 50 })), "unavailable");
+});
+
+test("a kept catalog answers the source page within its original deadline", async () => {
+  const { readConnectorUpdates } = await updatesRead;
+  const catalog = [{ connector_id: "fixture", connector_key: "fixture", latest: true }] as unknown as ConnectorInstallSnapshot["catalog"];
+  keptSnapshot = { catalog, localSources: [], status: [], catalogNotFresh: { fetchedAt: "2026-01-01T00:00:00Z" } };
+  try {
+    const read = await readServerData(readConnectorUpdates({ deadlineMs: 50 }));
+    assert.ok(read.available);
+    assert.equal(read.data.snapshot, keptSnapshot);
+  } finally {
+    keptSnapshot = undefined;
+  }
 });

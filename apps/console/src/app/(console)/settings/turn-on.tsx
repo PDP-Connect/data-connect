@@ -1,7 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { openExternalUrl } from "../../../../../../src/lib/open-resource";
+import { openResource } from "../../../../../../src/lib/open-resource";
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
@@ -9,7 +9,7 @@ import { TechnicalDisclosure } from "../components/page-kinds.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain, withoutVendorName } from "./plain-text.ts";
-import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, stepWords, type WayWords } from "./way-words.ts";
+import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, stepWords, TRAFFIC_READERS_LABEL, type WayWords } from "./way-words.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -48,7 +48,7 @@ export function TurnOnCard({
   changed,
   onTurnOn,
   steps = [],
-  words = null,
+  wayTitle = null,
 }: {
   review: Review;
   /** Owner steps the route approval satisfies (the trial's consent). Their facts are shown here, beside the review's. */
@@ -58,8 +58,8 @@ export function TurnOnCard({
   changed: string[] | null;
   /** May return a promise; the card ignores a second click until it settles. */
   onTurnOn: (review: Review) => void;
-  /** The selected way's own words: its name above the one line per kind, and its name in sentences. Null when the library gave none. */
-  words?: WayWords | null;
+  /** The selected way's name, above the one line per kind. */
+  wayTitle?: string | null;
 }) {
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
@@ -81,7 +81,7 @@ export function TurnOnCard({
     candidate.consentFactsDigest === consent.consentFactsDigest &&
     steps.every((step) => step.consent?.facts !== undefined && step.consent.disclosures != null);
   const { shown, unknown } = splitFacts(consent?.facts ?? []);
-  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, words);
+  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate);
   const reduced = shortFactLines(routeLines);
   const lines = [...routeLines.map((line) => line.text), ...steps.map((step) => step.disclosure.text), ...steps.map((step) => step.label)];
   const bound = [remaining, ...steps.map((step) => step.consent?.disclosures)];
@@ -97,7 +97,7 @@ export function TurnOnCard({
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
       <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
-        Details · everything {serviceName(words)} tells us about this connection
+        Details · everything {serviceName(candidate.providerId)} tells us about this connection
       </h4>
       <div className="grid gap-3">
         {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
@@ -114,7 +114,7 @@ export function TurnOnCard({
         <PlainDisclosure value={bound} except={lines} providerId={candidate.providerId} />
         <ConsentDisclosures value={consent.disclosures} providerId={candidate.providerId} />
         <ConsentFacts facts={shown} providerId={candidate.providerId} />
-        <UnknownFactsCount count={unknown} service={serviceName(words)} />
+        <UnknownFactsCount count={unknown} service={serviceName(candidate.providerId)} />
         {steps.map((step) => (
           <div className="grid gap-2" key={step.id}>
             <h4 className="pdpp-label">{plain(step.label)}</h4>
@@ -136,7 +136,7 @@ export function TurnOnCard({
       ) : null}
       {complete ? (
         <>
-          {compact && words ? <p className="pdpp-caption">For {plain(words.title)}:</p> : null}
+          {compact && wayTitle ? <p className="pdpp-caption">For {wayTitle}:</p> : null}
           <ul className="grid gap-2">
             {shownLines.map((line) => (
               <FactLineItem key={line.text} line={line} />
@@ -189,7 +189,7 @@ export function AllowCard({
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
   const field = draft.configuration.inputRequirements.find((item) => item.actionId === action.id);
-  const { consent, ...knownAction } = action;
+  const { consent, obtainUrl: actionObtainUrl, hasRejectedObtainUrl, ...knownAction } = action;
   const complete = consent?.facts !== undefined && consent.disclosures != null;
   // A step that has its own words shows them; the library's engineer text for it moves into the closed fold.
   // A step with none (a library that does not write them yet) shows the library's text, as before.
@@ -197,21 +197,27 @@ export function AllowCard({
   const own = words.title !== null;
   const actionHelp = action.help?.trim();
   const fieldHelp = field?.help?.trim();
+  const source = field?.obtainUrl || field?.hasRejectedObtainUrl
+    ? field
+    : { obtainUrl: actionObtainUrl, hasRejectedObtainUrl };
+  const obtainUrl = source.obtainUrl ? URL.parse(source.obtainUrl) : null;
+  const safeObtainUrl = obtainUrl?.protocol === "https:" && !obtainUrl.username && !obtainUrl.password ? obtainUrl.href : null;
   const libraryFieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
-  const obtainAddress = field?.obtainUrl?.trim() || action.obtainUrl?.trim();
-  const obtainUrl = obtainAddress ? URL.parse(obtainAddress) : null;
   const fieldLabel = (own ? words.fieldLabel : null) ?? libraryFieldLabel;
   // The line that says where to get the value: the library's own words when it has them, else the app's generic text.
-  const sourceLine = own ? words.obtainHelp : obtainAddress ? SETUP_INPUT_SOURCE : null;
+  const hasSource = Boolean(source.obtainUrl || source.hasRejectedObtainUrl);
+  const sourceLine = own ? words.obtainHelp : hasSource ? SETUP_INPUT_SOURCE : null;
   const libraryLines = own ? [...new Set([action.label, actionHelp, fieldHelp, libraryFieldLabel].filter((line): line is string => Boolean(line?.trim())))] : [];
   const reader = consent?.facts?.find((fact) =>
     fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
   );
   const effects = effectLines(action);
   const declaration = withoutVendorName(action.disclosure.text);
-  const knownDisclosure = !complete && !reader ? declaration : "";
+  const approvedDisclosure = (consent?.disclosures as { action?: Pick<Action, "disclosure"> } | null)?.action?.disclosure?.text;
+  const declarations = [...new Set([action.disclosure.text, approvedDisclosure].filter(
+    (text): text is string => typeof text === "string" && text.trim() !== "",
+  ))];
   const otherEffects = effects.filter((line) => line !== declaration);
-  const shown = [action.label, actionHelp ?? "", fieldHelp ?? "", libraryFieldLabel ?? "", sourceLine ?? "", fieldLabel ?? "", knownDisclosure];
   const effectList = (lines: string[]) => (
     <ul className="grid gap-1">
       {lines.map((line) => (
@@ -242,19 +248,17 @@ export function AllowCard({
           {own ? null : actionHelp || fieldHelp ? <p className="rr-g-text-body">{actionHelp || fieldHelp}</p> : null}
           {sourceLine ? (
             <p className="rr-g-text-body">
-              {obtainUrl?.protocol === "https:" ? (
+              {safeObtainUrl ? (
                 <a
                   className="underline"
-                  href={obtainUrl.href}
+                  href={safeObtainUrl}
                   onClick={(event) => {
                     event.preventDefault();
-                    void openExternalUrl(obtainUrl.href);
+                    void openResource(safeObtainUrl, { kind: "external-url" });
                   }}
                 >
                   {sourceLine}
                 </a>
-              ) : obtainAddress ? (
-                <>{sourceLine} — {obtainAddress}</>
               ) : (
                 sourceLine
               )}
@@ -270,12 +274,11 @@ export function AllowCard({
               value={value}
             />
           </Field>
-          <PlainDisclosure
-            value={{ text: reader?.value ?? (complete ? READER_UNSTATED : null) }}
-            except={shown}
-            providerId={consent?.scope.providerId}
-          />
-          {knownDisclosure ? <p className="rr-g-text-body">{plain(knownDisclosure)}</p> : null}
+          {reader ? (
+            <p className="rr-g-text-body"><span className="pdpp-label">{TRAFFIC_READERS_LABEL}</span>{" "}{reader.value}</p>
+          ) : declarations.length ? (
+            declarations.map((text) => <p className="rr-g-text-body" key={text}>{text}</p>)
+          ) : complete ? <p className="rr-g-text-body">{READER_UNSTATED}</p> : null}
         </>
       ) : (
         <>
@@ -317,7 +320,6 @@ export function AllowCard({
                 actionDisclosure={action.disclosure}
                 consent={consent}
                 showStructured
-                shown={[...shown, ...effects]}
               />
             ) : null}
             {consent?.disclosures == null ? (

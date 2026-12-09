@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { type Action, type FactLine, MAX_PREPARATION_RESTARTS, PreparationStopped, hasEffects, operationOutcome, prepareTurnOn, shortFactLines } from "./prepare-remote-access.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { ownAddressCompleteSetup, ownAddressDraft } from "./own-address-shapes.fixture.ts";
 import { trialConsentAction, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -161,6 +162,45 @@ test("the chain waits while the service's own setup is open", async () => {
   const result = await prepareTurnOn(request, choice);
   assert.equal(result.kind, "setup-pending");
   assert.ok(!urls().includes("/drafts/d-1/commit"));
+});
+
+// "Your own address" as the host answered on a real install: the owner gave the address and approved
+// the setup step, the setup is complete, and the draft still lists that step. The host keeps one setup
+// per service and hands that same finished setup back for any step, so stopping on the step again
+// left the page at "Ready to turn on" with nothing to press.
+const ownAddress = (setup: Record<string, unknown> | null) => {
+  const draftId = ownAddressDraft.draftId;
+  const operationId = ownAddressCompleteSetup.operationId;
+  const services = [{
+    providerId: "own-address", providerLabel: "Your own HTTPS address", draftId, usage: "session", committed: false,
+    setup: setup ? { operationId, actionId: "own-address-setup", expectedConfigurationRevision: ownAddressDraft.configuration.revision } : null,
+  }];
+  const recorded = recorder({
+    "/catalog": ok({ ...catalog, providers: [{ ...provider, providerId: "own-address" }] }),
+    "/state": ok({ routes: [], reasons: {}, starting: false, services }),
+    [`/drafts/${draftId}`]: ok(ownAddressDraft),
+    [`/setup-operations/${operationId}`]: ok(setup),
+    [`/drafts/${draftId}/commit`]: ok(ownAddressDraft.configuration),
+    [`/drafts/${draftId}/review`]: ok(review("rev-1", "digest-1")),
+  });
+  return { ...recorded, draftId, operationId, run: () => prepareTurnOn(recorded.request, { providerId: "own-address", usage: "session" }) };
+};
+
+test("your own address: once its setup is complete, the chain commits and prepares Turn on", async () => {
+  const { run, urls, draftId, operationId } = ownAddress(ownAddressCompleteSetup);
+  const result = await run();
+  assert.equal(result.kind, "ready");
+  assert.deepEqual(urls(), ["/catalog", "/state", `/drafts/${draftId}`, `/setup-operations/${operationId}`, `/drafts/${draftId}/commit`, `/drafts/${draftId}/review`]);
+});
+
+test("your own address: before its setup finishes, the chain still waits; with no setup, it stops at the setup step", async () => {
+  const waiting = ownAddress({ ...ownAddressCompleteSetup, state: "authorization-required" });
+  assert.equal((await waiting.run()).kind, "setup-pending");
+  assert.ok(!waiting.urls().includes(`/drafts/${waiting.draftId}/commit`));
+  const fresh = ownAddress(null);
+  const first = await fresh.run();
+  assert.equal(first.kind === "sign-in" && first.action.id, "own-address-setup");
+  assert.ok(!fresh.urls().includes(`/drafts/${fresh.draftId}/commit`));
 });
 
 test("a blocked setup that holds nothing is cancelled, and the chain goes on", async () => {

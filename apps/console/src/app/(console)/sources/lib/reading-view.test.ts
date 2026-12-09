@@ -11,7 +11,6 @@ import {
   readingEntries,
   readingParentOf,
   readingViewEdge,
-  singularKind,
   validReadingBound,
 } from "./reading-view.ts";
 
@@ -124,6 +123,14 @@ assert.ok(edge && pathEdge && noKindsEdge);
 
 const record = (id: string, data: Record<string, unknown>) => ({ data, id });
 
+test("with no declared actor values, a readable own sender value is shown tidied and an opaque id, address or empty value names no one", () => {
+  const todayEdge = readingViewEdge(today.streams as never, "conversations");
+  assert.ok(todayEdge);
+  const senders = ["alice smith", "bob@example.com", "3f9a1c7e5b2d4a6f8e0c1b3d5f7a9c2e", "+15551230000", "", null];
+  const items = readingEntries(senders.map((role, i) => record(`s:${i}`, { content: `Text ${i}`, create_time: null, role })), todayEdge);
+  assert.deepEqual(items.map(item => item.kind === "message" ? item.by : "not a message"), [{ name: "Alice smith", who: "other" }, null, null, null, null, null]);
+});
+
 const mixed = [
   record("c:1", { content: "", create_time: null, role: "system" }),
   record("c:2", { content: "Which whey isolate is cheapest per gram?", create_time: "2026-12-04T10:00:00Z", role: "user" }),
@@ -160,9 +167,10 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("with no declared kinds no author is named and nothing is a step", () => {
+test("with no declared kinds readable author names are tidied and nothing is a step", () => {
   const items = readingEntries(mixed, noKindsEdge);
-  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
+  assert.deepEqual(items.map(item => item.kind === "message" && item.by?.who === "other" ? item.by.name : null),
+    ["User", "Tool", "Tool", "Assistant", null, "Critic"]);
   assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
 });
 
@@ -410,13 +418,6 @@ test("reading-path is read from the manifest and is not a card slot, so no recor
   assert.equal(parseFieldRole("reading-path"), null);
 });
 
-test("the kind of a parent is named in the singular for the link back to it", () => {
-  assert.equal(singularKind("Your conversations"), "conversation");
-  assert.equal(singularKind("Threads"), "thread");
-  assert.equal(singularKind("Address"), "address");
-  assert.equal(singularKind("Chat"), "chat");
-});
-
 test("a message past the scan reads no more, and offers no cursor and no earlier link", async () => {
   const long = Array.from({ length: 400 }, (_, n) => record(`conv-big:b-long-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true }));
   const { calls, query } = store(0, [...tied.slice(0, 20), ...long]);
@@ -541,6 +542,6 @@ test("only the selected body field's Markdown declaration reaches the message", 
   Object.assign(properties.content, { contentMediaType: "text/markdown" });
   const declared = readingViewEdge(streams as never, "conversations");
   assert.ok(declared);
-  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMarkdown, true);
+  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMediaType, "text/markdown");
   assert.equal("markdown" in readingEntries(records, declared)[0]!, true);
 });

@@ -117,6 +117,14 @@ function disclosure(input: SetupAction["disclosure"]) {
     text: input.text,
   };
 }
+function projectObtainSource(value: string | null | undefined) {
+  if (!value) return {};
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && !url.username && !url.password
+    ? { obtainUrl: url.href }
+    : { hasRejectedObtainUrl: true };
+}
+
 export function projectAction(action: SetupAction) {
   const snapshot = action.consent;
   const scope = snapshot?.scope;
@@ -166,7 +174,7 @@ export function projectAction(action: SetupAction) {
     instructions: action.instructions,
     kind: action.kind,
     label: action.label,
-    obtainUrl: action.obtainUrl,
+    ...projectObtainSource(action.obtainUrl),
     ...stepPerson(action),
     required: action.required,
     secretLabel: action.secretLabel,
@@ -224,7 +232,7 @@ export function projectConfiguration(config: ProviderConfiguration) {
       id: field.id,
       kind: field.kind,
       label: field.label,
-      obtainUrl: field.obtainUrl,
+      ...projectObtainSource(field.obtainUrl),
       ...stepPerson(field),
       required: field.required,
       secret: field.secret,
