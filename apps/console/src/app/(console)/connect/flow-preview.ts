@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { SECURE_BROWSER_BUSY } from "../lib/connect-error-words.ts";
 import type { FirstSyncFacts } from "./status/[connectionId]/first-sync-outcome.ts";
 import type { ConnectionSetupStatus } from "../lib/ref-client.ts";
 
@@ -30,7 +31,7 @@ export const flowPreview = {
   message: "Sign in to Northwind to continue.",
   rejected: "Northwind did not accept that code. Try again.",
   startError: "The sign-in page could not be reached.",
-  busyError: "The secure browser is busy. Try again in a moment.",
+  busyError: SECURE_BROWSER_BUSY,
   fields: [{ format: "email" as const, label: "Northwind email", name: "email", required: true }, { format: "password" as const, label: "Northwind password", name: "password", required: true }],
   kinds: [{ count: 42, kind: "orders" }],
 };

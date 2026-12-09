@@ -25,7 +25,13 @@
 # an older run that saves late displace the entry current builds read.
 # A delete that races a restore costs that build a cache miss, not a failure: actions/cache
 # treats a failed restore as a miss.
-# Other caches (the Rust caches manage their own keys) and other refs are never printed.
+# Other caches (the Rust caches manage their own keys) on integration are never printed.
+#
+# A pull request's copy of an entry integration also holds (same key and version) is printed
+# too, whatever the family. A pull request's restore finds integration's entry by the same
+# exact key, so the copy only takes space, and while the repository is over its limit
+# GitHub evicts integration's caches to make room for such copies. A pull request based on
+# another branch (main) loses that copy and misses once.
 #
 # Usage: prune-superseded-caches.sh CACHES_JSON [NOW]
 #   CACHES_JSON: the body of GET /repos/{repo}/actions/caches, or an array of its entries.
@@ -45,6 +51,14 @@ jq -r --arg now "$now" '
       else $parts | strip_hashes | join("-") end;
   ($now | epoch) as $now_s
   | (if type == "array" then . else .actions_caches end)
+  | . as $all
+  | ([$all[] | select(.ref == "refs/heads/integration") | "\(.key) \(.version // "")"]
+     | map({key: ., value: true}) | from_entries) as $on_integration
+  | ($all[]
+     | select(.ref | startswith("refs/pull/"))
+     | select($on_integration["\(.key) \(.version // "")"])
+     | "\(.id)\t\(.key)"),
+    ($all
   | map(select(.ref == "refs/heads/integration"))
   | map(select(.key | test("^(next-build-cache-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
   | map(. + {group: ((.key | family) + " " + (.version // "")),
@@ -56,5 +70,5 @@ jq -r --arg now "$now" '
   | .[:-1][]
   | select(.id != $newest)
   | select($now_s - .used > (if (.key | startswith("next-build-cache-v")) then 3600 else 24 * 3600 end))
-  | "\(.id)\t\(.key)"
+  | "\(.id)\t\(.key)")
 ' "$caches_json"

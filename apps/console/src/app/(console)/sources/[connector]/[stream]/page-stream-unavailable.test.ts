@@ -121,10 +121,10 @@ test("the kind page uses outlined view controls and sentence-case paging copy", 
   assert.doesNotMatch(src, /tone: "outlined"|RecordOrderSelect/);
   // DIRECTION.md, “Values”: section and control labels use sentence case.
   const count = await readFile(new URL("./stream-page-count.ts", import.meta.url), "utf8");
-  assert.match(count, /const pagePrefix = `Page \$\{input\.pageNumber\} · \$\{input\.shown\}`/);
+  assert.match(count, /const pagePrefix = `Page \$\{formatCount\(input\.pageNumber, language\)\} · \$\{formatCount\(input\.shown, language\)\}`/);
   assert.doesNotMatch(count, /pagePrefix = `page /);
   assert.doesNotMatch(count, /shown of \$\{/);
-  assert.match(count, /\$\{pagePrefix\} of \$\{input\.totalHeld\.toLocaleString\(\)\}`/);
+  assert.match(count, /\$\{pagePrefix\} of \$\{formatCount\(input\.totalHeld, language\)\}`/);
 });
 
 test("the kind page shows its title, display name and time once in the row", async () => {

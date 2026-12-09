@@ -7,7 +7,7 @@ import { type ConnectorReadinessReason, READINESS_REASONS } from "../../lib/conn
 import { addSourceBlockCopy, browserSetupBlock, fileRejectionCopy } from "./connect-copy.ts";
 
 test("browser setup describes a pending catalog as a check in progress", () => {
-  const block = browserSetupBlock("Example (browser session)", "catalog_loading");
+  const block = browserSetupBlock("Example", "catalog_loading");
   assert.equal(block.message, "Checking whether Example can be added…");
   assert.equal(block.autoCheck, true);
 });
@@ -40,7 +40,7 @@ test("storage recovery explains the missing setting and links to a guide", () =>
 
 test("an unsupported browser option explains the browser restriction", () => {
   assert.equal(
-    browserSetupBlock("Example (browser session)", "not_implemented").message,
+    browserSetupBlock("Example", "not_implemented").message,
     "This version of DataConnect can't set up browser sign-in for Example.",
   );
 });

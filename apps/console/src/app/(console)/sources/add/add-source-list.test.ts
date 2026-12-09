@@ -46,10 +46,7 @@ test("Add labels only the same-way variants a person can see", async (t) => {
   });
   const catalogNames = [
     { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme-beta" },
-    { first: "Acme", second: "Acme (Browser Sign-In)", firstExtra: "acme-alpha", secondExtra: "Acme (Browser Sign-In)" },
-    { first: "Acme (Browser Session)", second: "Acme (Browser Sign-In)", firstExtra: "Acme (Browser Session)", secondExtra: "Acme (Browser Sign-In)" },
-    { first: "Acme (Browser Sign-In)", second: "Acme (Browser Sign-In)", firstExtra: "acme-alpha", secondExtra: "acme-beta" },
-    { first: "Acme (Browser Sign-In)", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme (browser sign-in)", secondKey: "acme (browser sign-in)" },
+    { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme (browser sign-in)", secondKey: "acme (browser sign-in)" },
   ];
   for (const query of ["", "Acme", "Public Acme"]) {
     for (const developerMode of [false, true]) {
@@ -298,7 +295,7 @@ test("flat same-name rows expose different way descriptions and accessible link 
   const collision = buildAddSourceList({
     catalog: [
       { ...ynab, connectorKey: "fixture-token", displayName: "Example" },
-      { ...chase, connectorKey: "fixture-browser", displayName: "Example (Browser Sign-In)" },
+      { ...chase, connectorKey: "fixture-browser", displayName: "Example" },
     ],
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: false,

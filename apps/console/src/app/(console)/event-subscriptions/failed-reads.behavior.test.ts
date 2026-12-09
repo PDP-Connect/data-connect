@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
@@ -21,6 +22,16 @@ mock.module(new URL("./webhook-view.tsx", import.meta.url).href, { namedExports:
 test("a failed selected webhook read keeps the list and retries the same selection", async () => {
   const { default: Page } = await import("../webhooks/page.tsx");
   const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ peek: "sub/a", status: "active", client_id: "app" }) }));
+  const document = new JSDOM(html).window.document;
+  const status = document.querySelector<HTMLSelectElement>('select[name="status"]');
+  assert.ok(status?.form);
+  assert.equal(status.form.getAttribute("action"), "/webhooks");
+  assert.equal(status.form.method, "get");
+  assert.deepEqual([...status.options].map((option) => option.value), [
+    "", "active", "pending_verification", "disabled", "disabled_failure",
+  ]);
+  assert.equal(status.value, "active");
+  document.defaultView?.close();
   assert.match(html, /1 webhook/);
   assert.match(html, /Could not load this webhook/);
   assert.match(html, /peek=sub%2Fa/);

@@ -395,7 +395,7 @@ test("dates stay local to the chosen record kind and resolve against its declara
 test("until-only dates are summarized and preserved in the submitted decision", async () => {
   const { panel, submit } = await journey();
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
-  assert.ok(within(panel).getByText("Data through 31 Mar 2026"));
+  assert.ok(within(panel).getByText("Data through Mar 31, 2026"));
   assert.equal(within(panel).queryByText("All dates"), null);
   const range = (await submit()).streamRanges["spotify:account:saved_tracks"];
   assert.deepEqual(range, { until: "2026-03-31" });
@@ -1171,18 +1171,71 @@ function pickerRegressionModel() {
  const m=buildConsentDemoModel("one");
  m.retention="This app did not say how long it keeps your data.";
  m.sources[0].streams[0].fields.push({name:"id",label:"Optional id",required:false});
- m.sources[0].streams.push({...m.sources[0].streams[0],name:"backup_inventory",id:"hidden",selected:true});
+ m.sources[0].streams.push({...m.sources[0].streams[0],name:"archive_metadata",id:"hidden",selected:false,inventoryOnly:true,label:"Archive metadata"});
  return m;
 }
 function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>({ok:true,redirectUrl:""})) {
  return render(createElement(ConsentScreen,{model:m,openKinds:true,acceptAction,rejectAction:async()=>({ok:false,message:"This request has expired."})}));
 }
-test("B2 hidden record types cannot be selected or submitted",async()=>{
- let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:true,redirectUrl:""}});
+test("B2 a folded technical kind stays out of source ticks, Select all and Enter, and goes in only when ticked itself",async()=>{
+ let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:false,message:"captured"}});
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
+ assert.equal(v.getAllByRole("checkbox",{name:/Your saved tracks/}).length,1);
+ const fold=v.getByText("1 technical list",{selector:"summary"}).closest("details");
+ assert.equal(fold.open,false);
+ const tech=within(fold).getByRole("checkbox",{name:/Archive metadata/});
  fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ assert.equal(tech.checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false);
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,true);
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
- assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
+ assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("archive_metadata"));
+ fireEvent.click(tech);
+ await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
+ assert.ok(sent.sources[0].streamNames.includes("archive_metadata"));
+});
+test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
+ const sample=structuredClone(buildConsentDemoModel("normal"));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"archive_metadata",label:"Archive metadata",id:`account-${i}:archive_metadata`,selected:false,inventoryOnly:true}]}));
+ let posted;
+ const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ const box=view.getByRole("searchbox");
+ fireEvent.change(box,{target:{value:"Person 3"}});
+ fireEvent.keyDown(box,{key:"ArrowDown"});fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,true);
+ await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-3"]);
+ assert.ok(!posted.sources[0].streamNames.includes("archive_metadata"));
+ fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,false);
+});
+test("Clear and unticking a source also take back a technical kind chosen on purpose; ticking adds ordinary kinds only",()=>{
+ const m=pickerRegressionModel();m.sources[0].streams.find(x=>x.name==="archive_metadata").selected=true;
+ const v=pickerRegressionView(m);
+ const tech=within(v.getByText("1 technical list",{selector:"summary"}).closest("details")).getByRole("checkbox",{name:/Archive metadata/});
+ assert.equal(tech.checked,true);
+ fireEvent.click(v.getByRole("button",{name:"Clear"}));
+ assert.equal(tech.checked,false,"Clear leaves nothing ticked, folded or not");
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false,"Select all never adds a technical kind");
+ fireEvent.click(tech);
+ fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ assert.equal(tech.checked,false,"unticking the source takes back the technical kind chosen on its own");
+});
+test("the picker still offers only what it offered before declarations: it leaves out bookkeeping and the named record lists, and review shows every kind",()=>{
+ const base=buildConsentDemoModel("one");
+ const stream=base.sources[0].streams[0];
+ const sourceWith=(connectorId,names)=>({...base.sources[0],id:`s-${connectorId}`,connectorId,streams:names.map(name=>({...stream,name,id:`s-${connectorId}:${name}`,label:name.replaceAll("_"," "),selected:false,inventoryOnly:undefined}))});
+ const model={...base,sources:[sourceWith("claude-code",["messages","usage","attachments","cache_inventory"]),sourceWith("codex",["sessions","history"]),sourceWith("other-source",["usage","history","coverage_diagnostics"])]};
+ const picker=render(createElement(ConsentScreen,{model,openKinds:true,acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ // "usage" and "history" stay on the source that is not named; every other bookkeeping or named list is gone.
+ for(const [kind,left] of [["usage",1],["history",1],["attachments",0],["cache inventory",0],["coverage diagnostics",0]]) assert.equal(picker.queryAllByText(kind).length,left,`${kind} in the picker`);
+ picker.unmount();
+ const review=render(createElement(ConsentScreen,{model,review:{facts:{approvalId:"fixture",requestUri:"fixture",accessMode:"continuous",expiresAt:null,limits:{}},approveAction:async()=>{},denyAction:async()=>{}}}));
+ const text=review.container.textContent??"";
+ for(const kind of ["usage","attachments","cache inventory","history","coverage diagnostics"]) assert.ok(text.includes(kind),`${kind} in review`);
 });
 test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
@@ -1257,14 +1310,14 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getAllByRole("button",{name:"Limit fields or dates"})[0]);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
- assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+ assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  assert.ok(v.getByText("2 of 2 kinds · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
-  action();assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+  action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
  assert.ok(v.getByRole("button",{name:"Change limits"}));
  const removals=v.getAllByRole("button",{name:"Remove limits"});assert.equal(removals.length,1);
- fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from 19 Nov 2026"),null);
+ fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from Nov 19, 2026"),null);
  assert.equal(v.getByLabelText("Last updated since").value,"");assert.equal(v.getByRole("checkbox",{name:"Name"}).checked,true);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.click(v.getByRole("button",{name:"Remove all limits"}));
@@ -1749,4 +1802,81 @@ test("the rendered consent picker uses the shared order before its decision cont
   const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
   assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
   assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const technical = { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: false, inventoryOnly: true };
+  const ordinary = { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: false };
+  let posted;
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources: [{ ...source, streams: [technical, ordinary] }] },
+    openKinds: true,
+    acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => ({ ok: false, message: "unused" }),
+  }));
+
+  const summary = view.getByText("1 technical list", { selector: "summary" });
+  const fold = summary.closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  assert.equal(view.queryAllByText(/technical lists?/, { selector: "summary" }).length, 1);
+  assert.ok(view.getByText("Daily entries").compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(within(fold).getByText("Archive metadata"));
+  fireEvent.click(view.getByRole("button", { name: "Select all" }));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.ok(posted);
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["daily_entries"]);
+  fireEvent.click(within(fold).getByRole("checkbox", { name: /Archive metadata/ }));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["archive_metadata", "daily_entries"]);
+});
+
+test("two technical kinds across sources share one plural fold in fixed review", () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const sources = [0, 1].map(index => ({
+    ...source, id: `example:${index}`, name: `Example ${index}`,
+    streams: [{ ...stream, id: `example:tech:${index}`, name: `technical_${index}`, label: `Archive metadata ${index}`, inventoryOnly: true }],
+  }));
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources },
+    review: { facts: { approvalId: "fixture", requestUri: "fixture", accessMode: "continuous", expiresAt: null, limits: {} }, approveAction: async () => {}, denyAction: async () => {} },
+  }));
+  const summaries = view.getAllByText("2 technical lists", { selector: "summary" });
+  assert.equal(summaries.length, 1);
+  const fold = summaries[0].closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  for (let index = 0; index < 2; index += 1) {
+    assert.ok(within(fold).getByText(`Archive metadata ${index}`));
+  }
+});
+
+test("folding a technical list leaves the submitted approval unchanged", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const streams = [
+    { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: true },
+    { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: true },
+  ];
+  const submit = async (presented, selectAll) => {
+    let posted;
+    const view = render(createElement(ConsentScreen, {
+      model: { ...model, sources: [{ ...source, streams: presented }] },
+      openKinds: true,
+      acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    }));
+    if (selectAll) fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    cleanup();
+    assert.ok(posted);
+    return posted;
+  };
+  const folded = streams.map(entry => entry.name === "archive_metadata" ? { ...entry, inventoryOnly: true } : entry);
+  for (const selectAll of [false, true]) {
+    assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
+  }
 });

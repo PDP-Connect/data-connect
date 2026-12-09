@@ -60,11 +60,16 @@ test("a search check that could not run is not reported as working", () => {
   assert.equal(checksHeadline(rows), "1 check needs attention.");
 });
 
+test("the checks headline groups a large count in the reader's language", () => {
+  const rows = Array.from({ length: 1234 }, () => ({ name: "Storage", sentence: "Check again.", status: "warn" as const }));
+  assert.equal(checksHeadline(rows, "de-DE"), "1.234 checks need attention.");
+});
+
 test("the headline is a status line, so no heading is left with only another heading under it", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows\)\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows, language\)\}<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {
@@ -148,6 +153,8 @@ test("search catching up is not a warning and asks for nothing", () => {
 test("search behind names the sources and does not tell the owner to restart", () => {
   const row = storageRow({ behind_sources: ["Slack", "Codex"], cause: null, kind: "behind" })
   assert.equal(row.sentence, "Search is missing recent records from Slack and Codex.")
+  const three = storageRow({ behind_sources: ["Alpha", "Beta", "Gamma"], cause: null, kind: "behind" });
+  assert.equal(three.sentence, "Search is missing recent records from Alpha, Beta, and Gamma.");
   assert.equal(row.status, "warn")
   assert.equal(row.action, undefined)
 })
