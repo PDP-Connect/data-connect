@@ -35,11 +35,13 @@ before(async () => {
 	);
 	assert.equal(staged.status, 202, staged.text);
 	stagedByB = (staged.body as { artifact_id: string }).artifact_id;
-	for (let attempt = 0; attempt < 100; attempt++) {
+	// Poll every 25 ms until a 10 s deadline; the file normally validates in well under a second.
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
 		const state = await artifactStatus("B", stagedByB);
 		if (state === "staged") return;
 		assert.ok(state === "validating" || state === "uploading", `B's file reached ${state}`);
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 	assert.fail("B's file never finished validating");
 });

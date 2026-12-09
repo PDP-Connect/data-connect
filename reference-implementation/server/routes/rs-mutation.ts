@@ -1399,8 +1399,13 @@ async function refuseForeignStateGrant(
 ): Promise<boolean> {
   if (grantId === null) return false;
   try {
-    const subjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-    if (subjectId && (await ctx.getGrantSubjectId(grantId)) === subjectId) return false;
+    // The caller's own person: the one the verified token names. This is what the host's getOwnerTokenSubjectId
+    // returns (server/index.ts), and it fails the same way when the token names no person.
+    const subjectId = req.tokenInfo?.subject_id;
+    if (!subjectId) {
+      throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+    }
+    if ((await ctx.getGrantSubjectId(grantId)) === subjectId) return false;
   } catch (err) {
     ctx.handleError(res, err);
     return true;
