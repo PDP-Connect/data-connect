@@ -18,7 +18,7 @@
  * restart the process.
  */
 
-import { readFileSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
@@ -94,36 +94,51 @@ export function createRemoteAccessConfigStore(
 }
 
 /**
- * Reads whether the saved remote-access posture is anything but "off", for a
- * check that runs on every request. The file is parsed again only when its
- * size, inode or modification time changes. A missing file is "off"; a file
- * that cannot be read, parsed or validated counts as on.
+ * Whether the saved remote-access posture is anything but "off", for a check that runs on every request.
+ * `isOn()` reads only the file's size, inode and modification time; when they change it loads the file again
+ * through the store's own validated `load()` and answers "on" until that load settles. A missing file is "off";
+ * a file that cannot be read, parsed or validated counts as on. `ready` settles once the first load has.
  */
-export function remoteAccessPostureOnReader(dataDir: string): () => boolean {
+export function remoteAccessPostureOnReader(dataDir: string): { isOn: () => boolean; ready: Promise<void> } {
   const path = remoteAccessConfigPath(dataDir)
-  let stamp: string | null = null
+  const store = createRemoteAccessConfigStore(dataDir)
+  let loadedStamp: string | null = null
+  let loadingStamp: string | null = null
   let on = true
-  return () => {
+  let ready: Promise<void> = Promise.resolve()
+  const isOn = (): boolean => {
     let current: string
     try {
       const stat = statSync(path, { bigint: true })
       current = `${stat.ino}:${stat.size}:${stat.mtimeNs}`
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        stamp = null
         return false
       }
       return true
     }
-    if (current !== stamp) {
-      try {
-        const validated = validateRemoteAccessConfig(JSON.parse(readFileSync(path, "utf8")) as RemoteAccessConfig)
-        on = !validated.ok || validated.config.posture !== "off"
-      } catch {
-        on = true
-      }
-      stamp = current
+    if (current === loadedStamp) {
+      return on
     }
-    return on
+    if (current !== loadingStamp) {
+      loadingStamp = current
+      ready = store.load().then(
+        (config) => {
+          if (loadingStamp === current) {
+            on = config.posture !== "off"
+            loadedStamp = current
+          }
+        },
+        () => {
+          if (loadingStamp === current) {
+            on = true
+            loadedStamp = current
+          }
+        }
+      )
+    }
+    return true
   }
+  isOn()
+  return { isOn, ready }
 }
