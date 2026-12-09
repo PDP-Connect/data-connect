@@ -1015,8 +1015,11 @@ export async function executeExploreTimeline(
   // Rewind only applies when a cursor is present (it pins page 1 to that cursor's
   // snapshot). With no cursor it is a no-op (first page already starts fresh).
   const rewindToFirstPage = Boolean(input.rewindToFirstPage) && Boolean(input.cursor);
-  if (input.upcomingTrailHead) {
-    requireCursorPlacement(await loadUpcomingCursor(input.upcomingTrailHead, deps), placementMode);
+  // The Upcoming trail this page's head is shown with: same ordering (checked), and, on a first page, the same snapshot
+  // and past/future boundary, so the head is the start of exactly the set the trail continues.
+  const upcomingTrailHead = input.upcomingTrailHead ? await loadUpcomingCursor(input.upcomingTrailHead, deps) : null;
+  if (upcomingTrailHead) {
+    requireCursorPlacement(upcomingTrailHead, placementMode);
   }
 
   // ── Phase 1: Resolve or initialize the composite cursor ─────────────────
@@ -1107,6 +1110,15 @@ export async function executeExploreTimeline(
     // PIN the past/future boundary at first-page capture — the SAME instant
     // as snapshotAt (see comment above).
     nowCeiling = capturedNow;
+    if (upcomingTrailHead) {
+      // Re-reading the head of an Upcoming trail: read it in the trail's snapshot and boundary. A fresh snapshot could
+      // hold an upcoming record the trail never saw, which would push the head's last record out of the head while the
+      // trail continues after it, so that record would be shown nowhere. Records added since count as new, as on a
+      // rewind of the feed trail.
+      snapshotSeq = upcomingTrailHead.snapshotSeq;
+      snapshotAt = upcomingTrailHead.snapshotAt;
+      nowCeiling = upcomingTrailHead.nowCeiling;
+    }
     // Fresh page: the request picks the direction (oldest-first re-page or the
     // default newest-first browse). It is then pinned into this page's cursor.
     direction = requestedDirection;

@@ -208,6 +208,13 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
         await refused(executeExploreTimeline({ ...input, upcomingTrailHead: upcomingTrail }, forced("placed")));
         const unbound = await executeExploreTimeline(input, forced("placed"));
         assert.deepEqual(unbound.upcoming.map((r) => r.record_key), ["F2"], "the unbound head would repeat F2 and drop F1");
+        // A record copied after the trail was opened that comes before the head: the head re-read stays in the trail's
+        // snapshot. A fresh head would show F0 and push F1 out of it, while the trail continues after F1.
+        await insert("F0", "2026-12-15T00:00:00.000Z", "2026-12-30T00:00:00.000Z");
+        const sameSnapshot = await executeExploreTimeline({ ...input, upcomingTrailHead: upcomingTrail }, forced("emitted"));
+        assert.deepEqual(sameSnapshot.upcoming.map((r) => r.record_key), ["F1"], "the head of the trail's own snapshot");
+        const freshHead = await executeExploreTimeline(input, forced("emitted"));
+        assert.deepEqual(freshHead.upcoming.map((r) => r.record_key), ["F0"], "a fresh head would drop F1 from the composed list");
 
         // Still before the index: both cursors resume.
         forgetPostgresReadIndexValidity();
