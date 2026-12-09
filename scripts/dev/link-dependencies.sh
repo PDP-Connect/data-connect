@@ -54,6 +54,7 @@ set -euo pipefail
 
 die() { echo "link-dependencies: ERROR: $*" >&2; exit 1; }
 say() { echo "link-dependencies: $*"; }
+uses_pnpm() { [[ -f "$wt/$1/pnpm-lock.yaml" && ! -f "$wt/$1/package-lock.json" ]]; }
 
 with_dirs=() all_locks=0 replace=0 postinstall=1 build=0 verify=0 target=""
 while [[ $# -gt 0 ]]; do
@@ -111,7 +112,7 @@ manifest() { # tree folder -> one line per file: path, size, mtime
 
 exit_code=0
 for dir in "${dirs[@]}"; do
-  if [[ -f "$wt/$dir/pnpm-lock.yaml" && ! -f "$wt/$dir/package-lock.json" ]]; then
+  if uses_pnpm "$dir"; then
     # pnpm's store already shares package files across worktrees; no pool entry.
     if [[ "$verify" -eq 1 ]]; then say "${dir}: pnpm project; nothing pooled to verify"; continue; fi
     if [[ -e "$wt/$dir/node_modules" && "$replace" -eq 0 ]]; then
@@ -189,7 +190,12 @@ if [[ "$build" -eq 1 && "$verify" -eq 0 ]]; then
   for pkg in packages/connector-protocol packages/collector-runtime \
     reference-implementation/vendor/read-core reference-implementation/vendor/mcp-server reference-implementation/vendor/cli; do
     [[ -f "$wt/$pkg/package.json" ]] || continue
-    say "build ${pkg}"; npm --prefix "$wt/$pkg" run --silent build
+    say "build ${pkg}"
+    if uses_pnpm .; then
+      pnpm --dir "$wt/$pkg" run build
+    else
+      npm --prefix "$wt/$pkg" run --silent build
+    fi
   done
 fi
 exit "$exit_code"
