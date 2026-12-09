@@ -449,19 +449,24 @@ test("an old link with a cursor and the opened message but no bound restarts at 
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
 });
 
-test("the conversation skips page code and shows a standalone address as a host link", async () => {
+test("the conversation skips page code, keeps tag-shaped prose, and shows a standalone address by its host", async () => {
   const code = messages[1]!;
   const link = messages[2]!;
+  const prose = messages[5]!;
   const originalCode = code.data.content;
   const originalLink = link.data.content;
+  const originalProse = prose.data.content;
   try {
     code.data.content = "// Page loader\nwindow.pageData={ready:true};";
     link.data.content = "https://workshops.example.test/guide#message";
+    prose.data.content = "<Alice> hi there";
     const html = await render("conversations", conversation.id);
     assert.doesNotMatch(html, /Page loader|window\.pageData/);
+    assert.match(html, /&lt;Alice&gt; hi there/);
     assert.match(html, /<a href="https:\/\/workshops\.example\.test\/guide#message">workshops\.example\.test<\/a>/);
   } finally {
     code.data.content = originalCode;
     link.data.content = originalLink;
+    prose.data.content = originalProse;
   }
 });

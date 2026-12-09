@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-const MARKUP_OPENER = /^<(?:!--|!\[CDATA\[|!doctype\b|\?xml\b|\/?[a-z][\w:-]*(?:\s|\/?>))/i;
-const SCRIPT_OPENER = /^(?:\/\*|(?:[!(]\s*)?(?:async\s+)?function(?:\s+[$\w]+)?\s*\(|(?:const|let|var)\s+[$\w]+\s*=)/;
+const DOCUMENT_OPENER = /^<(?:!doctype\s+html\b|\?xml\s+[^>]+\?>)/i;
+const HTML_FRAGMENT = /^<(article|aside|body|div|footer|form|h[1-6]|head|header|html|main|nav|ol|p|pre|script|section|style|table|ul)(?:\s[^<>]*)?>[\s\S]*<\/\1\s*>$/i;
+const FUNCTION_BODY = /^(?:[!(]\s*)?(?:async\s+)?function(?:\s+[$\w]+)?\s*\([^()]*\)\s*\{[\s\S]*\}\s*\)?\s*(?:\(\))?;?$/;
+const STRUCTURED_DECLARATION = /^(?:const|let|var)\s+[$\w]+\s*=\s*(?:\{[\s\S]*\}|\[[\s\S]*\]);?$/;
 const COMPACT_CODE = /^(?:[\w$.]+=(?:[[{(]|[^=]+;$)|[\w$.]+\([^)]*\);$|\(.*=>.*\)|[.#]?[\w.-]+\{[\w-]+:)/;
-const LEADING_LINE_COMMENTS = /^(?:\/\/[^\r\n]*(?:\r\n?|\n)\s*)+/;
+const LEADING_COMMENTS = /^(?:(?:\/\/[^\r\n]*(?:\r\n?|\n)|\/\*[\s\S]*?\*\/)\s*)+/;
 
 /** Page source is technical data unless the schema declares formatted text for reading. */
 export function isPageCode(value: unknown, schema?: unknown): boolean {
@@ -13,10 +15,10 @@ export function isPageCode(value: unknown, schema?: unknown): boolean {
     schema.contentMediaType === "text/markdown") return false;
 
   const text = value.trim();
-  // A line comment alone is ambiguous. The following text must supply the script evidence.
-  const script = text.replace(LEADING_LINE_COMMENTS, "");
-  return MARKUP_OPENER.test(text) || SCRIPT_OPENER.test(script) ||
-    (!/\s/.test(script) && COMPACT_CODE.test(script));
+  // A tag, comment, or assignment prefix can be part of a message. Require evidence from the whole value.
+  const script = text.replace(LEADING_COMMENTS, "");
+  return DOCUMENT_OPENER.test(text) || HTML_FRAGMENT.test(text) || FUNCTION_BODY.test(script) ||
+    STRUCTURED_DECLARATION.test(script) || (!/\s/.test(script) && COMPACT_CODE.test(script));
 }
 
 /** Recognize a complete HTTP(S) address. Keep phrases and other URI schemes as text. */

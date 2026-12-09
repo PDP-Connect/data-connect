@@ -218,3 +218,17 @@ test("record previews omit page code from generic fields and declared text slots
   });
   assert.equal(rich?.title, markup);
 });
+
+test("record previews keep messages that mention tags or code in ordinary text", () => {
+  for (const comment of [
+    "<Alice> hi there",
+    "<task>summarize this</task>",
+    "const x = 5 is that ok",
+    "var total = 3; why",
+    "/* comment */ text",
+    "<div class='x'> why is this broken?",
+  ]) {
+    const preview = buildRecordPreview("generic", { comment });
+    assert.deepEqual(preview?.fields?.map(field => field.value), [comment]);
+  }
+});
