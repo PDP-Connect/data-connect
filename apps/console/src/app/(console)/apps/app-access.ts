@@ -48,6 +48,8 @@ export interface AppAccess {
     kindNames?: string[];
     accountNames?: string[];
     neverRead?: boolean;
+    /** The row reads an archived entry: records saved from a data source that was removed. */
+    archived?: boolean;
   })[];
   sources: string[];
   sourceCount?: number;
@@ -552,6 +554,7 @@ export function groupGrantAccessByApp(
     }
     for (const row of app.sourceAccess) {
       row.name = sourceLabel(row);
+      row.archived = archivedSources.has(row.source.connection_id ?? "");
     }
     // Time labels come from the rows that survived the inventory filter above, so a dropped removed source cannot shift them.
     const surviving = app.sourceAccess.filter((source) => source.in_force);
