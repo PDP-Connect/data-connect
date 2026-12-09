@@ -134,6 +134,20 @@ export const peopleScenes = [
         name: "before-invite-unowned-removed-source",
         path: "/data-sources",
       },
+      {
+        // Its own page: which apps can read it, and no app offered, since the approval chooser does not offer it yet.
+        absent: ["Sync now", "Connect an app"],
+        also: ["No app can read this."],
+        expect: "Saved from a data source that was removed.",
+        name: "before-invite-unowned-archived-page",
+        path: "/data-sources/cin_scene_removed",
+      },
+      {
+        // Home counts connected data sources; the archived entry is not one.
+        expect: "Today",
+        name: "before-invite-unowned-home",
+        path: "/",
+      },
     ],
   }),
 ] as const
