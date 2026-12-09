@@ -187,25 +187,32 @@ test("each server management page opens for the admin and answers Page not found
   // Add a data source opens for both; only what it lists differs.
   await t.test("/data-sources/add", async () => {
     const { default: AddPage } = await import("../data-sources/add/page.tsx");
-    const { AddSourceList } = await import("../sources/add/add-source-list.tsx");
+    const { AddSourceStatusBoundary } = await import("../sources/add/add-source-status-boundary.tsx");
     // The services the page hands its list, offered or not: the page's own catalog read and role read, against the
     // real server. Offered and not offered together, because whether a service's package is confirmed can differ
-    // between two catalog reads (a bounded read that runs out of time keeps the service offered).
+    // between two catalog reads (a bounded read that runs out of time keeps the service offered). The page hands
+    // its list to the status boundary: the first read's list, and the list once install status settles, when it
+    // is still on its way. Both are checked, as either can be the one shown.
+    type Row = { group: string; connectorKey: string };
+    type ListModel = { blocked: Row[]; rows: Row[] };
     const rowsFor = async (session: string) => {
       cookie = session;
-      const found: { group: string; connectorKey: string }[][] = [];
+      const found: { completeModel?: Promise<{ kind: string; model?: ListModel }>; model: ListModel }[] = [];
       const visit = (node: unknown): void => {
         if (Array.isArray(node)) { node.forEach(visit); return; }
         if (!React.isValidElement(node)) return;
-        type Row = { group: string; connectorKey: string };
-        const props = node.props as { children?: unknown; model?: { blocked: Row[]; rows: Row[] } };
-        if (node.type === AddSourceList && props.model) found.push([...props.model.rows, ...props.model.blocked]);
+        const props = node.props as { children?: unknown; completeModel?: Promise<{ kind: string; model?: ListModel }>; model?: ListModel };
+        if (node.type === AddSourceStatusBoundary && props.model) found.push({ completeModel: props.completeModel, model: props.model });
         visit(props.children);
       };
       visit(await AddPage({ searchParams: Promise.resolve({}) }));
-      const [rows, ...more] = found;
-      assert.ok(rows && more.length === 0, "the page renders one list");
-      return rows;
+      const [list, ...more] = found;
+      assert.ok(list && more.length === 0, "the page renders one list");
+      const settled = await list.completeModel;
+      const models = settled?.kind === "ready" && settled.model ? [list.model, settled.model] : [list.model];
+      const rows = new Map<string, Row>();
+      for (const model of models) for (const row of [...model.rows, ...model.blocked]) rows.set(`${row.group}:${row.connectorKey}`, row);
+      return [...rows.values()];
     };
     const adminRows = await rowsFor(admin);
     const memberRows = await rowsFor(member);
