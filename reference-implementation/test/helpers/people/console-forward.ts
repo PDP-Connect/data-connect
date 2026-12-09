@@ -122,6 +122,14 @@ function isComparedNotSent(node: ts.Node): boolean {
 }
 
 /**
+ * The console's one function for its server-side calls to the reference server (console lib/owner-token.ts). It is
+ * `fetch` plus the incoming request's forwarding headers, which never hold a session, so each call to it is a send
+ * named at its call site, read with the same rules as a `fetch` there.
+ */
+export const CONSOLE_SERVER_FETCH = "referenceFetch";
+const SENDS: ReadonlySet<string> = new Set(["fetch", CONSOLE_SERVER_FETCH]);
+
+/**
  * Whether what a `fetch` sends may hold the caller's session: the options are not a literal the walk can read in full.
  * A literal with no spread of an unknown value, no computed key, no `Cookie` key and `headers` that is itself a
  * literal of the same kind sends none. Anything else (a variable, a call, `...init`, `headers: extra`) may.
@@ -430,7 +438,8 @@ export class ForwardAnalyzer {
 					} else into.holes.push("a dynamic import() the walk does not follow");
 				}
 				if (ts.isElementAccessExpression(callee)) into.holes.push("a call through a computed property");
-				const isFetch = (ts.isIdentifier(callee) && callee.text === "fetch") || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
+				const isFetch =
+					(ts.isIdentifier(callee) && SENDS.has(callee.text)) || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
 				if (isFetch) {
 					const carries = initCarriesSession(node.arguments[1]);
 					const at = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
@@ -446,7 +455,9 @@ export class ForwardAnalyzer {
 			if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Request")
 				into.holes.push("a Request object built here, whose headers the walk does not read");
 			if (ts.isIdentifier(node)) {
-				into.refs.add(node.text);
+				// A call to the console's server fetch is a send here, at its call site, like `fetch`; the walk does not step into it.
+				const isSendCallee = node.text === CONSOLE_SERVER_FETCH && ts.isCallExpression(node.parent) && node.parent.expression === node;
+				if (!isSendCallee) into.refs.add(node.text);
 				if (node.text === "withOwnerSessionCookie" || node.text === "getOwnerSessionCookieHeader") into.sessionCapable = true;
 				// A module path constant named in code (`send(ADD_PATH)`) is a path this unit holds. One inside a template
 				// span is the template's prefix, which `pathOf` reads; one that is only compared is not sent.

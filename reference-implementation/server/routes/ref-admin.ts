@@ -12,6 +12,7 @@
 // posture, contract metadata, response envelopes, status codes, error
 // mapping, and query-string parsing are unchanged.
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { BROWSE_TEXT_HEADER } from "../browse-content.ts";
 import { executeRefApprovalDetail, type RefApprovalDetail } from "../../operations/ref-approval-detail/index.ts";
 import { executeRefApprovalsList, type RefApproval } from "../../operations/ref-approvals-list/index.ts";
@@ -215,8 +216,7 @@ function isLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = url.hostname.toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  return isThisDeviceHost(url.hostname);
 }
 
 function validateRedirectUri(uri: string): string {
