@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createOwnerAuthPlaceholder } from "../server/owner-auth.ts";
+import type { PersonScope } from "../server/person-scope.ts";
 import { mountRefConnectionSearchIndexControl } from "../server/routes/ref-connectors.ts";
 
 interface TestResponse {
@@ -60,16 +61,16 @@ test("park and rearm routes reject an unauthenticated caller before mutation", a
       handleError: (res: TestResponse, error: unknown) => {
         res.status(500).json({ error: String(error) });
       },
-      parkSearchIndexDirtyScope: () => {
+      parkSearchIndexDirtyScope: (_scope: PersonScope, _key: { connectorInstanceId: string; stream: string }) => {
         mutations += 1;
-        return true;
+        return Promise.resolve(true);
       },
       pdppError: (res: TestResponse, statusCode: number, code: string) => {
         res.status(statusCode).json({ error: { code } });
       },
-      rearmSearchIndexDirtyScope: () => {
+      rearmSearchIndexDirtyScope: (_scope: PersonScope, _key: { connectorInstanceId: string; stream: string }) => {
         mutations += 1;
-        return true;
+        return Promise.resolve(true);
       },
       requireOwnerSession: auth.requireOwnerSession,
       resolveOwnerConnectorNamespace: () => ({

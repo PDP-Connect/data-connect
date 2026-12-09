@@ -24,6 +24,8 @@
 
 import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
+import type { PersonScope } from "../person-scope.ts";
+import { requirePersonScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { assertCurrentStorageGeneration } from "../storage-generation.ts";
@@ -249,26 +251,38 @@ export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, e
  * `/_ref/connections/:id/search-index/:stream/{park,rearm}`; its route validates
  * ownership and the connector's declared stream first.
  */
-export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+export async function rearmSearchIndexDirtyScope(scope: PersonScope, key: SearchIndexScopeKey): Promise<boolean> {
+  const { personId } = requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
-      [key.connectorInstanceId, key.stream]
+      `UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1
+       WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0
+         AND connector_instance_id NOT IN (
+           SELECT other_people.connector_instance_id FROM connector_instances AS other_people
+           WHERE other_people.owner_subject_id <> $3
+         )`,
+      [key.connectorInstanceId, key.stream, personId]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  return exec(referenceQueries.searchIndexDirtyRearm, [key.connectorInstanceId, key.stream]).changes > 0;
+  return exec(referenceQueries.searchIndexDirtyRearm, [key.connectorInstanceId, key.stream, personId]).changes > 0;
 }
 
-export async function parkSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+export async function parkSearchIndexDirtyScope(scope: PersonScope, key: SearchIndexScopeKey): Promise<boolean> {
+  const { personId } = requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
-      [key.connectorInstanceId, key.stream]
+      `UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1
+       WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0
+         AND connector_instance_id NOT IN (
+           SELECT other_people.connector_instance_id FROM connector_instances AS other_people
+           WHERE other_people.owner_subject_id <> $3
+         )`,
+      [key.connectorInstanceId, key.stream, personId]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  return exec(referenceQueries.searchIndexDirtyPark, [key.connectorInstanceId, key.stream]).changes > 0;
+  return exec(referenceQueries.searchIndexDirtyPark, [key.connectorInstanceId, key.stream, personId]).changes > 0;
 }
 
 export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise<boolean> {

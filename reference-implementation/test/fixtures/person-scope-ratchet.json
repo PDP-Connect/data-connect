@@ -1276,8 +1276,6 @@
     "server/stores/search-index-dirty-store.ts#listStartupSearchIndexInstances": 1,
     "server/stores/search-index-dirty-store.ts#markSearchIndexDirtyPostgres": 1,
     "server/stores/search-index-dirty-store.ts#markStartupSearchIndexFailure.withConnectorInstanceControlPlaneWrite(callback).withPostgresTransaction(callback)": 3,
-    "server/stores/search-index-dirty-store.ts#parkSearchIndexDirtyScope": 1,
-    "server/stores/search-index-dirty-store.ts#rearmSearchIndexDirtyScope": 1,
     "server/stores/search-index-dirty-store.ts#recordSearchIndexDirtyEvidence": 1,
     "server/stores/search-index-dirty-store.ts#recordSearchIndexDirtyFailure": 1,
     "server/stores/stream-evidence-run-registry-store.ts#createPostgresStreamEvidenceRunRegistryStore.claimStreamEvidenceForRunId": 1,

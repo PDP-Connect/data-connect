@@ -9,12 +9,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { exec, getOne } from "../lib/db.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import {
   markSearchIndexDirtySqlite,
   parkSearchIndexDirtyScope,
   rearmSearchIndexDirtyScope,
   recordSearchIndexDirtyFailure,
 } from "../server/stores/search-index-dirty-store.ts";
+
+// No connector_instances rows are seeded, so the person filter passes vacuously.
+const testScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
 
 test("SQLite: a failure from a stale revision neither increments attempts nor delays a newer dirty generation", async () => {
   initDb(":memory:");
@@ -62,7 +66,7 @@ test("SQLite: an explicit park rejects an in-flight failure, backoff grows past 
 
     const parkedRevision = read()?.revision as number;
     const delayBeforePark = read()?.next_attempt_at;
-    assert.equal(await parkSearchIndexDirtyScope(key), true);
+    assert.equal(await parkSearchIndexDirtyScope(testScope, key), true);
     assert.equal(await recordSearchIndexDirtyFailure(key, parkedRevision, "in-flight"), false);
     assert.equal(
       read()?.next_attempt_at,
@@ -71,7 +75,7 @@ test("SQLite: an explicit park rejects an in-flight failure, backoff grows past 
     );
 
     const revisionBefore = read()?.revision as number;
-    await rearmSearchIndexDirtyScope(key);
+    await rearmSearchIndexDirtyScope(testScope, key);
     assert.deepEqual({ ...read() }, { attempts: 0, dirty: 1, next_attempt_at: null, revision: revisionBefore + 1 });
   } finally {
     closeDb();

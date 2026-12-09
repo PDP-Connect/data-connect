@@ -22,6 +22,7 @@ import {
   markSearchIndexDirtySqlite,
   parkSearchIndexDirtyScope,
 } from "../server/stores/search-index-dirty-store.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const MANIFEST_UNAVAILABLE = /manifest.*missing or unparseable/;
@@ -215,7 +216,9 @@ test("changed ingest resets only automatic retry state; noop and explicit park r
     await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "two"));
     assert.deepEqual(read(), changed, "same-record ingest is a true noop and does not alter retry state or revision");
 
-    assert.equal(await parkSearchIndexDirtyScope({ connectorInstanceId, stream: "items" }), true);
+    // No connector_instances rows with owner mismatch exist; filter passes vacuously.
+    const parkScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
+    assert.equal(await parkSearchIndexDirtyScope(parkScope, { connectorInstanceId, stream: "items" }), true);
     const parked = read();
     await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "three"));
     const changedWhileParked = read();

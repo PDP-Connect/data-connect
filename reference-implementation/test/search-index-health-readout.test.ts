@@ -14,7 +14,11 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { computeSearchIndexHealth, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import { markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, parkSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
+
+// No connector_instances rows; person filter passes vacuously.
+const testScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -77,7 +81,7 @@ test("search index health reads real progress and blocked scopes (SQLite)", asyn
         markSearchIndexDirtySqlite({ connectorId: "slack", connectorInstanceId: "cin_slack", stream: "messages" }, FIVE_MINUTES_AGO);
         return Promise.resolve();
       },
-      () => parkSearchIndexDirtyScope({ connectorInstanceId: "cin_slack", stream: "messages" }).then(() => undefined)
+      () => parkSearchIndexDirtyScope(testScope, { connectorInstanceId: "cin_slack", stream: "messages" }).then(() => undefined)
     );
   } finally {
     closeDb();
@@ -110,7 +114,7 @@ test("search index health reads real progress and blocked scopes (PostgreSQL)", 
             { connectorId: "slack", connectorInstanceId: "cin_slack", stream: "messages" },
             FIVE_MINUTES_AGO
           ),
-        () => parkSearchIndexDirtyScope({ connectorInstanceId: "cin_slack", stream: "messages" }).then(() => undefined)
+        () => parkSearchIndexDirtyScope(testScope, { connectorInstanceId: "cin_slack", stream: "messages" }).then(() => undefined)
       );
     } finally {
       await closePostgresStorage();
