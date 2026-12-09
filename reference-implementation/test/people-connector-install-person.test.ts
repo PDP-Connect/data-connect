@@ -31,6 +31,7 @@ import {
 	createConnectorInstallService,
 	createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
+import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { startConsoleHarness } from "./helpers/people/console-harness.ts";
@@ -60,6 +61,10 @@ const localSource = {
 } as unknown as LocalConnectorSourceRecord;
 
 let dataDir = "";
+/** The catalog's current approved release of CONNECTOR, as a test changes it (`null`: withdrawn). */
+let currentRelease: { digest: string; version: string } | null = null;
+/** Runs once, right after the next catalog read, to change the catalog between two reads. */
+let afterNextCatalogRead: (() => void) | undefined;
 let real: ConnectorInstallService;
 let store: ReturnType<typeof createFileConnectorInstallStore>;
 const installOptions: Array<ConnectorInstallOptions | undefined> = [];
@@ -95,6 +100,7 @@ const recorder: ConnectorInstallService = {
 let world: PeopleWorld;
 
 before(async () => {
+	currentRelease = { digest: CURRENT_DIGEST, version: "2.0.0" };
 	dataDir = mkdtempSync(join(tmpdir(), "people-install-person-"));
 	const entry = {
 		bindings: {},
@@ -105,11 +111,17 @@ before(async () => {
 	};
 	store = createFileConnectorInstallStore(dataDir);
 	real = createConnectorInstallService({
-		catalogLoader: async () => [
-			{ ...entry, digest: OLD_DIGEST, version: "1.0.0" },
-			{ ...entry, digest: CURRENT_DIGEST, latest: true, version: "2.0.0" },
-			{ ...entry, connector_id: EXPERIMENTAL, connector_key: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}`, latest: true, tier: "experimental", version: "0.1.0" },
-		],
+		catalogLoader: async () => {
+			const entries = [
+				{ ...entry, digest: OLD_DIGEST, version: "1.0.0" },
+				...(currentRelease ? [{ ...entry, ...currentRelease, latest: true }] : []),
+				{ ...entry, connector_id: EXPERIMENTAL, connector_key: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}`, latest: true, tier: "experimental", version: "0.1.0" },
+			];
+			const changeAfter = afterNextCatalogRead;
+			afterNextCatalogRead = undefined;
+			changeAfter?.();
+			return entries;
+		},
 		dataDir,
 		installArtifact: (root, target) => writeFixture(root, target.connector_id, target.version ?? "0.0.0"),
 		registerManifest: () => Promise.resolve(),
@@ -288,6 +300,41 @@ test("a person's repair never moves the version", async () => {
 	assert.equal((await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST })).status, 200, "control: A updates");
 });
 
+// Another lifecycle step for the same connector (a run, an uninstall) can hold its lock while a Reinstall waits. The
+// Reinstall picked its release before the wait; what it installs is decided by the catalog after it.
+test("a person's Reinstall that waits while the release is withdrawn or replaced installs nothing", async () => {
+	const NEWER_DIGEST = `sha256:${"f".repeat(64)}`;
+	const changes = [
+		{ change: null, code: /connector_add_not_offered/, name: "withdrawn" },
+		{ change: { digest: NEWER_DIGEST, version: "3.0.0" }, code: /connector_update_release_changed/, name: "replaced" },
+	] as const;
+	for (const { change, code, name } of changes) {
+		await store.deactivate(CONNECTOR);
+		assert.equal(await stored(CONNECTOR), null, "control: the connector is missing");
+		let release = () => {};
+		const released = new Promise<void>((resolve) => { release = resolve; });
+		let holding = () => {};
+		const held = new Promise<void>((resolve) => { holding = resolve; });
+		const holder = withConnectorLifecycleLock(dataDir, CONNECTOR, async () => { holding(); await released; });
+		await held;
+		let picked = () => {};
+		const pickedRelease = new Promise<void>((resolve) => { picked = resolve; });
+		afterNextCatalogRead = () => { currentRelease = change; picked(); };
+		const reinstall = post("B", "update", true, { connector_id: CONNECTOR });
+		await pickedRelease;
+		release();
+		await holder;
+		const answer = await reinstall;
+		currentRelease = { digest: CURRENT_DIGEST, version: "2.0.0" };
+		assert.equal(answer.status, 409, `B's Reinstall after the release was ${name} answered ${answer.status}: ${answer.text}`);
+		assert.match(answer.text, code);
+		assert.equal(await stored(CONNECTOR), null, `the Reinstall installed nothing after the release was ${name}`);
+	}
+	const control = await post("B", "update", true, { connector_id: CONNECTOR });
+	assert.equal(control.status, 200, `control: with the catalog back, B's Reinstall works (${control.status}: ${control.text})`);
+	assert.equal(await activeDigest(), CURRENT_DIGEST);
+});
+
 test("a malformed digest is refused before the service", async () => {
 	updateOptions.length = 0;
 	const malformed = await post("A", "update", true, { connector_id: CONNECTOR, digest: "latest" });
@@ -363,10 +410,11 @@ test("the local sources listing is for an admin's session only", async () => {
 
 const CONSOLE = new URL("../../apps/console/src/app/(console)/", import.meta.url);
 
-test("the console's update and Reinstall answer each person by what the act does", async () => {
+test("the console's update, Reinstall and Add answer each person by what the act does", async () => {
 	const harness = await startConsoleHarness(world);
 	type Result = { ok: boolean; message?: string; reason?: string; notAllowed?: true };
-	const { updateConnectorAction } = await import(new URL("sources/add/connector-install-actions.ts", CONSOLE).href) as {
+	const { installConnectorAction, updateConnectorAction } = await import(new URL("sources/add/connector-install-actions.ts", CONSOLE).href) as {
+		installConnectorAction: (connectorId: string, digest: string) => Promise<Result>;
 		updateConnectorAction: (connectorId: string, expectDigest: string) => Promise<Result>;
 	};
 	const { installConnectorForSourceAction } = await import(new URL("sources/[connector]/install-connector-action.ts", CONSOLE).href) as {
@@ -383,6 +431,8 @@ test("the console's update and Reinstall answer each person by what the act does
 	assert.deepEqual(update, { message: ASK, ok: false, reason: "not_allowed" }, "B's update offer answers with who can update");
 	const reinstallOver = await harness.asRequest("B", () => installConnectorForSourceAction(CONNECTOR, "cin_fixture"));
 	assert.deepEqual(reinstallOver, { message: ASK, notAllowed: true, ok: false }, "B's Reinstall over another version too");
+	const addOver = await harness.asRequest("B", () => installConnectorAction(CONNECTOR, CURRENT_DIGEST));
+	assert.deepEqual(addOver, { message: ASK, notAllowed: true, ok: false }, "B's Add from a page out of date too");
 	assert.equal(await activeDigest(), OLD_DIGEST, "nothing changed");
 
 	await store.deactivate(CONNECTOR);

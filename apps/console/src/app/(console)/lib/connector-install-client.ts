@@ -110,7 +110,8 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
     }
-    if (path === UPDATE_PATH && response.status === 403 && refErrorCode(body) === UPDATE_NOT_ADMIN) {
+    // Update, Reinstall and Add: the server refuses a person who is not an admin a change to the installed version.
+    if ((path === UPDATE_PATH || path === ADD_INSTALL_PATH) && response.status === 403 && refErrorCode(body) === UPDATE_NOT_ADMIN) {
       throw new ConnectorUpdateNotAllowedError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
