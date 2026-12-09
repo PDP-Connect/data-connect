@@ -98,9 +98,10 @@ async function withRoutes(
 	} as unknown as MountRsMutationContext;
 	const app = express();
 	app.use(express.json());
+	const verbs = app as unknown as Record<"get" | "put", (...args: unknown[]) => unknown>;
 	const routeApp = {
-		get: (path: string, ...handlers: unknown[]) => (app.get as (...args: unknown[]) => unknown)(path, ...handlers),
-		put: (path: string, ...handlers: unknown[]) => (app.put as (...args: unknown[]) => unknown)(path, ...handlers),
+		get: (path: string, ...handlers: unknown[]) => verbs.get(path, ...handlers),
+		put: (path: string, ...handlers: unknown[]) => verbs.put(path, ...handlers),
 	};
 	mountRsConnectorStateGet(routeApp as unknown as Parameters<typeof mountRsConnectorStateGet>[0], ctx);
 	mountRsConnectorStatePut(routeApp as unknown as Parameters<typeof mountRsConnectorStatePut>[0], ctx);
