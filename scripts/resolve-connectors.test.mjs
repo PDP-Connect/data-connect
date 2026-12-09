@@ -835,19 +835,24 @@ describe("signed release archive cache", () => {
 })
 
 describe("resolved connector-installer archive acceptance", () => {
-  it("requires package and lock commits to be a data-connectors-main ancestor without git ls-remote", () => {
+  it("installs the current installer core from its packed data-connectors-main commit without git or network", () => {
     const dependency = "@opendatalabs/data-connectors-tools"
     const packageSpec = npmPackage.devDependencies[dependency]
-    const packageCommit = packageSpec.match(/#([0-9a-f]{40})$/)?.[1]
-    const lockCommit = lockPackage(`${dependency}@https://codeload.github.com/`).key.match(
-      /\/([0-9a-f]{40})$/
-    )?.[1]
+    const packageCommit = packageSpec.match(/-([0-9a-f]{40})\.tgz$/)?.[1]
+    const { key, resolution } = lockPackage(
+      `${dependency}@file:vendor/data-connectors-tools-`
+    )
 
     expect(installerCorePath).toContain(
       join("node_modules", "@opendatalabs", "data-connectors-tools")
     )
     expect(packageCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
-    expect(lockCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
+    expect(key.match(/-([0-9a-f]{40})\.tgz$/)?.[1]).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
+    expect(resolution.tarball).toBe(packageSpec)
+    expect(resolution.gitHosted).toBeUndefined()
+    expect(resolution.integrity).toBe(
+      "sha512-0J0LBwzLI3FcT/7bP1zwgzRnz5c41aVTEQEE9dhf5/EjP+DMx+gPb3GGDT9faO4MvjWQe0xc8rLSWEzeOi2gCQ=="
+    )
   })
 
   it("uses the packed earlier installer core from its pinned upstream commit", () => {
@@ -875,8 +880,12 @@ describe("resolved connector-installer archive acceptance", () => {
       read("packages/local-collector/package.json").dependencies?.[dependency] ??
         read("packages/local-collector/package.json").devDependencies?.[dependency],
     ]
-    for (const spec of specs) {
-      expect(spec).toMatch(new RegExp(`#${DATA_CONNECTORS_MAIN_ANCESTOR}$`))
+    // Each package names the same vendored file relative to its own folder.
+    const files = specs.map((spec, index) =>
+      join(["", "reference-implementation", "packages/local-collector"][index], spec.replace(/^file:/, ""))
+    )
+    for (const file of files) {
+      expect(file).toBe(`vendor/data-connectors-tools-${DATA_CONNECTORS_MAIN_ANCESTOR}.tgz`)
     }
   })
 

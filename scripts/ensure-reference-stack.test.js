@@ -944,6 +944,7 @@ describe("reference stack staging contract", () => {
           "portable-archive": "file:vendor/portable.tgz",
           "@ngrok/ngrok": "1.7.0",
           "existing-archive": "file:./vendor/existing.tgz",
+          "root-archive": "file:../vendor/root-archive-0123.tgz",
         },
         optionalDependencies: { "@opendatalabs/remote-surface": "^1.5.2" },
       })
@@ -1020,6 +1021,7 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(install).toBeDefined()
     expect(install.packageJson.dependencies["portable-archive"]).toBe("file:reference-implementation/vendor/portable.tgz")
     expect(install.packageJson.dependencies["existing-archive"]).toBe("file:reference-implementation/vendor/existing.tgz")
+    expect(install.packageJson.dependencies["root-archive"]).toBe("file:vendor/root-archive-0123.tgz")
     expect(install.packageJson.dependencies["@ngrok/ngrok"]).toBe("1.7.0")
     expect(install.packageJson.dependencies["@pdpp/polyfill-connectors"]).toBe(
       "file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz"
