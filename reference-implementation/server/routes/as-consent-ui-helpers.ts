@@ -23,6 +23,7 @@ import {
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
+  approvalCheckDates,
   approvalConfirmFirst,
   approvalCopies,
   approvalDurationChoiceLength,
@@ -3651,6 +3652,7 @@ export async function renderHostedMcpSourceSelection(
               ? `<a class="hosted-ui-button" data-variant="primary" href="${ui.escapeHtml(opts.connectionsUrl)}">Connect a source</a>`
               : ""
           }
+          <a class="hosted-ui-button" data-variant="ghost" href="/">${approvalLabels.home}</a>
         </div>`;
 
   // ─── The approval artifact ────────────────────────────────────────────
@@ -3684,8 +3686,10 @@ export async function renderHostedMcpSourceSelection(
     (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
   ).join("")}.</noscript>`;
   const submit = rows.length
-    ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>
+    ? // The tick sits in the page just above the bar, so the pinned bar keeps its size; while it is not ticked the
+      // bar's own line says to tick it.
+      `<label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>
+        <div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
           <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
@@ -4069,6 +4073,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+  const checkDates = ${JSON.stringify(approvalCheckDates)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
@@ -4083,7 +4088,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   };
 
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
-  let currentSelection = { confirmed: false, count: 0, hasSelection: false };
+  // What the person has chosen, and the one reason Allow is greyed ("" when it is not). The button, the line above
+  // it and the submit check all read this one result; the server still decides what may be approved.
+  let currentSelection = { count: 0, reason: needsSource };
 
 
   const durationSentenceFor = (chosen) => {
@@ -4110,13 +4117,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
       // While Allow is greyed this line is its reason, as plain words directly above the two buttons;
       // it follows the same selection that greys Allow.
-      if (currentSelection.hasSelection && !currentSelection.confirmed) {
-        summary.textContent = confirmFirst;
-      } else if (currentSelection.hasSelection) {
-        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
-      } else {
-        summary.textContent = needsSource;
-      }
+      summary.textContent = currentSelection.reason
+        || currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
     }
   };
 
@@ -4199,13 +4201,33 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
   };
 
+  // A date limit the server would refuse: not a whole YYYY-MM-DD date, or a start after the end.
+  const hasInvalidRange = (decision) => decision.sources.some(source => source.streams.some(stream => {
+    const range = stream.timeRange;
+    if (!range) return false;
+    // readStreamDecision turns a whole date into a full timestamp and leaves anything else as typed.
+    const whole = /^\\d{4}-\\d{2}-\\d{2}T/;
+    if ((range.since && !whole.test(range.since)) || (range.until && !whole.test(range.until))) return true;
+    return Boolean(range.since && range.until && Date.parse(range.since) > Date.parse(range.until));
+  }));
+  const blockedReason = (decision) => {
+    if (!decision.sources.some(source => source.streams.length > 0)) return needsSource;
+    if (hasInvalidRange(decision)) return checkDates;
+    if (confirmBox && !confirmBox.checked) return confirmFirst;
+    return "";
+  };
+
+  // Each change starts a new digest. Until it is ready the field is empty, so a press in between waits for it (see
+  // the submit handler) instead of sending the digest of a choice the person has since changed.
+  let digestRun = 0;
   const refreshDecision = async () => {
+    const run = ++digestRun;
     const decision = readDecision();
-    const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
-    const hasSelection = total > 0;
-    const confirmed = !confirmBox || confirmBox.checked;
-    if (allow) allow.disabled = !(hasSelection && confirmed);
-    currentSelection = { confirmed, count: decision.sources.length, hasSelection };
+    const hasSelection = decision.sources.some(source => source.streams.length > 0);
+    const reason = blockedReason(decision);
+    if (allow) allow.disabled = Boolean(reason);
+    currentSelection = { count: decision.sources.length, reason };
+    if (decisionField) decisionField.value = "";
     refreshDurationPreview();
     if (reviewScope) {
       reviewScope.replaceChildren();
@@ -4250,9 +4272,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     try {
       const json = JSON.stringify(canonicalize(decision));
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
-      decisionField.value = "sha256:" + toBase64Url(digest);
+      if (run === digestRun) decisionField.value = "sha256:" + toBase64Url(digest);
     } catch {
-      decisionField.value = "";
+      if (run === digestRun) decisionField.value = "";
     }
   };
 
@@ -4311,6 +4333,12 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       event.preventDefault();
       incomplete.open = true;
       setError("Choose data from each selected source, or clear the source.");
+      return;
+    }
+    const reason = blockedReason(readDecision());
+    if (reason) {
+      event.preventDefault();
+      setError(reason);
       return;
     }
     // The digest is computed asynchronously (SubtleCrypto), so hold the

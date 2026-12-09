@@ -110,7 +110,9 @@ test("approval purpose displays known codes, prefers free text and omits unknown
   assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says it wants your data to find what you asked for.");
   // The app's own words are quoted as its words, never run on after "this is for:".
   assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says: “Plan meals.”");
-  assert.equal(approvalPurpose(app, "Help me plan meals?", null), "Practice Reader says: “Help me plan meals.”");
+  // Quoted exactly: its own punctuation stays, and none is added.
+  assert.equal(approvalPurpose(app, "Help me plan meals?", null), "Practice Reader says: “Help me plan meals?”");
+  assert.equal(approvalPurpose(app, "  Plan meals  ", null), "Practice Reader says: “Plan meals”");
   // A description that is itself a known code reads as the code does.
   assert.equal(approvalPurpose(app, code, null), "Practice Reader says it wants your data to personalize what it shows you.");
   assert.equal(approvalPurpose(app, null, "unknown"), "");

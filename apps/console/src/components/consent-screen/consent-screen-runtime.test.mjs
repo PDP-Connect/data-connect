@@ -1076,6 +1076,12 @@ test("grouped accounts retain separate choices and account accessible names", as
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
  assert.equal(posted.reviewDigest,sample.reviewDigest);
 });
+test("the app's own purpose is quoted word for word, as the server-drawn page quotes it", () => {
+  // reference-implementation/test/hosted-mcp-picker-render.test.ts asserts this same sentence for the same words.
+  const view = pickerRegressionView({ ...buildConsentDemoModel("one"), purpose: { code: "assist.search", declared: true, description: "Rank my client streams, then tokens!" } });
+  assert.ok(view.getByText("ChatGPT says: “Rank my client streams, then tokens!”"));
+});
+
 test("only a declared purpose is attributed to the app", () => {
  const sample=structuredClone(buildConsentDemoModel("normal"));
  const props={acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})};
