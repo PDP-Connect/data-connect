@@ -416,7 +416,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   assert.match(visible, /Jan 1, 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
-  assert.ok(visible.includes(approvalCopies("Concert Finder")));
+  assert.ok(visible.includes(approvalCopies("This app")), "an app that proved nothing is \"this app\" in the sentences, as it is \"An app\" in the headline");
   assert.ok(visible.includes(unverifiedAppWarning));
 });
 
