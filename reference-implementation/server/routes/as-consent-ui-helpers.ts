@@ -4330,14 +4330,18 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   // The tick confirms the choice it was given for. Any later change to that choice (a type, a field, a date, the
   // length) unticks it, so a tick never stands for choices the person has not looked at since.
   let tickedFor = "";
+  // The choice the page last showed, ticked and hashed. A submit of any other choice (a zone that changed while the
+  // page kept focus) is held for a fresh look.
+  let shownFor = "";
   const refreshDecision = async () => {
     const run = ++digestRun;
     applyEndBounds();
     const decision = readDecision();
+    const chosen = JSON.stringify(canonicalize(decision));
+    shownFor = chosen;
     // The posted zone is the one this digest covers.
     if (endZone) endZone.value = decision.grantExpiryZone || "";
     if (confirmBox) {
-      const chosen = JSON.stringify(canonicalize(decision));
       if (!confirmBox.checked) tickedFor = "";
       else if (!tickedFor) tickedFor = chosen;
       else if (tickedFor !== chosen) {
@@ -4463,7 +4467,16 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       setError("Choose data from each selected source, or clear the source.");
       return;
     }
-    const reason = blockedReason(readDecision());
+    const decision = readDecision();
+    // Read now, the choice may differ from the one shown (the zone can change with no event): refresh, which unticks
+    // the confirmation, and ask again instead of posting the earlier zone and digest.
+    if (JSON.stringify(canonicalize(decision)) !== shownFor) {
+      event.preventDefault();
+      refreshDecision();
+      setError(blockedReason(readDecision()) || confirmFirst);
+      return;
+    }
+    const reason = blockedReason(decision);
     if (reason) {
       event.preventDefault();
       setError(reason);

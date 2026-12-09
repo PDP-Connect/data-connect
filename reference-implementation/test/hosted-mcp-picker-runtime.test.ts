@@ -540,8 +540,25 @@ test("with scripts on, Pick a date sends the person's zone: the page says the da
     window.dispatchEvent(new window.Event("focus"));
     assert.equal(confirmBox.checked, false, "it stays unticked until the person ticks again");
     tickConfirmation(p);
+    const confirmed = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day and its zone");
+    const endZone = mustExist(p.form.querySelector('input[name="grant_expiry_zone"]'), "the posted zone");
+    assert.equal(endZone.value, "Asia/Tokyo");
+
+    // The zone can also change while the page keeps focus, with no event at all. The day is valid in both zones,
+    // yet it ends at another moment, so the press is held: the tick is cleared, and the posted zone is the new one.
+    clock.timeZone = "America/Los_Angeles";
+    assert.equal(p.submit(), true, "a press after an unseen zone change does not post the earlier zone and digest");
+    assert.equal(confirmBox.checked, false, "the confirmation is asked for again");
+    assert.equal(p.errorEl()?.textContent, approvalConfirmFirst);
+    assert.equal(endZone.value, "America/Los_Angeles", "the posted zone follows the zone the page now shows");
+    assert.notEqual(await p.awaitDecisionDigest(), confirmed, "the digest covers the new zone");
+    clock.timeZone = "Asia/Tokyo";
+    window.dispatchEvent(new window.Event("focus"));
+    tickConfirmation(p);
     const digest = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day and its zone");
+    assert.equal(digest, confirmed);
     assert.equal(allow.disabled, false);
+    assert.equal(p.submit(), false, "with nothing changed since the tick, the press goes through");
 
     const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
     body.set("decision", "allow");
