@@ -221,10 +221,16 @@ test("owner auth off: the only person can use the admin-only install routes; two
 		const base = `http://localhost:${server.rsPort}/v1/owner/connector-install`;
 		const listing = () => fetch(`${base}/local-sources`, { headers: { Accept: "application/json" }, redirect: "manual" });
 		const uninstall = () => fetch(`${base}/uninstall`, { body: JSON.stringify({ connector_key: "not-installed" }), headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST", redirect: "manual" });
+		// An empty body: a guard that lets the caller through gets the handler's 400, and nothing is fetched or installed.
+		const write = (route: "install" | "update") => fetch(`${base}/${route}`, { body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST", redirect: "manual" });
 		assert.equal((await listing()).status, 200, "the only person reads the admin-only listing without signing in");
+		assert.ok((await createPeopleStore().findBySubject(FIRST))?.isAdmin, "control: the only person is an admin");
 		const alone = await uninstall();
 		assert.notEqual(alone.status, 401, "the only person is let through to an admin-only write without signing in");
 		assert.notEqual(alone.status, 403, "the only person is let through to an admin-only write without signing in");
+		for (const route of ["install", "update"] as const) {
+			assert.equal((await write(route)).status, 400, `the only person, an admin, is let through to ${route} without signing in`);
+		}
 		if (!(await createPeopleStore().findBySubject(SECOND))) {
 			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
 		} else {
@@ -232,6 +238,9 @@ test("owner auth off: the only person can use the admin-only install routes; two
 		}
 		assert.equal((await listing()).status, 401, "two people and no sign-in: nobody can be chosen for the listing");
 		assert.equal((await uninstall()).status, 401, "two people and no sign-in: nobody can be chosen for the write");
+		for (const route of ["install", "update"] as const) {
+			assert.equal((await write(route)).status, 401, `two people and no sign-in: nobody can be chosen for ${route}`);
+		}
 	} finally {
 		await closeTestServer(server);
 		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
