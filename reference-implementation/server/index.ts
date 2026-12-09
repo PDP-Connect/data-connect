@@ -10204,6 +10204,8 @@ async function startServerOwned(
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
   if (!opts.reachability) {
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
+    // An address the owner left on comes back by itself; its status reads "Turning on again" meanwhile.
+    void reachability?.service?.resumeStayingOn().catch(() => logger.warn("reachability stay-on resume failed"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
   owner.checkpoint("resource server bound");

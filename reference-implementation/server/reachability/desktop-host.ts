@@ -168,6 +168,8 @@ export async function startDesktopReachability(input: {
       target: "",
     },
     ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
+    // The desktop keeps a carried way on across restarts; the choice is saved beside the operation journal.
+    stayOnStateDir: join(dataDir, "reachability-stay-on"),
     prepare: async () => {
       requireUsableSocketHome(home);
       if (!await passwordReady()) throw new ReachabilityError("owner_password_required");

@@ -45,6 +45,8 @@ export type OperationRecord = {
     expectedOrigin: string | null;
     ownership?: Route["ownership"];
     consentFactsDigest: string;
+    /** "forward": the route belongs to the library's managed run (stay-on.ts), which brings it back after a restart. */
+    manager?: "forward";
   } | null;
   operationId: string;
   kind: "start" | "stop" | "check";

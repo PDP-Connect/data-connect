@@ -1,0 +1,135 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A real relay-library world for "staying on": the library's own catalog, consent, `forward` engine
+// and a real detached session controller, with a synthetic provider whose transport and network
+// effects are answered in this process (the library's testing fixtures). Nothing leaves the machine.
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { ForwardRoute, OriginAcknowledgmentReply, OriginAcknowledgmentRequest } from "@tnunamak/gozar";
+import { createRouteApi, fakeReadContext, fakeRegistry } from "@tnunamak/gozar/testing";
+
+const packageDir = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+const engine = (file: string) => import(pathToFileURL(join(packageDir, "packages", "gozar-node", file)).href);
+
+/** The provider id the fixture registry names; tests read it from the catalog, never by this constant in app code. */
+export const FIXTURE_WAY = "stay-on-fixture";
+
+export async function stayOnWorld(input: {
+  home: string;
+  registryDir: string;
+  facts?: import("@tnunamak/gozar").Fact[];
+  /** The embedding the service needs for drafts (identity, secret backend, host capabilities). */
+  embedding?: Record<string, unknown>;
+  acknowledge?: (request: OriginAcknowledgmentRequest) => Promise<OriginAcknowledgmentReply>;
+}) {
+  const registry = await fakeRegistry({
+    id: FIXTURE_WAY,
+    kinds: ["attached", "session"],
+    reach: "internet",
+    transport: "https",
+    protocols: [],
+    dir: input.registryDir,
+    ...(input.facts ? { facts: input.facts } : {}),
+  });
+  const transports = new Map<string, { url: string; target: string }>();
+  // The relay's own answer, when set: its connection stays up and the address answers this status.
+  const relay = { status: null as number | null };
+  let serial = 0;
+  const handlers = new Map<string, (input: Record<string, unknown>) => Promise<unknown>>(
+    Object.entries({
+      '["recipe","probe"]': async () => ({ ok: true }),
+      '["process-runtime","open"]': async ({ origin, target }) => {
+        const handle = `owned-${process.pid}-${++serial}`;
+        transports.set(handle, { url: String(origin), target: String(target) });
+        return { handle, origin };
+      },
+      '["process-runtime","read"]': async ({ handle }) => ({ present: transports.has(String(handle)) }),
+      '["process-runtime","close"]': async ({ handle }) => {
+        transports.delete(String(handle));
+        return { closed: true };
+      },
+      '["network","fetch"]': async (request) => {
+        const url = new URL(String(request.url));
+        const resource = [...transports.values()].find((item) => item.url === url.origin);
+        if (!resource) {
+          throw new Error("no fixture transport");
+        }
+        if (relay.status !== null) {
+          return {
+            status: relay.status,
+            headers: { "content-type": "text/plain" },
+            chunks: [{ data: Buffer.from("no tunnel").toString("base64"), delayMs: 0 }],
+          };
+        }
+        const response = await fetch(`http://${resource.target}${url.pathname}${url.search}`, {
+          method: String(request.method),
+          headers: request.headers as Record<string, string>,
+        });
+        const chunks: { data: string; delayMs: number }[] = [];
+        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+          chunks.push({ data: Buffer.from(chunk).toString("base64"), delayMs: 0 });
+        }
+        return { status: response.status, headers: Object.fromEntries(response.headers), chunks };
+      },
+    })
+  );
+  const dispatchEffect = async (request: { kind?: string; operation?: string; input?: unknown }) => {
+    const handler = handlers.get(JSON.stringify([request?.kind, request?.operation]));
+    if (!handler) {
+      throw Object.assign(new Error("No fixture effect"), { code: "unsupported" });
+    }
+    return structuredClone(await handler(structuredClone(request.input) as Record<string, unknown>));
+  };
+  const api = createRouteApi({
+    manifest: registry.manifest,
+    root: registry.root,
+    readContext: fakeReadContext({ home: input.home }),
+    ...({ dispatchEffect, expose: { startTimeoutMs: 30_000 }, ...(input.embedding ?? {}) } as object),
+    ...(input.acknowledge ? { acknowledgeOrigin: input.acknowledge } : {}),
+  }) as ReturnType<typeof createRouteApi>;
+  const { createForward } = await engine("forward.mjs");
+  const forward = createForward(api, { home: input.home }) as (request: {
+    app: string;
+    port: number;
+  }) => Promise<ForwardRoute>;
+  const { stopController } = await engine("controller-start.mjs");
+  const { disposeTestingRouteHosts } = await engine("attached-route.mjs");
+  return {
+    api: { ...api, forward },
+    registry,
+    relay,
+    /** Whether the provider's transport for an address is still up (the process, not the address). */
+    transportUp: (origin: string) => [...transports.values()].some((item) => item.url === origin),
+    /** Stops any controller the world left, so a test never leaks a process. */
+    async dispose(port: number) {
+      const { readFile } = await import("node:fs/promises");
+      const control = JSON.parse(
+        await readFile(join(input.home, `port-${port}`, "control.json"), "utf8").catch(() => "null")
+      );
+      if (control) {
+        await stopController(control).catch(() => undefined);
+      }
+      // A controller whose host effects ended with an earlier world cannot finish its own removal
+      // (the fixture's transport lives in the host process): stop every controller under this home.
+      const { readdir } = await import("node:fs/promises");
+      for (const pid of await readdir("/proc").catch(() => [] as string[])) {
+        if (!/^\d+$/u.test(pid)) {
+          continue;
+        }
+        const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+        if (command.includes("--controller\0") && command.includes(`\0${input.home}/`)) {
+          try {
+            process.kill(Number(pid));
+          } catch {
+            /* already gone */
+          }
+        }
+      }
+      // The library's in-process effect hosts keep this process alive until they are disposed.
+      await disposeTestingRouteHosts(dispatchEffect).catch(() => undefined);
+      await registry.cleanup().catch(() => undefined);
+    },
+  };
+}
