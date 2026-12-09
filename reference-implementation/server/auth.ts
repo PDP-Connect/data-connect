@@ -10932,6 +10932,7 @@ const MEMBER_LIFECYCLE_PAGE_SIZE = 256;
  * an empty list, which reports the persisted status unchanged.
  */
 async function listMemberLifecycleByPackage(
+  scope: PersonScope,
   packageIds: readonly string[]
 ): Promise<Map<string, PackageMemberLifecycleInput[]>> {
   const grouped = new Map<string, PackageMemberLifecycleInput[]>();
@@ -10960,9 +10961,10 @@ async function listMemberLifecycleByPackage(
       `SELECT gpm.package_id, gpm.grant_id, gpm.status AS member_status,
               g.status AS grant_status, g.expires_at AS grant_expires_at
          FROM grant_package_members gpm
-         JOIN grants g ON gpm.grant_id = g.grant_id
-        WHERE gpm.package_id = ANY($1)`,
-      [wanted]
+         JOIN grant_packages gp ON gp.package_id = gpm.package_id
+         JOIN grants g ON gpm.grant_id = g.grant_id AND g.subject_id = gp.subject_id
+        WHERE gpm.package_id = ANY($1) AND gp.subject_id = $2`,
+      [wanted, scope.personId]
     );
     collect(rows);
     return grouped;
@@ -10989,7 +10991,7 @@ async function listMemberLifecycleByPackage(
     for (;;) {
       const page = allowUnboundedReadAcknowledged<MemberLifecycleRow>(
         referenceQueries.authGrantPackageMembersExpiriesByPackage,
-        [packageId, afterGrantId]
+        [packageId, scope.personId, afterGrantId]
       );
       collect(page);
       const last = page.at(-1);
@@ -11072,7 +11074,7 @@ export async function listGrantPackagesForOwner(
   // keyed by package. The reduction is done by the same shared function the
   // detail route uses, so the two surfaces cannot reach different answers
   // about one package.
-  const memberLifecycleByPackage = await listMemberLifecycleByPackage(pageRows.map((row) => row.package_id));
+  const memberLifecycleByPackage = await listMemberLifecycleByPackage(opts.scope, pageRows.map((row) => row.package_id));
   const data = pageRows.map((pkg) => ({
     ...pkg,
     // Raw column retained for decision paths; see getGrantPackageForOwner.
