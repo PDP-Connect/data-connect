@@ -351,8 +351,9 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
-  // Setup words the first step for someone invited to a server another person runs. Unknown reads as not invited.
-  const invited = setup && await readIsInvitedPerson("/").catch((error: unknown) => { rethrowControlFlow(error); return false; });
+  // Setup words the first step for someone invited to a server another person runs. A failed role read is the
+  // error page: it never words Home for an invited person or for an administrator by guess.
+  const invited = setup && await readIsInvitedPerson("/");
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;

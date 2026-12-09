@@ -54,13 +54,17 @@ export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise
     throw new Error(`Could not load owner sessions (${response.status}).`);
   }
   const body = (await response.json()) as {
-    isAdmin?: boolean;
+    isAdmin?: unknown;
     sessions?: OwnerSessionView[];
     bearers?: OwnerBearerView[];
   };
+  // The role is the server's one answer; an answer without it is a failed read, not "not an administrator".
+  if (typeof body.isAdmin !== "boolean") {
+    throw new Error("Could not load owner sessions (no role in the answer).");
+  }
   return {
     enabled: true,
-    isAdmin: body.isAdmin === true,
+    isAdmin: body.isAdmin,
     sessions: Array.isArray(body.sessions) ? body.sessions : [],
     bearers: Array.isArray(body.bearers) ? body.bearers : [],
   };

@@ -48,12 +48,10 @@ export default async function TokensPage({
     try { groups = await loadTokenGroups(); }
     catch (cause) { unstable_rethrow(cause); groups = []; inventoryFailed = true; }
   }
-  // The technical page is about the whole server, so an invited person is not sent there.
+  // The technical page is about the whole server, so an invited person is not sent there. A failed role read is
+  // the error page, never a guess either way.
   const showTechnical =
-    practice !== null || !(await readIsInvitedPerson("/server-checks/access-for-scripts-and-tools").catch((cause) => {
-      unstable_rethrow(cause)
-      return true
-    }))
+    practice !== null || !(await readIsInvitedPerson("/server-checks/access-for-scripts-and-tools"))
   const created = practice?.created ?? flow?.token
   return (
     <RecordroomShellWithPalette>
