@@ -532,7 +532,7 @@ export default async function ConnectorPage({
       dangerError={sp.error}
       dangerMessage={sp.message}
       model={model}
-      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} archived={isArchivedSource(model.source)} connectionId={model.connectionId} language={await readPersonLanguage()} /> : <Suspense fallback={null}><SourceApps archived={isArchivedSource(model.source)} connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
+      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} connectionId={model.connectionId} language={await readPersonLanguage()} /> : <Suspense fallback={null}><SourceApps connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
       otherAccounts={otherAccounts}
       now={now}
       offset={practiceModel ? 0 : await readPersonOffset()}
