@@ -22,7 +22,7 @@ import {
   resolve,
   sep,
 } from "node:path"
-import { load } from "js-yaml"
+import { load, loadAll } from "js-yaml"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { compilePatterns, workflowPatterns } from "./ci/changed-paths.mjs"
@@ -971,9 +971,11 @@ describe("release workflow", () => {
     ]) {
       expect(printed, path).toContain(path)
     }
-    const lock = load(
+    // The pinned pnpm's own packages come first as a document of their own; the
+    // project's lock is the last one.
+    const lock = loadAll(
       readFileSync(resolve(process.cwd(), "pnpm-lock.yaml"), "utf8")
-    ) as { importers: Record<string, unknown> }
+    ).at(-1) as { importers: Record<string, unknown> }
     const projects = Object.keys(lock.importers).filter(key => key !== ".")
     expect(projects.length).toBeGreaterThan(0)
     for (const project of projects) {

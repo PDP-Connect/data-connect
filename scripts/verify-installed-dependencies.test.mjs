@@ -157,7 +157,8 @@ describe("verifyInstalledTrees", () => {
   // (onnxruntime-node's bin/napi-v6/.../onnxruntime_binding.node, for example).
   it("rejects a tree that lost a file no manifest names", () => {
     const root = createFixture()
-    const binary = join(root, "node_modules", "left-pad", "bin", "pad.node")
+    const stored = "node_modules/.pnpm/left-pad@1.3.0/node_modules/left-pad"
+    const binary = join(root, stored, "bin", "pad.node")
     mkdirSync(join(binary, ".."), { recursive: true })
     writeFileSync(binary, "binary")
     writeInstalledFiles(root)
@@ -168,12 +169,12 @@ describe("verifyInstalledTrees", () => {
     writeFileSync(binary, "")
     expect(verifyInstalledTrees(root, options)).toEqual({
       valid: false,
-      reason: "node_modules/left-pad/bin/pad.node changed since it was saved",
+      reason: `${stored}/bin/pad.node changed since it was saved`,
     })
     rmSync(binary)
     expect(verifyInstalledTrees(root, options)).toEqual({
       valid: false,
-      reason: "node_modules/left-pad/bin/pad.node is missing",
+      reason: `${stored}/bin/pad.node is missing`,
     })
   })
 
@@ -272,13 +273,7 @@ describe("runVerifyInstalledDependencies", () => {
 
   it("treats a crash inside the check as a miss", () => {
     const root = createFixture()
-    writeJson(join(root, "node_modules", ".package-lock.json"), {
-      packages: { "node_modules/better-sqlite3": { version: "1.0.0" } },
-    })
-    writeJson(join(root, "node_modules", "better-sqlite3", "package.json"), {
-      name: "better-sqlite3",
-      version: "1.0.0",
-    })
+    addAddon(root)
     const output = join(root, "github-output")
     runVerifyInstalledDependencies({
       root,

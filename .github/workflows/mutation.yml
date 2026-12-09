@@ -219,6 +219,14 @@ jobs:
         # hashFiles in this action still resolves from the candidate workspace.
         uses: ./.mutation-base/.github/actions/dependency-download-cache
 
+      # The base's cache action sets pnpm up itself once this change is on the base;
+      # until then it is the npm version, or absent, and pnpm would be missing. A
+      # local action step is not used: only the cache step may come from a checkout.
+      - name: Enable Corepack and fetch the pinned pnpm
+        run: |
+          corepack enable
+          pnpm --version
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 

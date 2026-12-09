@@ -155,6 +155,7 @@ jobs:
             scripts/lockstep-packages.ts
             scripts/package-macos-node-helper.mjs
             scripts/parent-lifeline.mjs
+            scripts/pnpm-command.js
             scripts/resolve-connectors.js
             scripts/reference-stack-smoke.test.mjs
             scripts/reference-stack-smoke.mjs
