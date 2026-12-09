@@ -141,8 +141,8 @@ export function PeopleInvite({
     <IcDialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
       <IcDialogTrigger render={<Button />}>Invite someone</IcDialogTrigger>
       <IcDialogPortal>
-        <IcDialogBackdrop />
-        <IcDialogPopup>
+        <IcDialogBackdrop forceRender />
+        <IcDialogPopup presentation="sheet">
           <IcDialogTitle>{title}</IcDialogTitle>
           <InvitePanel
             desktop={desktop}
