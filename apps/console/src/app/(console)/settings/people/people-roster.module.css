@@ -83,9 +83,9 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
-/* The waiting words stay whole inside the method sentence; the sentence wraps before them. */
+/* The waiting words wrap like the rest of the sentence: with a service name up to 100 characters, they can be wider than a phone. */
 .waiting {
-  white-space: nowrap;
+  white-space: normal;
 }
 .badge {
   padding: 0.08rem 0.3rem;

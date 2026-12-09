@@ -77,14 +77,27 @@ const BUILT = `@font-face { font-family: Inter; font-weight: 100 900; src: url(/
 html { --font-pdpp-sans: Inter; color: var(--foreground); background: var(--background); -webkit-font-smoothing: antialiased; }
 body { margin: 0; font-family: var(--font-sans); }`
 
+/**
+ * A service name as long as Settings takes (100 characters at most), in plain words. With the waiting words it is
+ * wider than a 390 px phone in the console's type.
+ */
+const LONG_SERVICE = "Rivera Family Household Sign-In Service at auth.rivera-household.example"
+const longRoster = { ...roster, activeSignInService: LONG_SERVICE }
+
+type Page = { markup: string; styles: string }
 let browser: Browser
-let page: { markup: string; styles: string }
-before(async () => {
-  browser = await chromium.launch({ executablePath: findChromium() })
-  const rendered = JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "../../e2e/scenes/people-roster-render.ts", JSON.stringify(roster)], {
+let page: Page
+let longPage: Page
+function render(data: typeof roster): Page {
+  const rendered = JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "../../e2e/scenes/people-roster-render.ts", JSON.stringify(data)], {
     cwd: consoleDir, encoding: "utf8", env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.json" },
   })) as { markup: string; styles: string[] }
-  page = { markup: rendered.markup, styles: [bundled(resolve(consoleDir, "src/app/globals.css")), ...rendered.styles].join("\n") }
+  return { markup: rendered.markup, styles: [bundled(resolve(consoleDir, "src/app/globals.css")), ...rendered.styles].join("\n") }
+}
+before(async () => {
+  browser = await chromium.launch({ executablePath: findChromium() })
+  page = render(roster)
+  longPage = render(longRoster)
 })
 after(() => browser.close())
 
@@ -102,15 +115,15 @@ type Row = {
   row: Rect
 }
 
-async function rosterRows(width: number, picture?: string): Promise<Row[]> {
+async function rosterRows(width: number, picture?: string, shown: Page = page): Promise<Row[]> {
   const context = await browser.newContext({ colorScheme: "light", hasTouch: width < 640, viewport: { height: 844, width } })
   const tab = await context.newPage()
   await tab.route("https://scene.example/inter.ttf", route => route.fulfill({ body: readFileSync(INTER), contentType: "font/ttf" }))
   await tab.route("https://scene.example/settings/**", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
     body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<style>${page.styles}\n${BUILT}</style></head>
-<body><main class="rr-content" style="padding:16px">${page.markup}</main></body></html>`,
+<style>${shown.styles}\n${BUILT}</style></head>
+<body><main class="rr-content" style="padding:16px">${shown.markup}</main></body></html>`,
   }))
   await tab.goto("https://scene.example/settings/people")
   await tab.evaluate("document.fonts.ready")
@@ -215,5 +228,21 @@ test("on a desktop, the method line is under the name and the size is in its own
   checkMethodLines(rows)
   for (const row of rows) {
     assert.ok(row.space.left >= row.method.right, `${row.name}: the size is in its own column, right of the method`)
+  }
+})
+
+test("on a phone, a service name as long as Settings takes wraps inside the method line, with nothing cut off", async () => {
+  assert.ok(LONG_SERVICE.length <= 100, "a name Settings accepts")
+  const rows = await rosterRows(390, process.env.PEOPLE_ROSTER_LONG_PICTURE, longPage)
+  const waiting = rows.filter(row => row.mark)
+  assert.deepEqual(waiting.map(row => row.name), ["Jordan Okafor", "Ada Lee"])
+  for (const row of rows) {
+    assert.ok(row.method.text.includes(LONG_SERVICE) || row.name === "Kit Rivera", `${row.name}: the method line names the service`)
+    assert.ok(row.method.shown && row.method.inViewport, `${row.name}: the method line is shown whole, inside the window`)
+    assert.ok(row.method.top >= row.row.top && row.method.bottom <= row.row.bottom, `${row.name}: the method line is on their own row`)
+  }
+  for (const row of waiting) {
+    assert.ok(row.mark?.inMethod && row.mark.shown && row.mark.inViewport, `${row.name}: the waiting words are shown whole, inside the window`)
+    assert.ok(row.mark.right <= row.row.right, `${row.name}: the waiting words end inside the row`)
   }
 })

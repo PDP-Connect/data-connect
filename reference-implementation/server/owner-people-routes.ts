@@ -688,8 +688,9 @@ ${elsewhere}
 					storageBytes: 0,
 				})),
 				...(serverStorageBytes === undefined ? {} : { serverStorageBytes }),
-				// The sign-in service people can use here, by name; null when a password is the only way in.
-				...(management ? { activeSignInService: deps.enabled && activeProvider ? activeProvider.label : null } : {}),
+				// The sign-in service people can use here, by name; null when a password is the only way in. With sign-in off
+				// (open mode) nobody signs in at all, so the response carries no sign-in fact, as it carries no server total.
+				...(management && deps.enabled ? { activeSignInService: activeProvider ? activeProvider.label : null } : {}),
 			});
 			return;
 		}
