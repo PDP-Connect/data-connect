@@ -622,6 +622,40 @@ async function handOnUsesOneHeir() {
   assert.deepEqual(credited, [[holder, 50]], "the source credited with the file is the one that now holds it");
 }
 
+/** A connection delete in its own transaction, with the backend that runs it, so a test can watch that one wait. */
+function startDelete(connectorInstanceId: string): { done: Promise<void>; pid: Promise<number> } {
+  let reportPid!: (pid: number) => void;
+  const pid = new Promise<number>((resolve) => {
+    reportPid = resolve;
+  });
+  const done = withPostgresTransaction(async (client) => {
+    const { rows } = await (client as unknown as { query: (sql: string) => Promise<{ rows: { pid: number }[] }> }).query(
+      "SELECT pg_backend_pid() AS pid"
+    );
+    reportPid(Number(rows[0]?.pid));
+    await deleteConnectionRecordRowsPostgres(client as never, connectorInstanceId);
+  });
+  // The test awaits it; this only keeps an early assertion failure from leaving an unhandled rejection behind.
+  done.catch(() => undefined);
+  return { done, pid };
+}
+
+/** Wait (checking every 10 ms, up to 5 s) until that one backend waits for a lock. */
+async function waitUntilWaitingForLock(pid: number, message: string): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+    const { rows } = await postgresQuery<{ wait_event_type: string | null }>(
+      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
+      [pid]
+    );
+    if (rows[0]?.wait_event_type === "Lock") {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(message);
+}
+
 /**
  * The heir is chosen after the file's lock is held, from what is committed then. Source A stored a file but no longer
  * uses it; B and C still do, and B sorts first. B's delete locks the file (C still uses it, so it stays) and has not
@@ -657,30 +691,103 @@ async function handOnSkipsHeirDeletedWhileWaiting() {
     bHoldsTheLock();
     await bMayCommit;
   });
-  await bLocked;
-  const deleteA = withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_a"));
-  // Commit B only once A's delete is waiting for the file's lock, so A has already started that statement.
-  let waiting = false;
-  for (let attempt = 0; attempt < 500 && !waiting; attempt += 1) {
-    const { rows } = await postgresQuery<{ waiting: string }>(
-      "SELECT COUNT(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    );
-    waiting = Number(rows[0]?.waiting) > 0;
-    if (!waiting) {
-      // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  try {
+    await bLocked;
+    const a = startDelete("cin_a");
+    // Commit B only once A's own delete is waiting for a lock, so A has already started that statement.
+    await waitUntilWaitingForLock(await a.pid, "A's delete waits for the file B's delete has locked");
+    releaseB();
+    await deleteB;
+    await a.done;
+  } finally {
+    releaseB();
+    await deleteB.catch(() => undefined);
   }
-  assert.ok(waiting, "A's delete waits for the file B's delete has locked");
-  releaseB();
-  await deleteB;
-  await deleteA;
   const { rows } = await postgresQuery<{ connector_instance_id: string }>(
     "SELECT connector_instance_id FROM blobs WHERE blob_id = 'blob_s'"
   );
   assert.equal(rows[0]?.connector_instance_id, "cin_c", "the file goes to the one source that still uses it");
   assert.equal(Number((await ownedRow("cin_c")).blob_owned_bytes), 50, "and that source is credited with it");
   assert.equal(Number((await ownedRow("cin_b")).blob_owned_bytes), 0, "the source deleted meanwhile is not");
+}
+
+/**
+ * Two removals that change the same two sources' figures in opposite roles both finish. X's removal reclaims a file P
+ * stored (P loses it) and hands on a file X stored to Q (Q gains it); Y's removal does the reverse. Each removal's
+ * figure changes are applied in one order of sources, so neither can hold one source's figure while waiting for the
+ * other's. A gate holds X right after it has changed P's figure, until Y waits for a lock.
+ */
+async function oppositeRemovalsBothFinish() {
+  await insertConnector("postgres");
+  const owned = { cin_p: 10, cin_q: 30, cin_x: 20, cin_y: 40 } as const;
+  for (const [id, bytes] of Object.entries(owned)) {
+    await seedConnection("postgres", id, `person_${id}`);
+    await seedMeasuredRow(id, bytes);
+  }
+  const blobs = [
+    ["blob_a", "cin_p", 10, ["cin_x"]],
+    ["blob_b", "cin_x", 20, ["cin_q"]],
+    ["blob_c", "cin_q", 30, ["cin_y"]],
+    ["blob_d", "cin_y", 40, ["cin_p"]],
+  ] as const;
+  for (const [blobId, holder, size, binders] of blobs) {
+    await postgresQuery(
+      "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES($1, $2, $3, 'items', 'k', 'text/plain', $4, $1)",
+      [blobId, CONNECTOR_ID, holder, size]
+    );
+    for (const binder of binders) {
+      await postgresQuery(
+        "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, $3, 'items', 'k')",
+        [blobId, CONNECTOR_ID, binder]
+      );
+    }
+  }
+  await postgresQuery(`CREATE FUNCTION hold_after_p_loses() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.connector_instance_id = 'cin_p' AND NEW.blob_owned_bytes < OLD.blob_owned_bytes THEN
+        PERFORM pg_advisory_xact_lock(4071);
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER hold_after_p_loses AFTER UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION hold_after_p_loses()`);
+  let openGate!: () => void;
+  const gateOpens = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  let gateHeld!: () => void;
+  const gateIsHeld = new Promise<void>((resolve) => {
+    gateHeld = resolve;
+  });
+  const gate = withPostgresTransaction(async (client) => {
+    await (client as unknown as { query: (sql: string) => Promise<unknown> }).query("SELECT pg_advisory_xact_lock(4071)");
+    gateHeld();
+    await gateOpens;
+  });
+  try {
+    await gateIsHeld;
+    const x = startDelete("cin_x");
+    await waitUntilWaitingForLock(await x.pid, "X's removal stops at the gate after changing P's figure");
+    const y = startDelete("cin_y");
+    await waitUntilWaitingForLock(await y.pid, "Y's removal waits for a figure X holds");
+    openGate();
+    const [xResult, yResult] = await Promise.allSettled([x.done, y.done]);
+    assert.deepEqual(
+      [xResult.status, yResult.status],
+      ["fulfilled", "fulfilled"],
+      `both removals finish: ${[xResult, yResult].map((r) => (r.status === "rejected" ? String(r.reason) : "ok")).join(", ")}`
+    );
+  } finally {
+    openGate();
+    await gate.catch(() => undefined);
+    await postgresQuery("DROP TRIGGER hold_after_p_loses ON retained_size_connection");
+  }
+  const { rows } = await postgresQuery<{ blob_id: string; connector_instance_id: string }>(
+    "SELECT blob_id, connector_instance_id FROM blobs ORDER BY blob_id"
+  );
+  assert.deepEqual(rows.map((row) => [row.blob_id, row.connector_instance_id]), [["blob_b", "cin_q"], ["blob_d", "cin_p"]]);
+  assert.equal(Number((await ownedRow("cin_p")).blob_owned_bytes), 40, "P lost its reclaimed file and gained Y's");
+  assert.equal(Number((await ownedRow("cin_q")).blob_owned_bytes), 20, "Q lost its reclaimed file and gained X's");
 }
 
 /** A server with no data source stores nothing: its total is a known 0, not "never measured". */
@@ -731,6 +838,7 @@ for (const [name, body] of [
   ["a failed stored-by debit marks the connection for a recount", failedOwnedDebitLeavesWitness],
   ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
   ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
+  ["two removals that change the same sources' figures in opposite roles both finish", oppositeRemovalsBothFinish],
 ] as const) {
   // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
   // a delete, and its size deltas run inside the write's own transaction with no separate fallback.
