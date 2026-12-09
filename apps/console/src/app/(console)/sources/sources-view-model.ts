@@ -3,6 +3,7 @@ import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus
 import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
+import type { ConnectorDefinitionOrigin } from "../lib/connector-definition.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -159,6 +160,7 @@ export interface SourceInstanceView {
   sourceKind: RefConnectorSummary["source_kind"];
   /** Connector type id (e.g. "gmail"), used for sync + add-source. */
   connectorId: string;
+  definitionOrigin?: ConnectorDefinitionOrigin | undefined;
   /**
    * The reference reports no implementation to run this connector
    * (`connector_implementation.state: "not_installed"`), so it cannot sync

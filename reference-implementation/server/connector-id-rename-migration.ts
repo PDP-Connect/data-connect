@@ -36,6 +36,8 @@ export function connectorObservationSpellings(connectorId: string): string[] {
 // v3 rebases retired observation history below current history; a store that completed v2 runs it once more.
 export const CONNECTOR_ID_RENAME_MIGRATION_ID = "renamed_connector_ids_v3";
 
+export const CONNECTOR_DEFINITION_ORIGIN_TABLE = "connector_definition_origins";
+
 const ID_COLUMN_NAMES = ["connector_id", "connector_key"] as const;
 
 /**
@@ -538,14 +540,16 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
       }
     }
     for (const c of columns.filter((x) => x.table !== "connectors")) {
-      const rename = renameCaseSql(c.column, () => "?", entries);
+      const columnEntries = entriesForColumn(c, entries, supersededParents);
+      if (!columnEntries.length) continue;
+      const rename = renameCaseSql(c.column, () => "?", columnEntries);
       try {
         changed += sqliteChanges(
           raw
             .prepare(
-              `UPDATE ${quote(c.table)} SET ${quote(c.column)} = ${rename.sql} WHERE ${quote(c.column)} IN (${renamedInList(() => "?", entries)})${observationRenameGuard(c, entries)}`
+              `UPDATE ${quote(c.table)} SET ${quote(c.column)} = ${rename.sql} WHERE ${quote(c.column)} IN (${renamedInList(() => "?", columnEntries)})${observationRenameGuard(c, columnEntries)}`
             )
-            .run(...rename.params, ...allOlds)
+            .run(...rename.params, ...columnEntries.map(([oldId]) => oldId))
         );
       } catch (err) {
         throw migrationTableError(c.table, err);
@@ -608,6 +612,17 @@ function deleteConnectorsSqlite(raw: SqliteLike, ids: readonly string[]): number
   return sqliteChanges(
     raw.prepare(`DELETE FROM connectors WHERE connector_id IN (${ids.map(() => "?").join(", ")})`).run(...ids)
   );
+}
+
+function entriesForColumn(
+  column: IdColumn,
+  entries: readonly [string, string][],
+  supersededParents: ReadonlySet<string>
+): readonly [string, string][] {
+  // Provenance follows a copied definition, never an existing destination definition (even one whose origin is unknown).
+  return column.table === CONNECTOR_DEFINITION_ORIGIN_TABLE
+    ? entries.filter(([oldId]) => !supersededParents.has(oldId))
+    : entries;
 }
 
 /** Split the old ids into parents the current row covered and the rest. */
@@ -727,12 +742,14 @@ export async function migrateRenamedConnectorIdsPostgres(client: PoolClient): Pr
       }
     }
     for (const c of columns.filter((x) => x.table !== "connectors")) {
-      const rename = renameCaseSql(c.column, (n) => `$${n}`, entries);
+      const columnEntries = entriesForColumn(c, entries, supersededParents);
+      if (!columnEntries.length) continue;
+      const rename = renameCaseSql(c.column, (n) => `$${n}`, columnEntries);
       try {
         const result = await client.query(
           `UPDATE ${quote(c.table)} SET ${quote(c.column)} = ${rename.sql}
-          WHERE ${quote(c.column)} IN (${renamedInList((n) => `$${n}`, entries, rename.params.length)})${observationRenameGuard(c, entries)}`,
-          [...rename.params, ...allOlds]
+          WHERE ${quote(c.column)} IN (${renamedInList((n) => `$${n}`, columnEntries, rename.params.length)})${observationRenameGuard(c, columnEntries)}`,
+          [...rename.params, ...columnEntries.map(([oldId]) => oldId)]
         );
         changed += result.rowCount ?? 0;
       } catch (err) {

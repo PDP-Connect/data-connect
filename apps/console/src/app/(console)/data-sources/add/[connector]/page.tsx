@@ -49,7 +49,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     return <RecordroomShellWithPalette><CannotBeAddedHere block={block} name={connectorKey} /></RecordroomShellWithPalette>;
   }
   const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
-  const service = { connectorKey: entry.connectorKey, icon: entry.icon, name: entry.displayName };
+  const service = { connectorKey: entry.connectorKey, definition: entry.definition, icon: entry.icon, name: entry.displayName };
   const development = entry.publicTier === "development";
   let body;
   if (block) {

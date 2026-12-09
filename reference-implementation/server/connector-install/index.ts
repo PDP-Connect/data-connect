@@ -1250,6 +1250,13 @@ export class SkippedReleaseError extends Error {
   }
 }
 
+/** Guard ordinary swaps before work and again under the lifecycle lock. Unknown decisions are not permission. */
+export async function assertInstallDigestNotSkipped(
+  state: Pick<AutoUpdateStateStore, "connector">, connectorId: string, digest: string,
+): Promise<void> {
+  if (isSkippedDigest(await state.connector(connectorId), digest)) throw new SkippedReleaseError();
+}
+
 export function createConnectorInstallService(options: {
   /** Per source: did its newest settled sync succeed. Read again inside the fence that starts an unattended swap. */
   readonly previousSyncs?: (connectorId: string) => Promise<Readonly<Record<string, boolean>>>;
@@ -1723,17 +1730,6 @@ export function createConnectorInstallService(options: {
       // The install itself is done. Without a history row an automatic update cannot be rolled back, so it is not offered.
     }
   };
-  /** Before any swap that replaces or adds a digest: a skipped digest is never installed again (restores of a missing install excepted). */
-  const refuseSkippedDigest = async (connectorId: string, digest: string): Promise<void> => {
-    let state: ConnectorAutoUpdateState;
-    try {
-      state = await autoUpdateState.connector(connectorId);
-    } catch (error) {
-      if (error instanceof AutoUpdateStateUnreadableError) return; // Explicit owner recovery only.
-      throw error;
-    }
-    if (isSkippedDigest(state, digest)) throw new SkippedReleaseError();
-  };
   /**
    * Under the lifecycle lock, before an unattended swap: re-checks every fact the plan rested on and writes the
    * write-ahead intent (with the attempt count) in one compare-and-swap. A sync launch takes the same lock and compares
@@ -1914,13 +1910,13 @@ export function createConnectorInstallService(options: {
         name: "verifying-rollback-sync",
         previousSucceeded,
         since: intent.startedAt,
-        updatedAt: state.phase?.updatedAt ?? at,
+        updatedAt: state.phase?.updatedAt ?? null,
         version: state.phase?.version ?? intent.toVersion,
       },
       previous: undefined,
       skipped:
         rollbackCount >= 2 && state.attempts?.[intent.fromDigest]?.olderFailed && !isSkippedDigest(state, intent.fromDigest)
-          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, cause: "two_tries" as const, digest: intent.fromDigest, version: state.phase?.version ?? null }]
+          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? null, cause: "two_tries" as const, digest: intent.fromDigest, version: state.phase?.version ?? null }]
           : state.skipped,
       updatedAt: at,
       updatedVersion: restored.version,
@@ -2103,7 +2099,7 @@ export function createConnectorInstallService(options: {
             signal.throwIfAborted();
             // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
             if (!plan && !(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
-              await refuseSkippedDigest(connectorId, entry.digest);
+              await assertInstallDigestNotSkipped(autoUpdateState, connectorId, entry.digest);
             }
             if (installOptions.mayChange && !(await installOptions.mayChange())) {
               throw new ConnectorChangeNotAllowedError();
@@ -2412,7 +2408,7 @@ export function createConnectorInstallService(options: {
       if ((updateOptions?.bulk || updateOptions?.expectDigest === undefined) && holdAppliesTo((await autoUpdateState.connector(connectorId)).held, candidate.digest)) {
         throw new ConnectorUpdateReleaseChangedError();
       }
-      if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
+      if (!updateOptions?.unattended) await assertInstallDigestNotSkipped(autoUpdateState, connectorId, candidate.digest);
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       // "Update all" and an update that names no release install only what the classifier would install on its own,
       // judged on the staged bytes. A person who updates one release by name has seen it.
