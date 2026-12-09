@@ -172,12 +172,15 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (!token) {
     return { kind: "unavailable" };
   }
+  // One deadline for the whole check, the name lookup after the preview included: the page never waits past it.
   const deadline = AbortSignal.timeout(STILL_LOADING_DELAY_MS);
-  const response = await postOwner("/owner/invite/preview", { token }, signal ? AbortSignal.any([signal, deadline]) : deadline);
+  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const response = await postOwner("/owner/invite/preview", { token }, bounded);
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
-      return { kind: "signed-in", name: await signedInName(signal), inviteEnded: error.invite === "ended" };
+      // Without a name in time, the page shows the signed-in screen without it.
+      return { kind: "signed-in", name: await signedInName(bounded), inviteEnded: error.invite === "ended" };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
       return { kind: "unavailable" };
@@ -200,11 +203,11 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
  * says to a signed-in browser that it is no longer open (someone joined with it). A signed-in person
  * whose invite is still open keeps it, to sign out and use it; nothing the tab did itself ends it.
  */
-async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
+async function previewAndRemember(token: string, signal: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
   const screen = await previewInvite(token, signal);
   const keepToken = Boolean(token) && screen.kind !== "unavailable"
     && !(screen.kind === "signed-in" && screen.inviteEnded === true);
-  if (token && !signal?.aborted) {
+  if (token && !signal.aborted) {
     if (keepToken) rememberToken(token);
     else forgetToken(token);
   }
@@ -225,9 +228,37 @@ export function InviteFlow() {
   const providerRequest = useRef<AbortController | null>(null);
   // Kept only until the recovery-code step, where turning on admin help asks for it (it is her password, just typed).
   const chosenPassword = useRef("");
+  /** The one current check of an invite. Starting a check ends the one before, and only the current one may change the page or the tab's saved invite. */
+  const previewRequest = useRef<AbortController | null>(null);
+  /** The token the page is about now, for a check started by a handler from an earlier render (Try again, sign-out). */
+  const currentToken = useRef("");
+
+  /** Ask the server about an invite token: on first load, for a newly opened link, on Try again and after sign-out. */
+  function preview(inviteToken: string) {
+    previewRequest.current?.abort();
+    const current = new AbortController();
+    previewRequest.current = current;
+    currentToken.current = inviteToken;
+    setToken(inviteToken);
+    // The preview has its own deadline, so this wait needs no Reload of its own.
+    setScreen({ kind: "previewing" });
+    return previewAndRemember(inviteToken, current.signal).then(
+      (next) => {
+        if (current.signal.aborted) return;
+        if (!next.keepToken) {
+          tokenFromAddress.current = "";
+          currentToken.current = "";
+          setToken("");
+        }
+        setScreen(next.screen);
+      },
+      () => {
+        if (!current.signal.aborted) setScreen({ kind: "preview-failed" });
+      }
+    );
+  }
 
   useEffect(() => {
-    let request = new AbortController();
     /** The token of a link opened in this tab, taken out of the address; null when the address has none. */
     function openedLink(): string | null {
       const { hash, pathname, search } = window.location;
@@ -238,32 +269,8 @@ export function InviteFlow() {
       if (rememberedToken() !== opened) forgetToken();
       return opened;
     }
-    function show(inviteToken: string) {
-      request.abort();
-      const current = new AbortController();
-      request = current;
-      setToken(inviteToken);
-      // The preview has its own deadline, so this wait needs no Reload of its own.
-      setScreen({ kind: "previewing" });
-      previewAndRemember(inviteToken, current.signal).then(
-        (next) => {
-          if (!current.signal.aborted) {
-            if (!next.keepToken) {
-              tokenFromAddress.current = "";
-              setToken("");
-            }
-            setScreen(next.screen);
-          }
-        },
-        () => {
-          if (!current.signal.aborted) {
-            setScreen({ kind: "preview-failed" });
-          }
-        }
-      );
-    }
     if (tokenFromAddress.current === null) tokenFromAddress.current = openedLink() ?? rememberedToken();
-    show(tokenFromAddress.current);
+    void preview(tokenFromAddress.current);
     // A link opened while this page is open changes only the address fragment, so the page is not loaded again:
     // the link that was opened replaces whatever the page showed, as on a first load.
     function onLinkOpened() {
@@ -273,12 +280,12 @@ export function InviteFlow() {
       providerRequest.current?.abort();
       setProvider({ kind: "unavailable" });
       setProblem("");
-      show(opened);
+      void preview(opened);
     }
     window.addEventListener("hashchange", onLinkOpened);
     return () => {
       window.removeEventListener("hashchange", onLinkOpened);
-      request.abort();
+      previewRequest.current?.abort();
       providerRequest.current?.abort();
     };
   }, []);
@@ -324,21 +331,26 @@ export function InviteFlow() {
     setScreen({ kind: "password", invite });
   }
 
-  function clearInviteToken() {
-    forgetToken(token);
+  /** End an invite the server has used up or refused: the tab forgets it, and the page lets go of it if it is still about it. */
+  function endInvite(ended: string) {
+    forgetToken(ended);
+    if (currentToken.current !== ended) return;
     tokenFromAddress.current = "";
+    currentToken.current = "";
     setToken("");
   }
 
-  async function retryPreview() {
-    setScreen({ kind: "previewing" });
-    try {
-      const next = await previewAndRemember(token);
-      if (!next.keepToken) clearInviteToken();
-      setScreen(next.screen);
-    } catch {
-      setScreen({ kind: "preview-failed" });
-    }
+  /** The signed-in screen, at once, as the join's refusal says; the name fills in if the lookup answers within the check's deadline. */
+  function showSignedIn() {
+    const shown: Screen = { kind: "signed-in", name: null };
+    setScreen(shown);
+    void signedInName(AbortSignal.timeout(STILL_LOADING_DELAY_MS)).then((name) => {
+      if (name) setScreen((now) => (now === shown ? { kind: "signed-in", name } : now));
+    });
+  }
+
+  function retryPreview() {
+    return preview(currentToken.current);
   }
 
   async function signOut() {
@@ -369,22 +381,29 @@ export function InviteFlow() {
     setProblem("");
     const fields = new FormData(event.currentTarget);
     const invitedBy = screen.kind === "password" ? screen.invite.invitedBy : null;
+    // A link opened while this join is on its way starts a newer check. Then a refusal is about an invite the page no
+    // longer shows and changes nothing; a join that went through still leads to its recovery code, shown only once.
+    const acceptedToken = token;
+    const startedUnder = previewRequest.current;
+    const superseded = () => previewRequest.current !== startedUnder;
     try {
       const response = await postOwner("/owner/invite/accept", {
-        token,
+        token: acceptedToken,
         name: fields.get("name"),
         signInName: fields.get("signInName"),
         password: fields.get("password"),
       });
       if (response.status !== 201) {
+        if (superseded()) return;
         const { error } = await response.json();
+        if (superseded()) return;
         switch (error?.code) {
           case "already_signed_in":
-            setScreen({ kind: "signed-in", name: await signedInName() });
+            showSignedIn();
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
-            clearInviteToken();
+            endInvite(acceptedToken);
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -405,12 +424,14 @@ export function InviteFlow() {
       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
         throw new Error("Invalid invite acceptance");
       }
-      clearInviteToken();
+      // The join went through: its recovery code wins over a newer link's check, which stops here.
+      previewRequest.current?.abort();
+      endInvite(acceptedToken);
       const password = fields.get("password");
       chosenPassword.current = typeof password === "string" ? password : "";
       setScreen({ kind: "recovery", code: recoveryCode, signedIn, invitedBy, hasPassword: chosenPassword.current !== "" });
     } catch {
-      setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
+      if (!superseded()) setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
     } finally {
       setBusy(false);
     }

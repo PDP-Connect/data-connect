@@ -2513,25 +2513,26 @@ peopleTest("an-add-password-request-works-once-and-a-replay-changes-nothing", ()
 peopleTest("an-add-password-request-is-short-lived", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const maya = await joinThroughProvider(world, "Maya", "maya");
 	const alex = await joinThroughProvider(world, "Alex", "maya-other");
-	// The clock is set from when each request started, not from when the test got here: on a slow machine the two
-	// requests themselves can take seconds.
-	const mayaAsked = Date.now();
-	const inTime = await world.authorize(await addPassword(world, maya), "maya");
-	const late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
-	const alexAsked = Date.now();
-	mock.timers.enable({ apis: ["Date"], now: mayaAsked + 299 * 1000 });
+	// The clock stands still while both requests are made, so each request's proof is made at exactly `asked`, however
+	// long the requests take on a slow machine, and the five minutes are measured from that instant to the second.
+	const asked = Date.now();
+	mock.timers.enable({ apis: ["Date"], now: asked });
 	try {
+		const inTime = await world.authorize(await addPassword(world, maya), "maya");
+		const late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
+		assert.equal(Date.now(), asked, "both proofs were made at the same instant");
+		mock.timers.setTime(asked + 299 * 1000);
 		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
-		mock.timers.setTime(alexAsked + 301 * 1000);
+		mock.timers.setTime(asked + 301 * 1000);
 		const tooLate = await world.get(late.callback, `${alex}; ${late.browser}`);
 		assert.equal(tooLate.status, 400, "a return after five minutes is refused");
 		assert.deepEqual(await tooLate.json(), { error: { code: "invalid_provider_attempt" } });
+		assert.equal((await world.get(late.callback, `${alex}; ${late.browser}`)).status, 400, "and stays spent");
 	} finally {
 		mock.timers.reset();
 	}
 	assert.equal((await readPerson(world, "Maya")).hasVerifier, true);
 	assert.equal((await readPerson(world, "Alex")).hasVerifier, false, "a late return writes nothing");
-	assert.equal((await world.get(late.callback, `${alex}; ${late.browser}`)).status, 400, "and stays spent");
 })));
 
 peopleTest("adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
