@@ -47,7 +47,6 @@ import {
   resolveDatabaseEncryptionKey,
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
-import { FILL_LEGACY_LINK_CLIENT_SQL } from "./people-oidc-legacy-links.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
@@ -2979,12 +2978,13 @@ function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
   }
 }
 
-/** Links made before they carried a client id: fill in only those with evidence, once, with the column (people-oidc-legacy-links.ts). */
+/**
+ * Links made before they carried a client id keep none. Nothing stored says which client made them (a person taken out
+ * while the household changed client and put back looks like one never taken out), so each is proven later, by its
+ * person signing in through the service under the active client.
+ */
 function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
-  raw.transaction(() => {
-    if (!addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT")) return;
-    raw.exec(FILL_LEGACY_LINK_CLIENT_SQL);
-  })();
+  addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(raw: SqliteDatabase): void {

@@ -411,7 +411,7 @@ function renderLoginPage({
     !providerSignInLabel && passwordRequested && providerLinkBack
       ? `<p class="pdpp-body"><a href="${hostedEscape(`/owner/login${safeReturnTo ? `?return_to=${encodeURIComponent(safeReturnTo)}` : ""}`)}">Use your sign-in service instead</a></p>`
       : "",
-    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p></details>`,
+    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. Need an invite? Ask the person who manages this DataConnect.</p></details>`,
   ].join("\n");
 
   return renderHostedDocument({

@@ -29,32 +29,41 @@ interface ProviderConfig {
 /** What a sign-in service says about a person. Both are already trimmed and chosen (see `profileFromClaims`). */
 type ServiceProfile = Pick<OidcIdentity, "contact" | "name">;
 
+/** The link a sign-in through the service just proved: its subject at the issuer, the person, the active revision. */
+type ProvenLink = { readonly issuer: string; readonly subject: string; readonly personId: string; readonly revision: string };
+
 /**
  * Keep the service's contact for the person, and let its name be theirs unless they chose their own.
  * A name from the service follows the service on every sign-in; a name the person typed never changes;
  * a person still on the default name, or on the name an admin typed on their invitation, takes the service's
- * at once. Both updates find the person through
- * the identity, so they touch only the person who signed in.
+ * at once. Each update is fenced, in its own statement, by the link the sign-in proved: it lands only while that
+ * subject is still this person's link under the active client of that revision. A link taken out, moved to someone
+ * else or replaced by a client change since the sign-in changes nobody.
  */
-function profileUpdates(issuer: string, subject: string, profile: ServiceProfile): Array<[string, unknown[]]> {
+function profileUpdates(link: ProvenLink, profile: ServiceProfile): Array<[string, unknown[]]> {
+	const current = `issuer = ? AND oidc_subject = ? AND person_id = ? AND client_id = (
+		SELECT c.client_id FROM people_oidc_config c WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ?
+	)`;
+	const fence = [link.issuer, link.subject, link.personId, link.revision, link.issuer];
 	const updates: Array<[string, unknown[]]> = [[
-		"UPDATE people_oidc_identities SET contact = COALESCE(?, contact) WHERE issuer = ? AND oidc_subject = ?",
-		[profile.contact, issuer, subject],
+		`UPDATE people_oidc_identities SET contact = COALESCE(?, contact) WHERE ${current}`,
+		[profile.contact, ...fence],
 	]];
 	if (profile.name !== null) {
 		updates.push([
 			`UPDATE people SET name = ?, name_source = 'provider'
-			WHERE person_id = (SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?)
+			WHERE person_id = ? AND EXISTS (SELECT 1 FROM people_oidc_identities WHERE ${current})
 				AND name_source IN ('default', 'invite', 'provider') AND (name <> ? OR name_source <> 'provider')`,
-			[profile.name, issuer, subject, profile.name],
+			[profile.name, link.personId, ...fence, profile.name],
 		]);
 	}
 	return updates;
 }
 
-/** Record what the service said about a person who just signed in through it. */
-export async function applyServiceProfile(identity: OidcIdentity): Promise<void> {
-	for (const [sql, params] of profileUpdates(identity.issuer, identity.subject, identity)) {
+/** Record what the service said about the person it just signed in, through the link that sign-in proved. */
+export async function applyServiceProfile(identity: OidcIdentity, person: PersonRecord, revision: string): Promise<void> {
+	const link = { issuer: identity.issuer, subject: identity.subject, personId: person.personId, revision };
+	for (const [sql, params] of profileUpdates(link, identity)) {
 		await sqlAll(`${sql} RETURNING 1 AS changed`, params);
 	}
 }
@@ -165,16 +174,19 @@ export async function recordOidcTest(input: {
 	return rows.length === 1;
 }
 
-/** The people who sign in through the active service, each with the contact the service gave for them. */
-export async function listActiveOidcSubjects(revision: string): Promise<Map<string, string | null>> {
-	const rows = await sqlAll<{ subject_id: string; contact: string | null }>(
-		`SELECT DISTINCT p.subject_id, i.contact FROM people_oidc_config c
-		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
+/**
+ * The people with a link at the active service, each with the contact the service gave for them and whether the link
+ * is proven. A link made before links carried a client has none: it is proven only by its person signing in.
+ */
+export async function listActiveOidcSubjects(revision: string): Promise<Map<string, { contact: string | null; proven: boolean }>> {
+	const rows = await sqlAll<{ subject_id: string; contact: string | null; proven: number | boolean }>(
+		`SELECT p.subject_id, i.contact, (i.client_id IS NOT NULL) AS proven FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
 		JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ?`,
 		[revision],
 	);
-	return new Map(rows.map(({ subject_id, contact }) => [subject_id, contact]));
+	return new Map(rows.map(({ subject_id, contact, proven }) => [subject_id, { contact, proven: Boolean(proven) }]));
 }
 
 export async function hasActiveOidcLink(revision: string, subjectId: string): Promise<boolean> {
@@ -198,6 +210,33 @@ export async function isPersonLinkedToActiveOidc(revision: string, person: Perso
 		[revision, person.personId],
 	);
 	return Boolean(link);
+}
+
+/** Whether this person has a link at the active service that no sign-in has proven yet (see `listActiveOidcSubjects`). */
+export async function isPersonWaitingOnActiveOidc(revision: string, person: PersonRecord): Promise<boolean> {
+	const [link] = await sqlAll(
+		`SELECT 1 FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id IS NULL
+		WHERE c.slot = 'active' AND c.revision = ? AND i.person_id = ? LIMIT 1`,
+		[revision, person.personId],
+	);
+	return Boolean(link);
+}
+
+/**
+ * Who the service just signed in. A link with no client counts here, and only here: the signed answer is from the active
+ * client, so a link holding that very subject is that client's. The session write stamps it (`createSession`).
+ */
+export async function findOidcLoginSubject(identity: Pick<OidcIdentity, "issuer" | "subject">, revision: string): Promise<string | null> {
+	const [person] = await sqlAll<{ subject_id: string }>(
+		`SELECT p.subject_id FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
+		JOIN people p ON p.person_id = i.person_id
+		WHERE c.slot = 'active' AND c.revision = ? AND i.issuer = ? AND i.oidc_subject = ?
+			AND p.removed_at IS NULL AND p.paused_at IS NULL`,
+		[revision, identity.issuer, identity.subject],
+	);
+	return person?.subject_id ?? null;
 }
 
 export async function findOidcPersonSubject(identity: Pick<OidcIdentity, "issuer" | "subject">, revision: string): Promise<string | null> {
@@ -274,15 +313,17 @@ export async function enableOidc(people: PeopleStore, input: {
 			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)
 			ON CONFLICT(issuer, oidc_subject) DO NOTHING`, [draft.issuer, draft.tested_oidc_subject, input.personId, draft.client_id],
 		);
-		// Linking is the first sign-in through the service: take what it said about this person now.
-		for (const [sql, params] of profileUpdates(draft.issuer, draft.tested_oidc_subject, {
-			contact: draft.tested_contact, name: draft.tested_name,
-		})) yield* providerExec(sql, params);
 		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active'", []);
 		yield* providerExec(
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
 				tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`, [],
 		);
+		// Linking is the first sign-in through the service: take what it said about this person now, through the link
+		// just made (a subject already someone else's link stays theirs, and their name with it).
+		const link = { issuer: draft.issuer, subject: draft.tested_oidc_subject, personId: input.personId, revision: draft.revision };
+		for (const [sql, params] of profileUpdates(link, { contact: draft.tested_contact, name: draft.tested_name })) {
+			yield* providerExec(sql, params);
+		}
 		return "enabled" as const;
 	});
 }

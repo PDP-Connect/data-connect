@@ -64,7 +64,6 @@ import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-
 import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
-import { FILL_LEGACY_LINK_CLIENT_SQL } from "./people-oidc-legacy-links.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -1035,25 +1034,11 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
 }
 
 /**
- * Links made before they carried a client id: fill in only those with evidence (people-oidc-legacy-links.ts), once,
- * with the column. The column and the fill commit together, so a crash between them leaves no column and the next
- * boot does both.
+ * Links made before they carried a client id keep none (see `migratePeopleOidcIdentityClient` in db.ts): each is proven
+ * by its person signing in through the service under the active client.
  */
 async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
-  const column = await client.query(`
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'people_oidc_identities' AND column_name = 'client_id'
-  `);
-  if (column.rowCount !== 0) return;
-  await client.query("BEGIN");
-  try {
-    await client.query("ALTER TABLE people_oidc_identities ADD COLUMN client_id TEXT");
-    await client.query(FILL_LEGACY_LINK_CLIENT_SQL);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  }
+  await client.query("ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS client_id TEXT");
 }
 
 async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolClient): Promise<void> {

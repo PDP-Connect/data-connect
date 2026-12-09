@@ -16,7 +16,7 @@
  */
 
 import { createOwnerPasswordVerifier } from "./owner-password-verifier.ts";
-import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+import { type OwnerPasswordVerifierStore, readPersonVerifierRevision } from "./stores/owner-password-verifier-store.ts";
 import { type PeopleStore, type PersonRecord, SIGN_IN_NAME_PATTERN } from "./stores/people-store.ts";
 
 type AdminResetRefusal =
@@ -64,6 +64,8 @@ export async function resetAdminPassword(input: {
 			? await input.people.findBySignInName(input.signInName.trim().toLowerCase())
 			: await input.people.findBySubject(input.installOwnerSubjectId);
 	if (!person || person.removedAt !== null || person.pausedAt !== null) throw new AdminResetRefusedError("unknown_person");
+	// The password the reset is decided on: one the person changes meanwhile is theirs, and is not overwritten.
+	const expectedRevision = await readPersonVerifierRevision(person.subjectId);
 	if (!person.isAdmin) throw new AdminResetRefusedError("not_admin");
 	const newSignInName = input.newSignInName?.trim().toLowerCase();
 	if (newSignInName !== undefined) {
@@ -79,12 +81,14 @@ export async function resetAdminPassword(input: {
 	if (person.signInName === null && newSignInName === undefined && (await input.people.count()) > 1) {
 		throw new AdminResetRefusedError("sign_in_name_needed");
 	}
-	// The write checks again, in its own transaction, that the person is still an active admin: a household that
-	// demoted, paused or removed them since they were chosen is not overridden.
+	// The write checks again, in its own transaction, that the person is still an active admin with the same password:
+	// a household that demoted, paused or removed them since they were chosen, or a password they changed, is not
+	// overridden.
 	const written = await input.passwordStore.resetAdminCredential({
 		person,
 		verifier: await createOwnerPasswordVerifier(input.newPassword),
 		firstPassword,
+		expectedRevision,
 		signInName: newSignInName,
 	});
 	if (written === "sign_in_name_taken") throw new AdminResetRefusedError("sign_in_name_taken");

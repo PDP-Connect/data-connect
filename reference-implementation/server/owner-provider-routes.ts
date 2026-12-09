@@ -17,10 +17,12 @@ import {
 	beginOidcTest,
 	disableOidc,
 	enableOidc,
+	findOidcLoginSubject,
 	findOidcPersonSubject,
 	hasActiveOidcLink,
 	isOidcIdentityLinked,
 	isPersonLinkedToActiveOidc,
+	isPersonWaitingOnActiveOidc,
 	linkOidcIdentity,
 	listProviderOnlyNames,
 	readOidcConfig,
@@ -336,13 +338,30 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			: current === null;
 	}
 
-	function takeAttempt(req: R, state: string, stage: Attempt["stage"]): Attempt | undefined {
+	/** The attempt this browser started for `state`, spent on first use, and whether its time is still running. */
+	function spendAttempt(req: R, state: string, stage: Attempt["stage"]): { attempt: Attempt; live: boolean } | undefined {
 		const attempt = attempts.get(state);
 		if (!attempt || attempt.stage !== stage || attempt.browser !== parseCookieHeader(req.headers.cookie)[cookieName]) {
 			return undefined;
 		}
 		attempts.delete(state);
-		return attempt.expires > Date.now() ? attempt : undefined;
+		return { attempt, live: attempt.expires > Date.now() };
+	}
+
+	function takeAttempt(req: R, state: string, stage: Attempt["stage"]): Attempt | undefined {
+		const spent = spendAttempt(req, state, stage);
+		return spent?.live ? spent.attempt : undefined;
+	}
+
+	/**
+	 * A browser back from the service with an attempt this server cannot use: it ran out of time (a slow second step at
+	 * the service is enough), was already used, or began in another browser. A signed-in person goes back to their
+	 * sign-in settings; anyone else gets the sign-in page, with the password form and the way to try the service again.
+	 */
+	async function replyUnknownAttempt(req: R, res: S): Promise<void> {
+		if (!returnsHtml(req)) return error(res, 400, "invalid_provider_attempt");
+		if (await deps.readSession(req)) return returnToMySignIn(res, "invalid_provider_attempt");
+		await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: "/", status: 400 });
 	}
 
 	async function replyAttemptError(req: R, res: S, purpose: Purpose, status: number, code: TestFailure): Promise<void> {
@@ -353,7 +372,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			replyLinkFailure(req, res, status, linkFailures.has(code) ? code as LinkFailure : "invalid_provider_attempt");
 		} else if (purpose.kind === "password") {
 			replyPasswordFailure(req, res, status, passwordFailures.has(code) ? code as PasswordFailure : "invalid_provider_attempt");
-		} else if (purpose.kind === "login" && returnsHtml(req) && code !== "invalid_provider_attempt") {
+		} else if (purpose.kind === "login" && returnsHtml(req)) {
 			await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: purpose.returnTo, status });
 		} else {
 			error(res, status, code);
@@ -421,6 +440,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			csrfToken: deps.ensureCsrfToken(req, res),
 			...(session ? {
 				linked: person ? await isPersonLinkedToActiveOidc(active.revision, person) : false,
+				waiting: person ? await isPersonWaitingOnActiveOidc(active.revision, person) : false,
 				hasPassword: session.sub === deps.passwordBackedInstallOwner() || person?.hasVerifier === true,
 			} : {}),
 		});
@@ -678,9 +698,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	app.get(`${BASE}/callback`, async (req, res) => {
 		if (!onOrigin(req, res)) return;
 		const state = field(req.query, "state");
-		const attempt = takeAttempt(req, state, "authorization");
-		if (!attempt || attempt.stage !== "authorization") return error(res, 400, "invalid_provider_attempt");
+		const spent = spendAttempt(req, state, "authorization");
+		if (!spent || spent.attempt.stage !== "authorization") return replyUnknownAttempt(req, res);
+		const { attempt } = spent;
 		const { purpose, revision } = attempt;
+		if (!spent.live) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		const slot = purpose.kind === "test" ? "draft" : "active";
 		if (!(await bindingMatches(req, purpose))) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		const config = await readOidcConfig(slot);
@@ -731,7 +753,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return;
 		}
 		if (purpose.kind === "login") {
-			const subject = await findOidcPersonSubject(identity, revision);
+			const subject = await findOidcLoginSubject(identity, revision);
 			const person = subject && await deps.people.findBySubject(subject);
 			if (!person || !await deps.finishSignIn(req, res, person, { issuer: identity.issuer, subject: identity.subject, revision })) {
 				if (returnsHtml(req)) {
@@ -744,8 +766,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				return error(res, 403, "provider_person_unavailable");
 			}
-			// A name from the service follows it on every sign-in. A failure here never blocks the sign-in.
-			await applyServiceProfile(identity).catch(() => console.warn("[people] could not update a person from their sign-in service"));
+			// A name from the service follows it on every sign-in, through the link this sign-in proved: should the link
+			// have moved since, nobody changes. A failure here never blocks the sign-in.
+			await applyServiceProfile(identity, person, revision).catch(() => console.warn("[people] could not update a person from their sign-in service"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;
