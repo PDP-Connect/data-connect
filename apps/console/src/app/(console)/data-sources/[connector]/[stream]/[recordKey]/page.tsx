@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { navTrail } from "../../../../components/navigation-trail.ts";
-import { optionalServerData } from "../../../../lib/server-read.ts";
+import { optionalServerData, readLinkedRecordPolicy } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
@@ -153,12 +153,12 @@ export default async function RecordDetailPage({
     );
     partMetadata = Object.fromEntries(await Promise.all(expandCapabilities.filter(cap => partNames.includes(cap.name)).map(async cap => {
       const target = cap.target_stream ?? cap.stream ?? "";
-      return [target, await optionalServerData(getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
+      return [target, await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
     })));
 
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, streamName).map(async (parentStream) => {
-        const metadata = await optionalServerData(getStreamMetadata(connection.connector_id, parentStream, {
+        const metadata = await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, parentStream, {
           connectionId,
           connectorInstanceId,
         }));
@@ -246,7 +246,7 @@ export default async function RecordDetailPage({
         const stream = parent.parentStream;
         const metadata = parentStreamMetadata.has(stream)
           ? parentStreamMetadata.get(stream)
-          : await optionalServerData(getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }));
+          : await readLinkedRecordPolicy(() => getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }));
         const data = omitWithheldFields(parentRecord.data, fieldPolicyOf(metadata));
         if (data) {
           title = recordDetailModel(data, metadata?.field_capabilities, parentSchema || undefined, stream, singularLabelFor(stream), { language, now, sourceName: sourceLabel, zone }).preview.title;
@@ -360,15 +360,15 @@ export default async function RecordDetailPage({
   // Relation links can serialize a child field name in their query string. An expansion grant
   // alone does not prove that its child key is readable. Only check fields these links would expose.
   const childLinkStreams = new Set([
-    ...relatedLinks.filter((link) => link.childParentKeyField).map((link) => link.targetStream),
+    ...relatedLinks.filter((link) => link.navigable && link.childParentKeyField).map((link) => link.targetStream),
     ...reverseChildListLinks.map((link) => link.childStream),
   ]);
   const otherChildLinkMetadata = await Promise.all([...childLinkStreams].filter((stream) => !Object.hasOwn(partMetadata, stream)).map(async (stream) =>
-    [stream, await optionalServerData(getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }))] as const
+    [stream, await readLinkedRecordPolicy(() => getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }))] as const
   ));
   partMetadata = { ...partMetadata, ...Object.fromEntries(otherChildLinkMetadata) };
   const childKeyVisible = (stream: string, name: string) =>
-    fieldPolicyOf(partMetadata[stream])?.some((field) => field.name === name && field.granted) === true;
+    partMetadata[stream]?.field_capabilities?.[name]?.granted === true;
   const visibleRelatedLinks = relatedLinks.filter((link) =>
     !link.childParentKeyField || childKeyVisible(link.targetStream, link.childParentKeyField));
   const visibleReverseLinks = reverseChildListLinks.filter((link) => childKeyVisible(link.childStream, link.foreignKey));
@@ -384,11 +384,28 @@ export default async function RecordDetailPage({
   // accounts) point at different parent records, so both must render.
   const allParentBackLinks = mergeParentBackLinks(parentBackLinkFromMeta, childHasOneLinks);
 
-  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks: visibleRelatedLinks, reverseChildListLinks: visibleReverseLinks});
+  const permittedPartHrefs = new Set([
+    ...visibleRelatedLinks.map(link => link.href),
+    ...visibleReverseLinks.map(link => link.href),
+  ]);
+  const fullChildList = (stream: string) => ({
+    href: `${connectorHref}/${encodeURIComponent(stream)}`,
+    name: `Open the full list of ${humanizeFieldLabel(stream).toLowerCase()}`,
+  });
+  // An authorized expansion can still be shown when its relation key may not
+  // be put in a browser URL. The plain list does not claim to show only these children.
+  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], { relatedLinks, reverseChildListLinks }).map(link => {
+    if (permittedPartHrefs.has(link.href)) return link;
+    const full = fullChildList(link.stream);
+    return { ...link, href: full.href, fullListLabel: full.name };
+  });
 
   // The children read in order below are the page's content; they are not also a row of links.
   const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
+  const fullListFallbacks = new Set([...childLinkStreams].filter(stream =>
+    !fieldPolicyOf(partMetadata[stream]) && !parts.some(part => part.stream === stream)));
+  if (reading?.continuationUnavailable && readingEdge) fullListFallbacks.add(readingEdge.childStream);
 
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   // A client receives every prop, including keys of metadata maps. Pass only labels and types of displayed fields.
@@ -515,7 +532,10 @@ export default async function RecordDetailPage({
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
-          {parts.some(part => part.fallback) ? <RowGroup label="In this record">{parts.filter(part => part.fallback).map(part => <Row key={part.relation ?? part.stream} href={part.href} name={humanizeFieldLabel(part.stream)} />)}</RowGroup> : null}
+          {parts.some(part => part.fallback) || fullListFallbacks.size ? <RowGroup label="In this record">
+            {parts.filter(part => part.fallback).map(part => <Row key={part.relation ?? part.stream} href={part.href} name={part.fullListLabel ?? humanizeFieldLabel(part.stream)} />)}
+            {[...fullListFallbacks].map(stream => <Row key={stream} {...fullChildList(stream)} />)}
+          </RowGroup> : null}
         </>}
       />}
 

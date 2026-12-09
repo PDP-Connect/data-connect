@@ -39,6 +39,7 @@ const streams = [
         diagnosed_at: { format: "date-time", type: "string" },
         diagnosis: { type: "string" },
         id: { type: "string" },
+        quantity: { type: "integer" },
         subject: { type: "string", x_pdpp_role: "primary-title" },
       },
     },
@@ -46,7 +47,7 @@ const streams = [
   { name: "cases", primary_key: ["id"], schema: { properties: { id: { type: "string" } } } },
 ];
 const record = {
-  data: { case_ref: "SECRET-case", diagnosed_at: WITHHELD_TIME, diagnosis: "SECRET-diagnosis", id: "v-1", subject: "Checkup" },
+  data: { case_ref: "SECRET-case", diagnosed_at: WITHHELD_TIME, diagnosis: "SECRET-diagnosis", id: "v-1", quantity: 1280, subject: "Checkup" },
   emitted_at: "2026-12-01T00:00:00.000Z",
   expanded: {},
   id: "v-1",
@@ -75,8 +76,9 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
         field_capabilities: {
           case_ref: { granted: false },
           diagnosed_at: { granted: false },
-          diagnosis: { granted: false },
+          diagnosis: { granted: false, schema: { type: "string" } },
           id: { granted: true },
+          quantity: { granted: true, schema: { type: "integer" } },
           subject: { granted: true, role: "primary-title" },
         },
       };
@@ -106,6 +108,8 @@ test("the technical page hands the inspector no withheld name or value, includin
   const sent = JSON.stringify(inspectorProps);
   assertNoWithheldField(sent, "the inspector's props");
   assert.ok(sent.includes("Checkup"), "a readable field still reaches the inspector");
+  const types = (inspectorProps as { fieldSchemaTypes: Record<string, string> }).fieldSchemaTypes;
+  assert.deepEqual(types, { quantity: "integer" }, "readable numeric fields retain schema types, hidden fields do not");
   assert.equal((inspectorProps as { record: { semanticTimestamp: unknown } }).record.semanticTimestamp, null);
 });
 

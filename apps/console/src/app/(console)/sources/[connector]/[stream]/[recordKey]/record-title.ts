@@ -46,12 +46,12 @@ type DetailCapability = {
 };
 
 /**
- * The detail route receives both live access metadata and the connector's
- * installed declarations. The live grant wins (including explicit denials);
+ * The route supplies the body already scrubbed by omitWithheldFields.
+ * Live grants still govern which declared roles may describe those fields;
  * a missing live role does not erase the installed presentation declaration.
  */
 export function recordDetailModel(
-  data: Record<string, unknown>,
+  visible: Record<string, unknown>,
   live: Record<string, DetailCapability> | undefined,
   properties: Record<string, unknown> | undefined,
   stream: string,
@@ -74,8 +74,6 @@ export function recordDetailModel(
       type: typeof capability?.type === "string" ? capability.type : undefined,
     };
   });
-  const denied = new Set(fieldCapabilities.filter(field => !field.granted).map(field => field.name));
-  const visible = denied.size ? Object.fromEntries(Object.entries(data).filter(([name]) => !denied.has(name))) : data;
   const declaredRoles = Object.fromEntries(fieldCapabilities.flatMap(({ granted, name, role }) => {
     const parsed = granted ? parseFieldRole(role) : null;
     return parsed ? [[name, parsed]] : [];

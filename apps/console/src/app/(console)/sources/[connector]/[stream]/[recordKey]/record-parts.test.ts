@@ -257,7 +257,9 @@ test("each same-stream relation retains its own expansion and cardinality", () =
 
 test("a confirmed empty attachments expansion has no link, while unavailable evidence keeps a fallback", () => {
   const links = [{stream:"attachments", relation:"files", href:"/a"}];
-  assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:false, total:0}})[0]?.fallback, false);
+  const confirmed = { files: { data: [], has_more: false, total: 0 } };
+  assert.equal(presentRecordParts(links, capabilities, confirmed, { attachments: { name: "attachments", field_capabilities: {} } })[0]?.fallback, false);
+  assert.equal(presentRecordParts(links, capabilities, confirmed)[0]?.fallback, true, "an empty expansion does not establish its missing policy");
   assert.equal(presentRecordParts(links, capabilities, {})[0]?.fallback, true);
   assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:true}})[0]?.fallback, true);
 });

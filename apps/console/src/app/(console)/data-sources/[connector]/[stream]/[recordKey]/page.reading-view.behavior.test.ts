@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chatgptStreams } from "../../../../sources/lib/reading-view-fixture.ts";
+import { READING_PAGE_SIZE } from "../../../../sources/lib/reading-view.ts";
 
 // Risks: a conversation's page shows raw fields and no conversation; a message's page shows raw
 // fields instead of the message in its conversation; a long conversation loads whole.
@@ -63,6 +64,8 @@ const extra = [
   { children_ids: ["x"], content: "ghost-text", conversation_id: "conv-tie", create_time: at(20000), id: "conv-tie:z-ghost", node_id: "ghost", on_current_branch: true, role: "user" },
 ];
 const hiddenFromQueries = new Set(["conv-tie:z-ghost"]);
+let cursorPolicy: { primaryKey?: string[]; orderField?: string; allowKey?: boolean; allowOrder?: boolean } = {};
+let moveDuringPrefixRead = false;
 for (const data of extra) messages.push({ data, emitted_at: at(TOTAL), id: data.id, object: "record", stream: "messages", warnings: [] });
 // A conversation whose messages all have blank bodies: the reading view has nothing to read in it.
 const conversationBlank = { ...conversation, data: { ...conversation.data, id: "conv-blank", title: "Attachments only" }, id: "conv-blank" };
@@ -90,10 +93,18 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     OwnerRecordConnectionEndedError,
     OwnerRecordHandleUnavailableError,
-    getStreamMetadata: async (_c: string, stream: string) => ({
-      expand_capabilities: [],
-      field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
-    }),
+    getStreamMetadata: async (_c: string, stream: string) => stream === "conversations"
+      ? { expand_capabilities: [], field_capabilities: { title: { granted: true, role: "primary-title", type: "text" } } }
+      : {
+          cursor_field: cursorPolicy.orderField ?? "create_time",
+          expand_capabilities: [],
+          field_capabilities: {
+            conversation_id: { granted: true },
+            id: { granted: cursorPolicy.allowKey !== false },
+            create_time: { granted: cursorPolicy.allowOrder !== false },
+          },
+          primary_key: cursorPolicy.primaryKey ?? ["id"],
+        },
     listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
     queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
       queries.push({ filter: options.filter, limit: options.limit, range: options.range });
@@ -116,8 +127,13 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
       }
       const limit = options.limit ?? 50;
       const more = start + limit < rows.length;
-      const lastRow = rows.slice(start, start + limit).at(-1);
-      return { data: rows.slice(start, start + limit), has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id, query])).toString("base64url") : undefined, object: "list", warnings: [] };
+      const data = rows.slice(start, start + limit);
+      const first = data[0];
+      if (moveDuringPrefixRead && !options.cursor && limit === READING_PAGE_SIZE - 1 && first) {
+        data[0] = { ...first, data: { ...first.data, create_time: at(123) } };
+      }
+      const lastRow = data.at(-1);
+      return { data, has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id, query])).toString("base64url") : undefined, object: "list", warnings: [] };
     },
   },
 });
@@ -305,6 +321,55 @@ const laterParams = (html: string) => {
   assert.ok(href, "a later page is offered");
   return Object.fromEntries(new URL(href, "http://x").searchParams);
 };
+
+test("a blank terminal row uses a cursor for the last drawn row, without skipping the next message", async () => {
+  queries.length = 0;
+  const html = await render("conversations", "conv-big");
+  const params = laterParams(html);
+  assert.deepEqual(queries.map(query => query.limit), [READING_PAGE_SIZE, READING_PAGE_SIZE - 1]);
+  assert.match(html, />message-number-38</);
+  assert.ok(params.cursor, "the next page has an authorized continuation");
+  const continued = await render("conversations", "conv-big", params);
+  assert.match(continued, />message-number-40</);
+  assert.doesNotMatch(continued, />message-number-38</);
+});
+
+test("a stale prefix retains the messages but offers the full list rather than a cursor", async () => {
+  moveDuringPrefixRead = true;
+  queries.length = 0;
+  try {
+    const html = await render("conversations", "conv-big");
+    assert.match(html, />message-number-38</);
+    assert.match(html, /href="\/data-sources\/cin_1\/messages"/);
+    assert.match(html, /Open the full list of messages/);
+    assert.doesNotMatch(html, /cursor=|Later messages/);
+    assert.deepEqual(queries.map(query => query.limit), [READING_PAGE_SIZE, READING_PAGE_SIZE - 1]);
+  } finally {
+    moveDuringPrefixRead = false;
+  }
+});
+
+test("a withheld or unproven reading position is not sent as a browser continuation", async () => {
+  for (const settings of [
+    { allowKey: false },
+    { allowOrder: false },
+    { primaryKey: [] },
+    { primaryKey: ["id", "undeclared_field"] },
+    { orderField: "a_different_order" },
+  ]) {
+    cursorPolicy = settings;
+    queries.length = 0;
+    try {
+      const html = await render("conversations", "conv-big");
+      assert.match(html, /message-number-38/);
+      assert.match(html, /Open the full list of messages/);
+      assert.doesNotMatch(html, /cursor=|Later messages/);
+      assert.deepEqual(queries.map(query => query.limit), [READING_PAGE_SIZE], "no speculative reread with unproven fields");
+    } finally {
+      cursorPolicy = {};
+    }
+  }
+});
 
 test("a message past the scan is shown first and marked, then one line and a link to read from the start", async () => {
   const target = "conv-tie:b-399";

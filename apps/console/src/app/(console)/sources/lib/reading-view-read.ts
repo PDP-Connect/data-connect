@@ -4,7 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { fieldPolicyOf, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { getRecord, getStreamMetadata, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
 import { optionalServerData } from "../../lib/server-read.ts";
-import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries, validReadingBound } from "./reading-view.ts";
+import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, type ReadingQuery, readingEntries, validReadingBound } from "./reading-view.ts";
 
 export interface ReadingPage {
   items: ReadingItem[];
@@ -12,6 +12,8 @@ export interface ReadingPage {
   focusId?: string;
   earlierId: string | null;
   nextCursor: string | null;
+  /** More records exist, but no verified reading-order link may be sent to the browser. */
+  continuationUnavailable: boolean;
   /** The window's lower bound, to carry in the link to the next page. */
   bound: string | null;
   /** The opened message is proven to be past what the page could scan to: it is shown alone, with a way to the start. */
@@ -39,11 +41,62 @@ export async function readReadingPage(args: {
   const scope = { connectionId, connectorInstanceId };
   try {
     // Each message is drawn from its own stream's permissions; when they cannot be read, nothing is read in order.
-    const policy = fieldPolicyOf(await optionalServerData(getStreamMetadata(connectorId, edge.childStream, scope)));
+    const metadata = await optionalServerData(getStreamMetadata(connectorId, edge.childStream, scope));
+    const policy = fieldPolicyOf(metadata);
     if (!policy) {
       return null;
     }
     const visible = <T extends { data: Record<string, unknown> }>(record: T): T => ({ ...record, data: omitWithheldFields(record.data, policy) ?? {} });
+    // The owner list cursor can contain its terminal row's order and primary
+    // key values. Only positive grants from this exact stream can authorize
+    // publishing that position. Leave unproven cursors on the server.
+    const keys: unknown = metadata?.primary_key;
+    const positionFields = metadata?.cursor_field === edge.orderField &&
+      Array.isArray(keys) && keys.length > 0 && keys.every((key): key is string => typeof key === "string" && key.length > 0)
+      ? [edge.orderField, ...keys] : null;
+    const canSendPosition = positionFields !== null && positionFields.every(field =>
+      metadata?.field_capabilities?.[field]?.granted === true);
+    const isVisiblePosition = (row: StreamRecord) => canSendPosition &&
+      row.data[edge.foreignKey] === parentKey && isReadableChild(edge, row) &&
+      positionFields?.every(field => {
+        const value = row.data[field];
+        return typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value));
+      }) === true;
+    type PageQuery = Parameters<ReadingQuery>[0];
+    const pagesByCursor = new Map<string, { options: PageQuery; data: StreamRecord[] }>();
+    const readPage = async (options: PageQuery) => {
+      const page = await queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options });
+      return { ...page, data: page.data.map(visible) };
+    };
+    async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>): Promise<string | null> {
+      if (!(token && canSendPosition && positionFields)) return null;
+      const observed = pagesByCursor.get(token);
+      const terminal = observed?.data.at(-1);
+      if (!(observed && terminal)) return null;
+      if (shown.has(terminal)) return isVisiblePosition(terminal) ? token : null;
+
+      // A cursor for an undrawn tail cannot leave the server. Only in this case,
+      // ask the same bounded query for a cursor ending on its last drawn row.
+      // Keep the original page if that prefix moved; never inspect the cursor.
+      const lastShown = observed.data.findLastIndex(row => shown.has(row));
+      const last = observed.data[lastShown];
+      if (!(last && isVisiblePosition(last)) || observed.data.slice(lastShown + 1).some(row => isReadableChild(edge, row))) return null;
+      const prefix = observed.data.slice(0, lastShown + 1);
+      try {
+        const candidate = await readPage({ ...observed.options, limit: prefix.length });
+        if (!candidate.has_more || typeof candidate.next_cursor !== "string" || !candidate.next_cursor ||
+          candidate.data.length !== prefix.length) return null;
+        const stable = prefix.every((row, index) => {
+          const read = candidate.data[index];
+          return read?.id === row.id && positionFields.every(field => Object.is(row.data[field], read.data[field]));
+        });
+        const end = candidate.data.at(-1);
+        return stable && end && isVisiblePosition(end) ? candidate.next_cursor : null;
+      } catch (error) {
+        unstable_rethrow(error);
+        return null;
+      }
+    }
     // A cursor is sent only with the bound it was issued under. A bound that is not valid, or an old link that has
     // the opened message and a cursor but no bound, is not trusted: the cursor is dropped and the window starts
     // again, at the opened message when the link names one, else at the start.
@@ -64,8 +117,11 @@ export async function readReadingPage(args: {
       edge,
       parentKey,
       query: async (options) => {
-        const page = await queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options });
-        return { ...page, data: page.data.map(visible) };
+        const page = await readPage(options);
+        if (canSendPosition && typeof page.next_cursor === "string") {
+          pagesByCursor.set(page.next_cursor, { options, data: page.data });
+        }
+        return page;
       },
     });
     const farIn = Boolean(focus && !window.found && window.far);
@@ -74,14 +130,24 @@ export async function readReadingPage(args: {
     if (!items.length && !(focus && !window.found && !window.far)) {
       return null;
     }
+    const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
+    // Use the row actually shown, not a same-id row from an overlapping read.
+    const shown = new Set(window.records.filter(row => shownIds.has(row.id)));
+    const nextCursor = await cursorForShownRecords(window.nextCursor, shown);
+    // The first raw row can be blank. An Earlier link can instead open at the
+    // first drawn, authorized row before the focus, but must not open itself.
+    const focusIndex = focus ? window.records.findIndex(row => row.id === focus.id) : -1;
+    const earlier = window.earlierId ? window.records.find((row, index) =>
+      (focusIndex === -1 || index < focusIndex) && shown.has(row) && isVisiblePosition(row)) : undefined;
     return {
-      bound: window.bound,
-      earlierId: window.earlierId,
+      bound: nextCursor ? window.bound : null,
+      continuationUnavailable: Boolean((window.nextCursor && !nextCursor) || (window.earlierId && !earlier)),
+      earlierId: earlier?.id ?? null,
       farIn,
       unplaced: Boolean(focus && !window.found && !window.far),
       items,
       ...(focus ? { focusId: focus.id } : {}),
-      nextCursor: window.nextCursor,
+      nextCursor,
     };
   } catch (error) {
     unstable_rethrow(error);
