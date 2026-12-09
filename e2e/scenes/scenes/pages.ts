@@ -276,7 +276,8 @@ export const pageScenes = [
     id: "add-file-rejected",
     journey: "add-source",
     pages: [{
-      expect: "This file doesn’t match the format of a supported export from Strava.",
+      also: ["You chose: activities.csv"],
+      expect: "This isn’t a Strava account export.",
       file: { mimeType: "text/csv", name: "activities.csv", text: "Date,Description\n2026-11-24,Practice ride\n" },
       path: "/connect/manual-upload/strava",
       press: "Import",
