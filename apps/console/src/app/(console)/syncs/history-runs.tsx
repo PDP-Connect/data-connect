@@ -10,7 +10,7 @@ import { StateMark } from "../components/state-mark.tsx"
 import {
   dayLabel,
   historyHref,
-  historyTime,
+  personHistoryTime,
   type PersonZone,
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
@@ -44,7 +44,7 @@ export function HistoryRuns({
   sources,
   offset,
   zone = offset,
-  now,
+  now = new Date().getTime(),
   language,
   demo,
   more = [],
@@ -127,7 +127,7 @@ export function HistoryRuns({
             outcome
           )
         }
-        time={historyTime(row.at, zone, now)}
+        time={personHistoryTime(row.at, zone, language, now)}
         label="sync"
       />
     )
@@ -182,7 +182,7 @@ export function HistoryRuns({
                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
                   name={name}
                   second={second}
-                  time={historyTime(row.at, zone, now)}
+                  time={personHistoryTime(row.at, zone, language, now)}
                   label="sync-summary"
                 />
               )

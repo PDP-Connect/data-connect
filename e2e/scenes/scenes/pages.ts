@@ -55,7 +55,7 @@ export const pageScenes = [
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
         beforeRecovery: "Checking today’s overview…",
-        captureFault: "loading-after-eight-seconds",
+        captureFault: "loading-after-deadline",
         delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
         expect: "This page didn’t finish loading.",
         heading: "Today",

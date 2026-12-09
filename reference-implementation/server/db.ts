@@ -538,7 +538,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS connectors (
   connector_id TEXT PRIMARY KEY,
   manifest     TEXT NOT NULL,
-  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS connector_definition_origins (
@@ -628,7 +628,7 @@ CREATE TABLE IF NOT EXISTS record_rejection_quota (
   owner_subject_id      TEXT PRIMARY KEY,
   pending_payload_bytes INTEGER NOT NULL DEFAULT 0 CHECK (pending_payload_bytes >= 0),
   pending_receipt_count INTEGER NOT NULL DEFAULT 0 CHECK (pending_receipt_count >= 0),
-  updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS record_rejections (
@@ -1052,7 +1052,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   token_kind    TEXT NOT NULL,
   expires_at    TEXT,
   revoked       INTEGER NOT NULL DEFAULT 0,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS consent_exchange_codes (
@@ -2080,7 +2080,7 @@ CREATE TABLE IF NOT EXISTS connector_state (
   connector_instance_id TEXT NOT NULL,
   stream        TEXT NOT NULL,
   state_json    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   manifest_generation INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
@@ -2091,7 +2091,7 @@ CREATE TABLE IF NOT EXISTS grant_connector_state (
   connector_instance_id TEXT NOT NULL,
   stream        TEXT NOT NULL,
   state_json    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   manifest_generation INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(grant_id, connector_instance_id, stream)
 );
@@ -2136,8 +2136,8 @@ CREATE TABLE IF NOT EXISTS connector_detail_gaps (
   lease_expires_at    TEXT,
   -- 1 = retryable, 0 = permanent source loss, NULL = legacy / unclassified.
   retryable           INTEGER,
-  created_at          TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   CHECK (status IN ('pending', 'in_progress', 'recovered', 'terminal'))
 );
 
@@ -2176,7 +2176,7 @@ CREATE TABLE IF NOT EXISTS connector_coverage_horizons (
   note                   TEXT,
   superseded_at          TEXT,
   superseded_by_horizon_id TEXT,
-  created_at             TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   FOREIGN KEY(connector_instance_id) REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE
 );
 
@@ -2249,7 +2249,7 @@ CREATE TABLE IF NOT EXISTS stream_evidence_run_registry (
   replay_identity_json  TEXT,
   payload_digest        TEXT,
   event_id              TEXT,
-  created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (run_id, stream)
 );
 
@@ -2393,7 +2393,7 @@ CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
   query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Per-(connector instance, stream) fingerprint of the last-rebuilt declared
@@ -2407,7 +2407,7 @@ CREATE TABLE IF NOT EXISTS lexical_search_meta (
   connector_instance_id TEXT NOT NULL,
   stream              TEXT NOT NULL,
   fields_fingerprint  TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   -- The stream's records.version the lexical index is complete through
   -- (records.version is the stream-wide change sequence; deletes are
   -- tombstones). Saved in the same transaction as each page's index write so
@@ -2434,7 +2434,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_meta (
   model_id            TEXT NOT NULL,
   dimensions          INTEGER NOT NULL,
   distance_metric     TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2449,7 +2449,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
   model_id            TEXT NOT NULL,
   dimensions          INTEGER NOT NULL,
   distance_metric     TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2497,7 +2497,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
   query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Retained-size read model (reference-only, owner-facing).
@@ -4163,7 +4163,7 @@ function migrateConnectorSyncStateInstanceColumns(scope: SystemScope, raw: Sqlit
         connector_instance_id TEXT NOT NULL,
         stream        TEXT NOT NULL,
         state_json    TEXT NOT NULL,
-        updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4174,7 +4174,7 @@ function migrateConnectorSyncStateInstanceColumns(scope: SystemScope, raw: Sqlit
         connector_instance_id TEXT NOT NULL,
         stream        TEXT NOT NULL,
         state_json    TEXT NOT NULL,
-        updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(grant_id, connector_instance_id, stream)
       );
     `);
@@ -4885,7 +4885,7 @@ function migrateLexicalSearchInstanceColumns(scope: SystemScope, raw: SqliteData
         connector_instance_id TEXT NOT NULL,
         stream              TEXT NOT NULL,
         fields_fingerprint  TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
     `);
@@ -6700,7 +6700,7 @@ function migrateSemanticSearchInstanceColumns(scope: SystemScope, raw: SqliteDat
         model_id            TEXT NOT NULL,
         dimensions          INTEGER NOT NULL,
         distance_metric     TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -6712,7 +6712,7 @@ function migrateSemanticSearchInstanceColumns(scope: SystemScope, raw: SqliteDat
         model_id            TEXT NOT NULL,
         dimensions          INTEGER NOT NULL,
         distance_metric     TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 

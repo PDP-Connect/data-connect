@@ -2,7 +2,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words"
-import { relativeTime } from "@pdpp/display/relative-time"
 import { recordsKept } from "@pdpp/display/standing-words"
 import { usePersonDate } from "../history/person-date-context.tsx"
 import { PendingButton } from "../components/pending-button.tsx";
@@ -12,7 +11,7 @@ import { useState, useTransition } from "react"
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { connectionDisplayName } from "../lib/connection-display-name.ts"
 import { revokeDeviceExporterAction } from "./actions.ts"
-import { collectorGroups } from "./collector-model.ts"
+import { collectorGroups, collectorTime } from "./collector-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
 import { Button } from "../components/button.tsx";
 export function CollectorList({
@@ -55,7 +54,7 @@ export function CollectorList({
                 key={device.device_id}
                 label="collector"
                 name={device.display_name || "Your device"}
-                second={`Last heard from ${relativeTime(device.last_heartbeat_at ?? device.last_ingest_at, { ...dates, now })}`}
+                second={`Last heard from ${collectorTime(device.last_heartbeat_at ?? device.last_ingest_at, dates, now)}`}
               >
                 <div className="rr-g-stack">
                   <div className="rr-g-buttons">
