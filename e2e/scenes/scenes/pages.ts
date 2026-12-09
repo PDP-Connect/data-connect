@@ -30,7 +30,7 @@ export const pageScenes = [
     pages: [
       { expect: "1 data source", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [
