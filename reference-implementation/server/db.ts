@@ -1297,10 +1297,12 @@ CREATE TABLE IF NOT EXISTS people_oidc_admission (
   updated_at TEXT NOT NULL
 );
 
--- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read).
+-- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read),
+-- with the registration (address and client) that read them.
 CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
   groups_json TEXT NOT NULL,
   seen_at TEXT NOT NULL
 );
