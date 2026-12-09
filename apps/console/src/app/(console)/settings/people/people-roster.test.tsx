@@ -139,16 +139,17 @@ test("removed rows show the scheduled date in the reader's zone and why Bring ba
   const parsed = peopleRoster.parse({
     activeSignInService: null,
     people: [
-      { ...base, id: "blocked", name: "Former service member", state: "being removed", cantRestoreReason: "no_way_in", deletesAt, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
-      { ...base, id: "restorable", name: "Password member", state: "being removed", canRestore: true, deletesAt, signInName: "restorable", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
-      { ...base, id: "expired", name: "Expired removal", state: "being removed", deletesAt: expiredAt, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+      { ...base, id: "blocked", name: "Former service member", state: "being removed", cantRestoreReason: "no_way_in", deletesAt, restoreDeadlinePassed: false, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+      { ...base, id: "restorable", name: "Password member", state: "being removed", canRestore: true, deletesAt, restoreDeadlinePassed: false, signInName: "restorable", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
+      { ...base, id: "expired", name: "Expired removal", state: "being removed", deletesAt: expiredAt, restoreDeadlinePassed: true, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
     ],
     invites: [],
   });
-  const roster = { ...parsed, now: Date.parse("2026-12-07T12:00:00Z") / 1000 };
-  for (const [settings, date, expiredDate] of [
-    [{ language: "en-US", zone: "America/Los_Angeles" }, "Dec 8", "Nov 30"],
-    [{ language: "en-GB", zone: "Asia/Tokyo" }, "9 Dec", "1 Dec"],
+  // The deadline flag, not the page clock used for formatting, decides whether to show a date.
+  const roster = { ...parsed, now: Date.parse("2026-11-29T12:00:00Z") / 1000 };
+  for (const [settings, date] of [
+    [{ language: "en-US", zone: "America/Los_Angeles" }, "Dec 8"],
+    [{ language: "en-GB", zone: "Asia/Tokyo" }, "9 Dec"],
   ] as const) {
     const document = await renderRoster(roster, settings);
     const row = (name: string) => [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(name));
@@ -162,8 +163,9 @@ test("removed rows show the scheduled date in the reader's zone and why Bring ba
     assert.ok([...(ready?.querySelectorAll("p") ?? [])].some((line) => line.textContent === `Their data here is deleted on ${date}. Until then you can bring them back.`));
     assert.equal(ready?.querySelector("button")?.textContent, "Bring back");
     const expired = row("Expired removal");
-    assert.ok([...(expired?.querySelectorAll("p") ?? [])].some((line) => line.textContent === `Their data here is deleted on ${expiredDate}.`));
-    assert.doesNotMatch(expired?.textContent ?? "", /Bring back|bring them back|Can’t be brought back/);
+    assert.ok(expired, "the unpurged person is still listed");
+    assert.doesNotMatch(expired.textContent ?? "", /Their data here is deleted on|Bring back|bring them back|Can’t be brought back/);
+    assert.equal(expired.querySelector("button"), null);
   }
 });
 

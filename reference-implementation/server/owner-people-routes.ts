@@ -176,13 +176,14 @@ function rosterRestoreOffer(
 	person: PersonRecord,
 	facts: Parameters<typeof canSignInWhenRestored>[1],
 	now: number,
-): { canRestore: boolean; cantRestoreReason?: "no_way_in"; deletesAt?: number } {
+): { canRestore: boolean; cantRestoreReason?: "no_way_in"; deletesAt?: number; restoreDeadlinePassed?: boolean } {
 	if (person.removedAt === null) return { canRestore: person.pausedAt !== null };
 	const deletesAt = person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS;
-	if (deletesAt <= now) return { canRestore: false, deletesAt };
+	const deadline = { deletesAt, restoreDeadlinePassed: deletesAt <= now };
+	if (deadline.restoreDeadlinePassed) return { canRestore: false, ...deadline };
 	return canSignInWhenRestored(person, facts)
-		? { canRestore: true, deletesAt }
-		: { canRestore: false, cantRestoreReason: "no_way_in", deletesAt };
+		? { canRestore: true, ...deadline }
+		: { canRestore: false, cantRestoreReason: "no_way_in", ...deadline };
 }
 
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
@@ -708,7 +709,7 @@ ${elsewhere}
 					...(management ? {
 						id: person.id, current: person.current, canRestore: person.canRestore, canHelpSignIn: person.canHelpSignIn,
 						...(person.cantRestoreReason ? { cantRestoreReason: person.cantRestoreReason } : {}),
-						...(person.deletesAt === undefined ? {} : { deletesAt: person.deletesAt }),
+						...(person.deletesAt === undefined ? {} : { deletesAt: person.deletesAt, restoreDeadlinePassed: person.restoreDeadlinePassed }),
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
@@ -760,11 +761,11 @@ ${elsewhere}
 					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
-			const restoreAction = person.canRestore
+			const restoreAction = person.canRestore && person.restoreDeadlinePassed !== true
 				? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back")
 				: "";
 			const removalLine = person.deletesAt === undefined ? "" : removedPersonDateLine(
-				personDate(person.deletesAt * 1000, zone, language, now * 1000), person.canRestore, person.cantRestoreReason,
+				personDate(person.deletesAt * 1000, zone, language, now * 1000), person,
 			);
 			const inactiveActions = self ? "" : [
 				restoreAction,

@@ -83,7 +83,7 @@ function WaysAndSpace({ person, service, removalDate }: { person: RosterPerson; 
   const way = person.cantRestoreReason === "no_way_in"
     ? { words: NO_WAY_IN, waiting: null }
     : signInWay(person.signInWays, service);
-  const removalLine = person.state === "being removed" ? removedPersonDateLine(removalDate, person.canRestore, person.cantRestoreReason) : "";
+  const removalLine = person.state === "being removed" ? removedPersonDateLine(removalDate, person) : "";
   return (
     <div className={styles.ways}>
       {way || removalLine ? (
@@ -177,7 +177,7 @@ function PersonActions({
       />
     );
   }
-  const restore = person.canRestore ? (
+  const restore = person.canRestore && person.restoreDeadlinePassed !== true ? (
     <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
       {person.state === "paused" ? "Let back in" : "Bring back"}
     </Button>

@@ -95,7 +95,7 @@ test("People roster contract", async (t) => {
     const response = await requestPeople(world.asUrl, managementPath, A.sessionCookie);
     assert.equal(response.status, 200);
     const { people } = (await response.json()) as {
-      people: Array<{ id: string; state: string; canRestore: boolean; cantRestoreReason?: string; deletesAt?: number }>;
+      people: Array<{ id: string; state: string; canRestore: boolean; cantRestoreReason?: string; deletesAt?: number; restoreDeadlinePassed?: boolean }>;
     };
     const ready = people.find((person) => person.id === withPassword.personId);
     const blocked = people.find((person) => person.id === noWayIn.personId);
@@ -111,11 +111,15 @@ test("People roster contract", async (t) => {
     assert.equal(ready?.deletesAt, deletesAt);
     assert.equal(blocked?.deletesAt, deletesAt);
     assert.equal(outsideWindow?.deletesAt, now - 1);
+    assert.equal(ready?.restoreDeadlinePassed, false);
+    assert.equal(blocked?.restoreDeadlinePassed, false);
+    assert.equal(outsideWindow?.restoreDeadlinePassed, true);
     assert.equal(people.find((person) => person.state === "active")?.deletesAt, undefined);
+    assert.equal(people.find((person) => person.state === "active")?.restoreDeadlinePassed, undefined);
 
     const ordinary = await requestPeople(world.asUrl, peoplePath, A.sessionCookie);
     assert.equal(ordinary.status, 200);
-    assert.doesNotMatch(await ordinary.text(), /cantRestoreReason|no_way_in|deletesAt/);
+    assert.doesNotMatch(await ordinary.text(), /cantRestoreReason|no_way_in|deletesAt|restoreDeadlinePassed/);
 
     const timeZone = "America/Los_Angeles";
     const year = new Intl.DateTimeFormat("en-GB", { year: "numeric", timeZone });
@@ -139,6 +143,6 @@ test("People roster contract", async (t) => {
     assert.ok(readyRow.includes(`<p>Their data here is deleted on ${date}. Until then you can bring them back.</p>`));
     const expiredRow = sections.find((section) => section.includes("Expired removal"));
     assert.ok(expiredRow);
-    assert.doesNotMatch(expiredRow, /Bring back|Can’t be brought back/);
+    assert.doesNotMatch(expiredRow, /Their data here is deleted on|<button|<form|Bring back|Can’t be brought back/);
   });
 });

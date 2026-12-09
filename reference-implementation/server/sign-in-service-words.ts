@@ -34,9 +34,15 @@ function personDataDeleted(when: string): string {
 /** The Remove confirmation and the dated roster line describe the same deletion and restore window. */
 export const REMOVE_PERSON_RETENTION_WORDS = `${personDataDeleted("in 7 days")} ${UNTIL_THEN}`;
 
-export function removedPersonDateLine(date: string | null, canRestore: boolean, cantRestoreReason?: "no_way_in"): string {
-	const deadline = date === null ? "" : personDataDeleted(`on ${date}`);
-	const restore = cantRestoreReason === "no_way_in" ? CANT_RESTORE_NO_WAY_IN : canRestore && date !== null ? UNTIL_THEN : "";
+export function removedPersonDateLine(date: string | null, { canRestore, cantRestoreReason, restoreDeadlinePassed }: {
+	readonly canRestore: boolean;
+	readonly cantRestoreReason?: "no_way_in" | undefined;
+	readonly restoreDeadlinePassed?: boolean | undefined;
+}): string {
+	// The deadline closes restoration; it does not prove the sweeper has deleted anything.
+	if (restoreDeadlinePassed === true) return "";
+	const deadline = date !== null && restoreDeadlinePassed === false ? personDataDeleted(`on ${date}`) : "";
+	const restore = cantRestoreReason === "no_way_in" ? CANT_RESTORE_NO_WAY_IN : canRestore && deadline !== "" ? UNTIL_THEN : "";
 	return [deadline, restore].filter(Boolean).join(" ");
 }
 
