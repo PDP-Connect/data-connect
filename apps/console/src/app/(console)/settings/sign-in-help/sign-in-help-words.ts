@@ -59,7 +59,7 @@ export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
  */
 export function noticeSentence(helperName: string, date: string): string {
   const link = helperName ? `The sign-in help link ${helperName} made` : "A sign-in help link";
-  return `${link} was used to set a new password on ${date}. If this wasn’t you, change your password and turn off admin help.`;
+  return `${link} was used to set a new password on ${date}. If this wasn’t you, change your password and turn off sign-in help.`;
 }
 
 /** People, the admin's side. */
@@ -132,7 +132,7 @@ export function activitySentence(event: SignInHelpEvent): string {
       case "issued":
         return `${other} made a link for you to choose a new password.`;
       case "used":
-        return `The sign-in help link ${other} made was used to set a new password. You were signed out everywhere.`;
+        return `The sign-in help link ${other} made was used to set a new password. You were signed out on every device.`;
       case "expired":
         return `${other}’s link expired unused.`;
       default:
