@@ -27,6 +27,8 @@ const person = z.object({
   signInService: z.string().nullable().optional(),
   joinedThroughService: z.string().nullable().optional(),
   noLongerIn: z.object({ groups: z.array(z.string()), since: z.string() }).nullable().optional(),
+  /** A password of their own, and their link to the active sign-in service: proven by a sign-in through it, or waiting. */
+  signInWays: z.object({ password: z.boolean(), service: z.enum(["proven", "waiting"]).nullable() }).optional(),
 });
 
 const invitation = z.object({
@@ -38,6 +40,8 @@ const invitation = z.object({
 export const peopleRoster = z.object({
   people: z.array(person),
   invites: z.array(invitation),
+  /** The sign-in service set up here, by name; null when a password is the only way in. */
+  activeSignInService: z.string().nullable().optional(),
 });
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
@@ -67,6 +71,8 @@ export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
     .map(({ person }) => person);
 }
 
+/** The method line on a person's row; one source for People and the server's tests (sign-in-service-words.ts). */
+export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
 
 /**
  * Storage reads the admin's People list: the server's total and each person's, nothing finer. With sign-in off the

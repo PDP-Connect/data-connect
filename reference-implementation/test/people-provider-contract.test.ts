@@ -44,6 +44,7 @@ import { scopeFor } from "./helpers/scope-for.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { NO_WAY_IN, type SignInWays, signInWayWords } from "../server/sign-in-service-words.ts";
 
 const ownerSubject = "provider-contract-admin";
 const SESSION_COOKIE = "pdpp_owner_session";
@@ -1381,15 +1382,19 @@ peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-th
 	// The same fact in People, read the way the page reads it on each load.
 	const roster = async () => {
 		const list = await (await world.get("/owner/people?view=management", world.admin)).json() as {
-			people: Array<{ id: string; signInContact: string | null; signInMethod: string }>;
+			activeSignInService: string | null;
+			people: Array<{ id: string; signInContact: string | null; signInMethod: string; signInWays: { password: boolean; service: string | null } }>;
 		};
 		const entry = list.people.find((person) => person.id === maya.personId);
-		return { contact: entry?.signInContact, method: String(entry?.signInMethod) };
+		// People's method line is said from these: the service set up here, and her two ways in.
+		assert.equal(list.activeSignInService, "Household");
+		return { contact: entry?.signInContact, method: String(entry?.signInMethod), ways: entry?.signInWays };
 	};
 	const waits = async (because: string) => {
 		const row = await roster();
 		assert.equal(row.contact, "maya-stored@household.invalid", `${because}: the email shown is the waiting link's own`);
 		assert.match(row.method, /^Password and .*Household.* \(waiting for their next sign-in\)$/u, `${because}: still waiting`);
+		assert.deepEqual(row.ways, { password: true, service: "waiting" }, `${because}: her password, and a link that waits`);
 	};
 	await waits("before any sign-in");
 	// Nothing but her own sign-in through the service proves it: not her password, and not another account at the
@@ -1407,6 +1412,7 @@ peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-th
 	assert.match(after.method, /Household/u);
 	assert.doesNotMatch(after.method, /waiting/u);
 	assert.equal(after.contact, "maya@household.invalid");
+	assert.deepEqual(after.ways, { password: true, service: "proven" });
 	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	assert.match((await roster()).method, /\(waiting for their next sign-in\)$/u);
 })));
@@ -1605,6 +1611,8 @@ peopleTest("a-removed-person-is-put-back-only-while-they-still-have-a-way-in", (
 	assert.equal(restore.status, 409);
 	assert.equal(((await restore.json()) as { error: { code: string } }).error.code, "person_has_no_way_in");
 	assert.notEqual((await people.findBySubject(maya.subjectId))?.removedAt, null);
+	// Her row still says how she signs in: that she has no way to.
+	assert.equal(await rosterWords(world, maya.personId), NO_WAY_IN);
 
 	// With a link under the client that is on (which gives her its own subject), she is put back and gets in.
 	await sql(
@@ -1613,6 +1621,7 @@ peopleTest("a-removed-person-is-put-back-only-while-they-still-have-a-way-in", (
 	);
 	assert.equal((await access("restore")).status, 204);
 	assert.equal((await people.findBySubject(maya.subjectId))?.removedAt, null);
+	assert.equal(await rosterWords(world, maya.personId), "Signs in with Household");
 	assert.equal((await world.providerSignIn("maya")).status, 303);
 })));
 
@@ -1976,6 +1985,17 @@ function addPassword(world: World, session: string | undefined, body: Record<str
 	return world.post("/owner/provider/password", {
 		newPassword: FIRST_PASSWORD, confirmPassword: FIRST_PASSWORD, signInName: "maya", ...body,
 	}, session);
+}
+
+/** The method line People shows on a person's row, from the roster the page reads: the real route's facts, in its words. */
+async function rosterWords(world: World, personId: string): Promise<string | null> {
+	const list = await (await world.get("/owner/people?view=management", world.admin)).json() as {
+		activeSignInService: string | null;
+		people: Array<{ id: string; signInWays: SignInWays }>;
+	};
+	const entry = list.people.find((person) => person.id === personId);
+	assert.ok(entry, "the person is on the roster");
+	return signInWayWords(entry.signInWays, list.activeSignInService);
 }
 
 async function readPerson(world: World, name: string) {
@@ -2609,6 +2629,8 @@ peopleTest("turning-the-provider-off-counts-a-person-the-password-page-cannot-fi
 		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
 	});
 	assert.equal((await signIn("")).status, 401, "with several people the password page asks who is signing in");
+	// People does not offer a password nobody can sign in with: only the service is her way in.
+	assert.equal(await rosterWords(world, ana.personId), "Signs in with Household");
 	const config = async () => (await (await world.get("/owner/provider/config", admin)).json()) as {
 		active: { revision: string } | null; providerOnlyPeople: string[];
 	};
@@ -2623,6 +2645,7 @@ peopleTest("turning-the-provider-off-counts-a-person-the-password-page-cannot-fi
 	assert.equal(await people.setSignInName(ana.subjectId, "ana"), true);
 	assert.deepEqual((await config()).providerOnlyPeople, []);
 	assert.equal((await signIn("ana")).status, 302);
+	assert.equal(await rosterWords(world, ana.personId), "Signs in with a password or Household");
 	assert.equal((await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin)).status, 204);
 })));
 

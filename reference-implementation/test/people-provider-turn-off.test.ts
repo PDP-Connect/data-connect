@@ -108,6 +108,12 @@ async function twoPeopleOneProvider() {
 		const revision = await activeRevision();
 		assert.equal(revision, draft);
 		assert.equal(await shownOnSignInPage(), "Pocket ID");
+		// People says how each person signs in only while a service is set up: its name, and each person's ways in.
+		const peopleList = async () => (await (await get("/owner/people?view=management", ada)).json()) as {
+			activeSignInService: string | null;
+			people: Array<{ name: string; signInWays: { password: boolean; service: string | null } }>;
+		};
+		assert.equal((await peopleList()).activeSignInService, "Pocket ID");
 
 		// The member is refused whatever they send, and the provider stays on.
 		const refusedMember = await post("/owner/provider/disable", { revision, currentPassword: MEMBER_PASSWORD }, bea);
@@ -181,6 +187,10 @@ async function twoPeopleOneProvider() {
 		assert.equal(await shownOnSignInPage(), null, "the sign-in page no longer offers the provider");
 		assert.ok(await signInAs(origin, "ada", OWNER_PASSWORD), "the admin still signs in with their password");
 		assert.ok(await signInAs(origin, "bea", MEMBER_PASSWORD), "so does the member");
+		// People now has no service to name, so no row has a method line. Dee, whose link to it is kept, has a password.
+		const roster = await peopleList();
+		assert.equal(roster.activeSignInService, null, "a password-only server again: no method line on any row");
+		assert.deepEqual(roster.people.find((person) => person.name === "Dee")?.signInWays, { password: true, service: null });
 		// Turning it off twice is a stale request, not a crash.
 		assert.equal((await post("/owner/provider/disable", { revision, currentPassword: OWNER_PASSWORD }, ada)).status, 409);
 	} finally {

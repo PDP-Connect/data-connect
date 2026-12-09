@@ -37,6 +37,8 @@ mock.module("../../lib/owner-token.ts", {
   exports: {
     getAsInternalUrl: () => "http://as.test",
     getReferencePublicOrigin: async () => "https://home.example",
+    // people-data.ts sends every request through referenceFetch; here it is the test's own fetch below.
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     toReferencePublicUrl: async (link: string) => link,
     withOwnerSessionCookie: async (init: RequestInit) => init,
   },

@@ -77,6 +77,7 @@ import {
 	changePersonAccess,
 	createPeopleInvite,
 	INVALID_PERSON_NAME_MESSAGE,
+	canSignInWithPassword,
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
@@ -160,6 +161,12 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	/** Leave (a secret) or clear (null) the admin-help device cookie in this browser, Secure when the request is. */
 	readonly setSignInHelpDevice: (req: R, res: S, person: PersonRecord, secret: string | null) => void;
 	readonly signInNameRequired: () => Promise<boolean>;
+}
+
+/** A person's link to the active sign-in service: proven by a sign-in through it, waiting for one, or none. */
+function linkState(link: { readonly proven: boolean } | undefined): "proven" | "waiting" | null {
+	if (link === undefined) return null;
+	return link.proven ? "proven" : "waiting";
 }
 
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
@@ -613,7 +620,7 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, totals, serverStorageBytes, invites, activeProvider, canBeHelped] = await Promise.all([
+		const [people, totals, serverStorageBytes, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
@@ -625,7 +632,10 @@ ${elsewhere}
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
 			rosterScope.kind === "system" ? listPeopleWhoCanBeHelped() : new Set<string>(),
+			// Whether the password page can find someone depends on how many people the server has, everyone counted.
+			deps.people.count(),
 		]);
+		const installOwner = deps.passwordBackedInstallOwner();
 		// Rule joins are shown on the signed-in roster only; the open roster reads the administrator's own row.
 		const [providerContacts, joinedByRule] = activeProvider
 			? await Promise.all([
@@ -655,6 +665,13 @@ ${elsewhere}
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
+			// The same two facts, for People to say in its own words: a password of their own, and the service link.
+			signInWays: {
+				// A password the person can sign in with now: the rule the password page and the turn-off check both use.
+				// The install owner's own password (environment, desktop or app) counts as the turn-off check counts it.
+				password: person.subjectId === installOwner || canSignInWithPassword(person, peopleCount),
+				service: linkState(providerContacts.get(person.subjectId)),
+			},
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
@@ -674,6 +691,7 @@ ${elsewhere}
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
+						signInWays: person.signInWays,
 						joinedThroughService: person.join ? person.join.joinedAt : null,
 						noLongerIn: person.join?.noLongerMatchingSince
 							? { groups: person.join.ruleGroups, since: person.join.noLongerMatchingSince } : null,
@@ -696,6 +714,9 @@ ${elsewhere}
 					storageBytes: 0,
 				})),
 				...(serverStorageBytes === undefined ? {} : { serverStorageBytes }),
+				// The sign-in service people can use here, by name; null when a password is the only way in. With sign-in off
+				// (open mode) nobody signs in at all, so the response carries no sign-in fact, as it carries no server total.
+				...(management && deps.enabled ? { activeSignInService: activeProvider ? activeProvider.label : null } : {}),
 			});
 			return;
 		}
@@ -948,13 +969,14 @@ ${elsewhere}
 
 	post("/owner/sign-in-help", async (req, res) => {
 		if (!deps.csrfAuthorized(req, res)) return;
+		// The session gate comes before the body is read, as on every owner write.
+		const person = await signedInWithAppPassword(req, res);
+		if (!person) return;
 		const on = req.body?.on;
 		if (typeof on !== "boolean") {
 			error(res, 400, "invalid_sign_in_help", "Say whether admin help is on.");
 			return;
 		}
-		const person = await signedInWithAppPassword(req, res);
-		if (!person) return;
 		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
 		// Turning it off only takes that way away, so a signed-in session is enough.
 		if (on) {
