@@ -93,6 +93,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
         id: "owner",
         current: true,
         canRestore: false,
+        canHelpSignIn: false,
         name: "Sam Rivera",
         signInName: "sam",
         signInContact: null,
@@ -109,6 +110,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        helpSignIn={async () => ({ ok: false, message: "unused" })}
         inviteAction={<button type="button">Invite someone</button>}
         roster={{ ...parsed, now: 1_000_000 }}
       />
