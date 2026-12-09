@@ -334,8 +334,8 @@ test("the link to the rest of a kind names the full source when the service is c
   otherConnections = [{ connection_id: "cin_garmin_work", connector_display_name: garmin.display_name, connector_id: garmin.connector_key, display_name: `${garmin.display_name} - Work` }];
   try {
     const html = await render("hrv", { technical: "1" }, statusData.id, "cin_garmin");
-    assert.equal(browseAllLink(html), `Browse all Garmin HRV status in ${garmin.display_name} - Home \u2192`);
-    assert.ok(breadcrumb(await render("hrv", {}, statusData.id, "cin_garmin")).includes(`${garmin.display_name} - Home`), "the trail names the same source");
+    assert.equal(browseAllLink(html), `Browse all Garmin HRV status in Garmin \u00b7 Home \u2192`);
+    assert.ok(breadcrumb(await render("hrv", {}, statusData.id, "cin_garmin")).includes("Garmin \u00b7 Home"), "the trail names the same source");
   } finally {
     garminSavedName = null;
     otherConnections = [];

@@ -70,7 +70,7 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
 
   const saved = accountText(account.displayName, account.id);
   if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
-    const prefix = saved.match(/^(.+?)\s*(?:·|-)\s*(.*)$/u);
+    const prefix = saved.match(/^(.+?)(?:\s*·\s*|\s+-\s+)(.*)$/u);
     if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
       const accountName = accountText(prefix[2], account.id);
       if (accountName) return accountName;

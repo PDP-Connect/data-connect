@@ -115,3 +115,10 @@ test("a name breaks after @, . and - first", () => {
   assert.deepEqual(sourceNameBreakParts(""), []);
   assert.deepEqual(sourceNameBreakParts("a@.-b"), ["a@", ".", "-", "b"]);
 });
+
+test("a hyphen inside a service's own name is not the split between service and account", () => {
+  const saved = row("a", "Example Mail (Browser Sign-In) - Home", { connector_display_name: "Example Mail (Browser Sign-In)" });
+  const other = row("b", "Example Mail (Browser Sign-In) - Work", { connector_display_name: "Example Mail (Browser Sign-In)" });
+  assert.equal(connectionPresentationNames([saved, other]).get("a")?.line, "Example Mail · Home");
+  assert.equal(connectionAccountLabels([{ id: "a", service: "mail", serviceName: "H-E-B", displayName: "H-E-B - practice" }]).get("a"), "practice");
+});

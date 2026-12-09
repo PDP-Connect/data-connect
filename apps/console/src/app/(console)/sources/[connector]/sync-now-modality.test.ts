@@ -260,8 +260,8 @@ test("paused schedules keep Resume alone at the top and offer one-off sync below
   // DIRECTION.md §One data source: the secondary control keeps its existing source-scoped target.
   assert.ok(sync.includes("connectionId={connectorInstanceId ?? connectionId}"));
   // DIRECTION.md §One data source: the secondary control forwards the same source and run state.
-  for (const prop of ["connectorId", "displayName", "installPromptShown"]) {
-    assert.ok(sync.includes(`${prop}={${prop}}`), `forwards ${prop} like ordinary sync`);
+  for (const [prop, value] of [["connectorId", "connectorId"], ["displayName", "sourceName"], ["installPromptShown", "installPromptShown"]] as const) {
+    assert.ok(sync.includes(`${prop}={${value}}`), `forwards ${prop} like ordinary sync`);
   }
   assert.match(sync, /idleLabel=\{syncIdleLabel\}/);
   assert.match(sync, /initialRunning=\{running\}/);

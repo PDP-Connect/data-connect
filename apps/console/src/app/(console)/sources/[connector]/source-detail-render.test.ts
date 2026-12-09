@@ -691,7 +691,7 @@ test("one name for the source: the service when it is connected once, the full n
   assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the service's name, whatever the connection was saved as");
   assert.equal(one.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]')?.textContent, "Northwind", "the breadcrumb");
   assert.doesNotMatch(one.body.textContent ?? "", /deliberately long account/);
-  assert.match(one.body.textContent ?? "", /Remove Northwind\b/);
+  assert.ok([...one.querySelectorAll(".rr-g-row__name")].some((node) => node.textContent === "Remove Northwind"), "the Remove button names the service");
   const two = (await renderDemo("two-accounts")).window.document;
   const text = (two.body.textContent ?? "").replace(/\s+/gu, " ");
   assert.equal(two.querySelector("h1")?.textContent, "Northwind · Work", "the title");
@@ -1032,7 +1032,7 @@ test("the Schedule section is given the real not-installed fact", async () => {
 test("the source page gives the status words and the state sentence the same options", async () => {
   const source = (await import("node:fs")).readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
   assert.match(source, /sourceStatusWords\(answerSource, statusOptions\)/);
-  assert.match(source, /sourceStateSentence\(answerSource, \{ \.\.\.statusOptions, name: serviceName \}\)/);
+  assert.match(source, /sourceStateSentence\(answerSource, statusOptions\)/);
 });
 
 test("newest records distinguish an unavailable feed from a confirmed empty feed", async () => {

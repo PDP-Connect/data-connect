@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { connectionDisplayName } from "./connection-display-name.ts";
 import { midSentenceKind } from "./source-record-label.ts";
 
 /** A manifest property's own `title`, when it declares one; the record page labels a field with it. */
@@ -22,6 +23,6 @@ export function manifestFieldLabels(
 export function browseKindLinkText(kindLabel: string, source?: { line: string; serviceName: string } | null): string {
   const kind = midSentenceKind(kindLabel, source ? { displayName: source.serviceName } : undefined);
   if (!kind) return "Browse all →";
-  const which = source && source.line !== source.serviceName ? ` in ${source.line}` : "";
+  const which = source && source.line !== connectionDisplayName(null, source.serviceName, null) ? ` in ${source.line}` : "";
   return `Browse all ${kind}${which} →`;
 }
