@@ -1,3 +1,4 @@
+import { productPageNames } from "@pdpp/display/product-words";
 import { BoundedLoading } from "./components/bounded-loading.tsx";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
@@ -262,7 +263,7 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 }
 
 function HomePending() {
-  return <ListPage id="home-pending" title="Today">
+  return <ListPage id="home-pending" title={productPageNames.today}>
     <BoundedLoading>
       <p className="rr-g-second" role="status">Checking today’s overview…</p>
       <div className="rr-g-split">
