@@ -72,6 +72,9 @@ import { readUpdateReadyFor } from "../sources/update-ready-for.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "../sources/updates-ready-model.ts";
 import { buttonClass } from "../components/button.tsx";
 
+/** The moment this request is served; the poller compares the next server read against it. */
+const requestTime = (): number => Date.now();
+
 const SOURCES_PATH = "/data-sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
 
@@ -203,7 +206,7 @@ export default async function RecordsIndexPage({
   return (
     <RecordroomShellWithPalette host={host}>
       <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
-        <RecordsPagePoller readAt={Date.now()} running={runningCount > 0}>
+        <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
           <SourcesView
             instances={instances}
             interactive={true}

@@ -14,12 +14,11 @@ export function useChartLoadState<Request>(key: string | null, request: Request 
   const readRequest = useEffectEvent(() => request);
   const [band, setBand] = useState<Band | null>(null);
   const [retryToken, setRetryToken] = useState({});
+  // With nothing to load, drop what was loaded, so a return to the same key reads as pending.
+  if ((key === null || request === null) && band !== null) setBand(null);
   useEffect(() => {
     const currentRequest = readRequest();
-    if (key === null || currentRequest === null) {
-      setBand(null);
-      return;
-    }
+    if (key === null || currentRequest === null) return;
     let cancelled = false;
     setBand(null);
     const timer = setTimeout(() => setBand({ key, status: "slow" }), CHART_SLOW_DEADLINE_MS);
