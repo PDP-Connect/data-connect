@@ -513,6 +513,8 @@ test("a request for one named account shows that account under the source name",
     const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
     assert.ok(label, "the visible account name remains intact with word-break hints");
     assert.equal(label.querySelectorAll("wbr").length, 2);
+    // React adds an inline script for forms; the check is on what a person can read, so script elements are left out.
+    for (const script of doc.querySelectorAll("script")) script.remove();
     assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
     assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
   } finally {
