@@ -9,7 +9,7 @@
  * from here; call-sites do not need to change their import paths.
  */
 
-import type { RecordKind, RecordPreview } from "@pdpp/display";
+import type { RecordKind, RecordPlacement, RecordPreview } from "@pdpp/display";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -73,6 +73,7 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  placement?: RecordPlacement | null;
   /** The displayed event time when it is more precise than the timeline’s sort key. */
   eventAt?: string | undefined;
   emittedAt: string;

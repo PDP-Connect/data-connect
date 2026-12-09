@@ -275,7 +275,7 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
   signal?.throwIfAborted();
   await backfillSqliteRecordSemanticTimesForManifest(
     manifest as unknown as Parameters<typeof backfillSqliteRecordSemanticTimesForManifest>[0],
-    signal ? { signal } : {}
+    { mode: "invalid", ...(signal ? { signal } : {}) }
   );
   let recontended = false;
   for (const repair of repairs) {

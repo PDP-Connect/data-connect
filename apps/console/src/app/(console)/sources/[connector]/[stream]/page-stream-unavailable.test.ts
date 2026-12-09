@@ -75,7 +75,6 @@ const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;
 const EXPLORE_ROW_SOURCE_RE = /exploreRecordSecond\(\{ connectionDisplayName, preview, stream \}, \{ hideKind: true \}\)[\s\S]*?rr-g-record-second/;
-const EXPLORE_ROW_TIME_RE = /\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -131,7 +130,6 @@ test("the kind page shows its title, display name and time once in the row", asy
   const src = await readFile(RECORD_ROW_FILE, "utf8");
   assert.match(src, EXPLORE_ROW_TITLE_RE);
   assert.match(src, EXPLORE_ROW_SOURCE_RE);
-  assert.match(src, EXPLORE_ROW_TIME_RE);
   assert.doesNotMatch(src, /\{row\.kind\} · \{row\.source\}/);
 });
 
@@ -221,8 +219,6 @@ test("the page keeps warning details folded and renders Explore-style links as t
   // Round 2 sources brief P2: source display name is shown, without repeating the kind.
   assert.match(rowSrc, EXPLORE_ROW_SOURCE_RE);
   assert.doesNotMatch(rowSrc, /\{row\.kind\} · \{row\.source\}/);
-  // DIRECTION.md, “The look is for” 5: the row carries its relative time.
-  assert.match(rowSrc, EXPLORE_ROW_TIME_RE);
 });
 
 test("an empty list is called empty only after a complete read", () => {

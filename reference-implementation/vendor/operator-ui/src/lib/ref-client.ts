@@ -14,6 +14,8 @@
  * and never reaches a live AS/RS.
  */
 
+import type { RecordPlacement } from "@pdpp/display";
+
 export interface SourceObject {
   id: string;
   kind: "connector" | "provider_native";
@@ -90,6 +92,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   /**
    * The authoritative SEMANTIC time the server ORDERED this record by

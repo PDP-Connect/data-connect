@@ -1,10 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RecordPreview } from "@pdpp/display";
+import type { RecordPlacement, RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
-import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
-import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
+import { exploreRecordRow, exploreRecordSecond, presentRecordRowDate, type RecordLead } from "../../../explore/explore-presentation.ts";
 import type { PersonZone } from "../../../history/day-cut.ts";
 
 /**
@@ -22,6 +21,7 @@ export function StreamRecordRow({
   language = "en-GB",
   lead,
   now,
+  placement,
   preview,
   stream,
   zone,
@@ -33,12 +33,16 @@ export function StreamRecordRow({
   /** What a record with no text of its own leads with, in place of the second line. */
   lead?: RecordLead | undefined;
   now: number;
+  placement?: RecordPlacement | null | undefined;
   preview: RecordPreview | undefined;
   stream: string;
   zone: PersonZone;
 }) {
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
-  const eventTime = declaredRecordDateTime(preview?.eventAt, zone, language);
+  const date = presentRecordRowDate({
+    displayAt, placement, legacyEventAt: preview?.eventAt, fallbackLabel: row.time,
+    language, zone, showInstant: true,
+  });
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row
@@ -50,7 +54,7 @@ export function StreamRecordRow({
       time={
         <span>
           {preview?.amount ? <span className="rr-g-record-figure">{preview.amount}</span> : null}
-          {eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : row.time}
+          {date.dateTime && date.label ? <time dateTime={date.dateTime}>{date.label}</time> : date.label}
         </span>
       }
     />

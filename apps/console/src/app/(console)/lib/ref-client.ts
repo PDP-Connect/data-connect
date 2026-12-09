@@ -10,6 +10,7 @@
  * Server-only: do not import from client components.
  */
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
+import type { RecordPlacement } from "@pdpp/display";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
@@ -1842,6 +1843,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   stream: string;
 }

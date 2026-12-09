@@ -9,6 +9,7 @@
  * Server-only: do not import from client components.
  */
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import type { RecordPlacement } from "@pdpp/display";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
@@ -64,6 +65,7 @@ export interface StreamRecord {
   id: string;
   instance_id?: string;
   object: "record";
+  placement?: RecordPlacement | null;
   expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
@@ -216,7 +218,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
+  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -236,7 +238,11 @@ async function authedFetch(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(options.browseText && { "x-dc-browse-text": "1" }),
+        ...(options.browsePlacement && { "x-dc-browse-placement": "1" }),
+      },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -292,6 +298,7 @@ export async function queryRecords(
   connectorId: string,
   stream: string,
   opts: {
+    browsePlacement?: boolean;
     browseText?: boolean;
     connectionId?: string | null;
     connectorInstanceId?: string | null;
@@ -327,7 +334,7 @@ export async function queryRecords(
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  }, { browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
+  }, { browsePlacement: opts.browsePlacement === true, browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path

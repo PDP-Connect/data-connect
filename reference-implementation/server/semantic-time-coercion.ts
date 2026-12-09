@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseFieldRole } from "../vendor/display/src/record/declared-field-roles.ts";
+import { parseTimestampValue } from "../vendor/display/src/time/timestamp.ts";
+
 /**
  * Pure semantic-time coercion: the single definition of how a raw
  * manifest-declared field value becomes a stored `semantic_time`.
@@ -140,4 +143,41 @@ export function firstSemanticTimeValue(data: Record<string, unknown>, fields: re
     }
   }
   return null;
+}
+
+/** A publication may repair a malformed legacy value, but preserves dates and deliberate absence. */
+export function invalidStoredSemanticTime(value: string | null | undefined): boolean {
+  return !!value && coerceSemanticTimeValue(value) === null;
+}
+
+/** Select the same field after PostgreSQL JSONB or SQLite JSON has stored the manifest. */
+export function declaredRecordEventTimeField(stream: { schema?: { properties?: Record<string, unknown> } } | null | undefined): string | null {
+  const properties = stream?.schema?.properties ?? {};
+  return Object.keys(properties).sort().find((field) => {
+    const schema = properties[field];
+    return schema !== null && typeof schema === "object" &&
+      "x_pdpp_role" in schema && parseFieldRole(schema.x_pdpp_role) === "event-time";
+  }) ?? null;
+}
+
+const ISO_PLACEMENT = /^\d{4}-\d{2}-\d{2}(?:$|[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$)/i;
+const EXPLICIT_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Read the declared event once for storage. An absent event leaves placement to first-copy time. */
+export function recordEventTimeForStorage(data: unknown, field: string | null | undefined): string {
+  if (!field || !data || typeof data !== "object" || Array.isArray(data)) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  const value = coerceSemanticTimeValue((data as Record<string, unknown>)[field]);
+  if (!value || !ISO_PLACEMENT.test(value) || !parseTimestampValue(value, "calendar-date")) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  const parsed = parseTimestampValue(value.replace(" ", "T"));
+  if (!parsed) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  if (parsed.kind === "calendar-date") {
+    return parsed.dateTime;
+  }
+  return EXPLICIT_OFFSET.test(value) ? parsed.dateTime : parsed.dateTime.slice(0, -1);
 }
