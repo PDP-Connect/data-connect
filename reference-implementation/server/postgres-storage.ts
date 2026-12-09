@@ -5239,7 +5239,13 @@ function semanticHotHnswIndexName(connectorId: string, connectorInstanceId: stri
   return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${connector}_${instance}`.slice(0, 63);
 }
 
-async function ensureSemanticHotHnswIndexes(client: PoolClient, log: StorageLog, deadline: number): Promise<void> {
+async function ensureSemanticHotHnswIndexes(
+  scope: SystemScope,
+  client: PoolClient,
+  log: StorageLog,
+  deadline: number
+): Promise<void> {
+  requireSystemScope(scope);
   if (!(await hasPgvectorExtension(client))) {
     return;
   }
@@ -5356,6 +5362,7 @@ export async function runPostgresSemanticHnswMaintenance({
   if (!isPostgresStorageBackend()) {
     return;
   }
+  const scope = systemScope("rank hot semantic index candidates across the installation");
   const client = await getPostgresLockPool().connect();
   let lockHeld = false;
   let sessionSettingsApplied = false;
@@ -5385,7 +5392,7 @@ export async function runPostgresSemanticHnswMaintenance({
     sessionSettingsApplied = true;
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
     await ensureSemanticEmbeddingHnswIndex(client, log, deadline);
-    await ensureSemanticHotHnswIndexes(client, log, deadline);
+    await ensureSemanticHotHnswIndexes(scope, client, log, deadline);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
