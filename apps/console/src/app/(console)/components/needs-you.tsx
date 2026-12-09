@@ -66,6 +66,8 @@ export function NeedsYou({ entries, label, id, children }: {
               const expanded = open === entry.id;
               const toggle = () => setOpen(expanded ? null : entry.id);
               const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
+              const links = expanded ? undefined : entry.links;
+              const note = entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null;
               return (
                 <li data-need-kind={entry.kind} key={entry.id}>
                   <Row
@@ -73,7 +75,7 @@ export function NeedsYou({ entries, label, id, children }: {
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}
-                    second={<>{entry.links ? null : entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
+                    second={<>{entry.links ? null : entry.names}{links ? null : note}</>}
                   >
                     {expanded ? (
                       <ul className="rr-g-needs-list">
@@ -81,7 +83,7 @@ export function NeedsYou({ entries, label, id, children }: {
                       </ul>
                     ) : null}
                   </Row>
-                  {entry.links && !expanded ? <NeedNames links={entry.links} limit={entry.nameLimit} /> : null}
+                  {links ? <NeedNames links={links} limit={entry.nameLimit} note={note} /> : null}
                 </li>
               );
             })}
@@ -94,7 +96,7 @@ export function NeedsYou({ entries, label, id, children }: {
 }
 
 /** The names a group shows, each a link to its page. They sit beside the pressable row, not inside it, so a name stays a real link. */
-function NeedNames({ links, limit }: { links: readonly { name: string; href: string }[]; limit?: number }) {
+function NeedNames({ links, limit, note }: { links: readonly { name: string; href: string }[]; limit?: number; note: ReactNode }) {
   const parts = needGroupNameSegments(links.map((link) => link.name), limit);
   let at = 0;
   return (
@@ -104,6 +106,7 @@ function NeedNames({ links, limit }: { links: readonly { name: string; href: str
         const link = links[at++];
         return <Link href={link?.href ?? "#"} key={index}>{part.name}</Link>;
       })}
+      {note}
     </p>
   );
 }
