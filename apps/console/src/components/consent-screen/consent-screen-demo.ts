@@ -129,7 +129,7 @@ export function buildConsentDemoReviewFacts(model: ConsentScreenModel): ConsentR
   return {
     accessMode: "continuous",
     approvalId: "demo-only",
-    askingNote: model.client.trust === "unverified" ? "registered 2 days ago" : "",
+    askingNote: "",
     breadth: "",
     expiresAt: null,
     limits,
