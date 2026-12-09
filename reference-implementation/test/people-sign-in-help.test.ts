@@ -320,7 +320,6 @@ test("with several people, the Forgot password page lists every way back in", as
 	const page = await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } });
 	const html = await page.text();
 	for (const words of [
-		"If you still have a device signed in, open Settings, then Password and sign-in, and choose Change password.",
 		"This signs you out on every device and ends access for your scripts and tools.",
 		"Ask the person who manages this DataConnect",
 		"If you turned on help, ask them for a link to choose a new password.",

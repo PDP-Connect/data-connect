@@ -809,7 +809,9 @@ test("the recovery step gives the approved sentence, says the code is shown once
 /** Accept the invite with a password and land on the recovery-code step. */
 async function reachRecoveryStep(container: HTMLElement, password: string) {
   await act(async () => button(container, "Continue").click());
-  await act(async () => button(container, "Set a password").click());
+  // With a sign-in service, Continue first offers a choice of method; without one it goes straight to the password form (#1168).
+  const setPassword = Array.from(container.querySelectorAll("button")).find((candidate) => candidate.textContent === "Set a password");
+  if (setPassword) await act(async () => setPassword.click());
   const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
   const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
   assert.ok(signInName && passwordField);

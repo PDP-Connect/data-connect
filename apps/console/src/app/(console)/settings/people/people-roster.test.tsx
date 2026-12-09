@@ -223,7 +223,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
   assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
 });
 
-test("a person with nothing connected shows 0 B, and no sign-in line is a dash", async () => {
+test("a person with nothing connected shows No data yet, and no sign-in line is a dash", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
   // As the server sends it: a person with no data source stores nothing (0), and has no sign-in name.
   const person = { current: false, canRestore: false, canHelpSignIn: false, signInContact: null, signInMethod: "Password", role: "person", state: "paused" } as const;
@@ -245,6 +245,7 @@ test("a person with nothing connected shows 0 B, and no sign-in line is a dash",
     )
   ).window;
   const row = document.querySelector("li")?.textContent ?? "";
-  assert.ok(row.includes("0 B"), "a person with nothing connected stores nothing");
+  // Space is shown in words, never bytes (#1153 spaceWords, from the design pass).
+  assert.ok(row.includes("No data yet"), "a person with nothing connected stores nothing");
   assert.ok(!(document.body.textContent ?? "").includes("—"), "no dash anywhere");
 });

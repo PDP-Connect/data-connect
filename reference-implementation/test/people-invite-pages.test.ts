@@ -100,8 +100,8 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.match(html, /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u);
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
-  // No sign-in service is set up here, and admin help is not built: neither is offered.
-  assert.doesNotMatch(html, /Sign in with|manages this DataConnect|ask them for a link|Let an admin/u);
+  // No sign-in service is set up here, so it is not offered. Admin help is #1418's way (people-sign-in-help.test.ts).
+  assert.doesNotMatch(html, /Sign in with|Let an admin/u);
   assert.doesNotMatch(html, /download/iu, "no download is offered: there is none to offer");
 });
 

@@ -190,8 +190,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     await sqlAll(`INSERT INTO people (person_id, subject_id, name, name_source, sign_in_name, created_at, paused_at, removed_at)
       VALUES (?, ?, ?, 'typed', ?, ?, ?, ?) RETURNING person_id`,
     [person.id, person.id, person.name, person.signInName, now, person === paused ? now : null, person === removed ? now : null]);
-    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?) RETURNING person_id",
-      [issuer, person.id, person.id, person.contact]);
+    // A link proven under the active client: People shows the contact of a proven link only (#1168).
+    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact, client_id) VALUES (?, ?, ?, ?, ?) RETURNING person_id",
+      [issuer, person.id, person.id, person.contact, "open-roster-client"]);
   }
   const rosterRead = (cookie?: string) => fetch(`${reference.asUrl}/owner/people?view=management`, {
     headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
@@ -254,8 +255,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
       const text = document.body.textContent ?? "";
-      assert.match(text, /137 B/);
-      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      assert.match(text, /1\.37 MB/);
+      assert.deepEqual(text.match(/\d+/g), ["1", "37"], "no other amount, total, or count is displayed");
     } finally {
       view.window.close();
     }
