@@ -292,7 +292,8 @@ test("a way that still needs setup is not selected over one that needs none", ()
   const remedy = { id: "token", kind: "provide-secret", label: "Tunnel token" };
   const managed = way("cloudflare-named", { availability: attached, prerequisites: [{ ...prerequisite("credential", "missing"), remedy }] });
   const providers = [managed, way("own-address")];
-  assert.equal(recommendedWay(inv({ ...noTailscale, providers }), caps)?.providerId, "own-address");
+  const blocks = { "cloudflare-named": { text: "Setup needed." } };
+  assert.equal(recommendedWay(inv({ ...noTailscale, providers }), caps, blocks)?.providerId, "own-address");
 });
 
 test("a way the host cannot run says so in plain words", () => {
@@ -704,22 +705,24 @@ const trialId = "localhost-run";
 const ownId = "own-address";
 const otherId = "cloudflare-named";
 
-for (const [row, declaration, providerId, temporary, suggestedName] of [
-  [1, stable, trialId, false, "the temporary address"],
-  [2, stable, ownId, false, "your own address"],
-  [3, { addressStability: known("ephemeral") }, trialId, true, null],
-  [4, { addressStability: known("ephemeral") }, ownId, true, null],
-  [5, { addressStability: notKnown("not-observed") }, trialId, true, null],
-  [6, { addressStability: notKnown("not-observed") }, ownId, false, "your own address"],
-  [7, {}, trialId, true, null],
-  [8, {}, ownId, false, "your own address"],
+// A way whose address stability the library does not state is neither last, offered to an assistant
+// on the internet, nor called temporary: the app names no way to guess for it.
+for (const [row, declaration, providerId, ranksLast, offeredId, suggestedName] of [
+  [1, stable, trialId, false, trialId, "the temporary address"],
+  [2, stable, ownId, false, ownId, "your own address"],
+  [3, { addressStability: known("ephemeral") }, trialId, true, undefined, null],
+  [4, { addressStability: known("ephemeral") }, ownId, true, undefined, null],
+  [5, { addressStability: notKnown("not-observed") }, trialId, false, undefined, null],
+  [6, { addressStability: notKnown("not-observed") }, ownId, false, undefined, null],
+  [7, {}, trialId, false, undefined, null],
+  [8, {}, ownId, false, undefined, null],
 ] as const) {
   test(`address stability row ${row} agrees across ranking, offer, suggestion and stopped copy`, () => {
     const inventory = projected(way(providerId, declaration), way(otherId, stable));
     const ranked = allRows(inventory, forAssistant).map((item) => item.providerId);
-    assert.deepEqual(ranked, temporary ? [otherId, providerId] : [providerId, otherId]);
+    assert.deepEqual(ranked, ranksLast ? [otherId, providerId] : [providerId, otherId]);
     const offered = recommendedWay(inventory, caps, { [otherId]: { text: "Setup needed." } }, forAssistant);
-    assert.equal(offered?.providerId, temporary ? undefined : providerId);
+    assert.equal(offered?.providerId, offeredId);
     const suggestion = lastingWayToSetUp(inventory, caps, { blocks: { [providerId]: { text: "Setup needed." } } });
     assert.equal(
       stableAddressNeeded("Example Assistant", suggestion),
@@ -728,7 +731,7 @@ for (const [row, declaration, providerId, temporary, suggestedName] of [
     const route = projectRouteFixture(undefined, providerId);
     assert.equal(
       stoppedSentence({ ...route, addressStability: inventory.providers[0]!.addressStability }),
-      temporary ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE
+      ranksLast ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE
     );
   });
 }
