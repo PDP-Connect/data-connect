@@ -204,7 +204,7 @@ const STOPS = {
   faultNoRetry: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
-  unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
+  unknown: { head: () => unknownSyncStop(), list: () => unknownSyncStop(), kept: false, retry: true, button: true, failure: true },
   /** The data source gave a reason and DataConnect has no words for it. Not the same as no reason at all. The scheduler does not retry a reason the connector reported itself, so no retry is promised. */
   unrecognised: { head: () => UNRECOGNISED_REASON_STOP, list: () => UNRECOGNISED_REASON_STOP, connectorTerminal: true, kept: false, retry: false, button: true, failure: true },
   /** DataConnect restarted while the sync waited for the person: the person starts it again. */
@@ -326,7 +326,7 @@ export function recordCount(value: unknown): number | null {
 }
 
 /** For a stop that gave no reason at all. */
-export function unknownSyncStop(_name: string): string {
+export function unknownSyncStop(): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
 
@@ -462,7 +462,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return { ...stopCause(gaveReason ? STOPS.unrecognised : STOP_CODES[code]!, name), ...(gaveReason ? { unrecognised: true as const } : {}), ...(gaveReason && reasonGiven ? { reasonGiven } : {}) };
     return gaveReason
       ? { sentence: UNRECOGNISED_REASON_STOP, action: "Try again", known: false, needsPerson: false, unrecognised: true, ...(reasonGiven ? { reasonGiven } : {}) }
-      : { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
+      : { sentence: unknownSyncStop(), action: "Try again", known: false, needsPerson: false };
   };
   return fromText();
 }

@@ -63,7 +63,10 @@
     "scripts/**/*.ts",
     "scripts/**/*.js",
     "examples/**/*.ts",
-    "examples/**/*.js"
+    "examples/**/*.js",
+    // The local-collector bin reaches the untyped installer core. This is the
+    // local collector's own shim for it, which the coverage tests need.
+    "../packages/local-collector/src/managed/installer-core.d.ts"
   ],
   "exclude": [
     "node_modules",

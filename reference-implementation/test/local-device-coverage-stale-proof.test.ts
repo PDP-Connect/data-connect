@@ -22,11 +22,6 @@
 //     implements this profile version commits a terminal run record for every
 //     successful run, so run B retires run A's proof with or without STATE.
 
-// The local-collector bin reaches the untyped installer core. This names the
-// local collector's own shim for it, which the reference-implementation program
-// does not otherwise include.
-/// <reference path="../../packages/local-collector/src/managed/installer-core.d.ts" />
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
