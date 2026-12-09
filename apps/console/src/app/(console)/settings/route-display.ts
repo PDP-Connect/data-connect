@@ -204,7 +204,7 @@ export const CHECKING_LINE = "Checking that the address works…";
 /** The only sentences a person reads when an address stopped, whatever the relay library said. */
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
 export const TEMPORARY_STOPPED_SENTENCE =
-  "This temporary address stopped working. Turn it on again to get a new address, then give your assistant the new one.";
+  "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
 
 /** An address whose close could not be confirmed; its own Turn off is the way to try again. */
 export const CLEANUP_UNCONFIRMED_SENTENCE = "We couldn't confirm your address closed. It may still work. Turn it off to try again.";

@@ -132,14 +132,14 @@ const NEW = "https://new-name.example.test";
 const withStayOn = (routes: unknown[], stayOn: unknown) =>
   ok({ routes, reasons: {}, starting: false, services: [], lifecycle: null, operations: [], stayOn });
 
-test("a stopped address: Off since and the design lead's sentence, the old address as plain text, no Copy, Turn on", async () => {
+test("a stopped address: Off since and the stopped sentence, the old address as plain text, no Copy, Turn on", async () => {
   const since = new Date().toISOString();
   // The server still lists the carried route with its last address; the card must not.
   const stale = route(OLD, { state: "unverified", routeState: "unverified" });
   const stayOn = { state: "off-since", since, cause: "address_stopped", oldAddress: OLD, routeId: "route-1", exposure: "unknown" };
   await withScreen(LOCAL, { "/state": withStayOn([stale], stayOn) }, async ({ text, has }) => {
     const shown = text();
-    assert.match(shown, /Off since [^.]+\. This temporary address stopped working\. Turn it on again to get a new address, then give your assistant the new one\./u);
+    assert.match(shown, /Off since [^.]+\. This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./u);
     assert.ok(shown.includes(`Old address, no longer works: ${OLD}`));
     assert.equal(shown.split(OLD).length - 1, 1, "the old address appears once, under the sentence, not as a listed address");
     assert.ok(!document.querySelector(".rr-g-copy"), "no Copy control on the page for the old address");

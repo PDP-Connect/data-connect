@@ -1095,7 +1095,7 @@ test("a temporary address that stopped says so in our words, and the main button
     "/state": () => stuckState("some-future-remedy", temporary.providerId),
   }), async ({ text, container }) => {
     assert.match(text(), /Needs you/);
-    assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address, then give your assistant the new one\./);
+    assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./);
     assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
     assert.ok(![...container.querySelectorAll("button")].some((node) => node.textContent === "Check again"), "a check of the same address cannot help");

@@ -33,7 +33,7 @@ test("a stopped address reads Off since <time> and the old address, with no Copy
     routeId: "r1",
   };
   const stopped =
-    /Off since .+\. This temporary address stopped working\. Turn it on again to get a new address, then give your assistant the new one\./u;
+    /Off since .+\. This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./u;
   const words = stayOnWords(status, utc);
   assert.equal(words?.headline, "Off");
   assert.match(words?.sentence ?? "", new RegExp(`^${stopped.source}$`, "u"));
