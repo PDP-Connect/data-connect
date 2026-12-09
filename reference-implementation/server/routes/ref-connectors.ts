@@ -49,6 +49,7 @@ import {
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import type { OwnerGapReader } from "../ref-control.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
@@ -199,10 +200,10 @@ export interface MountRefConnectorsContext {
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string, options: { readonly scope: PersonScope }) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader }) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
+    options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
   ) => Promise<unknown | null> | unknown | null;
   getFleetHealthVerdict: (scope: PersonScope) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
@@ -211,7 +212,8 @@ export interface MountRefConnectorsContext {
   invalidateConnectorSummariesCache?: () => void;
   listConnectorSummaryPage?: (
     scope: PersonScope,
-    request: ConnectorSummaryPageRequest
+    request: ConnectorSummaryPageRequest,
+    ownerGaps?: OwnerGapReader
   ) =>
     | Promise<{
         readonly data: readonly unknown[];
@@ -243,6 +245,8 @@ export interface MountRefConnectorsContext {
   purgeBrowserProfile?: BrowserProfilePurger;
   rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
+  /** Owner-only gap reads for the person this request signed in as. */
+  ownerGapReader?: (req: RouteRequest) => OwnerGapReader;
   requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
@@ -458,7 +462,7 @@ async function sendConnectionScopedConnectorSummary(
       } else if (profile === "retained_count_summary") {
         summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, profile });
       } else {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, ...(ctx.ownerGapReader ? { ownerGaps: ctx.ownerGapReader(req) } : {}) });
       }
       if (summary === null || summary === undefined) {
         return [];
@@ -552,7 +556,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           getRuntimeStatus: ctx.getRuntimeStatus,
           listConnectorSummaries: () => [],
           listConnectorSummariesPage: () =>
-            listConnectorSummaryPage(scope, pageRequest) as unknown as RefConnectorsListPage,
+            listConnectorSummaryPage(scope, pageRequest, ctx.ownerGapReader?.(req)) as unknown as RefConnectorsListPage,
         });
         res.json(envelope);
       } catch (err) {
@@ -623,7 +627,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id, { scope: ownPersonScope(req) });
+                const detail = await ctx.getConnectorDetail(id, { scope: ownPersonScope(req), ...(ctx.ownerGapReader ? { ownerGaps: ctx.ownerGapReader(req) } : {}) });
                 if (!detail) {
                   return null;
                 }

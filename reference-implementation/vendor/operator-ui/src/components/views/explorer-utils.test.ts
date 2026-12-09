@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel } from "./explorer-utils.ts";
+import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "./explorer-utils.ts";
 
 test("buildPeekFields represents ungranted metadata fields as withheld", () => {
   const fields = buildPeekFields({ id: "rec_1", summary: "sensitive note", title: "Visible title" }, [
@@ -19,6 +19,15 @@ test("buildPeekFields represents ungranted metadata fields as withheld", () => {
       { name: "id", state: "visible", valueJson: "rec_1" },
     ]
   );
+});
+
+test("buildPeekFields carries declared fixed and sibling currency", () => {
+  const fields = buildPeekFields({ amount_cents: 100, fee_cents: 5, fee_currency: "EUR" }, [
+    { currency: "USD", granted: true, name: "amount_cents", type: "currency_minor_units" },
+    { currency_field: "fee_currency", granted: true, name: "fee_cents", type: "currency_minor_units" },
+  ]);
+  assert.equal(fields[0]?.currency, "USD");
+  assert.equal(fields[1]?.currencyField, "fee_currency");
 });
 
 test("buildBlobAffordance links only granted declared blob fields", () => {
@@ -69,4 +78,45 @@ test("exactWindowSummaryText is explicit about exact loaded-stream scope", () =>
     }),
     "exact for loaded streams: 12 records from 2026-01-01 to 2026-03-01"
   );
+});
+
+test("omitWithheldFields drops ungranted fields by canonical name and keeps the rest", () => {
+  const data = { diagnosed_at: "SECRET-time", subject: "Re: lunch" };
+  const capabilities = [
+    { granted: false, name: "diagnosed_at", type: "timestamp" },
+    { granted: true, name: "subject", type: "text" },
+  ];
+  assert.deepEqual(omitWithheldFields(data, capabilities), { subject: "Re: lunch" });
+  assert.equal(data.diagnosed_at, "SECRET-time", "the input is not mutated");
+});
+
+test("omitWithheldFields leaves an already-redacted body alone and the field still reads as withheld", () => {
+  const redacted = { subject: "Re: lunch" };
+  const capabilities = [
+    { granted: false, name: "diagnosed_at", type: "timestamp" },
+    { granted: true, name: "subject", type: "text" },
+  ];
+  assert.deepEqual(omitWithheldFields(redacted, capabilities), redacted);
+  assert.deepEqual(
+    buildPeekFields(omitWithheldFields(redacted, capabilities), capabilities).map((f) => [f.name, f.state]),
+    [["diagnosed_at", "withheld"], ["subject", "visible"]]
+  );
+});
+
+test("omitWithheldFields returns null, never the raw body, when the capabilities are unknown", () => {
+  assert.equal(omitWithheldFields({ diagnosed_at: "SECRET-time" }, null), null);
+});
+
+test("isFieldGranted reads only `granted`; `usable` is not an access signal", () => {
+  assert.equal(isFieldGranted({ granted: true }), true);
+  assert.equal(isFieldGranted({ granted: false }), false);
+  assert.equal(isFieldGranted({ granted: true, usable: false } as { granted: boolean }), true);
+});
+
+test("hasFieldCapabilities is true only for a field_capabilities object", () => {
+  assert.equal(hasFieldCapabilities({ field_capabilities: { a: {} } }), true);
+  assert.equal(hasFieldCapabilities({ field_capabilities: {} }), true);
+  assert.equal(hasFieldCapabilities({}), false);
+  assert.equal(hasFieldCapabilities(null), false);
+  assert.equal(hasFieldCapabilities({ field_capabilities: [] }), false);
 });

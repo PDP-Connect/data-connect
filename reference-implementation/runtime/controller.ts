@@ -323,6 +323,8 @@ export interface RunNowOptions {
   recoveryContinuationDepth?: number;
   recoveryOnly?: boolean;
   resources?: Readonly<Record<string, readonly string[]>>;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is (see `runConnector`). */
+  savingResumeTry?: number;
   rsUrl?: string;
   /**
    * Narrow owner-session admission for setup lifecycle runs. `setup` admits an
@@ -497,6 +499,15 @@ export interface RunInteractionResponseInput {
 export interface RunInteractionAck {
   readonly accepted: true;
   readonly status: "cancelled" | "success";
+}
+
+/**
+ * `by: "system"` marks a cancel DataConnect requests for its own reasons (for
+ * example a browser presentation that could not be restored). Absent, the
+ * cancel is the run owner's Stop.
+ */
+export interface CancelRunOptions {
+  readonly by?: "owner" | "system";
 }
 
 export interface CancelRunResult {
@@ -910,7 +921,11 @@ export interface Controller {
    * run id is never a sufficient capability across owners.
    * See add-owner-run-cancellation-control.
    */
-  cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<CancelRunResult>;
+  cancelRun: (
+    runId: string,
+    requestingOwnerSubjectId: string,
+    options?: CancelRunOptions
+  ) => Promise<CancelRunResult>;
   cancelRunsForPerson: (subjectId: string) => void;
   /**
    * Admission for a launch that bypasses `runNow` (the scheduler's direct
@@ -1247,6 +1262,10 @@ const RECOVERY_CONTINUATION_MIN_INTERVAL_MS = 60_000;
 // connector child never started. See surface-run-handle-resolvability.
 const LAUNCH_FAILED_RUN_REASON = "launch_failed";
 const OWNER_CANCELLED_RUN_REASON = "owner_cancelled";
+/** The `AbortSignal` reason of a cancel DataConnect itself requested; `runConnector` records it as `system_cancelled`. */
+const SYSTEM_CANCELLED_SIGNAL_REASON = "system_cancelled";
+/** The owner's own Stop. Named, so a future abort without a reason is never read as the owner's action by accident. */
+const OWNER_CANCELLED_SIGNAL_REASON = "owner_cancelled";
 
 // Bound the failure message persisted on a launch-failure terminal event.
 // Launch-path errors are runtime/setup messages (binding validation, spawn
@@ -4515,7 +4534,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
       const cancellation = activeRunCancellations.get(runId);
       if (cancellation && !cancellation.abort.signal.aborted) {
         try {
-          cancellation.abort.abort();
+          // Tagged, as the scheduler's own timeout is: an untagged abort reads as the owner's cancel and records an
+          // owner-attributed `run.cancel_requested` before the timeout terminal.
+          cancellation.abort.abort("run_timed_out");
         } catch {
           /* idempotent */
         }
@@ -4893,6 +4914,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl: currentReferenceBaseUrl(),
           rsUrl: currentRsUrl(options.rsUrl),
           runId,
@@ -5020,11 +5042,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
             if (cancelledBeforeStart) {
               await emitSpineEvent({
                 actor_id: connectorId,
-                actor_type: "owner",
+                actor_type: cancellation.signal.reason === SYSTEM_CANCELLED_SIGNAL_REASON ? "runtime" : "owner",
                 data: {
                   source: buildRunSource(connectorId),
                   ...buildRunConnectionIdentity(connectorInstanceId),
-                  reason: OWNER_CANCELLED_RUN_REASON,
+                  reason:
+                    cancellation.signal.reason === SYSTEM_CANCELLED_SIGNAL_REASON
+                      ? SYSTEM_CANCELLED_SIGNAL_REASON
+                      : OWNER_CANCELLED_RUN_REASON,
                   records_emitted: 0,
                 },
                 event_type: "run.cancelled",
@@ -5322,7 +5347,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
-  async function cancelRun(runId: string, requestingOwnerSubjectId: string): Promise<CancelRunResult> {
+  async function cancelRun(
+    runId: string,
+    requestingOwnerSubjectId: string,
+    options: CancelRunOptions = {}
+  ): Promise<CancelRunResult> {
     const cancellation = activeRunCancellations.get(runId);
     if (!cancellation) {
       // No in-memory active run for this id. Distinguish a run that already
@@ -5353,7 +5382,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // Abort only this run's signal. The runtime's abort listener emits
     // run.cancel_requested and terminates the connector child; the terminal
     // run.cancelled event lands when the child exits.
-    cancellation.abort.abort();
+    // A cancel DataConnect requests itself says so in the signal's reason, so the run
+    // is recorded as `system_cancelled`, never as the owner's Stop.
+    cancellation.abort.abort(options.by === "system" ? SYSTEM_CANCELLED_SIGNAL_REASON : OWNER_CANCELLED_SIGNAL_REASON);
     return { run_id: runId, status: "cancel_requested" };
   }
 

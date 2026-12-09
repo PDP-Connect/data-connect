@@ -11,6 +11,8 @@ import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
+  declaredAttachmentsFromMetadata,
+  type DeclaredAttachment,
   classifyRecordKind,
   type DeclaredFieldTypes,
   deriveDeclaredFieldTypes,
@@ -24,7 +26,7 @@ import {
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
-import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
@@ -170,6 +172,7 @@ export default async function StreamPage({
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
+  let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
   let fieldCapabilities: ExplorerFieldCapability[] = [];
@@ -210,9 +213,10 @@ export default async function StreamPage({
     ]);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
+    attachments = declaredAttachmentsFromMetadata(streamMetadata);
     fieldSchemaTypes = deriveFieldSchemaTypes(streamMetadata);
     fieldCapabilities = Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
-      granted: capability.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability.role === "string" ? capability.role : undefined,
       type: typeof capability.type === "string" ? capability.type : undefined,
@@ -299,7 +303,7 @@ export default async function StreamPage({
   // the existing empty-cell handling holds.
   const cellText = (record: StreamRecord, column: string): string => {
     const value = record.data?.[column];
-    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data);
+    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data, language);
     if (formatted) {
       return formatted.text;
     }
@@ -312,7 +316,7 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language);
   };
 
   // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
@@ -432,6 +436,7 @@ export default async function StreamPage({
                         columns={columns}
                         declaredFieldTypes={declaredFieldTypes}
                         fieldSchemaTypes={fieldSchemaTypes}
+                        language={language}
                         record={r}
                       />
                     </div>
@@ -652,18 +657,20 @@ function RecordCard({
   columns,
   declaredFieldTypes,
   fieldSchemaTypes,
+  language,
 }: {
   record: StreamRecord;
   columns: string[];
   declaredFieldTypes: DeclaredFieldTypes;
   fieldSchemaTypes: Readonly<Record<string, string>>;
+  language: string;
 }) {
   return (
     <div>
       <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
-          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);
+          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data, language);
           const structured = formatted ? null : formatStructuredCell(raw);
           const dateValue = isDateValue(raw) ? raw : null;
           let v: string;

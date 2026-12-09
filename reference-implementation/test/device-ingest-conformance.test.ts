@@ -3062,7 +3062,7 @@ async function runWriterCollisionOracle(driver: Driver): Promise<void> {
     const holder = withConnectorInstanceWrite(device.connector_instance_id, async () => {
       holderEntered.resolve();
       await holderRelease.promise;
-    });
+    }, undefined, { purpose: "other" });
     await within(holderEntered.promise, `${writer.name} ordering holder`);
 
     const firstEnqueued = deferred<void>();

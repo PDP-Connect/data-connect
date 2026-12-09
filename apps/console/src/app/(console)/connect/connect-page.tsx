@@ -20,8 +20,8 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddressKind, inlineAssistantName, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -313,7 +313,7 @@ export function ConnectView({
           ) : null}
           {explainLoopback ? (
             <p className="rr-g-second">
-              <Link className="underline" href="/connect-an-app">{localAssistantNames} on this computer can connect now.</Link>
+              <Link className="underline" href="/connect-an-app">{LOCAL_APP_GUIDANCE}</Link>
             </p>
           ) : null}
         </>
@@ -323,7 +323,9 @@ export function ConnectView({
   steps.push({
     title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
-    content: blocked || passwordMissing || !mcpUrl ? undefined : (
+    content: blocked || passwordMissing || !mcpUrl ? (
+      <p className="rr-g-second">{awaitingCopyValue(assistant.copyKind, steps.length)}</p>
+    ) : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">
@@ -331,7 +333,7 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        {assistant.id === "claude-code"
+        {assistant.copyKind === "command"
           ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
@@ -345,7 +347,7 @@ export function ConnectView({
       <form action="/connect-an-app" method="get">
         <input name="app" type="hidden" value={assistant.id} />
         <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
-        <Button tone="outlined" type="submit">Reload</Button>
+        <Button tone="outlined" type="submit">Try again</Button>
       </form>
     );
   } else if (!pending.length) {

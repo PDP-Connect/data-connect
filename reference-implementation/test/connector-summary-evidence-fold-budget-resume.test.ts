@@ -790,6 +790,10 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
   await initPostgresStorage(postgresStorageConfig());
   const triggerName = "test_summary_deadline_checkpoint_tail";
   const functionName = "test_summary_deadline_checkpoint_tail_fn";
+  const gateTable = "test_summary_deadline_checkpoint_tail_gate";
+  const startedWriteLockKey = 424_242;
+  const originalNow = Date.now;
+  let fold: ReturnType<typeof foldConnectorSummaryStreamFacts> | undefined;
   try {
     await cleanupPostgres();
     const ids = Array.from(
@@ -802,9 +806,19 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     }
     await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents(ids[0] as string, 1);
+    // The first checkpoint write announces itself with a shared advisory lock
+    // (visible in pg_locks) and then holds until the gate opens. The test
+    // expires the deadline while that write is held, so "one started write,
+    // then expiry" does not depend on how fast this machine runs.
+    await postgresQuery(`CREATE TABLE ${gateTable}(open boolean NOT NULL)`);
+    await postgresQuery(`INSERT INTO ${gateTable} VALUES (false)`);
     await postgresQuery(
       `CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN PERFORM pg_sleep(0.08); RETURN NEW; END;
+         BEGIN
+           PERFORM pg_advisory_xact_lock_shared(${startedWriteLockKey});
+           WHILE NOT (SELECT open FROM ${gateTable}) LOOP PERFORM pg_sleep(0.01); END LOOP;
+           RETURN NEW;
+         END;
        $$`
     );
     await postgresQuery(
@@ -818,14 +832,14 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     assert.equal(result.eventsRead, 1);
     assert.equal(result.incomplete, true, "checkpoint-write expiry remains a resumable incomplete fold");
     assert.equal(result.resumeAfterSeq, 0, "the incomplete participant set retains its minimum durable checkpoint");
-    assert.ok(elapsedMs < 750, "only one already-started 80ms checkpoint write may overshoot the deadline");
     const checkpointWrites = await postgresQuery(
       "SELECT COUNT(*)::int AS count FROM connector_summary_evidence WHERE connector_id = $1 AND stream_facts_event_seq = $2",
       ["c1_pg_budget", targetSeq]
     );
-    assert.ok(
-      Number((checkpointWrites.rows[0] as { count: number }).count) <= 1,
-      "expiry prevents the remaining 24 independent checkpoint writes from starting"
+    assert.equal(
+      Number((checkpointWrites.rows[0] as { count: number }).count),
+      1,
+      "the started write finishes and expiry prevents the remaining 24 independent checkpoint writes from starting"
     );
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);
@@ -837,8 +851,13 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     );
     assert.equal(Number((converged.rows[0] as { count: number }).count), 25);
   } finally {
+    Date.now = originalNow;
+    // A held write would block the drops below, so release it first.
+    await postgresQuery(`UPDATE ${gateTable} SET open = true`).catch(() => undefined);
+    await fold?.catch(() => undefined);
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    await postgresQuery(`DROP TABLE IF EXISTS ${gateTable}`);
     await cleanupPostgres();
     await closePostgresStorage();
   }

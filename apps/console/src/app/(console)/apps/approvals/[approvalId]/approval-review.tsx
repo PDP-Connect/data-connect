@@ -15,6 +15,7 @@ import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import type {
   ApprovalReview as ApprovalReviewData,
   ApprovalReviewJson,
@@ -341,7 +342,7 @@ export function ApprovalReview({
     <div className="rr-g-stack">
       {detail.kind === "owner_device" && !canAllow ? (
         <p role="alert">
-          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no, or reload this page to try again.</StateMark>
+          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no.</StateMark> <TryAgain />
         </p>
       ) : null}
       {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}

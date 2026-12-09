@@ -8,6 +8,7 @@ import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 export function parseHistoryInput(query: Record<string, unknown>): HistoryInput {
   const input: HistoryInput = {
     first: String(query.first ?? ""), last: String(query.last ?? ""), offset: Number(query.offset ?? 0),
+    ...(query.time_zone !== undefined ? { time_zone: String(query.time_zone) } : {}),
     ...(query.connection_id ? { connection_id: String(query.connection_id) } : {}),
     ...(query.before ? { before: String(query.before) } : {}),
     ...(query.days ? { days: Number(query.days) } : {}),

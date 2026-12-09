@@ -1,11 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { humanizeFieldLabel } from "@pdpp/display";
+import { clockLabel, sentenceDayLabel, personDay } from "../../history/day-cut.ts";
+import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { copiedRecords } from "../../lib/sync-cause.ts";
+import { recordCountLabel } from "../../lib/record-count-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -23,6 +26,17 @@ export interface OneSyncModel {
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
   viewerIsRunOwner?: boolean;
 }
+/** The sync's source and clock are separate; a missing source lookup never borrows a sibling's account. */
+export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" | "name" | "connector" | "connection">, offset: number, language: string) {
+  const source = model.currentSource?.presentation ?? sourcePresentationName({
+    id: model.connection ?? "", serviceId: model.connector, service: model.name,
+  });
+  const time = model.at && Number.isFinite(Date.parse(model.at))
+    ? `${sentenceDayLabel(personDay(model.at, offset), offset, language)} at ${clockLabel(model.at, offset)}`
+    : null;
+  return { ...source, time };
+}
+
 export function durationWords(started: string | null, completed: string | null): string | null {
   if (!(started && completed)) { return null; }
   const minutes = Math.max(0,Math.round((Date.parse(completed)-Date.parse(started))/60_000));
@@ -40,6 +54,12 @@ export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
 /** One name per kind of record, the same one the data source's own page uses. */
 export function oneSyncKindNames(sources: HistorySource[], connection: string | null, kinds: string[]): Record<string,string> {
   return Object.fromEntries(kinds.map(kind=>[kind,historyKindName(sources,connection,kind)]));
+}
+
+/** The whole source's stored total while syncing, not progress in this run. */
+export function storedSourceCountSentence(model: OneSyncModel): string | null {
+  const total = model.currentSource?.storedTotal;
+  return model.outcome === "syncing" && total != null ? `${recordCountLabel(total)} in ${model.name}.` : null;
 }
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;

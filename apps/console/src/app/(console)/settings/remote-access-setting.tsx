@@ -17,11 +17,11 @@ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } fr
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
-import { serviceName, wayTitle as ourWayTitle } from "./way-text.ts";
+import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way-text.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -53,7 +53,7 @@ import {
   runAction,
   staleReviewCodes,
 } from "./prepare-remote-access.ts";
-import { wayList } from "./choose-way.ts";
+import { lastingWayToSetUp, wayList } from "./choose-way.ts";
 import { OriginForm, isOriginInput } from "./origin-form.tsx";
 import { type AbandonDeps, confirmAbandon, type SetupStarted, startSetup } from "./setup-attempt.ts";
 import { browserPendingAbandons } from "./pending-abandons.ts";
@@ -164,6 +164,9 @@ function BlockedWay({ title, reason, link }: { title: string; reason?: string; l
     </div>
   );
 }
+
+/** How long the page waits before it runs an unfinished startup check again by itself, on an install that never had an address. */
+const AUTO_CHECK_RETRY_MS = 30_000;
 
 /** Getting a way ready touches the host and sometimes the service's own servers; past this the page stops waiting. */
 const PREPARE_DEADLINE_MS = 60_000;
@@ -614,7 +617,7 @@ export function RemoteAccessSetting({
   const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
-  const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName) : null;
+  const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName, scope) : null;
   const wayLabel = way ? serviceName(way.providerId) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
   const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
@@ -1309,11 +1312,16 @@ export function RemoteAccessSetting({
   const localOnly = !desktopControlsAbsent && !(state.lifecycle?.confinement?.known && state.lifecycle.confinement.value === false);
   const firstAddress = desktopControlsAbsent && state.hasAddressHistory === false && !state.starting && !operation;
   const earlierAddress = state.hasAddressHistory === true;
+  // The server read its records and found no address ever set up. A startup check that did not finish
+  // then has nothing to be about: the page runs it itself and says only Off and the way to turn on.
+  const neverSetUp = state.hasAddressHistory === false && !state.starting && !operation && state.routes.length === 0;
   const addressWarning = recoveryPending
     ? earlierAddress
       ? "Checking addresses from before the restart. An earlier address may still work."
       : "Checking whether remote access can start."
-    : recoveryBlocked
+    : recoveryBlocked && neverSetUp
+      ? null
+      : recoveryBlocked
       ? earlierAddress
         ? "An earlier address may still work. Check remote access before starting another route."
         : recoveryBlockedWords(state.recovery?.blockedBy ?? null)
@@ -1329,11 +1337,22 @@ export function RemoteAccessSetting({
   const recoveryNotice = (
     <>
       {addressWarning && (!permissionsBlocked || possiblyLive) ? <p className="rr-g-text-body text-muted-foreground" role="status">{addressWarning}</p> : null}
-      {!permissionsBlocked && state.recovery?.actions.includes("check") ? (
+      {!permissionsBlocked && !neverSetUp && state.recovery?.actions.includes("check") ? (
         <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>{earlierAddress ? "Check earlier addresses" : "Check remote access"}</Button>
       ) : null}
     </>
   );
+  const autoCheck = Boolean(inventory) && neverSetUp && recoveryBlocked && !permissionsBlocked && state.recovery?.actions.includes("check") === true && !checkingEarlier && !error;
+  // When the last automatic check ran. A check that leaves the startup check unfinished is run again on a
+  // later poll, at most every AUTO_CHECK_RETRY_MS, since the page offers no button for it on such an install.
+  const autoCheckedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!autoCheck) return;
+    const now = Date.now();
+    if (autoCheckedAt.current !== null && now - autoCheckedAt.current < AUTO_CHECK_RETRY_MS) return;
+    autoCheckedAt.current = now;
+    void checkEarlierAddresses();
+  });
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId && wayUsage !== null ? prep.result : null;
@@ -1421,7 +1440,7 @@ export function RemoteAccessSetting({
       ) : passwordMissing ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
       ) : null}
-      {way?.detection ? <p role="status">
+      {way?.detection && state.hasAddressHistory !== false ? <p role="status">
         {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt, dates)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
@@ -1462,6 +1481,9 @@ export function RemoteAccessSetting({
           <div className="grid gap-4">
             {unsupportedPlatform !== null || platformUnknown ? <PlatformNotice platform={unsupportedPlatform} /> : <>
             <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
+            {inventory && assistantReach === "internet" && !recommended && pinned === null ? (
+              <p className="rr-g-text-body" role="status">{stableAddressNeeded(assistantName ?? "Your assistant", lastingWayToSetUp(inventory, capabilities, { blocks, home, assistant: assistantName }))}</p>
+            ) : null}
             {inventory ? <WaysList assistant={assistantName} assistantReach={assistantReach} home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
             <div className="grid gap-4" data-way-action="">
@@ -1574,8 +1596,8 @@ export function RemoteAccessSetting({
           </h3>
           <p className="rr-g-text-body" role="status">
             {cancel === "unconfirmed"
-              ? "Couldn't confirm remote access is off. This address may still work."
-              : "We lost track of the address. It may still be on."}
+              ? "Couldn't confirm remote access is off. This address may still work. Check and turn it off."
+              : "We lost track of the address. It may still be on. Turn it off to be sure."}
           </p>
           {cancel === null && operation.failureCode ? <p className="rr-g-text-body">{publicError(operation.failureCode).message}</p> : null}
           {cancel === null && operation.recovery ? <p className="rr-g-text-body">{publicError(operation.recovery.reason).message}</p> : null}
@@ -1632,6 +1654,9 @@ export function RemoteAccessSetting({
           const unsupportedRefresh = unsupportedOf(route);
           const phase = phaseOf(route);
           const attention = attentionOf(route);
+          // The way the route runs through, from the provider that created it — never the way
+          // the catalog happens to select now.
+          const routeProvider = route.providerId != null ? inventory?.providers.find((item) => item.providerId === route.providerId) : undefined;
           const headline = headlineOf(route);
           const sentence = attention === "cleanup-unconfirmed" ? null : routeSentence(route, headline, dates);
           const now = Date.now();
@@ -1647,42 +1672,38 @@ export function RemoteAccessSetting({
                 )}
               />
               <p>Cleanup: <ValueReading value={route.cleanup.state} /></p>
+              {/* The cleanup advice is for support only: the card's own sentence says what to do. */}
+              {route.cleanup.nextAction ? (
+                <p className="whitespace-pre-wrap break-words">
+                  {`Cleanup advice: ${plain(route.cleanup.nextAction.label)}${route.cleanup.nextAction.supportCode ? ` (support code: ${route.cleanup.nextAction.supportCode})` : ""}`}
+                </p>
+              ) : null}
               <p>
                 Lifecycle: {phase ?? "none"} · route{" "}
                 {route.routeState}
               </p>
               <ConsentFacts facts={knownFacts} providerId={route.providerId} />
               <UnknownFactsCount count={unknownFacts} service={serviceLabel} />
+              {/* What the relay library wrote about the cause is for support only: the card says its own sentence. */}
+              {route.binding.remedy ? (
+                <>
+                  <p>Service advice: {route.binding.remedy.label}</p>
+                  <p className="whitespace-pre-wrap break-words">
+                    {route.binding.remedy.instructions ?? route.binding.remedy.help ?? route.binding.remedy.disclosure.text}
+                  </p>
+                </>
+              ) : null}
             </>
           );
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
-          const extras = (
-            <>
-              {route.binding.remedy ? (
-                <div className="grid gap-2">
-                  <h4 className="pdpp-label">{plain(route.binding.remedy.label)}</h4>
-                  <p className="pdpp-caption whitespace-pre-wrap break-words">
-                    {route.binding.remedy.instructions ?? route.binding.remedy.help ?? route.binding.remedy.disclosure.text}
-                  </p>
-                </div>
-              ) : null}
-              {route.cleanup.nextAction ? (
-                <p className="pdpp-caption whitespace-pre-wrap break-words">
-                  {plain(route.cleanup.nextAction.label)}
-                  {route.cleanup.nextAction.supportCode ? <> (support code: {route.cleanup.nextAction.supportCode})</> : null}
-                </p>
-              ) : null}
-            </>
-          );
           if (headline === "On" && route.cleanup.state !== "confirmed") {
-            // The way the route runs through, from the provider that created it — never the way
-            // the catalog happens to select now.
-            const routeProvider = route.providerId != null ? inventory?.providers.find((item) => item.providerId === route.providerId) : undefined;
-            const onWay = routeProvider
+            const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
+            const onWay = routeProvider && onRow
               ? {
-                  title: plain(wayRow(routeProvider, capabilities, blocks).title),
+                  title: plain(onRow.title),
                   provider: serviceName(routeProvider.providerId),
                   reach: routeProvider.reach,
+                  portNote: onRow.portNote,
                 }
               : null;
             return (
@@ -1696,7 +1717,6 @@ export function RemoteAccessSetting({
                 synthetic={state.evidenceSource === "synthetic"}
                 way={onWay}
               >
-                {extras}
                 <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
@@ -1707,19 +1727,24 @@ export function RemoteAccessSetting({
           }
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });
           const needsOwner = headline === "Needs your action";
+          const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
+          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
+          // The sentence already says to turn it on again: a check of the same address cannot help.
+          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
             <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
               {headline}
             </h3>
             {sentence ? <p className="rr-g-text-body" role="status">{sentence}</p> : null}
-            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel, dates)}</p> : null}
+            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, routeWithWay, serviceLabel, dates)}</p> : null}
             {unsupportedRefresh ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
+            {actionSentence ? <p className="rr-g-text-body text-muted-foreground" role="status">{actionSentence}</p> : null}
+            {headline === "Turning on" && route.cleanup.state !== "unconfirmed" ? <p className="rr-g-text-body text-muted-foreground" role="status">{CHECKING_LINE}</p> : null}
             <p className="pdpp-caption break-words">Your address: {route.origin ?? "Not available yet"}</p>
             {cardProof ? <p className="pdpp-caption">{cardProof}</p> : null}
-            {extras}
             {route.cleanup.state !== "confirmed" || attention ? <div className="flex flex-wrap gap-3">
-              {needsOwner && route.cleanup.state !== "unconfirmed" ? (
+              {turnOnAgainShown ? (
                 <Button tone="filled" disabled={busy} onClick={() => requestStop(route, true)} type="button">
                   {unsupportedRefresh ? "Turn off and on" : "Turn on again"}
                 </Button>
@@ -1741,7 +1766,7 @@ export function RemoteAccessSetting({
                   Review changes
                 </Button>
               ) : null}
-              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention ? (
+              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown ? (
                 <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>

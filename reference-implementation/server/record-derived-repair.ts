@@ -271,7 +271,7 @@ async function repairPostgresStream(
           }
         },
       });
-    });
+    }, undefined, { purpose: "other" });
     await repairHookForTest?.("after-page", repair);
     if (page.done) {
       return (await completeRepair(system, repair)) ? "completed" : "recontended";

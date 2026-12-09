@@ -66,6 +66,21 @@ import { join, resolve } from "node:path"
 export const KEEP_GENERATIONS = 2
 
 /**
+ * Set by a workflow that has already staged AND verified the reference and
+ * Console roots earlier in the same job, on the step whose Tauri
+ * beforeBuildCommand would otherwise stage them a second time. Each ensure
+ * script then reuses the existing stage only when its recorded inputs match
+ * the current tree and its files match the manifest, and fails on any
+ * mismatch rather than build a stage no earlier check has seen. Unset, both
+ * scripts rebuild as before.
+ */
+export const REUSE_STAGED_STACKS_ENV = "PDPP_REUSE_STAGED_STACKS"
+
+export function reuseStagedStacksRequested(env = process.env) {
+  return env[REUSE_STAGED_STACKS_ENV] === "1"
+}
+
+/**
  * PIDs of processes whose current working directory is inside
  * `targetDirectory`, via `/proc/<pid>/cwd`.
  *

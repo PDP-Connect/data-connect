@@ -333,7 +333,7 @@ export interface MountAsAuthorizeContext {
    */
   resolveIssuer: (req: RouteRequest) => string;
   /** Resolves the same trusted public resource base as RS discovery. */
-  resolveTrustedResourceBase?: () => string | null;
+  resolveTrustedResourceBase?: (req?: unknown) => string | null;
   /** Resolves the public base URL from the request and any explicit override. */
   resolvePublicUrl: (req: RouteRequest, explicitBaseUrl: string | null) => string;
   /** Hosted-MCP selection parsers (from hosted-mcp-selection.js). */
@@ -753,7 +753,7 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
-  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.());
+  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
     { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
@@ -1191,7 +1191,7 @@ async function buildPackageAndRedirect(
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
   // Both picker submissions carry resource from the saved OAuth challenge.
-  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.())
+  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req))
     ? withHostedMcpGrantVersion(acc.authorizationDetails)
     : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({

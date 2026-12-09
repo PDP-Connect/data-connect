@@ -1,0 +1,12 @@
+# Files in ask-devices that still break "dup-sentences". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/chat/ask-e2e-provider.ts
+apps/console/src/app/(console)/event-subscriptions/disable-action.ts
+apps/console/src/app/(console)/webhooks/[subscriptionId]/page.tsx
+apps/console/src/app/(console)/webhooks/page.tsx
+apps/console/src/components/ask/ask-thread.tsx
+apps/console/src/components/ask/record-sheet.tsx
+apps/console/src/lib/ask/engine/model-manager.ts
+apps/console/src/lib/ask/harness/agent-loop.ts
+apps/console/src/lib/ask/mcp/console-mcp-handler.ts
+apps/console/src/lib/ask/mcp/owner-rs-client.ts
+apps/console/src/lib/ask/mcp/transport.ts

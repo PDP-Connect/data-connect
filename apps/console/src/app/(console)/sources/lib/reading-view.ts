@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimestampValue } from "@pdpp/display";
+// #1245 owns the display package's index; the role-name type is read from its file until that lands.
+import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -27,7 +29,7 @@ export interface ReadingStream {
   query?: { range_filters?: Record<string, readonly string[] | undefined> };
   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
   schema?: {
-    properties?: Record<string, { contentMediaType?: unknown; format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
+    properties?: Record<string, { type?: unknown; items?: unknown; contentMediaType?: unknown; format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
   };
 }
 
@@ -76,11 +78,12 @@ export interface ReadingEdge {
   bodyMarkdown?: true;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
+  attachments?: readonly DeclaredAttachment[];
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
 
-function fieldWithRole(stream: ReadingStream, role: string): string | undefined {
+function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): string | undefined {
   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
 }
 
@@ -101,6 +104,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const pathField = fieldWithRole(child, "reading-path");
   const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
   const properties = child.schema?.properties ?? {};
+  const attachments = attachmentFields(properties);
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
   const eventTimeField = isEventTime(child.cursor_field) ? child.cursor_field : Object.keys(properties).find(isEventTime);
   const body = child.schema?.properties?.[bodyField];
@@ -108,6 +112,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
+    ...(attachments.length ? { attachments } : {}),
     ...(actorValues ? { actorValues } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
@@ -161,12 +166,6 @@ export function readingParentOf(
     }
   }
   return null;
-}
-
-/** A kind's list name as one thing, for a link back to it: "Your conversations" becomes "conversation". */
-export function singularKind(label: string): string {
-  const plain = label.replace(/^your\s+/i, "").trim().toLowerCase();
-  return /s$/.test(plain) && !/ss$/.test(plain) ? plain.slice(0, -1) : plain;
 }
 
 // Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.
@@ -225,8 +224,10 @@ export function readingEntries(
   const items: ReadingItem[] = [];
   for (const record of records) {
     const raw = record.data[edge.bodyField];
-    const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
-    if (!text.trim()) {
+    const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
+    const hasBody = Boolean(body.trim());
+    const text = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []) ?? "";
+    if (!text) {
       continue;
     }
     const actor = record.data[edge.actorField];
@@ -242,7 +243,7 @@ export function readingEntries(
       const by = readingAuthorOf(edge.actorValues, actor);
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && edge.bodyMarkdown ? { markdown: true as const } : {}) });
     }
   }
   return items;

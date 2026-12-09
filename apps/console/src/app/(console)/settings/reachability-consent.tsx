@@ -12,6 +12,7 @@ import { isKnownFalseCondition } from "./known-false-conditions.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { formatLocalTime, humanizeKey, plain, verbatimValue, type LocalTimeOptions } from "./plain-text.ts";
 import { Button } from "../components/button.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 type Fact = ReturnType<typeof projectFact>;
 type Action = ReturnType<typeof projectAction>;
@@ -202,19 +203,22 @@ export function ApprovalDisclosure({
   consent,
   actionDisclosure,
   shown = [],
+  showStructured = false,
 }: {
   consent: ApprovalConsent;
   actionDisclosure?: unknown;
   shown?: readonly string[];
+  /** An outer fold can hold the structured view even when its sentences were readable. */
+  showStructured?: boolean;
 }) {
   const bound = { disclosure: actionDisclosure, disclosures: consent.disclosures };
   const readable = readDisclosure(bound, consent.scope.providerId);
-  const open = readable.unreadable || readable.sentences.length === 0;
+  const open = showStructured || readable.unreadable || readable.sentences.length === 0;
   return (
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />
       {consent.facts ? <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} /> : null}
-      <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />
+      {consent.disclosures == null ? null : <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />}
     </>
   );
 }
@@ -331,7 +335,7 @@ export function RuntimeRouteConsentCard({
           </label>
         </>
       ) : (
-        <p>These details have expired. Reload to see the new ones.</p>
+        <p>These details have expired. <TryAgain /></p>
       )}
       <Button tone="filled"
         disabled={busy || !valid || approvedDigest !== review.consentFactsDigest}

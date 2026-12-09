@@ -188,14 +188,14 @@ test("the unreachable view follows the existing desktop host signal", async () =
   const selfHosted = await renderDetectedHost(false);
   assert.match(selfHosted, /DataConnect can’t reach its server/);
   assert.match(selfHosted, /http:\/\/rs\.internal/);
-  assert.match(selfHosted, /Check that your server is running, then reload this page\./);
+  assert.match(selfHosted, /Check that your server is running, then try again\./);
 });
 
 test("self-hosted unreachable copy keeps the URL behind Technical details and links to Server checks", async () => {
   const { dom, root, text } = await mount({ desktop: false, launchId: "unused", url: "http://rs.internal" });
   assert.match(text(), /DataConnect can’t reach its server/);
   assert.match(text(), /http:\/\/rs\.internal/);
-  assert.match(text(), /Check that your server is running, then reload this page\./);
+  assert.match(text(), /Check that your server is running, then try again\./);
   assert.match(text(), /Technical details/);
   assert.equal(dom.window.document.querySelector('a[href="/server-checks"]')?.textContent, "Server checks");
   await act(async () => root.unmount());

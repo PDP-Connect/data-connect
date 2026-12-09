@@ -177,7 +177,7 @@ async function runAdmissionBehindHeldWriteGate() {
       await sleep(GATE_HOLD_MS);
     },
     undefined,
-    { phase: "lexical-backfill" }
+    { phase: "lexical-backfill", purpose: "other" }
   );
   await entered;
   const startedAt = Date.now();

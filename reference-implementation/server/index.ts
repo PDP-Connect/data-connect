@@ -211,6 +211,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +244,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -288,6 +289,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
   isTrustedMetadataRequestOrigin,
@@ -418,6 +420,8 @@ import {
   listOwnerVisibleConnectorInstances,
   listPendingApprovals,
   listRegisteredConnectorManifests,
+  type OwnerGapReader,
+  ownerGapReaderFor,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -968,6 +972,12 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /**
+   * The published origins of the routes this server holds right now. A request that
+   * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
+   * Defaults to the injected reachability service's.
+   */
+  publishedOrigins?: () => readonly string[];
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   /** Test seam for detached startup recovery; production uses the retry policy defaults. */
@@ -1800,8 +1810,20 @@ function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
 
-function resolveServerTrustedResourceBase(opts: ServerOpts): () => string | null {
-  return opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
+  return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
+}
+
+// Without a request: the configured (or loopback runtime) address. With one: the address of
+// a route this server holds when the request arrived for it and configuration names only
+// loopback, so a desktop's remote route publishes its own address without a restart.
+function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  return (req) => {
+    const base = configured();
+    return (req ? heldRoutePublicOrigin(req as Parameters<typeof heldRoutePublicOrigin>[0], base) : null) ?? base;
+  };
 }
 
 function resolveTrustedProtectedResourceMetadataUrl(
@@ -4417,7 +4439,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -4758,10 +4780,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -5423,12 +5447,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         resource,
         authorizationDetails,
       }: { clientId: string; resource: string; authorizationDetails: unknown },
-      opts2: { baseUrl: string }
+      opts2: { baseUrl: string },
+      req: ReqLike
     ) => {
       // RFC 8707: the only acceptable `resource` is this server's own MCP resource,
-      // the one its protected-resource metadata publishes. With no trusted address
-      // nothing is acceptable.
-      const trustedBase = trustedResourceBase();
+      // the one its protected-resource metadata publishes to this same request. With no
+      // trusted address nothing is acceptable.
+      const trustedBase = trustedResourceBase(req);
       if (!trustedBase || resource !== trustedMcpResource(trustedBase)) {
         const err = Object.assign(new Error("resource must be this server's hosted MCP protected resource"), {
           code: "invalid_target",
@@ -6067,7 +6092,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // an owner identity.
       const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
       if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
+        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId, { by: "system" });
       }
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
@@ -6103,7 +6128,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation because the connector may need it in order to exit.
         const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
         const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
+          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId, { by: "system" })
           : undefined;
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
@@ -6127,9 +6152,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+      controller.cancelRun = async (runId, requestingOwnerSubjectId, cancelOptions) => {
         if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
-          return originalCancelRun(runId, requestingOwnerSubjectId);
+          return originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
         }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
@@ -6139,7 +6164,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {
@@ -6347,6 +6372,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
     resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
@@ -6368,11 +6394,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly scope: PersonScope }) =>
+    getConnectorDetail: (id: string, options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader }) =>
       getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (
       routeId: string,
-      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
     ) => getConnectorSummaryForRoute(routeId, controller, options),
     getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
@@ -6411,7 +6437,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         limit: number;
         profile?: ConnectorSummaryPageProfile;
         sourcesVisibility?: boolean;
-      }
+      },
+      ownerGaps?: OwnerGapReader
     ) => {
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
@@ -6426,6 +6453,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           scope,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
         return envelope;
       }
@@ -6468,6 +6496,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           scope,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
       }
       const { inventory, ...envelope } = summaryPage;
@@ -7526,6 +7555,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   // The service challenge arrives with the public Host, which the host check
   // below does not know, so it is registered first and gates on the owner's
   // approval itself. Only a host row that answers on this listener supplies a verifier.
@@ -7541,6 +7571,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -7554,8 +7585,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.referenceRevision === null ? {} : { referenceRevision: opts.referenceRevision }),
   });
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
-  const requireTrustedResource = (): string => {
-    const trustedBase = trustedResourceBase();
+  const requireTrustedResource = (req?: unknown): string => {
+    const trustedBase = trustedResourceBase(req);
     if (!trustedBase) {
       throw resourceUnconfiguredError();
     }
@@ -7649,7 +7680,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
-      trustedResourceBase(),
+      trustedResourceBase(req),
       trustedMetadataHosts
     );
     if (metadataUrl) {
@@ -9026,6 +9057,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -9877,7 +9909,12 @@ async function startServerOwned(
   }, pairwiseBindingLogHooks(logger));
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
+  // The authorization server starts before the reachability service does; both servers read
+  // the held routes through this one accessor once the service exists.
+  let reachability: StartedReachability | undefined = opts.reachability;
+  const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
   const asApp = buildAsApp({
+    publishedOrigins,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -10057,7 +10094,7 @@ async function startServerOwned(
   logger.info({ port: asPort, url: `http://${bindUrlHost}:${asPort}` }, "authorization server listening");
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured AS public origin", configuredAsPublicUrl, asPort);
 
-  const reachability = opts.reachability ?? await startHostReachability({
+  reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
     profile: opts.reachabilityProfile,
@@ -10096,6 +10133,7 @@ async function startServerOwned(
     .catch(() => logger.warn("reachability restart reconcile failed"));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    publishedOrigins,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,
@@ -11181,6 +11219,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11320,6 +11359,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

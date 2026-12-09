@@ -17,7 +17,7 @@ let verification: () => Promise<void> = async () => undefined;
 const modules = Promise.all([import("./server-unreachable.tsx"), import("../lib/owner-token.ts"), import("../explore/page.tsx")]);
 const STARTING = /Starting up/;
 const WARMING = /The data service is warming up\./;
-const RELOAD = /<button[^>]*>Reload</;
+const RELOAD = /<button[^>]*>Try again</;
 const UNREACHABLE = /can’t reach its server/;
 const POLLER = /data-poller="true"/;
 

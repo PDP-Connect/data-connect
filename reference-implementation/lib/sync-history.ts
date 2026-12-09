@@ -86,7 +86,7 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }
   values.push(personId);
-  const day = historyDaySql(time, backend, input.offset);
+  const day = historyDaySql(time, backend, input.offset, input.time_zone);
   const rows = await historyRows<Record<string, unknown>>(`WITH bucketed AS (
     SELECT *, ${day} AS day, ROW_NUMBER() OVER (PARTITION BY ${day}, connector_instance_id
       ORDER BY CASE WHEN ${ran} THEN 0 ELSE 1 END, ${time} DESC, id DESC) AS latest

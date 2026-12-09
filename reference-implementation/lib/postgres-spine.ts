@@ -36,6 +36,7 @@ import {
   projectAppAccess,
 } from "./app-access.ts";
 import { readAppReadingProjection } from "./app-history.ts";
+import { findSavingResumeTry } from "./saving-resume-try.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   NULL::text AS last_read_at,
@@ -344,6 +345,8 @@ export interface Summary {
   readonly event_count: number;
   readonly failure: FailureSummary | null;
   readonly first_at: string | null;
+  /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
+  readonly saving_resume_try?: number;
   readonly grant_id: string | null;
   readonly grant_package_id?: string | null;
   readonly id?: string;
@@ -1030,6 +1033,7 @@ function assembleSummaryObject(
   const { failureEvent, first, hasRunStarted, kinds, last, needsInput } = eventFields;
   const { connector, source } = sourceProjection;
   const { connectionId, browserSurfaceFields } = browserSurfaceProjection;
+  const savingResumeTry = findSavingResumeTry(events);
   let failure: FailureSummary | null = null;
   if (failureEvent) {
     const failureData = asObject(failureEvent.data);
@@ -1065,6 +1069,7 @@ function assembleSummaryObject(
     status,
     trace_id: last?.trace_id || null,
     ...browserSurfaceFields,
+    ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
   };
 }
 

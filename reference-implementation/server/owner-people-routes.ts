@@ -363,10 +363,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			listPeopleInvites(),
 			readOidcConfig("active"),
 		]);
-		const providerSubjects = new Set(
-			activeProvider ? await listActiveOidcSubjects(activeProvider.revision) : [],
-		);
-		const actor = people.find((person) => person.subjectId === subject);
+		const providerContacts = activeProvider
+			? await listActiveOidcSubjects(activeProvider.revision)
+			: new Map<string, string | null>();
+		const actor = people.find((person) => person.subjectId === adminSubject(req));
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
@@ -376,14 +376,16 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
 			name: person.name,
 			signInName: person.signInName,
+			// The service's email (else username): the line under the name for a person who signs in through it.
+			signInContact: providerContacts.get(person.subjectId) ?? null,
 			signInMethod: [
 				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
-				providerSubjects.has(person.subjectId) ? activeProvider?.label ?? null : null,
+				providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
-			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+			storageBytes: totals.get(person.subjectId) ?? null,
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
@@ -393,6 +395,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
 					name: person.name,
 					signInName: person.signInName,
+					signInContact: person.signInContact,
 					signInMethod: person.signInMethod,
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
@@ -439,6 +442,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}${status}</h2>
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
+					${person.signInContact ? `<dt>${person.signInContact.includes("@") ? "Email" : "Username"}</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
 					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>

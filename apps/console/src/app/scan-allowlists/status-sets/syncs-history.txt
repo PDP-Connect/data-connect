@@ -1,0 +1,9 @@
+# Files in syncs-history that still break "status-sets". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/syncs/[runId]/load-one-sync.ts
+apps/console/src/app/(console)/syncs/[runId]/run-detail-labels.ts
+apps/console/src/app/(console)/syncs/[runId]/run-terminal-status.ts
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-state.ts
+apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx
+apps/console/src/app/(console)/syncs/current-runs.ts
+apps/console/src/app/(console)/syncs/source-technical-overview.tsx
+apps/console/src/app/(console)/syncs/syncs-model.ts
