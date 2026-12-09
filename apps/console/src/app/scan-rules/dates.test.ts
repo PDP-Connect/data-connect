@@ -46,3 +46,26 @@ test("source: dates flags a second writer and misleading fallback wording, not t
   assert.ok(rule.violations('"Time not known"', technical).length);
   assert.ok(rule.violations("at.toLocaleDateString(lang)", technical).length);
 });
+
+test("source: dates catches a stored date converted on its way to a date writer", () => {
+  const file = "apps/console/src/app/(console)/sources/[connector]/source-dates.ts";
+  // The source-page label currently passes the result of new Date(value) to personDate.
+  const body = `
+    import { personDate, type PersonZone } from "../../history/day-cut.ts";
+    function sourceDateLabel(value: string, zone: PersonZone, language: string, now: number) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "date unavailable";
+      return personDate(date.getTime(), zone, language, now);
+    }
+  `;
+  assert.deepEqual(rule.violations(body, file), ["line 6: stored date parsed before the date writer"]);
+  assert.deepEqual(rule.violations(body.replace("personDate(date.getTime()", "personDate(value"), file), []);
+
+  const importWriter = 'import { personDateTime as words } from "@pdpp/display/date-words";';
+  assert.ok(rule.violations(importWriter + ' words(Date.parse(record.at), zone, language, now);', file).length);
+  assert.ok(rule.violations(importWriter + ' words(new Date(record.at).toISOString(), zone, language, now);', file).length);
+  assert.deepEqual(rule.violations(importWriter + ' words(record.at, zone, language, Date.parse(reference));', file), []);
+  assert.deepEqual(rule.violations(importWriter + ' function row(words: Function) { words(Date.parse(record.at)); }', file), []);
+  const unrelated = 'function personDate(value: number) { return value; } personDate(Date.parse(key));';
+  assert.deepEqual(rule.violations(unrelated, file), []);
+});
