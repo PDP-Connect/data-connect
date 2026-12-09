@@ -260,10 +260,10 @@ test("a secret step takes a password field and answers secret; a blocked one say
   const answers = await answered(route, async ({ type, press, text, container }) => {
     assert.match(text(), /password store/u);
     assert.equal(container.querySelector("input")?.getAttribute("type"), "password");
-    await type(/Agent token/u, "tok_123");
+    await type(/Agent token/u, "x");
     await press("Save");
   });
-  assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, secret: "tok_123" }]);
+  assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, secret: "x" }]);
 });
 
 test("a choice step answers the chosen value", async () => {

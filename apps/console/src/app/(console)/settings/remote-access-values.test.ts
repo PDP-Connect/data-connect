@@ -142,7 +142,7 @@ async function walk(action: (typeof ACTIONS)[number]): Promise<Seen[]> {
       const open = current.step;
       if (open && open.kind !== "wait" && !answered.has(open.id)) {
         answered.add(open.id);
-        const given = open.kind === "value" ? { value: "my.example.test" } : open.kind === "secret" ? { secret: "tok_123" } : { approve: true };
+        const given = open.kind === "value" ? { value: "my.example.test" } : open.kind === "secret" ? { secret: "x" } : { approve: true };
         await route.answer({ stepId: open.id, stepRevision: open.revision, generation: open.generation, ...given }).catch(() => undefined);
         changedAt = Date.now();
       }
