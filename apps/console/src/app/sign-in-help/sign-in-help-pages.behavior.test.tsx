@@ -39,13 +39,19 @@ interface World {
 async function openLink(world: World, link: string, origin: string, browserCookie: string) {
   const dom = new JSDOM('<div id="root"></div>', { url: `${origin}/sign-in-help${new URL(link).hash}` });
   const serverFetch = globalThis.fetch;
+  const inflight: Promise<Response>[] = [];
   const globals = { window: dom.window, self: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals, {
-    fetch: (path: string, init: RequestInit) => serverFetch(new URL(path, world.asUrl), {
-      ...init,
-      headers: { ...(init.headers as Record<string, string>), Origin: origin, ...(browserCookie ? { Cookie: browserCookie } : {}) },
-    }),
+    // Each answer is read in full before the page gets it, so awaiting `inflight` means the page has its answer.
+    fetch: (path: string, init: RequestInit) => {
+      const answer = serverFetch(new URL(path, world.asUrl), {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), Origin: origin, ...(browserCookie ? { Cookie: browserCookie } : {}) },
+      }).then(async (response) => new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers }));
+      inflight.push(answer);
+      return answer;
+    },
   });
   const container = dom.window.document.querySelector<HTMLElement>("#root");
   assert.ok(container);
@@ -53,9 +59,15 @@ async function openLink(world: World, link: string, origin: string, browserCooki
   try {
     const { SignInHelpFlow } = await import("./sign-in-help-flow.tsx");
     await act(async () => root.render(<SignInHelpFlow />));
-    for (let turn = 0; turn < 50 && container.textContent?.includes("Checking your link"); turn += 1) {
-      await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    // The page's own signal: its "Checking your link…" status stays until the server's answer is drawn.
+    const checking = () => container.querySelector('[role="status"]')?.textContent === "Checking your link…";
+    for (let round = 0; round < 20 && checking(); round += 1) {
+      await act(async () => {
+        await Promise.allSettled(inflight);
+        await new Promise((resolve) => setImmediate(resolve));
+      });
     }
+    assert.equal(checking(), false, "the page finished checking the link");
     return {
       text: container.textContent ?? "",
       actions: [...container.querySelectorAll("a, button")].map((action) => ({
