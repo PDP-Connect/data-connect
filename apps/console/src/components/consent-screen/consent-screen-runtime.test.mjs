@@ -1171,18 +1171,22 @@ function pickerRegressionModel() {
  const m=buildConsentDemoModel("one");
  m.retention="This app did not say how long it keeps your data.";
  m.sources[0].streams[0].fields.push({name:"id",label:"Optional id",required:false});
- m.sources[0].streams.push({...m.sources[0].streams[0],name:"backup_inventory",id:"hidden",selected:true});
+ m.sources[0].streams.push({...m.sources[0].streams[0],name:"backup_inventory",id:"hidden",selected:false,inventoryOnly:true,label:"Backup inventory"});
  return m;
 }
 function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>({ok:true,redirectUrl:""})) {
  return render(createElement(ConsentScreen,{model:m,openKinds:true,acceptAction,rejectAction:async()=>({ok:false,message:"This request has expired."})}));
 }
-test("B2 hidden record types cannot be selected or submitted",async()=>{
+test("B2 a technical record type is folded away, unchosen until its source is ticked, then sent with it",async()=>{
  let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:true,redirectUrl:""}});
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
+ assert.equal(v.getAllByRole("checkbox",{name:/Your saved tracks/}).length,1);
+ const fold=v.getByText("1 technical list",{selector:"summary"}).closest("details");
+ assert.equal(fold.open,false);
+ assert.ok(within(fold).getByText("Backup inventory"));
  fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
- assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
+ assert.ok(sent.sources[0].streamNames.includes("backup_inventory"));
 });
 test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
