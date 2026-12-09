@@ -22,6 +22,7 @@ import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -31,13 +32,6 @@ interface Backend {
 }
 
 type JsonObject = Record<string, unknown>;
-
-interface TestServer {
-  asPort: number;
-  asServer: import("node:http").Server;
-  rsPort: number;
-  rsServer: import("node:http").Server;
-}
 
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_ID = "source_grant_search_owner";
@@ -107,17 +101,6 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<{ body
   return { body, status: response.status, text };
 }
 
-async function closeServer(server: TestServer | null): Promise<void> {
-  if (!server) {
-    return;
-  }
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
-}
 
 async function approveClientGrant(asUrl: string, sourceId: string, resources: string[] | null): Promise<string> {
   const initiated = await fetchJson(`${asUrl}/oauth/par`, {
@@ -194,7 +177,7 @@ async function runScenario(backend: Backend): Promise<Observed> {
       rsPort: 0,
       semanticRetrievalSupported: true,
       startClientEventDeliveryWorker: false,
-    })) as TestServer;
+    });
 
     await registerConnector(runtimeManifest(connectorKeyA, sourceA));
     await registerConnector(runtimeManifest(connectorKeyB, sourceB));
@@ -249,10 +232,13 @@ async function runScenario(backend: Backend): Promise<Observed> {
     const onlyN1 = await search(await approveClientGrant(asUrl, sourceA, ["n1"]));
     return { connectorKeyA, instanceA, onlyN1, whole };
   } finally {
-    await closeServer(server);
-    configureNativeManifest(null);
-    await closePostgresStorage();
-    closeDb();
+    try {
+      if (server) await closeTestServer(server);
+    } finally {
+      configureNativeManifest(null);
+      await closePostgresStorage();
+      closeDb();
+    }
   }
 }
 
