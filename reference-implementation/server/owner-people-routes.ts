@@ -434,7 +434,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
+			// Someone the rule let in with no name from the service keeps the person words they joined with ("New person")
+			// until the service sends one; nobody else with no chosen name changes.
+			name: personDisplayName(person) ?? (joins.has(person.subjectId) ? person.name : UNNAMED_ACCOUNT_LABEL),
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			// A link waiting for its next sign-in still shows it; the sign-in method line marks the wait.
