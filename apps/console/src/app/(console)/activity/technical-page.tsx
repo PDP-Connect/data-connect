@@ -266,12 +266,12 @@ function TracesDesktopTable({ clock, traces, params }: { clock: ActivityClock; t
               </TableCell>
               <TableCell>
                 <details>
-                  <summary className="cursor-pointer">Technical event data</summary>
+                  <summary className="cursor-pointer whitespace-nowrap">Technical event data</summary>
                   <TypedSm>{enumReading(trace.status).text}<UnknownValueCode value={trace.status} /> · {traceKindLabel(trace.kinds)} · {formatCount(trace.event_count, clock.language)} events</TypedSm>
                   {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
                 </details>
-                <Link className="hidden xl:inline-block" href={peekHref} scroll={false}>Peek</Link>
+                <Link className="hidden whitespace-nowrap xl:inline-block" href={peekHref} scroll={false}>Peek</Link>
               </TableCell>
             </TableRow>
           );

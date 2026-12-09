@@ -62,7 +62,7 @@ const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
+const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? kindOf\(rep\.stream, rep\.connectionId\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows

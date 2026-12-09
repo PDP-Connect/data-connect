@@ -39,6 +39,7 @@
 import { redirect } from "next/navigation";
 import type { ComponentProps, ReactElement } from "react";
 import { readKindTotal } from "./explore-kind-total.ts";
+import { declaredKindLabels } from "./explore-presentation.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
@@ -53,6 +54,7 @@ import { getAsInternalUrl, getRsInternalUrl, ReferenceServerUnreachableError, wi
 import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
+import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
 import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
@@ -203,8 +205,16 @@ export default async function RecordsExplorerPage({
     // the empty shell consistent with the search route. It asks the owner
     // sign-in service, so it sits inside the outage handling below.
     await verifyDashboardSession();
-    const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
+    const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
     const manifests = await listConnectorManifests();
+    // Each account carries the manifest's own words for its kinds, so every surface names a kind the same way.
+    const data = {
+      ...assembled,
+      connections: assembled.connections.map((connection) => ({
+        ...connection,
+        streamLabels: declaredKindLabels(findManifestForConnectorId(manifests, connection.connectorId)?.streams),
+      })),
+    };
     const connectorIcons = await buildConnectorIconMap(manifests, []);
     // One kind of one data source, nothing else narrowing: say how many records that kind holds.
     // The count is the stream's own (the read the kind's page uses); anything else has no true total here.
