@@ -30,7 +30,7 @@ export function StorageFigures({ storage }: { storage: PeopleStorageModel }) {
         ))}
       </RowGroup>
       {storage.people.length > 1 ? (
-        <p className="pdpp-caption text-muted-foreground" data-note="shared-storage">
+        <p className="text-muted-foreground" data-note="shared-storage">
           {SHARED_STORAGE_LINE}
         </p>
       ) : null}
