@@ -187,7 +187,13 @@ test("a run of date-fallback rows opens to every record in it, and a single sour
   assert.doesNotMatch(mixed, /me@example\.com/);
   // With two accounts of the source the caller says so, and the account sits beside the plain name.
   const two = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", account: "ChatGPT · me@example.com", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
-  assert.match(two, /ChatGPT · me@example\.com/);
+  assert.match(two, /ChatGPT · me@(<wbr\/>)?example\.(<wbr\/>)?com/);
+  // A second line that ends in the source's name wraps at the name's punctuation instead of being cut; the name stays whole to read.
+  assert.match(two, /me@<wbr\/>example\.<wbr\/>com/);
+  assert.doesNotMatch(two, /data-second="one"/);
+  // Record text after the name keeps the one cut line.
+  const withBody = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", account: "ChatGPT · me@example.com", detail: "A long preview of the message", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
+  assert.match(withBody, /data-second="one"/);
 });
 
 test("a run never crosses a day: each local day groups on its own, and Home counts records, not rows", async () => {
