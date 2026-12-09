@@ -4560,7 +4560,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
         WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
     }
-    await migratePostgresRenamedConnectorIds(client, { log });
+    await migratePostgresRenamedConnectorIds(scope, client, { log });
     await migratePostgresLocalDeviceConnectorInstances(scope, client, { log });
     await migratePostgresRunHistoryDeviceRunProvenance(scope, client, { log });
     // After the rename/rebuild migrations and the scheduler_managed repairs
@@ -8690,6 +8690,7 @@ async function coalesceExactPostgresLocalDeviceBindingDuplicates(
  * the receipt `blocked`, never `complete`, so the next boot tries again.
  */
 async function migratePostgresRenamedConnectorIds(
+  scope: SystemScope,
   client: PoolClient,
   { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
 ): Promise<void> {
@@ -8703,7 +8704,7 @@ async function migratePostgresRenamedConnectorIds(
   }
   let result: ConnectorIdRenameResult;
   try {
-    result = await migrateRenamedConnectorIdsPostgres(client);
+    result = await migrateRenamedConnectorIdsPostgres(scope, client);
   } catch (err) {
     try {
       await blockPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {

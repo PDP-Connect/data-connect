@@ -7223,7 +7223,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
     DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
     DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;`);
-  const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
+  const connectorIdRename = migrateRenamedConnectorIdsSqlite(scope, raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {
     console.warn(`[db] ${connectorIdRenameSummary}`);

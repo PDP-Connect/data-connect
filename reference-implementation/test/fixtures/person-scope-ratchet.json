@@ -593,8 +593,6 @@
     "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 5,
     "server/auth.ts#updateLastPolled": 2,
     "server/connector-id-rename-migration.ts#collisionWrites": 2,
-    "server/connector-id-rename-migration.ts#migrateRenamedConnectorIdsPostgres": 1,
-    "server/connector-id-rename-migration.ts#migrateRenamedConnectorIdsSqlite.raw.transaction(callback)": 1,
     "server/connector-id-rename-migration.ts#renamePlaceholderLabelSql": 1,
     "server/connector-install/activation-authority.ts#publishConnectorActivation.getDb()\n      .transaction(callback)": 2,
     "server/connector-install/activation-authority.ts#publishConnectorActivation.withPostgresTransaction(callback)": 2,

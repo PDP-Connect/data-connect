@@ -18,6 +18,8 @@ import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.t
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const RENAME_SCOPE = systemScope("test connector identifier migrations");
+
 const purge = {
   deleteRecordRejectionsPostgres: async () => 0,
   deleteRecordRejectionsSqlite: () => 0,
@@ -50,7 +52,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
             await run(async sql => (await postgresQuery(sql)).rows, async () => {
               const client = await getPostgresPool().connect();
               try {
-                return await migrateRenamedConnectorIdsPostgres(client);
+                return await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client);
               } finally {
                 client.release();
               }
@@ -71,7 +73,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
             if (sql.startsWith("SELECT")) return db.prepare(sql).all() as Record<string, unknown>[];
             db.exec(sql);
             return [];
-          }, async () => migrateRenamedConnectorIdsSqlite(db), async () => {
+          }, async () => migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db), async () => {
             closeDb();
             db = initDb(path);
           });
