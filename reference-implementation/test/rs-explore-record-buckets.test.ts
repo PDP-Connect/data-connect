@@ -20,6 +20,10 @@ import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 // The install's one owner: what the explore reads see on an install with one person.
 const INSTALL_OWNER = personScopeFromOwnerToken({});
@@ -147,6 +151,8 @@ test("bucket visibility matches the original predicate for every source case", a
     }
     insertRecord.run("device", "declared", "offset", new Date("2026-01-02T20:00:00-05:00").toISOString(), "", 0);
     insertRecord.run("device", "declared", "deleted", "2026-01-02T02:00:00.000Z", "", 1);
+    // These rows declare no event time; they are placed at their first copy, as rows copied today are.
+    db.prepare("UPDATE records SET first_copied_at = emitted_at").run();
     const old = db.prepare(`SELECT count(*) AS n FROM records WHERE deleted = 0 AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
@@ -187,6 +193,7 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
     await postgresQuery(`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, deleted)
       VALUES ('registered', 'device', 'declared', 'offset', 'offset', '{}'::jsonb, $1, '', FALSE),
       ('registered', 'device', 'declared', 'deleted', 'deleted', '{}'::jsonb, $1, '', TRUE)`, [new Date("2026-01-02T20:00:00-05:00").toISOString()]);
+    await postgresQuery("UPDATE records SET first_copied_at = emitted_at");
     const old = await postgresQuery<{ n: string }>(`SELECT count(*) AS n FROM records WHERE deleted = FALSE AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'

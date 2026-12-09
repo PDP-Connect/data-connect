@@ -14,6 +14,8 @@ import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
 export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
+/** Shown once at the top of Explore after the loader restarted it because the page position no longer applied. */
+export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;

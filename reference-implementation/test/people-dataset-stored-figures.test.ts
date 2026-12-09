@@ -145,6 +145,32 @@ eachBackend("one refresh job runs per person, and the page says so while it runs
   assert.equal(done.counts.record_count, 4);
 });
 
+eachBackend("the owner's summary reconcile joins the running refresh job instead of running a second pass", async () => {
+  await seedRecords();
+  await forget();
+  const person = reads();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = person.refreshStoredFigures({ beforePublish: () => gate });
+  let settled = false;
+  const reconcile = person.reconcileDirtyDatasetSummaryRecordTimeBounds({} as never, {} as never).then((result) => {
+    settled = true;
+    return result;
+  });
+  // A pass of its own would finish while the first is held; yielding to the event loop (no timer) lets it.
+  for (let turn = 0; turn < 50; turn += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(settled, false, "the reconcile waits for the running job");
+  release();
+  await first;
+  const result = await reconcile;
+  assert.equal(settled, true);
+  assert.equal(result.residual, 0);
+});
+
 eachBackend("a person whose records predate any stored figure is brought up to date, history and all", async () => {
   await seedRecords();
   await forget();
@@ -214,7 +240,8 @@ eachBackend("a save that lands during a refresh is not written over by the older
   await exec("UPDATE retained_size_stream SET dirty = 1");
   let calls = 0;
   await reconcilePersonalRetainedSize(ownerScope(OWNER), {
-    beforePublish: async () => {
+    beforePublish: async ({ kind }) => {
+      if (kind !== "stream") return;
       calls += 1;
       await save("m2", "messages", "two", "2026-01-02T00:00:00.000Z");
     },
