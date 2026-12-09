@@ -369,10 +369,21 @@ test("the source page of a stop that needs an update holds the update control, o
   const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
   const withStop = { ...model, source: { ...model.source, last_run: failed } };
   const updateDemo = { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" };
-  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo, updateReady: true }));
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo, updateReady: true, viewerCanUpdateConnectors: true }));
   assert.match(html, /can&#x27;t read it yet|can't read it yet/);
   assert.equal([...html.matchAll(/<button[^>]*aria-label="Update [^"]*"[^>]*>Update<\/button>/g)].length, 1, "one Update control that runs the update");
   assert.doesNotMatch(html, /<a\b[^>]*>Update<\/a>/, "no second Update that only links");
+});
+
+// Risk: the source page said nothing of a ready update to a member, while Home and the list offered them Update (Dot, #1479).
+test("the source page of a stop that needs an update asks a member to get an admin, with no Update control", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
+  const withStop = { ...model, source: { ...model.source, last_run: failed } };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateReady: true, viewerCanUpdateConnectors: false }));
+  assert.match(html, /Ask an admin to update it\./);
+  assert.doesNotMatch(html, />Update<\/(button|a)>/, "no Update a member cannot use");
 });
 
 // The server's admission answer decides whether a manual start exists; the stop's preferred step is only a suggestion.

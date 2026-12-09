@@ -1194,6 +1194,22 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(data.needs.length, 1);
 });
 
+// Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
+test("a stop only an update fixes is under Needs you with Update for an admin, and asks a member to get an admin", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (viewerCanUpdateConnectors: boolean) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, viewerCanUpdateConnectors, language: "en-US" });
+  const admin = home(true).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  const member = home(false);
+  assert.equal(member.needs.find((need) => need.name === "Steam"), undefined, "not under Needs you for a member");
+  assert.match(JSON.stringify(member.dataSources), /Ask an admin to update it\./);
+  assert.doesNotMatch(JSON.stringify(member), /"actionLabel":"Update"/);
+});
+
 test("a source that is only waiting for a sync has no next-step line", () => {
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Amazon")] } })), language: "en-US" });
   assert.equal(data.needs[0]?.syncNote, null);

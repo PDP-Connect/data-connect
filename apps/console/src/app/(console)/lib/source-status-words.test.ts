@@ -1566,7 +1566,7 @@ const UPDATE_STOPS = [
 
 test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
   for (const [hint, head] of UPDATE_STOPS) {
-    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
     assert.equal(answer.sentence.text, head, hint);
     assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
     assert.equal(answer.needsYou, true, hint);
@@ -1599,17 +1599,30 @@ test("someone who may not update sees the ask line and no Update button, and the
   for (const [hint, head] of UPDATE_STOPS) {
     const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
     assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
-    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
+    assert.equal(answer.sentence.text.endsWith("Ask an admin to update it."), true, "the design lead's ruling 13");
     assert.equal(answer.action, null, hint);
     assert.equal(answer.needsYou, false, hint);
   }
 });
 
+// Risk: a page that leaves out who is reading offered Update to a member, whose press the server refuses (Dot, #1479).
+test("a page that does not say whether the reader may update offers no Update: the permission is never assumed", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    assert.equal(answer.action, null, hint);
+    assert.equal(answer.needsYou, false, hint);
+    assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+  }
+});
+
 test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
   const stopped = stoppedWithHint("update_selector");
-  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
+  const row = (updateReadyFor?: (id: string) => boolean | undefined, viewerCanUpdateConnectors = true) => toSourcesView([stopped], { now: NOW, updateReadyFor, viewerCanUpdateConnectors })[0]!.statusWords;
   assert.equal(row(() => true).needsYou, true);
   assert.equal(row(() => true).action?.label, "Update");
+  assert.equal(row(() => true, false).needsYou, false, "a member is not asked to do what only an admin can");
+  assert.equal(row(() => true, false).action, null, "a member gets no Update");
+  assert.match(row(() => true, false).words, /Ask an admin to update it\.$/);
   assert.equal(row(() => false).needsYou, false);
   assert.equal(row().needsYou, false);
   assert.equal(stopNeedsUpdate(stopped), true);
