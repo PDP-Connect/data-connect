@@ -176,6 +176,7 @@
     "server/owner-session.ts#createOwnerSessionController.revokeSessionByPublicId": 1,
     "server/pairwise-as-context.ts#readPairwiseAsInstanceAuthority": 1,
     "server/pairwise-as-context.ts#recordPairwiseAsInstanceAuthority": 1,
+    "server/people-storage.ts#personStoredBytes": 1,
     "server/postgres-storage.ts#makeDefaultAccountConnectorInstanceId": 1,
     "server/provider-auth/generic-dispatch.ts#createGenericProviderAuthDispatch.storeTokens": 1,
     "server/read-authority.ts#activePerson": 1,
