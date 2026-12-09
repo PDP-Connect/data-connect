@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { approvalCopies, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -1713,4 +1714,12 @@ test("a review says its end date in the person's time zone once the browser know
     if (savedZone === undefined) delete process.env.TZ;
     else process.env.TZ = savedZone;
   }
+});
+
+test("the rendered consent picker uses the shared order before its decision controls", () => {
+  const view = pickerRegressionView(buildConsentDemoModel("one"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
+  assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
+  assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
 });

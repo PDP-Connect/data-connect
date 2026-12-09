@@ -15,6 +15,15 @@ export const approvalLabels = {
   technical: "Technical details",
 };
 
+export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;
+
+export type ApprovalSection = (typeof APPROVAL_SECTION_ORDER)[number];
+
+/** Assemble visible sections without changing their contents or decision controls. */
+export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
+  return APPROVAL_SECTION_ORDER.map(section => sections[section]);
+}
+
 /** One line on every request whose app is not verified (R15). */
 export const unverifiedAppWarning = "Approve only if you started this yourself a moment ago.";
 
@@ -69,13 +78,13 @@ function accountText(value: string | null | undefined, id: string): string {
   return hasIdentifier ? "" : text;
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
+export function statedConnectionAccount(account: ConnectionAccount): string {
   const identity = accountText(account.accountIdentity, account.id);
   if (identity) return identity;
 
   const saved = accountText(account.displayName, account.id);
   if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
-    const prefix = saved.match(/^(.+?)\s*-\s*(.*)$/u);
+    const prefix = saved.match(/^(.+?)\s*(?:·|-)\s*(.*)$/u);
     if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
       const accountName = accountText(prefix[2], account.id);
       if (accountName) return accountName;
@@ -84,6 +93,12 @@ function preferredAccountLabel(account: ConnectionAccount): string {
     }
   }
 
+  return "";
+}
+
+function preferredAccountLabel(account: ConnectionAccount): string {
+  const stated = statedConnectionAccount(account);
+  if (stated) return stated;
   const date = accountTime(account.addedAt);
   return date === null ? "" : `added ${addedDateFormat.format(date)}`;
 }
@@ -199,7 +214,8 @@ export function approvalReturnTo(host: string | null | undefined, unreadable = f
     return "Could not check where the app sends you back.";
   }
   if (!host) return "";
-  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iu.test(host) ? "It runs on this computer." : `After you approve, you go back to ${host}.`;
+  // A return address says where the browser goes next, not where the app runs.
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iu.test(host) ? "After you approve, you come back to this computer." : `After you approve, you go back to ${host}.`;
 }
 
 const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {

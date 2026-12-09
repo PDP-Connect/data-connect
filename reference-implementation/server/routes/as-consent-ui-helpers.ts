@@ -46,6 +46,7 @@ import {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "@pdpp/display";
+import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
 import {
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
@@ -2629,11 +2630,12 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderConsentKinds(sources, ui),
-    renderBatchDuration(cards, review.expires_at, sources, ui),
-    renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration: renderBatchDuration(cards, review.expires_at, sources, ui),
+      after: renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      read: renderConsentKinds(sources, ui),
+    }),
     renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
@@ -2781,15 +2783,15 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    sourceSelection,
-    renderConsentKinds(sources, ui, Boolean(sourceFormId)),
-    duration,
-    renderAfterYouAllow(copies),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration,
+      after: renderAfterYouAllow(copies),
+      read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
+    }),
     actions,
     sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
+      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
       : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -2803,6 +2805,14 @@ function renderBatchConsentHtml(
     consoleStyle: true,
     providerName,
     title,
+  });
+}
+
+function sourcesWithoutIndex(sources: ConsentSummarySource[]): ConsentSummarySource[] {
+  return sources.map(source => {
+    const copy = { ...source };
+    delete copy.index;
+    return copy;
   });
 }
 
@@ -2880,10 +2890,12 @@ export function renderHostedMcpDecisionReview(
   return ui.renderHostedDocument({
     body: [
       renderConsentIntro(client, title, ui),
-      renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
-      renderConsentKinds(sources, ui),
-      renderApprovalDuration(duration, ui),
-      renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
+      ...approvalSections({
+        identity: renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
+        duration: renderApprovalDuration(duration, ui),
+        after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
+        read: renderConsentKinds(sources, ui),
+      }),
       renderConsentActionPair(actions),
     ].join("\n"),
     consoleStyle: true,
@@ -2969,12 +2981,12 @@ function renderReviewedSingleConsentHtml(
   });
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderReviewedSourceProvenance(review, ui),
-    renderConsentKinds(groups, ui),
-    renderApprovalDuration(duration, ui),
-    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
+      duration: renderApprovalDuration(duration, ui),
+      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      read: renderConsentKinds(groups, ui),
+    }),
     renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
@@ -3133,11 +3145,12 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderConsentKinds(groups, ui),
-    renderApprovalDuration(duration, ui),
-    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration: renderApprovalDuration(duration, ui),
+      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+      read: renderConsentKinds(groups, ui),
+    }),
     renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
@@ -4374,6 +4387,17 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     ),
   ].join("\n");
 
+  const pickerSections = approvalSections({
+    identity: (rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : "") + validationBanner,
+    duration,
+    after: rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : "",
+    read: `<section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
+    <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
+    <p class="pdpp-caption">${approvalPickerNote}</p>
+    ${sourceSelection}
+    </section>`,
+  }).join("\n");
+
   // With sources to choose from, the page scrolls above a pinned decision bar, so what follows the
   // list scrolls with it; nothing sits under the bar to take screen from the terms above it.
   const policyLinks = renderConsentPolicyLinks(clientDisplay, ui);
@@ -4388,15 +4412,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               <input type="hidden" name="review_digest" value="${ui.escapeHtml(reviewSnapshotDigest)}" />
               <input type="hidden" name="decision_digest" value="" data-hosted-mcp-decision-digest />
               ${hidden}
-              ${rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : ""}
-              ${validationBanner}
-              ${duration}
-              ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
-              <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
-                <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
-                <p class="pdpp-caption">${approvalPickerNote}</p>
-                ${sourceSelection}
-              </section>
+              ${pickerSections}
+
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
               ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
