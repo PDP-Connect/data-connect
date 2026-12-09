@@ -25,7 +25,7 @@ export function NoRecordRequestPage({
           <input name="approval_id" type="hidden" value={approvalId} />
           <input name="kind" type="hidden" value="consent" />
           <input name="deny_confirmation" type="hidden" value="yes" />
-          <PendingButton tone="filled" size="large" type="submit" pendingLabel="Working…">
+          <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">
             {NO_RECORD_REQUEST_REMOVE}
           </PendingButton>
         </form>
