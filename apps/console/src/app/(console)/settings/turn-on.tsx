@@ -1,16 +1,18 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { openResource } from "../../../../../../src/lib/open-resource";
 import { SERVICE_DETAILS } from "./reachability-errors.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
-import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
+import { TechnicalDisclosure } from "../components/page-kinds.tsx";
+import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
-import { plain } from "./plain-text.ts";
-import { serviceName } from "./way-text.ts";
+import { plain, withoutVendorName } from "./plain-text.ts";
+import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, TRAFFIC_READERS_LABEL } from "./way-text.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -191,7 +193,35 @@ export function AllowCard({
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
   const field = draft.configuration.inputRequirements.find((item) => item.actionId === action.id);
-  const complete = action.consent?.facts !== undefined && action.consent.disclosures != null;
+  const { consent, obtainUrl: actionObtainUrl, hasRejectedObtainUrl, ...knownAction } = action;
+  const complete = consent?.facts !== undefined && consent.disclosures != null;
+  const actionHelp = action.help?.trim();
+  const fieldHelp = field?.help?.trim();
+  const source = field?.obtainUrl || field?.hasRejectedObtainUrl
+    ? field
+    : { obtainUrl: actionObtainUrl, hasRejectedObtainUrl };
+  const obtainUrl = source.obtainUrl ? URL.parse(source.obtainUrl) : null;
+  const safeObtainUrl = obtainUrl?.protocol === "https:" && !obtainUrl.username && !obtainUrl.password ? obtainUrl.href : null;
+  const fieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
+  const reader = consent?.facts?.find((fact) =>
+    fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
+  );
+  const effects = effectLines(action);
+  const declaration = withoutVendorName(action.disclosure.text);
+  const approvedDisclosure = (consent?.disclosures as { action?: Pick<Action, "disclosure"> } | null)?.action?.disclosure?.text;
+  const declarations = [...new Set([action.disclosure.text, approvedDisclosure].filter(
+    (text): text is string => typeof text === "string" && text.trim() !== "",
+  ))];
+  const otherEffects = effects.filter((line) => line !== declaration);
+  const effectList = (lines: string[]) => (
+    <ul className="grid gap-1">
+      {lines.map((line) => (
+        <li className="rr-g-text-body" key={line}>
+          {plain(line)}
+        </li>
+      ))}
+    </ul>
+  );
   // An input the library marks `required: false` may stay blank; a blank one is omitted, never sent as "".
   const blocked = field !== undefined && field.required !== false && value === "";
   async function allow() {
@@ -208,26 +238,47 @@ export function AllowCard({
   return (
     <section aria-label="Allow this step" className="grid gap-3 rounded-xl border p-4">
       <h3 className="pdpp-label">{plain(action.label)}</h3>
-      <ul className="grid gap-1">
-        {effectLines(action).map((line) => (
-          <li className="rr-g-text-body" key={line}>
-            {plain(line)}
-          </li>
-        ))}
-      </ul>
-      {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
       {field ? (
-        <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
-          <Input
-            autoComplete="off"
-            id="turn-on-field"
-            onChange={(event) => setValue(event.target.value)}
-            placeholder={field.secret ? "Paste it here" : "Type it here"}
-            type={field.secret ? "password" : "text"}
-            value={value}
-          />
-        </Field>
-      ) : null}
+        <>
+          {actionHelp || fieldHelp ? <p className="rr-g-text-body">{actionHelp || fieldHelp}</p> : null}
+          {safeObtainUrl ? (
+            <p className="rr-g-text-body">
+              <a
+                className="underline"
+                href={safeObtainUrl}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openResource(safeObtainUrl, { kind: "external-url" });
+                }}
+              >
+                {SETUP_INPUT_SOURCE}
+              </a>
+            </p>
+          ) : source.obtainUrl || source.hasRejectedObtainUrl ? (
+            <p className="rr-g-text-body">{SETUP_INPUT_SOURCE}</p>
+          ) : null}
+          <Field id="turn-on-field" label={plain(fieldLabel ?? field.label)} help={actionHelp && fieldHelp !== actionHelp ? fieldHelp : undefined}>
+            <Input
+              autoComplete="off"
+              id="turn-on-field"
+              onChange={(event) => setValue(event.target.value)}
+              placeholder={action.valuePlaceholder ?? (field.secret ? "Paste it here" : "Type it here")}
+              type={field.secret ? "password" : "text"}
+              value={value}
+            />
+          </Field>
+          {reader ? (
+            <p className="rr-g-text-body"><span className="pdpp-label">{TRAFFIC_READERS_LABEL}</span>{" "}{reader.value}</p>
+          ) : declarations.length ? (
+            declarations.map((text) => <p className="rr-g-text-body" key={text}>{text}</p>)
+          ) : complete ? <p className="rr-g-text-body">{READER_UNSTATED}</p> : null}
+        </>
+      ) : (
+        <>
+          {effectList(effects)}
+          {complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={consent} shown={[action.label, ...effects]} /> : null}
+        </>
+      )}
       {complete ? null : (
         <p className="rr-g-text-body" role="status">
           {SERVICE_DETAILS}
@@ -252,6 +303,23 @@ export function AllowCard({
           </Button>
         ) : null}
       </div>
+      {field ? (
+        <TechnicalDisclosure label={complete ? SETUP_APPROVAL_DETAILS : PARTIAL_SETUP_APPROVAL_DETAILS}>
+          <div className="rr-g-stack">
+            {otherEffects.length ? effectList(otherEffects) : null}
+            {consent ? (
+              <ApprovalDisclosure
+                actionDisclosure={action.disclosure}
+                consent={consent}
+                showStructured
+              />
+            ) : null}
+            {consent?.disclosures == null ? (
+              <DisclosureDetails open value={{ action: knownAction }} providerId={consent?.scope.providerId} />
+            ) : null}
+          </div>
+        </TechnicalDisclosure>
+      ) : null}
     </section>
   );
 }

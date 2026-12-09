@@ -370,6 +370,6 @@ test("the existing-account action uses the wrapping trailing link on a phone", (
   const action = dom.window.document.querySelector('[data-testid="add-source-row-chase"] .rr-g-add-way > .rr-g-row__trail > a');
   assert.equal(action?.textContent, "Add another account");
   const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
-  assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-record-name \{[^}]*\}\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
   assert.match(css, /\.rr-g-add-way > \.rr-g-row__trail > a \{[^}]*white-space:\s*normal/);
 });
