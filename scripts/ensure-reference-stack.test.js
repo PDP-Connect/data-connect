@@ -1056,6 +1056,20 @@ if (process.argv[2] === "rebuild") {
     ).toBe("built")
   })
 
+  it("rebuilds over an unfinished set and drops sets for other versions", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const first = stagedInstall(cacheRoot)
+    const [current] = readdirSync(cacheRoot)
+    rmSync(join(cacheRoot, current, ".complete"))
+    mkdirSync(join(cacheRoot, "older-set"))
+    const second = stagedInstall(cacheRoot)
+    expect(first.invocations).toEqual(["install", "rebuild"])
+    expect(second.invocations).toEqual(["install", "rebuild"])
+    expect(readdirSync(cacheRoot)).toEqual([current])
+    expect(existsSync(join(cacheRoot, current, ".complete"))).toBe(true)
+  })
+
   it("keys the cache by installed versions and the Node version they target", () => {
     const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
     temporaryRoots.push(cacheRoot)

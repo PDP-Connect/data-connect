@@ -600,6 +600,7 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
   const cached = cacheRoot
     ? join(cacheRoot, rebuiltPackagesKey(stageRoot, target))
     : null
+  if (cached) pruneOtherRebuildSets(cacheRoot, cached)
   if (cached && existsSync(join(cached, ".complete"))) {
     console.log(`[ensure-reference-stack] Reusing rebuilt native packages from ${cached}`)
     copyRebuiltPackages(cached, join(stageRoot, "node_modules"))
@@ -627,6 +628,16 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
   }
   pruneForeignPlatformPrebuilds(stageRoot)
   pruneForeignLibcPackages(stageRoot)
+}
+
+// A restore by prefix brings back older sets too; keep only the one this build
+// uses, so the saved cache does not grow with every version change.
+function pruneOtherRebuildSets(cacheRoot, keep) {
+  if (!existsSync(cacheRoot)) return
+  for (const entry of readdirSync(cacheRoot)) {
+    const path = join(cacheRoot, entry)
+    if (path !== keep) rmSync(path, { recursive: true, force: true })
+  }
 }
 
 function nodeVersion(nodeBinary) {

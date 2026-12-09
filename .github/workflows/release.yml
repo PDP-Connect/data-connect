@@ -405,8 +405,10 @@ jobs:
       # Native packages the reference stack rebuilds from source for the bundled
       # Node (over a minute on Windows). The directory keys each set by package
       # versions, Node version and platform, so a restore from an older
-      # lockfile is used only where it still matches. Saved by integration
-      # pushes only, like the other caches.
+      # lockfile is used only where it still matches. The key also covers the
+      # sidecar's Node version (scripts/stage-pdpp-node.mjs), so a new Node
+      # gets a new entry that is saved. Saved by integration pushes only, like
+      # the other caches.
       - name: Restore rebuilt native packages
         id: native-rebuild
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -414,7 +416,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/native-rebuild
-          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json') }}
+          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json', 'scripts/stage-pdpp-node.mjs') }}
           restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
 
       - name: Stage reference-stack roots
