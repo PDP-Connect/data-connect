@@ -4,7 +4,7 @@
 "use client";
 
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
-import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
@@ -97,6 +97,7 @@ function SetupScreen({
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
+  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, tested: settings.tested });
 
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -135,7 +136,7 @@ function SetupScreen({
           />
           <p className="rr-g-prose">Use the address your sign-in service gives for apps that sign people in.</p>
         </Field>
-        <Field id="provider-client-id" label="Client ID">
+        <Field id="provider-client-id" label="App ID">
           <input
             autoCapitalize="none"
             disabled={settings.busy}
@@ -150,11 +151,11 @@ function SetupScreen({
         <Field
           help={
             settings.existingSecret
-              ? "A client secret is saved. Re-enter it when changing the settings."
-              : "No client secret? Leave this empty."
+              ? "An app secret is saved. Re-enter it when changing the settings."
+              : "No app secret? Leave this empty."
           }
           id="provider-client-secret"
-          label="Client secret"
+          label="App secret"
         >
           <input
             autoComplete="new-password"
@@ -175,7 +176,7 @@ function SetupScreen({
               onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
               type="checkbox"
             />
-            Use a client without a secret
+            Use an app without a secret
           </label>
         ) : null}
         <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as "${continueWithService("<name>")}".`}>
@@ -196,6 +197,7 @@ function SetupScreen({
           canSave={settings.tested && !registrationBlocked}
           canTest={canTest}
           save={settings.enable}
+          saveReason={saveReason}
           saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
         />
         {feedback ? <ProviderProblem value={feedback} /> : null}
@@ -231,6 +233,34 @@ function SetupScreen({
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
+
+const REQUIRED_BOXES = [
+  { field: "issuer", name: "Provider address" },
+  { field: "clientId", name: "App ID" },
+  { field: "label", name: "Name on the button" },
+] as const;
+
+/**
+ * What the greyed save button waits for, as one line; null when nothing the person can do is missing
+ * (the button is live, or the line above already says why testing is not possible).
+ */
+function saveBlockedReason({
+  canTest,
+  fields,
+  registrationBlocked,
+  tested,
+}: {
+  canTest: boolean;
+  fields: Record<"issuer" | "clientId" | "label", string>;
+  registrationBlocked: boolean;
+  tested: boolean;
+}): string | null {
+  const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
+  if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
+  if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
+  if (!tested) return canTest ? "Run Test sign-in first." : null;
+  return registrationBlocked ? "Give these people a password, or remove them, first." : null;
+}
 
 /** Where a password is added: each person adds their own, on their own My sign-in page. */
 function AddPasswordHint() {
@@ -312,13 +342,17 @@ function ProviderFormActions({
   canTest,
   save,
   saveLabel,
+  saveReason,
 }: {
   busy: boolean;
   canSave: boolean;
   canTest: boolean;
   save: () => Promise<void>;
   saveLabel: string;
+  saveReason: string | null;
 }) {
+  const reasonId = useId();
+  const showReason = !canSave && saveReason !== null;
   return (
     <>
       {canTest ? null : <p>{noConfirmation}</p>}
@@ -326,10 +360,15 @@ function ProviderFormActions({
         <Button disabled={busy || !canTest} tone="outlined" type="submit">
           Test sign-in
         </Button>
-        <Button disabled={busy || !canSave} onClick={save}>
+        <Button aria-describedby={showReason ? reasonId : undefined} disabled={busy || !canSave} onClick={save}>
           {saveLabel}
         </Button>
       </div>
+      {showReason ? (
+        <p className="rr-g-second" id={reasonId}>
+          {saveReason}
+        </p>
+      ) : null}
     </>
   );
 }
@@ -356,7 +395,7 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
           <AddPasswordHint />
         </>
       ) : (
-        <p>Changing the provider address or Client ID can affect how people sign in.</p>
+        <p>Changing the provider address or App ID can affect how people sign in.</p>
       )}
       <p>Test sign-in with the new settings before saving.</p>
     </div>

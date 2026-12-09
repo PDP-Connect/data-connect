@@ -137,7 +137,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
   assert.ok(view.getByRole("button", { name: "Allow" }));
-  assert.ok(view.getByRole("button", { name: "Don't allow" }));
+  assert.ok(view.getByRole("button", { name: "Don’t allow" }));
   assertPlainCopy(view.container);
 });
 
@@ -318,7 +318,7 @@ test("demo decisions never call a server action", () => {
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   pressAllow(view);
-  fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+  fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   assert.equal(accepted, false);
   assert.equal(rejected, false);
 });
@@ -529,11 +529,14 @@ test("older consent models without connector provenance keep the genuine fallbac
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"));
+  assert.ok(
+    view.container.querySelector(".pdpp-connector-icon[data-approval-source-stand-in] svg"),
+    "an unknown source shows the shared stand-in mark"
+  );
   assert.equal(
-    view.container.querySelector(".pdpp-connector-icon svg"),
+    view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"),
     null,
-    "do not infer a brand from a source ID or account name"
+    "do not infer a brand or a letter from a source ID or account name"
   );
 });
 
@@ -844,14 +847,15 @@ test("the screen signs as DataConnect and shows the end date as plain text with 
     })
   );
   assert.ok(view.getByText("DataConnect"));
-  assert.ok(view.container.querySelector('img[src="/icon"]'));
+  assert.ok(view.container.querySelector("header svg.rr-side__mark"), "the header signs with the shared monochrome mark");
+  assert.equal(view.container.querySelector('img[src="/icon"]'), null, "blue is for the installed app icon only");
   assert.equal(view.container.querySelector('a[href="https://pdpp.dev"]'), null);
   assert.ok(view.getByText(approvalLabels.duration));
   assert.ok(view.getByRole("button", { name: "Until I remove it" }));
   assertPlainCopy(view.container);
 });
 
-for (const button of ["Allow", "Don't allow"]) {
+for (const button of ["Allow", "Don’t allow"]) {
   test(`a successful ${button} follows its own returned redirect`, async () => {
     const originalWindow = globalThis.window;
     let destination = null;
@@ -917,9 +921,9 @@ test("a failed decision gives a plain next step and leaves both decisions usable
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
-  assert.equal(view.getByRole("button", { name: "Don't allow" }).disabled, false);
+  assert.equal(view.getByRole("button", { name: "Don’t allow" }).disabled, false);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+    fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.deepEqual({ accepted, rejected }, { accepted: 1, rejected: 1 });
@@ -1074,7 +1078,7 @@ test("no data sources keeps denial and add-source actions without duration or a 
   assert.equal(view.queryByText("How long"), null);
   assert.equal(view.queryByText("Tick at least one data source."), null);
   assert.ok(view.getByRole("link", { name: "Add a data source" }).className.includes("pdpp-btn"));
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don't allow" })));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don’t allow" })));
   assert.equal(denied, 1);
   assert.ok(view.getByText("DataConnect"));
 });
@@ -1375,11 +1379,11 @@ test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
 });
 test("B4 owner-safe server rejection stays visible",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  assert.equal(v.getByRole("alert").textContent,"This request has expired.");
 });
 test("a failed approval is said in the page, above the bar, never inside it",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  const alert=v.getByRole("alert");
  const bar=v.container.querySelector(".rr-g-page__submit");
  assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
@@ -1399,7 +1403,7 @@ test("the bar is pinned only while it takes at most a third of the window, and t
  assert.equal(bar().dataset.bar,"flow");assert.equal(bar().hasAttribute("data-sticky"),false);
  // Same bar: the same summary and both buttons, now in the page's flow.
  assert.equal(bar().querySelector("p").textContent,summary);
- assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don't allow"})));
+ assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don’t allow"})));
  bar().getBoundingClientRect=()=>({...box(),height:was/3});
  act(()=>{window.dispatchEvent(new window.Event("resize"))});
  assert.equal(bar().dataset.bar,"pinned");
@@ -1701,7 +1705,7 @@ test("a review pins the same decision bar as the picker, with the duration in it
   const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
   assert.ok(bar, "the bar is pinned");
   assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
-  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  assert.ok(within(bar).getByRole("button", { name: "Don’t allow" }));
   const picker = render(
     createElement(ConsentScreen, {
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),
@@ -2016,6 +2020,74 @@ test("a time zone that changed after the day was chosen holds Allow, heard or no
       assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
       await act(async () => pressAllow(view));
       assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
+      cleanup();
+    }
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+// The tick is the person's word for the choice on screen. Each kind of edit moves the choice, so each needs its own proof
+// that the old tick is gone and Allow greys again: one field, a date that limits the data, the day access ends, and the
+// zone that day was chosen in.
+test("one field edit, one date edit and one zone edit each clear the tick and grey Allow until it is given again", async () => {
+  const savedZone = process.env.TZ;
+  const tickOf = (view) => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const limitOneStream = (view) => {
+    fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
+    fireEvent.click(view.getByRole("button", { name: "Limit fields or dates" }));
+  };
+  const pickDay = (view, day) => {
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+    fireEvent.change(view.getByLabelText("End date"), { target: { value: day } });
+  };
+  // Each case sets up a choice, then returns the one edit to make after the tick.
+  const cases = [
+    ["a field", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.click(view.getByRole("checkbox", { name: /Optional id/ }))];
+    }],
+    ["a date that limits the data", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.change(view.getByLabelText("Last updated since"), { target: { value: "2026-11-20" } })];
+    }],
+    ["the day access ends", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-02");
+      return [view, () => fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } })];
+    }],
+    ["the time zone the end day was chosen in", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-03");
+      return [view, () => {
+        process.env.TZ = "Pacific/Auckland";
+        act(() => window.dispatchEvent(new window.Event("focus")));
+      }];
+    }],
+  ];
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 2 and 3 Mar are days in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    for (const [what, setUp] of cases) {
+      process.env.TZ = "America/Los_Angeles";
+      const decisions = [];
+      const [view, edit] = setUp(async (decision) => { decisions.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      const allow = () => view.getByRole("button", { name: "Allow" });
+      assert.equal(tickOf(view).checked, false, `${what}: it starts unticked`);
+      fireEvent.click(tickOf(view));
+      assert.equal(tickOf(view).checked, true, `${what}: ticked for the choice on screen`);
+      assert.equal(allow().disabled, false, `${what}: Allow is ready once ticked`);
+      edit();
+      assert.equal(tickOf(view).checked, false, `after editing ${what} the tick is gone`);
+      assert.equal(allow().disabled, true, `after editing ${what} Allow is greyed again`);
+      fireEvent.click(allow());
+      assert.equal(decisions.length, 0, `after editing ${what} pressing the greyed Allow sends nothing`);
       cleanup();
     }
   } finally {

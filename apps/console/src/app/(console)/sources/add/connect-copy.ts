@@ -72,6 +72,7 @@ export const fileCopy = {
   exportStep: "Export your data",
   chooseStep: "Choose the file",
   button: "Import",
+  chooseFirst: "Choose a file first.",
   checkFirst: "Check the file first",
   alreadyImported: "This export was already imported.",
   nothingNew: "Nothing new was added.",

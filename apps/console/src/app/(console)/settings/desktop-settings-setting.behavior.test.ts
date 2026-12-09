@@ -181,7 +181,8 @@ function assertNoWrites(rig: Rig) {
 
 test("while both reads are pending nothing is actionable, nothing shows as checked, and interaction writes nothing", async () => {
   await mounted(async rig => {
-    assert.match(rig.container.textContent ?? "", /Reading the current desktop settings/)
+    assert.match(rig.container.textContent ?? "", /Checking…/)
+    assert.doesNotMatch(rig.container.textContent ?? "", /Try again/, "a read still running has no retry")
     assertNothingActionable(rig, "while loading")
     await interactWithAll(rig)
     assertNoWrites(rig)
@@ -194,7 +195,7 @@ test("when one read fails and the other succeeds the section is failed, not part
     rig.appConfigRead[0]!.reject(new Error("config unreadable"))
     await rig.settle()
     const text = rig.container.textContent ?? ""
-    assert.match(text, /Desktop settings could not be read\./)
+    assert.match(text, /DataConnect couldn’t read these settings\./)
     assert.doesNotMatch(text, /config unreadable/, "the raw error text must not reach the screen")
     assert.equal(rig.container.querySelector('[role="alert"]'), null)
     assertNothingActionable(rig, "after a partial read failure")
@@ -279,5 +280,44 @@ test("a failed reload keeps the last successfully read values on screen", async 
     assert.equal(rig.checkbox("start-minimized").checked, true)
     assert.equal(rig.checkbox("autostart-enabled").checked, true)
     assert.equal(rig.checkbox("close-to-tray").checked, true)
+  })
+})
+
+function retryButton(rig: Rig): HTMLButtonElement {
+  const found = [...rig.container.querySelectorAll("button")].find(button => button.textContent === "Try again")
+  assert.ok(found, "expected a Try again button")
+  return found
+}
+
+test("a read that failed offers Try again, which reads both settings again and clears the failure", async () => {
+  await mounted(async rig => {
+    rig.autostartRead[0]!.resolve({ enabled: true, pending: false })
+    rig.appConfigRead[0]!.reject(new Error("config unreadable"))
+    await rig.settle()
+    assert.equal(rig.autostartRead.length, 1)
+    await act(async () => retryButton(rig).click())
+    assert.equal(rig.appConfigRead.length, 2, "the failed read starts again")
+    rig.autostartRead.at(-1)!.resolve({ enabled: true, pending: false })
+    rig.appConfigRead.at(-1)!.resolve({ closeToTray: true, startMinimized: false })
+    await rig.settle()
+    assert.doesNotMatch(rig.container.textContent ?? "", /couldn’t read|Try again/)
+    assert.equal(rig.checkbox("autostart-enabled").disabled, false)
+  })
+})
+
+test("Launch at login that the desktop has not reported says why, not just 'Not known yet'", async () => {
+  await mounted(async rig => {
+    rig.autostartRead[0]!.resolve({ enabled: false, error: null, known: false })
+    rig.appConfigRead[0]!.resolve({ closeToTray: true, startMinimized: false })
+    await rig.settle()
+    const row = rig.checkbox("autostart-enabled").closest("label")?.parentElement
+    assert.ok(row)
+    assert.match(row.textContent ?? "", /DataConnect couldn’t read this setting\./)
+    assert.doesNotMatch(rig.container.textContent ?? "", /Not known yet/)
+    assert.equal(rig.checkbox("autostart-enabled").disabled, true)
+    assert.equal(rig.checkbox("start-minimized").disabled, false, "the other settings stay usable")
+    await act(async () => retryButton(rig).click())
+    assert.equal(rig.autostartRead.length, 2, "Try again reads Launch at login again")
+    assert.equal(rig.appConfigRead.length, 1, "and only that one")
   })
 })

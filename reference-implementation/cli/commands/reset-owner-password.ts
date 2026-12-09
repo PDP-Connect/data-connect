@@ -8,6 +8,7 @@ import { AdminResetRefusedError, resetAdminPassword } from "../../server/people-
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../../server/stores/owner-password-verifier-store.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 import { createPeopleStore } from "../../server/stores/people-store.ts";
 
 let pendingSecretInput = "";
@@ -114,6 +115,7 @@ export async function resetOwnerPassword(args: readonly string[] = []): Promise<
   }
 
   try {
+    declareOwnerOperation("reset-owner-password");
     await initDb(backend.backend === "postgres" ? ":memory:" : (sqlitePath as string));
     await initPostgresStorage(backend.backend === "postgres" ? backend : null);
     const people = createPeopleStore();
