@@ -38,6 +38,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { systemScope } from "../server/person-scope.ts";
 import { buildPostgresRelationKeyIndexes } from "../server/postgres-relation-key-indexes.ts";
+import { admitOwnerOperationDatabase } from "../server/postgres-test-database-guard.ts";
 
 async function main(): Promise<void> {
 	const { values } = parseArgs({
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
 		process.once(signal, () => controller.abort());
 	}
+	await admitOwnerOperationDatabase("build-relation-key-indexes", databaseUrl);
 	const { exitCode } = await buildPostgresRelationKeyIndexes({
 		apply: values.apply,
 		dataDir: values["data-dir"] ?? null,

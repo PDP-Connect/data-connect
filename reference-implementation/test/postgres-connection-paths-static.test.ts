@@ -59,6 +59,14 @@ const OPENS_WITHOUT_CHECK_CALL: Readonly<Record<string, string>> = {
     "It is the check; it opens only the marker connection.",
   "reference-implementation/scripts/run-tests.ts":
     "The test runner. It refuses any address that is not the dedicated loopback listener before it opens an admin connection, and every per-file database it creates is stamped through scripts/postgres-test-template.ts.",
+  "reference-implementation/server/bounded-pg-statement.ts":
+    "Its cancel connection reuses the connection settings of a statement already running on a database the caller admitted.",
+  "reference-implementation/server/postgres-relation-key-indexes.ts":
+    "Its callers are the server, whose database was admitted at start-up, and scripts/build-relation-key-indexes.ts, which calls admitOwnerOperationDatabase before it.",
+  "reference-implementation/test/helpers/people/fence-faults.ts":
+    "A test helper: the caller passes the URL of the database its test already admitted, and the helper only holds a lock there.",
+  "reference-implementation/test/postgres-commit-abort-race.test.ts":
+    "No connection is made: a fake client replaces the pg client.",
   "reference-implementation/scripts/migrate-storage/postgres-target.ts":
     "openPostgresTarget and bootstrapTargetSchema call declareOwnerOperation; the check call is in the same file.",
 };
@@ -73,6 +81,7 @@ const PRODUCTION_DECLARATION_FILE = "reference-implementation/server/index.ts";
 const OWNER_OPERATIONS = [
   "adjudicate-orphaned-runs",
   "apply-browser-surface-replacement-correction",
+  "build-relation-key-indexes",
   "compact-record-history",
   "compact-record-history-dry-run-all",
   "connector-cursor-reset",
@@ -90,6 +99,7 @@ const OWNER_OPERATIONS = [
   "reset-owner-password",
   "seed",
   "transplanted-archive-binding-repair",
+  "verify-client-domains",
 ];
 
 type SourceTree = ReadonlyMap<string, string>;

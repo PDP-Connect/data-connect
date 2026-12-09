@@ -59,6 +59,7 @@ import {
   assertTestDatabaseMarker,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseAdmissionRequired,
+  testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
