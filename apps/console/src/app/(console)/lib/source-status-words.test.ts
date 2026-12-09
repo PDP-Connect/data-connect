@@ -1566,7 +1566,7 @@ const UPDATE_STOPS = [
 
 test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
   for (const [hint, head] of UPDATE_STOPS) {
-    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
     assert.equal(answer.sentence.text, head, hint);
     assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
     assert.equal(answer.needsYou, true, hint);
