@@ -191,8 +191,7 @@ test("the subtitle's count of today's records is exact only when the read return
 });
 
 const unnamed = (id: string, hour: string): ExplorerFeedEntry => {
-  const { sourceName: _name, ...rest } = named(id, hour, "x");
-  return { ...rest, connectionId: "gone", connectionDisplayName: "this data source" };
+  return { ...named(id, hour, "x"), connectionId: "gone", connectionDisplayName: "this data source", sourceName: undefined };
 };
 
 test("when the data source list cannot be read a row shows its kind alone and never a stand-in name", () => {
