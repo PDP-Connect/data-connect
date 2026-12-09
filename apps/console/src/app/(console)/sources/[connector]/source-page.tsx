@@ -1,4 +1,4 @@
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { NEEDS_YOU, recordsKept } from "@pdpp/display/standing-words";
 import { isActiveOrRawRunStatus, isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus, isWaitingForPersonRunStatus } from "@pdpp/display/run-status";
 import { selectNewestRecords } from "./newest-records.ts";
@@ -1916,7 +1916,7 @@ function ConnectionIdentityLine({
         <>
           {" · "}
           <span data-testid="records-device-labels">
-            {deviceLabels.length > 1 ? "Devices" : "Device"}: {joinList(deviceLabels, language)}
+            {countForm(Math.max(1, deviceLabels.length), { one: "Device", other: "Devices" })}: {joinList(deviceLabels, language)}
           </span>
         </>
       ) : null}

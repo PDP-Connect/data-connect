@@ -1,4 +1,4 @@
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
@@ -561,7 +561,7 @@ function streamNamesForSource(
 function formatSourceListFacts(summary: RefConnectorSummary, language: string, streamCountOverride: number | null = null): string {
   const projected = sourceRecordCount(summary);
   const recordsLabel = projected.count === null
-    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, summary.total_records === 1 ? "record" : "records")
+    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, countForm(summary.total_records, { one: "record", other: "records" }))
     : countWords(projected.count, { one: "record", other: "records" }, language);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
