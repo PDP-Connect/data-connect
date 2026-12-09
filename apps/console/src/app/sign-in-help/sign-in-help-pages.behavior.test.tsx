@@ -94,7 +94,7 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
 
   const turnedOn = await post("/owner/sign-in-help", { on: true, currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
   assert.equal(turnedOn.status, 204);
-  const bBrowser = turnedOn.headers.getSetCookie().find((value) => value.startsWith("pdpp_sign_in_help_device="))?.split(";", 1)[0];
+  const bBrowser = turnedOn.headers.getSetCookie().find((value) => value.startsWith("pdpp_sign_in_help_device_"))?.split(";", 1)[0];
   assert.ok(bBrowser);
 
   await t.test("Settings shows the person the ruled On text", async () => {

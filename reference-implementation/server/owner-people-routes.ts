@@ -54,7 +54,6 @@ import {
 	type HelpBrowser,
 	type NotThisBrowser,
 	OTHER_BROWSER,
-	SIGN_IN_HELP_DEVICE_COOKIE,
 	listPeopleWhoCanBeHelped,
 	listSignInHelpActivity,
 	previewSignInHelpLink,
@@ -137,7 +136,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<OwnerSessionPayload | null>;
 	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
 	/** Leave (a secret) or clear (null) the admin-help device cookie in this browser, Secure when the request is. */
-	readonly setSignInHelpDevice: (req: R, res: S, secret: string | null) => void;
+	readonly setSignInHelpDevice: (req: R, res: S, person: PersonRecord, secret: string | null) => void;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
@@ -775,7 +774,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
 			return;
 		}
-		deps.setSignInHelpDevice(req, res, deviceSecret);
+		deps.setSignInHelpDevice(req, res, person, deviceSecret);
 		res.status(204).end();
 	});
 
@@ -825,7 +824,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	function helpBrowser(req: R): HelpBrowser {
-		return { device: parseCookieHeader(req.headers.cookie)[SIGN_IN_HELP_DEVICE_COOKIE], origin: requestOrigin(req) };
+		return { cookies: parseCookieHeader(req.headers.cookie), origin: requestOrigin(req) };
 	}
 
 	/** The link's person, only while the link can be used in this browser and their password is the app's own. */
@@ -900,6 +899,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		if (issued === null) return;
 		if (issued.kind === "address_gone") {
 			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at. They can use their recovery code instead.");
+			return;
+		}
+		if (issued.kind === "no_address") {
+			error(res, 409, "sign_in_help_no_address", "There is no address another device can open.");
 			return;
 		}
 		if (issued.kind !== "issued") {

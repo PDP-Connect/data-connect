@@ -60,8 +60,19 @@ function hashToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-/** The cookie that marks the browser where the person turned help on. Sent only to the help routes. */
-export const SIGN_IN_HELP_DEVICE_COOKIE = "pdpp_sign_in_help_device";
+/** Whose browser mark a cookie is: any person record, or a link's person. */
+export interface HelpPersonKey {
+	readonly personId: string;
+}
+
+/**
+ * The cookie that marks the browser where this person turned help on. Each person has their own, so in a
+ * browser two people share, one person turning their help on or off leaves the other's mark alone. The name
+ * carries a hash of the person's id, not the id. Sent only to the help routes.
+ */
+export function signInHelpDeviceCookieName(person: HelpPersonKey): string {
+	return `pdpp_sign_in_help_device_${createHash("sha256").update(person.personId).digest("hex").slice(0, 16)}`;
+}
 const DEVICE_COOKIE_SECONDS = 400 * 24 * 60 * 60;
 
 /** A new secret for the browser that turns help on. */
@@ -69,10 +80,10 @@ export function newSignInHelpDeviceSecret(): string {
 	return randomBytes(32).toString("base64url");
 }
 
-/** Set (a secret) or clear (null) the device cookie. HttpOnly, sent only to `/owner/sign-in-help` routes, same site only. */
-export function signInHelpDeviceCookie(secret: string | null, { secure }: { readonly secure: boolean }): string {
+/** Set (a secret) or clear (null) the person's device cookie. HttpOnly, sent only to `/owner/sign-in-help` routes, same site only. */
+export function signInHelpDeviceCookie(person: HelpPersonKey, secret: string | null, { secure }: { readonly secure: boolean }): string {
 	return [
-		`${SIGN_IN_HELP_DEVICE_COOKIE}=${secret ?? ""}`,
+		`${signInHelpDeviceCookieName(person)}=${secret ?? ""}`,
 		"HttpOnly",
 		"SameSite=Strict",
 		"Path=/owner/sign-in-help",
@@ -185,7 +196,7 @@ export type IssueSignInHelpResult =
 			/** The address the person's browser used when they turned help on; null when it sent none. */
 			readonly origin: string | null;
 	  }
-	| { readonly kind: "forbidden" | "not_found" | "unavailable" | "address_gone" };
+	| { readonly kind: "forbidden" | "not_found" | "unavailable" | "address_gone" | "no_address" };
 
 /**
  * An active admin makes a link for another person who has help on. A new link ends the person's earlier
@@ -213,6 +224,8 @@ export async function issueSignInHelpLink(
 		if (!person.can_be_helped) { return { kind: "unavailable" }; }
 		// The person's browser holds its secret for the address it used; a link anywhere else could not work.
 		if (person.origin && answersAt && !answersAt.includes(person.origin)) { return { kind: "address_gone" }; }
+		// No address recorded for the person's browser, and none another device can open: a link would reach nobody.
+		if (!person.origin && answersAt && answersAt.length === 0) { return { kind: "no_address" }; }
 		const now = nowSeconds();
 		await tx.exec(
 			`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'replaced' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
@@ -254,9 +267,9 @@ export const OTHER_BROWSER = "other_browser";
 export const ADDRESS_CHANGED = "address_changed";
 export type NotThisBrowser = typeof OTHER_BROWSER | typeof ADDRESS_CHANGED;
 
-/** The browser a link is opened in: its device cookie, and the address (Origin) its page was loaded from. */
+/** The browser a link is opened in: its cookies, and the address (Origin) its page was loaded from. */
 export interface HelpBrowser {
-	readonly device: string | undefined;
+	readonly cookies: Readonly<Record<string, string | undefined>>;
 	readonly origin: string | null;
 }
 
@@ -264,7 +277,8 @@ export interface HelpBrowser {
  * another address never holds the device cookie, which is kept per address. */
 function notThisBrowser(row: UsableRow, browser: HelpBrowser): NotThisBrowser | null {
 	if (row.origin !== null && browser.origin !== null && browser.origin !== row.origin) { return ADDRESS_CHANGED; }
-	return isTheDevice(row.device_hash, browser.device) ? null : OTHER_BROWSER;
+	const device = browser.cookies[signInHelpDeviceCookieName({ personId: row.person_id })];
+	return isTheDevice(row.device_hash, device) ? null : OTHER_BROWSER;
 }
 
 /** Whether a link can be used now in this browser, who it is for and who made it. Changes nothing. */
