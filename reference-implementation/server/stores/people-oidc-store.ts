@@ -254,9 +254,11 @@ export async function findOidcPersonSubject(identity: Pick<OidcIdentity, "issuer
 }
 
 export async function isOidcIdentityLinked(identity: Pick<OidcIdentity, "issuer" | "subject">): Promise<boolean> {
-	// A link made under another client names no one under the active one.
+	// A link made under another client names no one under the active one. A link with no client is its person's until
+	// proven, as at sign-in (`findOidcLoginSubject`).
 	const [link] = await sqlAll(
-		`SELECT 1 FROM people_oidc_identities i JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer AND c.client_id = i.client_id
+		`SELECT 1 FROM people_oidc_identities i JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer
+			AND (c.client_id = i.client_id OR i.client_id IS NULL)
 		WHERE i.issuer = ? AND i.oidc_subject = ?`,
 		[identity.issuer, identity.subject],
 	);
@@ -539,13 +541,17 @@ export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof
 	return runProviderWriteFence(people, function* () {
 		const proof = yield* checkLiveProviderProofSteps(input);
 		if (typeof proof === "string") return proof;
-		// Only links made under the active client count. An older one names no one under it: it neither holds the
-		// subject nor makes the person already linked, and is replaced below by what this proof shows.
-		const [taken] = yield* providerQuery<{ person_id: string }>(
-			`SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND client_id = ${activeClientSql}`,
+		// A link made under another client names no one under the active one: it neither holds the subject nor makes
+		// the person already linked, and is replaced below by what this proof shows. A link with no client holds its
+		// subject for its person, as at sign-in (`findOidcLoginSubject`), so it may be their only way in; only their own
+		// proof replaces it.
+		const [taken] = yield* providerQuery<{ person_id: string; client_id: string | null }>(
+			`SELECT person_id, client_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?
+				AND (client_id = ${activeClientSql} OR client_id IS NULL)`,
 			[input.identity.issuer, input.identity.subject, input.revision],
 		);
-		if (taken) return taken.person_id === proof.personId ? ("linked" as const) : ("identity_taken" as const);
+		if (taken && taken.person_id !== proof.personId) return "identity_taken" as const;
+		if (taken?.client_id) return "linked" as const;
 		const [own] = yield* providerQuery(
 			`SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ? AND client_id = ${activeClientSql}`,
 			[input.identity.issuer, proof.personId, input.revision],

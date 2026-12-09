@@ -449,9 +449,9 @@ export function InviteFlow() {
             </Button>}
           title={
             screen.invite.invitedBy === null ? (
-              "You are invited to DataConnect."
+              "You are invited to DataConnect"
             ) : (
-              <>{screen.invite.invitedBy} invited you to DataConnect.</>
+              <>{screen.invite.invitedBy} invited you to DataConnect</>
             )
           }
         >

@@ -472,7 +472,28 @@ const LET_BACK_INTO_RULE = `DELETE FROM people_oidc_not_let_back WHERE EXISTS (
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
 	| { readonly kind: "changed" | "already"; readonly subjectId: string }
-	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" | "no_way_in" };
+
+/**
+ * A link to the sign-in service that is on: one made under its client, or one from before links carried a client,
+ * which sign-in takes for the active client's (`findOidcLoginSubject`). It is the same link that counts as a way in
+ * before the service is turned off or its client changes.
+ */
+const ACTIVE_SERVICE_LINK = `SELECT 1 FROM people_oidc_identities i JOIN people_oidc_config c
+	ON c.slot = 'active' AND c.issuer = i.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
+	WHERE i.person_id = ? LIMIT 1`;
+
+/**
+ * Whether a person put back could sign in. A removed person is not counted when the service is turned off or its
+ * client changes, so their link can be gone by now; putting them back with no way in would report a success that
+ * leaves them shut out.
+ */
+function canSignInWhenRestored(
+	person: PersonRecord,
+	facts: { readonly peopleCount: number; readonly serviceLinked: boolean; readonly passwordBackedInstallOwner: string | null },
+): boolean {
+	return person.subjectId === facts.passwordBackedInstallOwner || facts.serviceLinked || canSignInWithPassword(person, facts.peopleCount);
+}
 
 /**
  * Whether `action` already holds for this person. When a change committed but its answer was lost, the request
@@ -567,7 +588,10 @@ export async function changePersonAccess(input: {
 	readonly actorSubject: string;
 	/** Omitted only from the signed-in person's own delete route. */
 	readonly targetPersonId?: string;
+	/** The install owner's password lives outside the people table; their subject counts as having one. */
+	readonly passwordBackedInstallOwner?: string | null;
 }): Promise<AccessChange> {
+	const installOwner = input.passwordBackedInstallOwner ?? null;
 	if (!isPostgresStorageBackend()) {
 		return await withSqlitePeopleFence((tx): AccessChange => {
 			const [actorRow] = tx.query<PersonRow>(
@@ -588,6 +612,11 @@ export async function changePersonAccess(input: {
 			if (input.action === "restore") {
 				if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 					return { kind: "invalid_state" };
+				}
+				const [count] = tx.query<{ n: number }>("SELECT COUNT(*) AS n FROM people", []);
+				const serviceLinked = tx.query(ACTIVE_SERVICE_LINK, [person.personId]).length > 0;
+				if (!canSignInWhenRestored(person, { peopleCount: Number(count?.n ?? 0), serviceLinked, passwordBackedInstallOwner: installOwner })) {
+					return { kind: "no_way_in" };
 				}
 				endPersonAccessSqlite(tx, person, now);
 				tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
@@ -624,6 +653,11 @@ export async function changePersonAccess(input: {
 		if (input.action === "restore") {
 			if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 				return { kind: "invalid_state" };
+			}
+			const [count] = await tx.query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []);
+			const serviceLinked = (await tx.query(ACTIVE_SERVICE_LINK, [person.personId])).length > 0;
+			if (!canSignInWhenRestored(person, { peopleCount: Number(count?.n ?? 0), serviceLinked, passwordBackedInstallOwner: installOwner })) {
+				return { kind: "no_way_in" };
 			}
 			await endPersonAccess(tx, person, now);
 			await tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
@@ -930,9 +964,11 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
-	// A link made under another client names no one under the active one, so it does not hold the subject.
+	// A link made under another client names no one under the active one, so it does not hold the subject. A link with
+	// no client does: sign-in takes it for the active client's (`findOidcLoginSubject`), and it may be its person's only
+	// way in, so it stays and the join is refused.
 	const dropStaleLink = `DELETE FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?
-		AND (client_id IS NULL OR client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?))`;
+		AND client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?)`;
 	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact, client_id)
 		SELECT ?, ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;

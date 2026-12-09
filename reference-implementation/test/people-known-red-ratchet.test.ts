@@ -173,6 +173,8 @@ const GREEN_GUARD_BASELINE = [
 	"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service",
 	"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone",
 	"every-place-that-asks-whether-a-link-counts-gives-the-same-answer",
+	"a-link-with-no-client-is-its-persons-way-in-and-nobody-else-can-take-its-subject",
+	"a-removed-person-is-put-back-only-while-they-still-have-a-way-in",
 	"a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page",
 	"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id",
 	"with-an-environment-password-the-server-command-resets-another-admin-but-not-the-first",

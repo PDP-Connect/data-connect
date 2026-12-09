@@ -4884,7 +4884,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.readProviderLabel ? { readProviderLabel: opts.readProviderLabel } : {}),
     // "Not you?" on an approval: the request that person was approving, to start again as someone else.
     resumeApproval: async (challengeId, person) => {
-      const challenge = await createConsentChallengeStore().readPending(challengeId, person.subjectId);
+      // The person the switch route resolved from their checked session: only their own approval is found.
+      const challenge = await createConsentChallengeStore().readPending(personScopeFromCheckedSubject(person.subjectId, "owner_session"), challengeId);
       if (!challenge) return null;
       const params = new URLSearchParams();
       for (const [name, value] of Object.entries(challenge.authorizeParams)) if (value !== null) params.set(name, value);
