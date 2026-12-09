@@ -3,6 +3,7 @@
 
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+import { isDeterministicSourcesReadError } from "../sources/read-error-classification.ts";
 
 /**
  * Server-only client for the owner connector-install route family.
@@ -13,6 +14,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  */
 
 import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import { ADD_RELEASE_CHANGED, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
@@ -159,7 +161,7 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string,
   return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
-async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
+async function fetchInstallStatus(): Promise<ConnectorInstallStatus[]> {
   const payload = await connectorInstallFetch("/v1/owner/connector-install/status");
   const parsed = parseConnectorInstallStatusResponse(payload);
   // A skipped catalog entry only hides one package offer. A skipped status
@@ -171,11 +173,11 @@ async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]
       `connector install status: ${countWords(parsed.skipped, MALFORMED_ENTRIES, DEFAULT_LANGUAGE)}; installed state is unknown.`
     );
   }
-  return { entries: [...parsed.data], skipped: 0 };
+  return [...parsed.data];
 }
 
 export async function listConnectorInstallStatus(): Promise<ConnectorInstallStatus[]> {
-  return (await fetchInstallStatus()).entries;
+  return fetchInstallStatus();
 }
 
 export async function listConnectorLocalSources(): Promise<ConnectorLocalSource[]> {
@@ -198,6 +200,49 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
 function isTransientInstallStatusReadError(error: unknown): boolean {
   return error instanceof ReferenceServerUnreachableError ||
     (error instanceof ResourceServerHttpError && [408, 429, 500, 502, 503, 504].includes(error.status));
+}
+
+/** The install catalog identifies offers; it does not tell us what is installed. */
+type ConnectorInstallCatalogRead = Omit<ConnectorInstallSnapshot, "localSources" | "status" | "statusUnavailable">;
+
+async function readInstallCatalog(boundedCatalog: boolean, retryToken?: string, preferKept = false): Promise<ConnectorInstallCatalogRead> {
+  try {
+    const catalog = await fetchInstallCatalog(boundedCatalog, retryToken, preferKept);
+    return {
+      catalog: catalog.entries,
+      ...(catalog.loading ? { catalogLoading: true } : {}),
+      ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
+      ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
+      ...(catalog.skipped > 0 ? { skippedEntries: catalog.skipped } : {}),
+    };
+  } catch (error) {
+    // A busy or unreachable catalog does not hide services already on the server.
+    const catalogUnavailableReason = isTransientConnectorInstallCatalogError(error) ? "transient_busy"
+      : isRegistryUnreachableCatalogError(error) ? "registry_unreachable" : undefined;
+    if (!catalogUnavailableReason) throw error;
+    return { catalog: [], catalogNotFresh: { fetchedAt: null }, catalogUnavailableReason };
+  }
+}
+
+/** Add data can publish independently authorized offers before it knows their installed state. */
+export function startConnectorInstallCatalogAndStatus({ boundedCatalog = false, retryToken, preferKept = false }: {
+  boundedCatalog?: boolean;
+  retryToken?: string;
+  preferKept?: boolean;
+} = {}): {
+  catalog: Promise<ConnectorInstallCatalogRead | null>;
+  status: Promise<readonly ConnectorInstallStatus[] | null>;
+} {
+  const catalog = readInstallCatalog(boundedCatalog, retryToken, preferKept).catch((error: unknown) => {
+    if (isConnectorInstallRouteUnavailableError(error)) return null;
+    throw error;
+  });
+  const status = listConnectorInstallStatus().catch((error: unknown) => {
+    unstable_rethrow(error);
+    if (!isConnectorInstallRouteUnavailableError(error) && isDeterministicSourcesReadError(error)) throw error;
+    return null;
+  });
+  return { catalog, status };
 }
 
 /**
@@ -232,28 +277,15 @@ export async function getConnectorInstallSnapshot(
 }
 
 async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false, allowUnknownStatus = false): Promise<ConnectorInstallSnapshot> {
-  let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   let statusUnavailable = false;
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    fetchInstallCatalog(boundedCatalog, retryToken, preferKept).catch((err: unknown) => {
-      if (isTransientConnectorInstallCatalogError(err)) {
-        catalogUnavailableReason = "transient_busy";
-        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
-      }
-      // Offline with no kept list: the services already on this computer
-      // still list, so this leg does not decide the page.
-      if (isRegistryUnreachableCatalogError(err)) {
-        catalogUnavailableReason = "registry_unreachable";
-        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
-      }
-      return Promise.reject(err);
-    }),
+    readInstallCatalog(boundedCatalog, retryToken, preferKept),
     fetchInstallStatus().catch((err: unknown) => {
       if (allowUnknownStatus && isTransientInstallStatusReadError(err)) {
         statusUnavailable = true;
-        return { entries: [], skipped: 0 };
+        return [];
       }
       throw err;
     }),
@@ -275,18 +307,10 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
   if (catalogLeg.status !== "fulfilled" || statusLeg.status !== "fulfilled" || localSourcesLeg.status !== "fulfilled") {
     throw new Error("connector install snapshot: a read settled without a value.");
   }
-  const catalog = catalogLeg.value;
-  const status = statusLeg.value;
-  const skippedEntries = catalog.skipped + status.skipped;
   return {
-    catalog: catalog.entries,
-    ...(catalog.loading ? { catalogLoading: true } : {}),
-    ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
-    ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
+    ...catalogLeg.value,
     localSources: localSourcesLeg.value,
-    ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
-    ...(skippedEntries > 0 ? { skippedEntries } : {}),
-    status: status.entries,
+    status: statusLeg.value,
     ...(statusUnavailable ? { statusUnavailable: true } : {}),
   };
 }

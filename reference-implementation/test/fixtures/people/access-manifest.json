@@ -122,6 +122,13 @@
 			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
+		"AS GET /_ref/app-access/connect-questions": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Two-person Connect questions test: the registration is looked up with the signed-in person, and only that registration's visible records contribute.",
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/app-history": {
 			"class": "person",
 			"evidence": "replayed",
@@ -4017,6 +4024,13 @@
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a Request object built here, whose headers the walk does not read (lib/ask/mcp/console-mcp-handler.ts#respond), a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond), so it may call a route the map does not name."
 		},
 		"console route GET /api/connect-outcome": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console route GET /api/connect-questions": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",

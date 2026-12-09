@@ -27,6 +27,7 @@ import {
   decodeCursor,
   encodeCursor,
   exec,
+  execReturningMany,
   execReturningOne,
   getMany,
   getOne,
@@ -564,6 +565,30 @@ test("writeTransaction acquires the write lock at transaction start (BEGIN IMMED
     }
     teardown(dir);
     rmSync(tmpDb, { force: true, recursive: true });
+  }
+});
+
+test("execReturningMany removes no more than the requested batch and returns the deleted rows", () => {
+  const dir = setupQueriesDir((d: string) => {
+    writeFileSync(
+      join(d, "delete-test-batch-returning.sql"),
+      "-- @terminator: exec\n-- @returning: bounded_many\nDELETE FROM test_items WHERE id IN (SELECT id FROM test_items WHERE name = ? ORDER BY id LIMIT ?) RETURNING id\n"
+    );
+  });
+  try {
+    const db = setupDb();
+    db.exec("INSERT INTO test_items (name, value) VALUES ('target', 1), ('target', 2), ('target', 3), ('other', 4)");
+    const query = loadReferenceQueries(dir).deleteTestBatchReturning;
+    assert.ok(query?.terminator === "exec_many");
+    assert.throws(() => execReturningMany(query, MAX_PAGE_LIMIT + 1, ["target"]), RangeError);
+    const rows = writeTransaction(() => execReturningMany<{ id: number }>(query, 2, ["target"]));
+    assert.deepEqual(rows.map((row) => row.id).sort((left, right) => left - right), [1, 2]);
+    assert.deepEqual(db.prepare("SELECT id FROM test_items ORDER BY id").all(), [{ id: 3 }, { id: 4 }]);
+    assert.deepEqual(writeTransaction(() => execReturningMany(query, 2, ["target"])), [{ id: 3 }]);
+    assert.deepEqual(writeTransaction(() => execReturningMany(query, 2, ["target"])), []);
+    assert.deepEqual(db.prepare("SELECT id FROM test_items ORDER BY id").all(), [{ id: 4 }]);
+  } finally {
+    teardown(dir);
   }
 });
 

@@ -24,7 +24,7 @@ async function connectOnDesktop(serverAddress: ServerAddress) {
     reads.push(url);
     return new Response(JSON.stringify(url.includes("/api/reachability") ? { ok: true, data: { passwordSet: false } } : {}), { status: 200 });
   };
-  const initial: ConnectModel = { apps: [], heldKinds: [], heldSources: [], readFailed: false, serverAddress, waited: [] };
+  const initial: ConnectModel = { apps: [], readFailed: false, serverAddress, waited: [] };
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
   try {

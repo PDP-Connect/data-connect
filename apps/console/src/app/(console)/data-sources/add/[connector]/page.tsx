@@ -54,11 +54,11 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
   let body;
   if (block) {
     body = <CannotBeAddedHere {...service} block={block} />;
-  } else if (card.setupAction && !isProgramService(entry)) {
+  } else if (card.state === "ready" && !isProgramService(entry)) {
     const href = connectPageHref(entry, card.setupAction.href);
     if (!development) redirect(href);
     body = <ConnectTask {...service}><OpenDevelopmentSetup href={href} /></ConnectTask>;
-  } else if (card.setupAction) {
+  } else if (card.state === "ready") {
     body = (
       <ConnectTask {...service}>
         <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
@@ -66,10 +66,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
       </ConnectTask>
     );
   } else {
-    const action = card.installModel?.action;
-    const install = action?.kind === "install" && card.installModel
-      ? { connectorId: card.installModel.connectorId, digest: action.digest }
-      : null;
+    const install = card.state === "needs_install" ? card.install : null;
     body = <ConnectTask {...service}><GettingReady key={entry.connectorKey} connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
   }
   const refusal = development ? <CannotBeAddedHere {...service} block={addSourceBlockCopy(entry.displayName, "testing")} /> : null;

@@ -8,8 +8,14 @@ import test, { mock } from "node:test";
 import type { Handle, RouteView as Route } from "@tnunamak/gozar";
 import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import { initialLifecycle } from "../server/reachability/lifecycle.ts";
-import { ReachabilityOperations } from "../server/reachability/operations.ts";
-import { ReachabilityService, restartCandidates } from "../server/reachability/service.ts";
+import { type OperationRecord, ReachabilityOperations } from "../server/reachability/operations.ts";
+import { ReachabilityService, restartCandidates, SHUTDOWN_JOURNAL_GRACE_MS } from "../server/reachability/service.ts";
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 const seed = fakeRouteScenarios().find((route) => route.handle.kind === "attached" && route.published)!;
 
@@ -19,7 +25,8 @@ type CloseCall = { handle: Handle; mode: string };
 // api records every close; `close` decides how each one settles.
 async function fixture(
   routes: { kind: Handle["kind"]; ownership: Route["ownership"] }[],
-  close: (call: CloseCall, route: Route) => Promise<Route>
+  close: (call: CloseCall, route: Route) => Promise<Route>,
+  intent: OperationRecord["intent"] = null,
 ) {
   const root = await mkdtemp(join(tmpdir(), "reachability-shutdown-"));
   const operations = new ReachabilityOperations(root, true);
@@ -35,16 +42,9 @@ async function fixture(
       };
       held.push(route);
       return route;
-    });
+    }, intent);
   }
-  const settle = async () => {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if ((await operations.list()).every((record) => record.stage === "settled")) return;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    throw new Error("journal did not settle");
-  };
-  await settle();
+  await operations.idle();
   const service = new ReachabilityService(
     {
       closeRoute: async (input: { handle: Handle; mode: string }) => {
@@ -123,16 +123,70 @@ test("a close that never settles ends at the deadline, keeps the tombstone, and 
   }
 });
 
-test("a close that returns unconfirmed is reported unconfirmed", async () => {
-  const f = await fixture([{ kind: "attached", ownership: "gozar-owned" }], (_call, route) =>
-    Promise.resolve({ ...route, cleanup: { nextAction: null, state: "unconfirmed" } })
+test("a close that returns unconfirmed is reported unconfirmed", async (t) => {
+  const f = await fixture(
+    [{ kind: "attached", ownership: "gozar-owned" }],
+    (_call, route) => Promise.resolve({ ...route, cleanup: { nextAction: null, state: "unconfirmed" } }),
+    {
+      bootId: "b",
+      configurationRevision: "r1",
+      consentFactsDigest: "fixture",
+      expectedOrigin: null,
+      instanceId: "i",
+      ownership: "gozar-owned",
+      providerId: "fixture",
+      target: "127.0.0.1:1",
+      usage: { kind: "attached" },
+    },
   );
+  const writer = f.operations as unknown as { write(record: OperationRecord): Promise<void> };
+  const write = writer.write.bind(writer);
+  const entered = deferred();
+  const release = deferred();
+  // Hold only the new record inside its serialized write. Everything else uses the real journal.
+  t.mock.method(writer, "write", async (record: OperationRecord) => {
+    if (record.stage === "unknown-possibly-live") {
+      entered.resolve();
+      await release.promise;
+    }
+    await write(record);
+  });
+  const requestStop = f.operations.requestStop.bind(f.operations);
+  let stopWrite: Promise<void> | undefined;
+  t.mock.method(f.operations, "requestStop", (operationId: string) => {
+    stopWrite = requestStop(operationId);
+    return stopWrite;
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const outcome = await f.service.shutdown(2000, f.operations);
+    const route = f.held[0]!;
+    const operationId = route.operationId!;
+    const shutdown = f.service.shutdown(2000, f.operations);
+    await entered.promise;
+    // Run the real grace callback while the write remains held; the provider already returned.
+    t.mock.timers.tick(SHUTDOWN_JOURNAL_GRACE_MS);
+    const outcome = await shutdown;
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-0"] });
-    assert.equal((await f.operations.read(f.held[0]!.operationId!)).stage, "unknown-possibly-live");
     assert.equal(f.service.mayCarryOutsideRequests(), true, "a route not confirmed closed may still carry requests");
+
+    const before = await f.operations.read(operationId);
+    assert.equal(before.stage, "settled", "only the original start is settled before the write is released");
+    assert.notEqual(before.cleanupConfirmed, true);
+    assert.deepEqual(restartCandidates([before]), [{ handle: route.handle, operationId }]);
+
+    release.resolve();
+    await f.operations.idle();
+    assert.ok(stopWrite);
+    await stopWrite;
+    const after = await f.operations.read(operationId);
+    assert.equal(after.stage, "unknown-possibly-live");
+    assert.equal(after.cleanupConfirmed, false);
+    assert.equal(after.stopTombstone, true);
+    assert.deepEqual(restartCandidates([after]), [{ handle: route.handle, operationId }]);
   } finally {
+    release.resolve();
+    await f.operations.idle();
+    await Promise.allSettled(stopWrite ? [stopWrite] : []);
     await f.cleanup();
   }
 });
