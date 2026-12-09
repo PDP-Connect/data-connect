@@ -223,4 +223,14 @@ export const importantViewScenes = [
       expect: "Name / sign-in name",
     }],
   }),
+  defineScene({
+    id: "people-storage",
+    title: "See the space the server and each person use",
+    steps: [],
+    pages: [{
+      path: "/settings/storage",
+      heading: "Storage",
+      expect: "Space used by each person",
+    }],
+  }),
 ] as const

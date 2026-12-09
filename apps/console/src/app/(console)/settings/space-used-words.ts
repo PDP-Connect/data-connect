@@ -6,7 +6,10 @@ export const WORKING_OUT_THE_SIZE = "Working out the size";
 
 const MEGABYTE = 1_000_000;
 const GIGABYTE = 1_000_000_000;
-const ONE_DECIMAL = new Intl.NumberFormat("en", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const oneDecimal = (unit: "megabyte" | "gigabyte") =>
+  new Intl.NumberFormat("en", { maximumFractionDigits: 1, minimumFractionDigits: 1, style: "unit", unit, unitDisplay: "short" });
+const IN_MEGABYTES = oneDecimal("megabyte");
+const IN_GIGABYTES = oneDecimal("gigabyte");
 
 /**
  * A known amount of space in units a person reads: nothing, less than a megabyte, then MB or GB with one decimal.
@@ -21,7 +24,7 @@ export function spaceWords(bytes: number): string {
   }
   // Round first, so 999.96 MB reads "1.0 GB", not "1,000.0 MB".
   const megabytes = Math.round(bytes / (MEGABYTE / 10)) / 10;
-  return megabytes < 1000 ? `${ONE_DECIMAL.format(megabytes)} MB` : `${ONE_DECIMAL.format(bytes / GIGABYTE)} GB`;
+  return megabytes < 1000 ? IN_MEGABYTES.format(megabytes) : IN_GIGABYTES.format(bytes / GIGABYTE);
 }
 
 /** Space used, as Storage says it: the size, or that it is still being worked out. Never a dash. */

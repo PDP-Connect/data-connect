@@ -1219,6 +1219,12 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
+		"console page /settings/storage": [
+			"AS GET /owner/people",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
 		"console page /settings/technical": [
 			"AS GET /owner/login",
 			"AS GET /owner/session",
@@ -2020,6 +2026,9 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
+		],
+		"console page /settings/storage": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console page /settings/technical": [
 			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
@@ -2896,6 +2905,11 @@
 			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
+		],
+		"console page /settings/storage": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console page /settings/technical": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
