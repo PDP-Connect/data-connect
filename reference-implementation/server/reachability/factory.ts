@@ -18,7 +18,6 @@ export async function createReachabilityService(
   if (!(options.identity && options.secretBackend && options.hostCapabilities)) {
     throw new ReachabilityError("host_configuration_required");
   }
-  let service: ReachabilityService;
   const api = createGozar({
     ...options,
     runtimeModules: { ...bundledRuntimeModules(), ...options.runtimeModules },
@@ -51,7 +50,7 @@ export async function createReachabilityService(
   if (methods.some((method) => typeof api[method] !== "function")) {
     throw new ReachabilityError("embedding_contract_unavailable");
   }
-  service = new ReachabilityService(api, {
+  const service = new ReachabilityService(api, {
     ...host,
     hostCapabilities: options.hostCapabilities,
     identity: options.identity,

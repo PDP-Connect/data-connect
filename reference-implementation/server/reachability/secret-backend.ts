@@ -36,8 +36,8 @@ export function createHostSecretBackend(bridge: SecretBackend | null): SecretBac
       }
     },
     put: (input: Parameters<SecretBackend["put"]>[0]) => available().put(input),
-    withSecret: <T>(input: Parameters<SecretBackend["withSecret"]>[0], use: (bytes: Uint8Array) => Promise<T>) =>
-      available().withSecret(input, use),
+    withSecret: <T>(input: Parameters<SecretBackend["withSecret"]>[0], consume: (bytes: Uint8Array) => Promise<T>) =>
+      available().withSecret(input, consume),
   };
 }
 
@@ -96,10 +96,10 @@ export function createSealedSecretBackend(directory: string): SecretBackend {
       bytes?.fill(0);
       return { known: true, value: bytes !== null };
     },
-    async withSecret({ scopeId, handle }, use) {
+    async withSecret({ scopeId, handle }, consume) {
       const bytes = await read(scopeId, handle);
       if (!bytes) throw new ReachabilityError("secret_input_unavailable");
-      try { return await use(bytes); } finally { bytes.fill(0); }
+      try { return await consume(bytes); } finally { bytes.fill(0); }
     },
     async delete({ scopeId, handle }) {
       const bytes = await read(scopeId, handle);

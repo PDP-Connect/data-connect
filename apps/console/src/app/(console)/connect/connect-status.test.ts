@@ -36,7 +36,6 @@ function status(): ConnectStatus {
   return {
     access: [registration()],
     appId: "chatgpt",
-    approvalClients: {},
     approvalNames: {},
     approvals: [],
   };

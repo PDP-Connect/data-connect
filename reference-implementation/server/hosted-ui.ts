@@ -20,6 +20,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { NEW_PASSWORD_HINT, NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password";
 import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
@@ -769,6 +770,24 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border-color: var(--primary);
 }
 
+/* The line under a new-password box: what it takes, and the Show control. */
+.hosted-ui-field-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+}
+.hosted-ui-field-hint button {
+  min-height: 44px;
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+
 .hosted-ui-code {
   display: inline-block;
   font-family: var(--font-mono);
@@ -1478,6 +1497,41 @@ export function renderPageIntro({ eyebrow, title, lede }: PageIntroArgs = {}): s
     parts.push(`<p class="pdpp-body-lg">${escapeHtml(lede)}</p>`);
   }
   return `<section class="hosted-ui-intro">${parts.join("\n")}</section>`;
+}
+
+/**
+ * Turns the Show buttons of new-password boxes on. The button is drawn `hidden`, so a browser that runs no
+ * script never shows a control that does nothing; each button is bound once however many boxes a page has.
+ */
+const SHOW_PASSWORD_SCRIPT = `<script>
+(function () {
+  document.querySelectorAll("button[data-show-password]:not([data-bound])").forEach(function (button) {
+    button.setAttribute("data-bound", "");
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      var input = document.getElementById(button.getAttribute("data-show-password"));
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      button.textContent = show ? "Hide" : "Show";
+      button.setAttribute("aria-pressed", String(show));
+    });
+  });
+})();
+</script>`;
+
+/**
+ * A box for choosing a new password on a page the server draws: the label, the box, under it what the
+ * server needs ("At least 15 characters.") and a Show control. The React pages use `NewPasswordField`
+ * (apps/console), which says the same words from the same module, `@pdpp/display/new-password`.
+ */
+export function renderNewPasswordField({ id, name, label }: { id: string; name: string; label: string }): string {
+  const safeId = escapeHtml(id);
+  return `<div class="hosted-ui-field">
+  <label for="${safeId}">${escapeHtml(label)}</label>
+  <input id="${safeId}" type="password" name="${escapeHtml(name)}" minlength="${NEW_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="${safeId}-hint" required />
+  <p class="hosted-ui-field-hint pdpp-caption"><span id="${safeId}-hint">${escapeHtml(NEW_PASSWORD_HINT)}</span><button type="button" data-show-password="${safeId}" aria-controls="${safeId}" aria-pressed="false" hidden>Show</button></p>
+</div>
+${SHOW_PASSWORD_SCRIPT}`;
 }
 
 /**

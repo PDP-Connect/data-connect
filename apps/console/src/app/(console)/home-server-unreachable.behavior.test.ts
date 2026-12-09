@@ -18,7 +18,23 @@ const read = <T,>(name: string, value: T) => async (): Promise<T> => {
   if (failing[name] === "refused") throw new Error("500");
   return value;
 };
+let diagnosticsReads = 0;
+const healthyDiagnostics = {
+  database: { path: "", top_relations: [] },
+  environment: [
+    { name: "PDPP_OWNER_PASSWORD", provenance: "redacted" },
+    { name: "PDPP_REFERENCE_ORIGIN", provenance: "present", value: "https://dataconnect.example" },
+  ],
+  semantic: {
+    backend: { available: true, configured: true, download_allowed: true, model_cache_present: true },
+    index: { kind: "sqlite-vec", state: "built" },
+  },
+};
 mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { liveDashboardDataSource: {
+  getDeploymentDiagnostics: async () => {
+    diagnosticsReads++;
+    return read("diagnostics", healthyDiagnostics)();
+  },
   getDatasetSummary: read("summary", null),
   listTraces: read("traces", list()),
   listPendingApprovals: read("approvals", list()),
@@ -45,18 +61,18 @@ mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.met
 
 const page = import("./page.tsx");
 
-async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>, skipped?: boolean) {
   const home = result.props.children.props.children;
-  const fragment = await home.type(home.props);
+  const fragment = await home.type(skipped === undefined ? home.props : { ...home.props, skipped });
   return fragment.props.children[1];
 }
 
-async function homeData(failures: Record<string, "down" | "refused">) {
+async function homeData(failures: Record<string, "down" | "refused">, skipped?: boolean) {
   for (const key of Object.keys(failing)) delete failing[key];
   Object.assign(failing, failures);
   const { default: Page } = await page;
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  return (await standing(result)).props.data;
+  return (await standing(result, skipped)).props.data;
 }
 
 test("Home does not read or project a Same Wi-Fi pause", async () => {
@@ -74,4 +90,35 @@ test("Home says it could not reach the server when its reads got no answer at al
 test("Home does not say the server is unreachable when it answered some read, or answered with a failure", async () => {
   assert.equal((await homeData({ summary: "down", approvals: "down" })).serverUnreachable, false, "the source read got an answer");
   assert.equal((await homeData({ summary: "refused", approvals: "refused", sources: "refused" })).serverUnreachable, false, "an answer that says it failed is not 'no answer'");
+});
+
+test("Home reads deployment diagnostics once for empty Today, not for setup or incomplete needs", async () => {
+  diagnosticsReads = 0;
+  assert.equal((await homeData({})).firstRun, true);
+  assert.equal(diagnosticsReads, 0, "setup does not make a diagnostic read");
+  assert.equal((await homeData({ approvals: "refused" }, true)).needsVisible, true);
+  assert.equal(diagnosticsReads, 0, "incomplete needs do not make a diagnostic read");
+  assert.equal((await homeData({}, true)).firstRun, true);
+  assert.equal(diagnosticsReads, 1, "empty Today reads the diagnostics once");
+});
+
+test("an empty Home with failed diagnostics leaves its headline unknown", async () => {
+  diagnosticsReads = 0;
+  const data = await homeData({ diagnostics: "refused" }, true);
+  assert.equal(diagnosticsReads, 1);
+  assert.equal(data.firstRun, true);
+  assert.equal(data.serverChecksHeadline, null);
+});
+
+test("empty Home checks the address rather than guessing HTTP when the proxy leaves the scheme out", async (t) => {
+  let protocol: string | null = "https";
+  const getHeader = Headers.prototype.get;
+  t.mock.method(Headers.prototype, "get", function (this: Headers, name: string) {
+    if (name === "x-forwarded-host") return "dataconnect.example";
+    if (name === "x-forwarded-proto") return protocol;
+    return getHeader.call(this, name);
+  });
+  assert.equal((await homeData({}, true)).serverChecksHeadline, "Everything is working.");
+  protocol = null;
+  assert.equal((await homeData({}, true)).serverChecksHeadline, "Checking DataConnect…");
 });

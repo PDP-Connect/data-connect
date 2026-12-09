@@ -59,7 +59,17 @@ export const browseScenes = [
   defineScene({
     id: "app-remove-confirm",
     journey: "apps",
-    pages: [{ expect: "will no longer be able to read your data", name: "app-remove", path: "/apps/{grant:g}", press: "Remove access" }],
+    // The scene's app signs in from this computer, so its page removes one connection at a time (a page-wide
+    // "Remove access" is for apps that return to a verified address). Open the connection's menu, then its removal.
+    pages: [{
+      actions: [
+        { exact: false, name: "More actions for Connected", role: "button" },
+        { exact: false, name: "Remove Connected", role: "menuitem" },
+      ],
+      expect: "will no longer be able to read your data",
+      name: "app-remove",
+      path: "/apps/{grant:g}",
+    }],
     step: 6,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"], returnTarget: "web" } }],
     title: "An app's page: the question after pressing Remove access",
