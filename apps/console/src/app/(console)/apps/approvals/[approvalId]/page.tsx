@@ -32,13 +32,9 @@ export default async function ApprovalReviewPage({
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   // One read of the approvals list says who is asking. If that read fails the page still decides on what it has,
   // and says it could not check who is asking.
-  let clientListFailed = false;
-  const listed = await listPendingApprovals()
-    .then((list) => list.data.find((approval) => approval.approval_id === approvalId) ?? null)
-    .catch(() => {
-      clientListFailed = true;
-      return null;
-    });
+  const { failed: clientListFailed, row: listed } = await listPendingApprovals()
+    .then((list) => ({ failed: false, row: list.data.find((approval) => approval.approval_id === approvalId) ?? null }))
+    .catch(() => ({ failed: true, row: null }));
   // A damaged request has no review to fetch; the page offers only to dismiss it.
   if (listed?.kind === "consent" && listed.damaged) {
     return (

@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { approvalCopies, approvalLabels, approvalSourceCount, approvalSourceSearchFrom, approvalSourceWords, approvalTypeCount } from "@pdpp/display";
 import { canonicalConnectorKey } from "../../../../../reference-implementation/server/connector-key.ts";
 import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey } from "../../../../../reference-implementation/server/hosted-mcp-selection.ts";
-import { escapeHtml, renderActionRow, renderHostedDocument, renderKeyValueList, renderResultState, renderSurface } from "../../../../../reference-implementation/server/hosted-ui.ts";
+import { escapeHtml, renderActionRow, renderKeyValueList, renderResultState } from "../../../../../reference-implementation/server/hosted-ui.ts";
 import { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } from "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
 import { ConsentScreen } from "./consent-screen-client.tsx";
 

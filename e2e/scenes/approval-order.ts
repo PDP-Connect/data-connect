@@ -18,7 +18,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
  * What both approval pages must show for the same offered sources: numeric order, a count on every row,
  * one service head, and a search box that narrows the list. Reads words from the shared module, never its own copies.
  */
-async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<ScenePage["approvalOrder"]>["parity"]) {
+async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<ScenePage["approvalOrder"]>["parity"]>) {
   const problems = await page.evaluate(({ prefix, find, countPattern, headText }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const rows = [...document.querySelectorAll("[data-account-head], [data-hosted-mcp-source] > summary")].filter(visible)

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countWords, formatCount } from "../text/plain-words.ts";
+import { countWords } from "../text/plain-words.ts";
 
 /**
  * How the two approval pages (the one the server draws and the one the console
