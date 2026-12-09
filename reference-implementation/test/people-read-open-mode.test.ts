@@ -21,6 +21,7 @@ import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } f
 import { countGrantPackagesForOwner, registerConnector } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { LOCAL_REQUESTS_ONLY } from "../server/owner-auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import {
 	closePostgresStorage,
@@ -429,7 +430,12 @@ test("owner auth off: the People roster and setup reads answer only this device,
 		assert.ok(owner, "the open server's owner exists");
 		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
 			const remote = await read(path, FROM_ANOTHER_DEVICE);
-			assert.equal(remote.status, 401, `${path} from another device: ${remote.text.slice(0, 200)}`);
+			assert.equal(remote.status, 403, `${path} from another device: ${remote.text.slice(0, 200)}`);
+			assert.deepEqual(
+				(JSON.parse(remote.text) as { error?: { code?: string; message?: string } }).error,
+				{ code: LOCAL_REQUESTS_ONLY.code, message: LOCAL_REQUESTS_ONLY.message, type: "permission_error" },
+				`${path} from another device gets the shared refusal`,
+			);
 			assert.ok(!remote.text.includes("open-roster-owner"), `${path} from another device names the owner's sign-in`);
 			assert.ok(!remote.text.includes("Open Roster Owner"), `${path} from another device names the owner`);
 		}

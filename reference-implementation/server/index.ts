@@ -1822,6 +1822,21 @@ function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
   return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
 }
 
+/**
+ * Whether `startServer`'s server may be reachable from outside right now. Unknown is never "nothing published":
+ * before the reachability host has settled, after it failed to start or reported itself unavailable, while its
+ * service may carry outside requests, or while the saved remote-access posture is on.
+ */
+export function serverMayBeReachableFromOutside(state: {
+  readonly hostFailed: boolean;
+  readonly hostUnavailable: boolean;
+  readonly postureOn: boolean;
+  readonly serviceMayCarry: boolean;
+  readonly settled: boolean;
+}): boolean {
+  return !state.settled || state.hostFailed || state.hostUnavailable || state.serviceMayCarry || state.postureOn;
+}
+
 function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
   return opts.reachableFromOutside ?? (() => opts.reachability?.service?.mayCarryOutsideRequests() === true);
 }
@@ -9998,10 +10013,19 @@ async function startServerOwned(
   // Until the host has started (or found it has no) reachability service, routes left by an earlier
   // run may still deliver requests here, so nothing is proven local before then.
   let reachabilitySettled = opts.reachability !== undefined;
+  // A host that failed to start cannot list or close what an earlier run left, so that stays unknown.
+  let reachabilityHostFailed = false;
   const remoteAccessPostureOn = remoteAccessPostureOnReader(runtimeDataDir);
   const reachableFromOutside =
     opts.reachableFromOutside ??
-    (() => !reachabilitySettled || reachability?.service?.mayCarryOutsideRequests() === true || remoteAccessPostureOn());
+    (() =>
+      serverMayBeReachableFromOutside({
+        hostFailed: reachabilityHostFailed,
+        hostUnavailable: Boolean(reachability?.unavailable),
+        postureOn: remoteAccessPostureOn(),
+        serviceMayCarry: reachability?.service?.mayCarryOutsideRequests() === true,
+        settled: reachabilitySettled,
+      }));
   const asApp = buildAsApp({
     publishedOrigins,
     reachableFromOutside,
@@ -10194,6 +10218,7 @@ async function startServerOwned(
     rsPort: requestedRsPort,
   }).catch((err) => {
     logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
+    reachabilityHostFailed = true;
     return undefined;
   });
   const reachabilityOperations = new ReachabilityOperations(

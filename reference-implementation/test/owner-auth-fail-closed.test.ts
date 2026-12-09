@@ -235,16 +235,23 @@ test("open People refuses the roster if another person becomes active after the 
       return active.find((person) => person.subjectId === subjectId) ?? null;
     },
   };
-  const auth = createOwnerAuthPlaceholder({ password: null, peopleStore });
-  let rosterGuard: ((req: TestAuthRequest, res: TestAuthResponse, next: () => void) => unknown) | undefined;
+  const auth = createOwnerAuthPlaceholder({ isFromThisDevice: () => true, password: null, peopleStore });
+  type Middleware = (req: TestAuthRequest, res: TestAuthResponse, next: () => void) => unknown;
+  let chain: Middleware[] = [];
   auth.attachRoutes({
-    get(path, handler) {
-      if (path === "/owner/people") rosterGuard = handler as typeof rosterGuard;
-    },
+    get: ((path: string, ...handlers: Middleware[]) => {
+      if (path === "/owner/people") chain = handlers;
+    }) as never,
     post() {},
   });
   const { req, res } = makeReqRes({ accept: "application/json" });
-  assert.ok(rosterGuard);
+  const [gate, rosterGuard] = chain;
+  assert.ok(gate && rosterGuard);
+  let admitted = false;
+  await gate(req, res, () => {
+    admitted = true;
+  });
+  assert.ok(admitted, "a request from this computer passes the shared no-password gate");
   await rosterGuard(req, res, () => assert.fail("the roster handler must not read any rows"));
   assert.equal(res.statusCode, 401);
   assert.deepEqual(Object.keys(res.body ?? {}), ["error"]);

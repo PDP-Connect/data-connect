@@ -27,7 +27,7 @@ import type { RouteView } from "@tnunamak/gozar";
 import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import { serverMayBeReachableFromOutside, startServer } from "../server/index.ts";
 import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
@@ -326,6 +326,81 @@ test("with no owner password and a route still published, the relay's requests a
       }
     }
   );
+});
+
+/** A reachability service with no routes in memory, whose library listing and journal the test controls. */
+function serviceWithUnknownInventory(listRoutes: () => Promise<unknown>): ReachabilityService {
+  return new ReachabilityService(
+    {
+      closeRoute: async () => {
+        throw new Error("no route closes in this test");
+      },
+      expose: async () => {
+        throw new Error("no route opens in this test");
+      },
+      listRoutes,
+      watchRoutes: async function* () {},
+    } as never,
+    {
+      acknowledgeDisconnect: async () => undefined,
+      identity: { bootId: "b", instanceId: "i" },
+      query: { home: "fixture-home", owner: "fixture-owner" },
+      recoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 30 },
+    } as never
+  );
+}
+
+test("with no owner password, a server that cannot tell what it published refuses the relay's requests as maybe reachable", async (t) => {
+  const timedOut = serviceWithUnknownInventory(() => new Promise(() => {}));
+  await assert.rejects(timedOut.recoverFromLibrary(), { code: "recovery_timed_out" });
+  const unavailable = serviceWithUnknownInventory(async () => {
+    throw Object.assign(new Error("library unavailable"), { code: "provider_unavailable" });
+  });
+  await assert.rejects(unavailable.recoverFromLibrary());
+  const unreadableJournal = serviceWithUnknownInventory(async () => ({ routes: [] }));
+  await unreadableJournal.reconcileAfterRestart(500, {
+    recordAbsent: async () => undefined,
+    recordCleanupUnconfirmed: async () => undefined,
+    recordRecovered: async () => undefined,
+    requestStop: async () => undefined,
+    scan: async () => {
+      throw new Error("journal unreadable");
+    },
+  } as never);
+  const cases = [
+    { name: "a library listing that timed out", reachability: { service: timedOut, usage: () => ({ kind: "attached" }) } },
+    { name: "a library that could not be listed", reachability: { service: unavailable, usage: () => ({ kind: "attached" }) } },
+    { name: "a journal that could not be read", reachability: { service: unreadableJournal, usage: () => ({ kind: "attached" }) } },
+    {
+      name: "a remote access host that reported itself unavailable",
+      reachability: { service: null, unavailable: Object.assign(new Error("home unusable"), { code: "host_home_unusable" }), usage: () => ({ kind: "attached" }) },
+    },
+  ];
+  for (const { name, reachability } of cases) {
+    await t.test(name, async () => {
+      if (reachability.service) assert.equal(reachability.service.mayCarryOutsideRequests(), true);
+      await withServer({ reachability }, async ({ asPort }) => {
+        for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+          const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...relayed(host) });
+          assert.equal(answer.status, 403, `${host}: ${answer.body.slice(0, 200)}`);
+          assert.equal(
+            (JSON.parse(answer.body) as { error?: { message?: string } }).error?.message,
+            NOT_ANSWERING_WHILE_REACHABLE.message
+          );
+        }
+      });
+    });
+  }
+});
+
+test("unknown is never nothing published: an unsettled or failed remote access host counts as maybe reachable", () => {
+  const known = { hostFailed: false, hostUnavailable: false, postureOn: false, serviceMayCarry: false, settled: true };
+  assert.equal(serverMayBeReachableFromOutside(known), false, "a settled host that holds nothing");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, settled: false }), true, "before the host has settled");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, hostFailed: true }), true, "a host that failed to start");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, hostUnavailable: true }), true, "a host that reported itself unavailable");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, serviceMayCarry: true }), true, "a service that may carry requests");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, postureOn: true }), true, "the saved remote-access posture on");
 });
 
 test("with no owner password and nothing published, the same relay-shaped request from this device is the owner", async () => {
