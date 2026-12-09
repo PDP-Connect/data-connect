@@ -478,7 +478,9 @@ function getDefaultDeviceSilenceStage(): DeviceSilenceStage {
 
 let defaultRunHistoryBackfillStage: ResumableRunHistoryBackfillStage | null = null;
 function getDefaultRunHistoryBackfillStage(): ResumableRunHistoryBackfillStage {
-  defaultRunHistoryBackfillStage ??= createResumableRunHistoryBackfillStage();
+  defaultRunHistoryBackfillStage ??= createResumableRunHistoryBackfillStage(
+    systemScope("resume queued run history backfill on the maintenance sweep")
+  );
   return defaultRunHistoryBackfillStage;
 }
 
