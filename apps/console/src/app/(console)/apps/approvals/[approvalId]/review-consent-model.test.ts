@@ -36,6 +36,8 @@ const ARTIFACT: SingleConsentApprovalArtifact = {
   version: "reference.approval-review.v1",
 };
 
+const PERSON = { language: "en-US", zone: 0 } as const;
+
 const DETAIL: ConsentApprovalReview = {
   approval_id: "apr_review_safe",
   approval_review: ARTIFACT,
@@ -47,7 +49,7 @@ const DETAIL: ConsentApprovalReview = {
 };
 
 const mapped = () => {
-  const reviewed = reviewedConsent({ connectorIcons: {}, detail: DETAIL, nameSource: () => "Spotify" });
+  const reviewed = reviewedConsent({ connectorIcons: {}, detail: DETAIL, nameSource: () => "Spotify", person: PERSON });
   assert.ok(reviewed);
   return reviewed;
 };
@@ -98,6 +100,7 @@ test("a verified domain claimed by the approvals list is not shown as verified",
     connectorIcons: {},
     detail: DETAIL,
     nameSource: () => "Spotify",
+    person: PERSON,
   })!;
   assert.equal(model.client.trust, "unverified");
   assert.equal(model.client.domain, null);
@@ -106,7 +109,7 @@ test("a verified domain claimed by the approvals list is not shown as verified",
 
 test("a batch review is left for the hosted page", () => {
   const batch = { ...DETAIL, batch: true, approval_review: { ...ARTIFACT, version: "reference.batch-approval-review.v1" } } as unknown as ConsentApprovalReview;
-  assert.equal(reviewedConsent({ connectorIcons: {}, detail: batch, nameSource: () => "Spotify" }), null);
+  assert.equal(reviewedConsent({ connectorIcons: {}, detail: batch, nameSource: () => "Spotify", person: PERSON }), null);
 });
 
 test("a review with one selected account keeps its label from the full picker", () => {
@@ -122,6 +125,22 @@ test("a review with one selected account keeps its label from the full picker", 
       streamLabels: {},
     },
   };
-  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" });
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify", person: PERSON });
   assert.deepEqual(review?.model.sources.map(source => source.accountLabel), ["Personal · Account 2"]);
+});
+
+// Risk: the registered time of an unnamed app was worded in UTC and en-US whatever the viewer's clock said.
+test("the time an unnamed app registered is worded in the viewer's own day and language", () => {
+  const note = (person: { language: string; zone: string | number }, registeredAt = "2026-11-30T03:00:00Z") => reviewedConsent({
+    client: { display_name: null, registered_at: registeredAt, return_host: "tools.example", verified_domain: null },
+    connectorIcons: {},
+    detail: DETAIL,
+    nameSource: () => "Spotify",
+    now: Date.parse("2026-12-08T20:00:00Z"),
+    person,
+  })!.facts.askingNote;
+  assert.equal(note({ language: "en-US", zone: "America/Los_Angeles" }), "registered Nov 29");
+  assert.equal(note(PERSON), "registered Nov 30");
+  assert.equal(note({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), "registered 1 Dec");
+  assert.equal(note(PERSON, "not a time"), "");
 });

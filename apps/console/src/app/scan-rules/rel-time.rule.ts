@@ -51,6 +51,10 @@ export const rule: ScanRule = {
   violations(source, file) {
     return findTimeViolations(source, file, node => {
       if (intlConstructor(node, "RelativeTimeFormat")) return "Intl.RelativeTimeFormat";
+      // The person (language and zone) is the third argument: no path words a time in the process's own language or zone.
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "formatRelative" && node.arguments.length < 3) {
+        return "formatRelative without the person's language and zone";
+      }
       const copy = timeCopyText(node);
       return copy && /\b(?:ago|just\s+now)\b/iu.test(copy) ? copy.trim().slice(0, 80) : undefined;
     });

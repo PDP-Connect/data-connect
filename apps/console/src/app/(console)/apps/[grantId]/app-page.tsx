@@ -112,7 +112,7 @@ export function AppPage({
         {justRemoved
           ? ` You removed it ${relativeTime(shownAt, { now: shownAt, language, zone })}.`
           : app.stoppedAt
-            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt)}.`
+            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt, shownAt, { language, zone })}.`
             : ""}
       </span>
     );
@@ -225,7 +225,7 @@ export function AppPage({
                 key={key}
                 label={local ? "sign-in" : "connection"}
                 name={name}
-                second={[connection.sources.join(", "), connection.lastRead ? `${local ? "Last used" : "Read"} ${formatAppLastRead(connection.lastRead)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
+                second={[connection.sources.join(", "), connection.lastRead ? `${local ? "Last used" : "Read"} ${formatAppLastRead(connection.lastRead, shownAt, { language, zone })}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,

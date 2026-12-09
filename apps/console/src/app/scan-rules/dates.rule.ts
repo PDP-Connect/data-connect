@@ -45,7 +45,7 @@ function insideSentence(parent: ts.Node): boolean {
 
 const DATE_HOME_WRITERS = new Set([
   "personDate", "personDateTime", "personDateWithYear", "personDay", "personDayHeading", "personTime",
-  "relativeTime", "clockLabel", "dayLabel", "personHistoryTime", "sentenceDayLabel",
+  "relativeTime", "formatRelative", "clockLabel", "dayLabel", "personHistoryTime", "sentenceDayLabel",
 ]);
 
 function dateHomeModule(declaration: ts.ImportSpecifier | ts.NamespaceImport): boolean {

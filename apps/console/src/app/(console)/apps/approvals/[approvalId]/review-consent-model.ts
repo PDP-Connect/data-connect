@@ -27,6 +27,8 @@ import type {
   SingleConsentApprovalArtifact,
 } from "../../../lib/ref-client.ts";
 import { safeHref } from "../../safe-href.ts";
+import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 
 export type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null | undefined>>;
 
@@ -38,6 +40,8 @@ export interface ReviewedConsentInput {
   readonly detail: ConsentApprovalReview;
   readonly nameSource: AppSourceNamer;
   readonly now?: number;
+  /** The language and zone the request wrote its dates in; the time a request registered is said in them. */
+  readonly person: PersonDateSettings;
 }
 
 export interface ReviewedConsent {
@@ -53,9 +57,9 @@ export function singleArtifact(detail: ConsentApprovalReview): SingleConsentAppr
 }
 
 /** Who a request that gave no name comes from, after the parts the screen already says elsewhere. */
-function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean, now: number): string {
-  const registered = client?.registered_at ? new Date(client.registered_at) : null;
-  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
+function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean, now: number, person: PersonDateSettings): string {
+  const registered = client?.registered_at ? formatRelative(client.registered_at, now, person) : "";
+  const when = registered && registered !== TIME_NOT_AVAILABLE ? `registered ${registered}` : "";
   return [when, unreadable && !client ? "Could not check who is asking." : ""].filter(Boolean).join(" · ");
 }
 
@@ -170,7 +174,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: askingNote(checked, input.clientUnreadable ?? false, now),
+      askingNote: askingNote(checked, input.clientUnreadable ?? false, now, input.person),
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,

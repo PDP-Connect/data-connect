@@ -190,3 +190,23 @@ export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: s
     day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
   }).format(frame.ms);
 }
+
+/** A fixed-offset zone's name, e.g. “UTC-8” or “UTC+5:30”. A named zone gets its own short name from the formatter. */
+function fixedOffsetName(zone: number): string {
+  const offset = fixedOffsetOrUtc(zone);
+  if (offset === 0) return "UTC";
+  const minutes = Math.abs(offset);
+  return `UTC${offset < 0 ? "-" : "+"}${Math.floor(minutes / 60)}${minutes % 60 ? `:${String(minutes % 60).padStart(2, "0")}` : ""}`;
+}
+
+/**
+ * The hover text of a recorded instant: weekday, full date, clock with seconds, and the zone's short name.
+ * A written wall time has no zone, so it has no hover of this kind (its hover is its date and clock).
+ */
+export function personInstantTitle(ms: number, zone: PersonZone, language: string): string {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return TIME_NOT_AVAILABLE;
+  const parts = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", second: "2-digit", weekday: "short", year: "numeric" } as const;
+  if (typeof zone === "string") return dateFormatter(language, zone, { ...parts, timeZoneName: "short" }).format(ms);
+  return `${dateFormatter(language, "UTC", parts).format(frame.ms)} ${fixedOffsetName(zone)}`;
+}

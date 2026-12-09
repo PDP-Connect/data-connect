@@ -16,3 +16,11 @@ test("source: handwritten short and full relative phrases and a second formatter
   assert.deepEqual(rule.violations('/* just now */\n// "5 minutes ago"\nrelativeTime(at, { now, language, zone })', file), []);
   assert.equal(rule.exempt?.["reference-implementation/vendor/display/src/time/timestamp.ts"], undefined);
 });
+
+test("source: formatRelative is always given the person's language and zone", () => {
+  const file = "apps/console/src/current.ts";
+  assert.ok(rule.violations("formatRelative(date, Date.now())", file).length);
+  assert.ok(rule.violations("formatRelative(value)", file).length);
+  assert.deepEqual(rule.violations("formatRelative(value, Date.now(), { language, zone })", file), []);
+  assert.deepEqual(rule.violations("formatRelative(value, now, person)", file), []);
+});

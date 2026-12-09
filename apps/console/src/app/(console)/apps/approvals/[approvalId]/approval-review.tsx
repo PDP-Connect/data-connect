@@ -27,6 +27,7 @@ import type {
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
 import { safeHref } from "../../safe-href.ts";
+import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
@@ -269,6 +270,7 @@ export function ApprovalReview({
   connectorIcons = {},
   nameSource = appSourceName,
   canAllow = true,
+  person,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -289,6 +291,8 @@ export function ApprovalReview({
    * agree (a different id or kind). The owner can then only say no.
    */
   canAllow?: boolean;
+  /** The language and zone the request page is written in. */
+  person: PersonDateSettings;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -303,7 +307,7 @@ export function ApprovalReview({
     }
     // One design for choosing and reviewing: a single-source request is the consent screen in review
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
-    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource, person });
     if (reviewed) {
       return (
         <>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import type { PersonClock } from "../history/day-cut.ts";
+import type { PersonZone } from "@pdpp/display/date-words";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
@@ -28,8 +29,8 @@ export function appReadsPhrase(app: AppAccess): string {
 }
 
 /** When an app last read, in the words a row shows: a time, or "Never read". */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
-  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number, person: { language: string; zone: PersonZone }): string {
+  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now, person)}` : "Never read";
 }
 
 /** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
@@ -52,9 +53,10 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
+  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined; zone: PersonZone }
 ): ListRowData {
-  const { clock, demo, language = "en-US", now, stopped = false, presentation } = options;
+  const { clock, demo, language = "en-US", now, stopped = false, presentation, zone } = options;
+  const person = { language, zone };
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   if (app.localSignIns && app.state === "reading" && !stopped) {
     const count = appActiveConnections(app).length;
@@ -68,12 +70,12 @@ export function appRowData(
   const sources = grouped?.sources;
   const detail = [
     appOriginLine(app),
-    appLastReadPhrase(grouped ?? app, now),
+    appLastReadPhrase(grouped ?? app, now, person),
     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
     grouped ? "" : appAccessEndingSoon(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
+    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
     : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

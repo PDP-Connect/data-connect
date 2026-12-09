@@ -9,6 +9,7 @@ import { formatRelative } from "@pdpp/display";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { Field } from "../components/field.tsx";
 import { useActionState, useState } from "react";
+import { type PersonDateSettings, usePersonDate } from "../history/person-date-context.tsx";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
 import { Button } from "../components/button.tsx";
@@ -16,9 +17,8 @@ import { Button } from "../components/button.tsx";
 const MACOS_ONLY_LOCAL_COLLECTOR_CONNECTORS = ["imessage", "apple-photos"] as const;
 const EXTERNAL_TOOL_LOCAL_COLLECTOR_CONNECTORS = ["google-messages", "signal"] as const;
 
-function relativeExpiry(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
+function relativeExpiry(value: string, person: PersonDateSettings): string {
+  return formatRelative(value, Date.now(), person);
 }
 
 function isMacosOnlyLocalCollectorConnector(connectorId: string): boolean {
@@ -53,6 +53,7 @@ export function EnrollmentForm({
   defaultConnectorId?: string;
   practice?: boolean;
 }) {
+  const person = usePersonDate();
   const [state, formAction, pending] = useActionState(createEnrollmentCodeAction, { ok: null });
   const [showOtherConnectors, setShowOtherConnectors] = useState(false);
 
@@ -108,7 +109,7 @@ export function EnrollmentForm({
               </code>
               <CopyButton ariaLabel="Copy setup code" value={state.code.enrollment_code} />
             </div>
-            <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at)}</p>
+            <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</p>
           </div>
 
           <div className="mt-3">

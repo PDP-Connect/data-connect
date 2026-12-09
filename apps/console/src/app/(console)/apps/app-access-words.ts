@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
+import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -74,14 +76,14 @@ export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "veri
  * DataConnect verified, else where the app sends you back to with "not verified",
  * then when it registered. The home notice and the approval page both say this.
  */
-export function pendingClientLine(client: PendingApprovalClient | null | undefined, now = Date.now()): string {
+export function pendingClientLine(client: PendingApprovalClient | null | undefined, now: number, person: PersonDateSettings): string {
   const who = client?.verified_domain
     ? `${client.verified_domain} · verified domain`
     : client?.return_host
       ? `Sends you back to ${client.return_host} · not verified`
       : "not verified";
-  const registered = client?.registered_at ? new Date(client.registered_at) : null;
-  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
+  const registered = client?.registered_at ? formatRelative(client.registered_at, now, person) : "";
+  const when = registered && registered !== TIME_NOT_AVAILABLE ? `registered ${registered}` : "";
   return [who, when].filter(Boolean).join(" · ");
 }
 

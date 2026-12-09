@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatReadDate, formatReadDateTime, formatReadTime, personDate, personDateTime, personTime, type PersonZone } from "./date-words.ts";
-import { relativeTime } from "./relative-time.ts";
-import { readStoredTime, type ReadTime } from "./read-stored-time.ts";
+import { formatReadDate, formatReadDateTime, formatReadTime, personDate, personDateTime, personInstantTitle, personTime, type PersonZone } from "./date-words.ts";
+import { formatReadRelativeTime, relativeTime } from "./relative-time.ts";
+import { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
 
 /** Framework-free parsing and formatting for human-readable timestamps. */
 export type TimestampValue = string | number | Date | null | undefined;
@@ -96,13 +96,16 @@ export function formatInstantAbsolute(date: Date, precision: TimestampPrecision,
 }
 
 /**
- * The phrase only ("just now", "5 minutes ago", "yesterday"; a date from 7 days), in the viewer's language and zone unless given.
+ * The phrase only ("just now", "5 minutes ago", "yesterday"; a date from 7 days), in the language and zone the caller gives.
+ * Pass the stored value as stored: the one reader decides whether it is an instant, a written clock or a day.
  * A time still to come ("in 20 minutes") has no style in the date writer, which writes a date for it; callers that promise
  * "will try again in 20 minutes" keep the old phrase here.
+ * The person is required: no path words a time in the process's own language or zone.
  */
-export function formatRelative(date: Date, now: number, person: { language: string; zone: PersonZone } = viewerPerson()): string {
-  const ahead = date.getTime() - now;
-  if (ahead < 45_000) return relativeTime(date.getTime(), { now, ...person });
+export function formatRelative(value: Date | PersonTimeValue, now: number, person: { language: string; zone: PersonZone }): string {
+  const read = readStoredTime(value instanceof Date ? value.getTime() : value);
+  const ahead = read.kind === "instant" ? read.ms - now : 0;
+  if (read.kind !== "instant" || ahead < 45_000) return formatReadRelativeTime(read, { now, ...person });
   const formatter = new Intl.RelativeTimeFormat(person.language, { numeric: "auto" });
   if (ahead < HOUR) return formatter.format(Math.round(ahead / MINUTE), "minute");
   if (ahead < DAY) return formatter.format(Math.round(ahead / HOUR), "hour");
@@ -112,7 +115,7 @@ export function formatRelative(date: Date, now: number, person: { language: stri
 export function formatTimestampTitle(date: Date, mounted: boolean): string {
   if (!mounted) return date.toISOString();
   const { language, zone } = viewerPerson();
-  return personDateTime(date.getTime(), zone, language, Date.now());
+  return personInstantTitle(date.getTime(), zone, language);
 }
 
 /** Relative words for a recorded instant, in the mounted viewer's language and zone. */

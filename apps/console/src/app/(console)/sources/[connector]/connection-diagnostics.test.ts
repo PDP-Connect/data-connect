@@ -140,7 +140,7 @@ const BACKGROUND_DRAIN_DEADLETTER_GUARD = /\(counts\?\.dead_letter \?\? 0\) > 0/
 const BACKGROUND_DRAIN_STALE_LEASE_GUARD = /\(counts\?\.stale_leases \?\? 0\) > 0/;
 const BACKGROUND_DRAIN_REMEDIATION_GUARD = /if \(hasDeviceLocalRemediation \|\| !localDeviceProgress\)/;
 const BACKGROUND_DRAIN_RENDERED_IN_SUMMARY =
-  /\{backgroundDrain \? <BackgroundLocalDeviceDrainPanel summary=\{backgroundDrain\} \/> : null\}/;
+  /\{backgroundDrain \? <BackgroundLocalDeviceDrainPanel person=\{person\} summary=\{backgroundDrain\} \/> : null\}/;
 const BACKGROUND_DRAIN_USES_HOST_LABELS = /hostLabels: boundHostLabels\(sourceInstances\)/;
 const DIAGNOSTICS_DEVICE_LOCAL_RECOVERY_PREDICATE =
   /required_actions\.some\(\(action\) => action\.remediation\?\.target\.kind === "local_device"\)/;

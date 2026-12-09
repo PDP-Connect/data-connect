@@ -120,3 +120,28 @@ test(`both mounted timestamp components render every time kind in ${Intl.DateTim
     dom.window.close();
   }
 });
+
+// Risk: the hover over a recorded time lost its weekday, seconds and zone name when the timestamp components moved to the date home.
+// A written clock has no zone, so its hover still names none.
+for (const [name, Component] of [["brand", IcTimestamp], ["operator", Timestamp]] as const) {
+  test(`the mounted ${name} timestamp keeps the hover of a zoned instant, and gives a written clock none`, async (t) => {
+    const zone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-08T20:00:00Z") });
+    const dom = new JSDOM('<div id="root"></div>');
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const host = dom.window.document.querySelector("#root");
+    assert.ok(host);
+    const root = createRoot(host);
+    try {
+      await act(() => { root.render(createElement(Component, { mode: "absolute", value: "2026-11-30T03:04:05Z" })); });
+      assert.match(host.querySelector("time")?.title ?? "", /^Sun, Nov 29, 2026, 7:04:05 PM (?:PST|GMT-8)$/u);
+      await act(() => { root.render(createElement(Component, { mode: "absolute", value: "2026-11-30T03:04:05" })); });
+      assert.equal(host.querySelector("time")?.title, "Nov 30, 3:04 AM");
+    } finally {
+      await act(() => root.unmount());
+      dom.window.close();
+      if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
+  });
+}

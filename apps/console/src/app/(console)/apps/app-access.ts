@@ -9,6 +9,7 @@ import {
   type SourceDisplayInput,
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
+import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
@@ -624,10 +625,9 @@ export function groupGrantAccessByApp(
   ];
 }
 
-export function formatAppLastRead(value: string | null, now = Date.now()): string {
+export function formatAppLastRead(value: string | null, now: number, person: PersonDateSettings): string {
   if (!value) {
     return "Has not read anything yet";
   }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, now);
+  return formatRelative(value, now, person);
 }

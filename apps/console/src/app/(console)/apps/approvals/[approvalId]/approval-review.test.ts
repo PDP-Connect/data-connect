@@ -88,7 +88,7 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
 }
 
 function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow }));
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow }));
 }
 
 function visibleMarkup(html: string): string {
@@ -282,6 +282,7 @@ test("the headline names the source with the current manifest name, not a stale 
     React.createElement(ApprovalReviewView, {
       approveAction: noAction,
       confirm: false,
+      person: { language: "en-US", zone: 0 },
       denyAction: noAction,
       detail: renamed,
       nameSource: () => "Spotify Music",
