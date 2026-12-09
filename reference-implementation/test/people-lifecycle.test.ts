@@ -13,6 +13,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { B_PASSWORD, OWNER_PASSWORD, SIGN_IN_NAMES, type PeopleWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 let world: PeopleWorld;
 const people = createPeopleStore();
@@ -74,9 +75,9 @@ test("revoking a person's work aborts only runs admitted to that person", async 
     for (const [runId, person] of executables) {
       await controller.runNow(person.connectorId, {
         connectorInstanceId: person.connectionId,
-        ownerSubjectId: person.subject,
         ownerToken: person.ownerToken,
         runId,
+        scope: scopeFor(person.subject),
       });
       assert.ok(signals.has(runId), runId);
     }

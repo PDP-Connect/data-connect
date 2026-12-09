@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorSchedulePatch, ScheduleApi, ScheduleUpsertResult } from "../runtime/controller.ts";
+import type { PersonScope } from "./person-scope.ts";
 
 const DEFAULT_ACTIVATION_INTERVAL_SECONDS = 3600;
 
@@ -16,8 +17,13 @@ export interface ActivationRefreshContract {
 }
 
 export interface ActivationScheduleController {
-  getSchedule: (connectorId: string, options?: { connectorInstanceId?: string | null }) => Promise<ScheduleApi | null>;
+  getSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options?: { connectorInstanceId?: string | null }
+  ) => Promise<ScheduleApi | null>;
   upsertSchedule: (
+    scope: PersonScope,
     connectorId: string,
     input: ConnectorSchedulePatch,
     options?: { connectorInstanceId?: string | null }
@@ -115,6 +121,8 @@ export async function attachActivationScheduleIfAutomatic(input: {
   readonly connectorInstanceId: string;
   readonly controller: ActivationScheduleController;
   readonly manifest: unknown;
+  /** The person who owns the connection being activated. */
+  readonly scope: PersonScope;
 }): Promise<ActivationScheduleResult> {
   const contract = resolveActivationRefreshContract(input.manifest);
   if (contract.mode !== "automatic") {
@@ -126,7 +134,7 @@ export async function attachActivationScheduleIfAutomatic(input: {
   }
 
   const options = { connectorInstanceId: input.connectorInstanceId };
-  const existing = await input.controller.getSchedule(input.connectorId, options);
+  const existing = await input.controller.getSchedule(input.scope, input.connectorId, options);
   if (existing) {
     return {
       attached: false,
@@ -136,6 +144,7 @@ export async function attachActivationScheduleIfAutomatic(input: {
   }
 
   await input.controller.upsertSchedule(
+    input.scope,
     input.connectorId,
     {
       enabled: true,

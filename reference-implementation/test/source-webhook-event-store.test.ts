@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresSchedulerStore,
@@ -38,6 +39,8 @@ async function assertClaimDedupe(store: SourceWebhookEventStore): Promise<void> 
   );
   assert.equal(await store.claimEvent({ ...CLAIM, eventId: "evt_2" }), true);
 }
+
+const RACE_SCOPE = personScopeFromCheckedSubject("owner_source_webhook_race", "source_webhook");
 
 const RACE = {
   eventId: "evt_generic_claim_vs_receipt",
@@ -82,7 +85,7 @@ async function assertGenericClaimAndReceiptAreMutuallyExclusive(input: {
       receivedAt: "2026-08-11T00:00:00.000Z",
       sourceId: RACE.sourceId,
     }),
-    admission(raceAdmission()),
+    admission(RACE_SCOPE, raceAdmission()),
   ]);
   assert.equal((await input.countReceipts()) > 0, receiptOutcome.kind === "admitted");
   assert.equal(claimWon, receiptOutcome.kind === "generic_claim_exists");

@@ -36,6 +36,7 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
+import { systemScope } from "./person-scope.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -355,16 +356,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
+		const subject = adminSubject(req);
 		const [people, totals, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
-			listPeopleRetainedBytes(),
+			listPeopleRetainedBytes(systemScope("show retained storage totals on the People admin page")),
 			listPeopleInvites(),
 			readOidcConfig("active"),
 		]);
 		const providerSubjects = new Set(
 			activeProvider ? await listActiveOidcSubjects(activeProvider.revision) : [],
 		);
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const actor = people.find((person) => person.subjectId === subject);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,

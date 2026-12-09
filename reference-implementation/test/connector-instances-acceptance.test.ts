@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 // biome-ignore lint/performance/noNamespaceImport: the test uses the module namespace as the observable import surface.
 import * as recordsModule from "../server/records.ts";
 import { getSyncState, ingestRecord } from "../server/records.ts";
@@ -25,6 +26,7 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 import Database from "./helpers/sqlite-driver.ts";
 
 const NOW = "2026-05-18T12:00:00.000Z";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const GMAIL = "gmail-acceptance";
 const LOCAL = "local-collector-acceptance";
 
@@ -784,15 +786,15 @@ test("legacy connector-keyed stores migrate to one deterministic default account
     );
 
     const scheduler = createSqliteSchedulerStore();
-    const migratedSchedule = await scheduler.getSchedule(defaultAccountInstanceId);
+    const migratedSchedule = await scheduler.getSchedule(OWNER_SCOPE, defaultAccountInstanceId);
     assert.ok(migratedSchedule, "schedule must exist for the default-account instance");
     assert.equal(migratedSchedule.interval_seconds, 900);
-    assert.deepEqual(await scheduler.listActiveRuns(), [], "the legacy deployment was drained before lease migration");
-    const runHistory = await scheduler.listRunHistory(10);
+    assert.deepEqual(await scheduler.listActiveRuns(OWNER_SCOPE), [], "the legacy deployment was drained before lease migration");
+    const runHistory = await scheduler.listRunHistory(OWNER_SCOPE, 10);
     const [firstRunHistoryEntry] = runHistory;
     assert.ok(firstRunHistoryEntry, "run history must have at least one entry");
     assert.equal(firstRunHistoryEntry.connectorInstanceId, defaultAccountInstanceId);
-    const lastRunTimes = await scheduler.listLastRunTimes();
+    const lastRunTimes = await scheduler.listLastRunTimes(OWNER_SCOPE);
     const [firstLastRunTime] = lastRunTimes;
     assert.ok(firstLastRunTime, "last-run-times must have at least one entry");
     assert.equal(firstLastRunTime.connector_instance_id, defaultAccountInstanceId);
@@ -857,7 +859,7 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
     await ingestRecord(recordTarget(GMAIL, "cin_gmail_personal_acceptance"), record("personal"));
 
     const scheduler = createSqliteSchedulerStore();
-    scheduler.createSchedule({
+    scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: GMAIL,
       connector_instance_id: "cin_gmail_work_acceptance",
       created_at: NOW,
@@ -866,7 +868,7 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
       jitter_seconds: 0,
       updated_at: NOW,
     });
-    scheduler.createSchedule({
+    scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: GMAIL,
       connector_instance_id: "cin_gmail_personal_acceptance",
       created_at: NOW,
@@ -875,7 +877,7 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
       jitter_seconds: 0,
       updated_at: NOW,
     });
-    scheduler.upsertActiveRun({
+    scheduler.upsertActiveRun(OWNER_SCOPE, {
       connector_id: GMAIL,
       connector_instance_id: "cin_gmail_work_acceptance",
       run_generation: 1,
@@ -884,7 +886,7 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
       started_at: NOW,
       trace_id: "trc_work",
     });
-    scheduler.upsertActiveRun({
+    scheduler.upsertActiveRun(OWNER_SCOPE, {
       connector_id: GMAIL,
       connector_instance_id: "cin_gmail_personal_acceptance",
       run_generation: 1,
@@ -999,13 +1001,13 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
       }),
       ["personal"]
     );
-    const workSchedule = await scheduler.getSchedule("cin_gmail_work_acceptance");
+    const workSchedule = await scheduler.getSchedule(OWNER_SCOPE, "cin_gmail_work_acceptance");
     assert.ok(workSchedule, "work schedule must exist");
     assert.equal(workSchedule.interval_seconds, 600);
-    const personalSchedule = await scheduler.getSchedule("cin_gmail_personal_acceptance");
+    const personalSchedule = await scheduler.getSchedule(OWNER_SCOPE, "cin_gmail_personal_acceptance");
     assert.ok(personalSchedule, "personal schedule must exist");
     assert.equal(personalSchedule.interval_seconds, 1800);
-    const activeRuns = await scheduler.listActiveRuns();
+    const activeRuns = await scheduler.listActiveRuns(OWNER_SCOPE);
     assert.deepEqual(activeRuns.map((row) => row.run_id).sort(), ["run_personal_acceptance", "run_work_acceptance"]);
     const workLease = await leases.getLease("lease_work");
     assert.ok(workLease, "work lease must exist");

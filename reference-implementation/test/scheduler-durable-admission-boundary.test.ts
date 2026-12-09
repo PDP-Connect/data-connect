@@ -63,11 +63,13 @@ import type { Scheduler } from "../runtime/scheduler.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/scheduler-durable-boundary";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_durable_boundary";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-durable", "owner_session");
 
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -200,7 +202,7 @@ function freshDb(t: TestContext): string {
 test("two independent scheduler processes sharing one durable store admit exactly one run, incumbent row is never overwritten", async (t) => {
   freshDb(t);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-two-scheduler-"));
   const connector = writeReleasableConnector(tmpDir);
 
@@ -218,8 +220,8 @@ test("two independent scheduler processes sharing one durable store admit exactl
     connectorPath: connector.connectorPath,
     intervalMs: 60_000,
     manifest: MANIFEST,
-    ownerSubjectId: "owner-durable",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 
   // Process A: starts first, reaches durable admission, blocks (paused
@@ -244,7 +246,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
   }, "process A did not start its connector");
 
   const incumbentRow = await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(OWNER_SCOPE);
     const row = rows.find((r) => r.connector_instance_id === CONNECTOR_INSTANCE_ID);
     assert.ok(row, "durable active-run row should exist for process A's live run");
     return row;
@@ -281,7 +283,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
   // The incumbent row must be untouched — not overwritten by process B's
   // conflicting admission attempt (this is the exact failure mode the live
   // incident exhibited pre-#323: DO UPDATE silently replaced the row).
-  const rowsAfterConflict = await schedulerStore.listActiveRuns();
+  const rowsAfterConflict = await schedulerStore.listActiveRuns(OWNER_SCOPE);
   assert.equal(rowsAfterConflict.length, 1, "exactly one durable active-run row must exist");
   const [survivingRow] = rowsAfterConflict;
   assert.ok(survivingRow, "expected exactly one surviving durable row");
@@ -302,7 +304,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
   connector.release();
 
   await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(OWNER_SCOPE);
     assert.equal(rows.length, 0, "durable row must clear once the incumbent run terminates");
   }, "durable row was not cleared after the incumbent run completed");
 });
@@ -312,7 +314,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
 test("scheduler restart while an incumbent run is genuinely still live does not launch a second child", async (t) => {
   freshDb(t);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-restart-mid-run-"));
   const connector = writeReleasableConnector(tmpDir);
 
@@ -330,8 +332,8 @@ test("scheduler restart while an incumbent run is genuinely still live does not 
     connectorPath: connector.connectorPath,
     intervalMs: 60_000,
     manifest: MANIFEST,
-    ownerSubjectId: "owner-durable",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 
   originalScheduler = createScheduler({
@@ -389,7 +391,7 @@ test("scheduler restart while an incumbent run is genuinely still live does not 
   connector.release();
 
   await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(OWNER_SCOPE);
     assert.equal(rows.length, 0, "durable row must clear once the original process's incumbent run terminates");
   }, "durable row was not cleared after the original run completed");
 });
@@ -399,7 +401,7 @@ test("scheduler restart while an incumbent run is genuinely still live does not 
 test("manual controller.runNow racing a scheduled tick for the same connector instance admits exactly one", async (t) => {
   freshDb(t);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-manual-vs-scheduled-"));
   const connector = writeReleasableConnector(tmpDir);
 
@@ -439,9 +441,9 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
   const manualPromise = controller.runNow(CONNECTOR_ID, {
     connectorInstanceId: CONNECTOR_INSTANCE_ID,
     manifest: MANIFEST,
-    ownerSubjectId: "owner-durable",
     ownerToken: "owner-token",
     runId: "run_manual_incumbent",
+    scope: OWNER_SCOPE,
     triggerKind: "manual",
   });
 
@@ -450,7 +452,7 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
   }, "manual run did not start");
 
   const durableRowAfterManual = await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(OWNER_SCOPE);
     const row = rows.find((r) => r.connector_instance_id === CONNECTOR_INSTANCE_ID);
     assert.ok(row, "manual run should have persisted a durable active-run row");
     assert.equal(row.run_id, "run_manual_incumbent");
@@ -474,8 +476,8 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: "owner-durable",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getState: async () => null,
@@ -497,7 +499,7 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
     "scheduled tick must not spawn a connector child while the manual run is live"
   );
 
-  const rowsAfterConflict = await schedulerStore.listActiveRuns();
+  const rowsAfterConflict = await schedulerStore.listActiveRuns(OWNER_SCOPE);
   assert.equal(rowsAfterConflict.length, 1, "exactly one durable row must remain");
   const [survivingRow] = rowsAfterConflict;
   assert.ok(survivingRow, "expected exactly one surviving durable row");
@@ -512,7 +514,7 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
   await manualPromise;
 
   await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(OWNER_SCOPE);
     assert.equal(rows.length, 0, "durable row must clear once the manual incumbent completes");
   }, "durable row was not cleared after the manual run completed");
 });
@@ -522,7 +524,7 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
 test("next scheduled dispatch is anchored to a run's actual completion time, observed via a real second child start", async (t) => {
   freshDb(t);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-completion-anchor-"));
   const connector = writeImmediateConnector(tmpDir);
 
@@ -554,8 +556,8 @@ test("next scheduled dispatch is anchored to a run's actual completion time, obs
         intervalMs,
         manifest: MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-durable",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getState: async () => null,

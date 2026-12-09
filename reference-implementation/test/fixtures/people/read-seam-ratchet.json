@@ -71,10 +71,7 @@
 		},
 		"server/ref-control.ts": {
 			"<top level> | REFERENCE_OWNER_SUBJECT_ID = \"owner_local\"": 1,
-			"fn connectorSummariesCacheKey | listedOwner = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn listAllConnectorSummariesByPaging | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn getConnectorDetail | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1
+			"fn scopeOrInstallOwner | return scope ?? personScopeFromCheckedSubject ( REFERENCE_OWNER_SUBJECT_ID , \"owner_token\" )": 1
 		},
 		"server/routes/owner-connection-collection-scope.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
@@ -112,7 +109,7 @@
 			"fn buildReactivateHandler > fn <anonymous> | ownerSubjectId = ctx . getOwnerTokenSubjectId ( req )": 1
 		},
 		"server/routes/owner-connection-reset-state.ts": {
-			"fn mountOwnerConnectionResetState | ctx : { readonly requireToken : MiddlewareHandler ; readonly requireOwner : MiddlewareHandler ; readonly getOwnerSubjectId : ( req : unknown ) => string ; readonly resetConnectionState : ( input : { connectorInstanceId : string ; ownerSubjectId : string } ) => Promise < unknown > ; readonly handleError : ( res : unknown , error : unknown ) => void ; readonly pdppError : PdppErrorFn ; } @ export function mountOwnerConnectionResetState ( app : App ,": 1,
+			"fn mountOwnerConnectionResetState | ctx : { readonly requireToken : MiddlewareHandler ; readonly requireOwner : MiddlewareHandler ; readonly getOwnerSubjectId : ( req : unknown ) => string ; readonly resetConnectionState : ( input : { connectorInstanceId : string ; scope : PersonScope } ) => Promise < unknown > ; readonly handleError : ( res : unknown , error : unknown ) => void ; readonly pdppError : PdppErrorFn ; } @ export function mountOwnerConnectionResetState ( app : App ,": 1,
 			"fn mountOwnerConnectionResetState > app.post(\"/v1/owner/connections/:connectorInstanceId/reset-state\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/owner-connection-resume.ts": {

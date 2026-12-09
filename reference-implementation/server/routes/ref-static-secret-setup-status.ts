@@ -136,11 +136,13 @@ export interface MountRefStaticSecretSetupStatusContext {
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
   /** Product run-history readers are both durable and connection-scoped. */
   getLatestRunHistoryForProductByConnectionId?: (
+    scope: PersonScope,
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   getImportBatchForRun?: (scope: PersonScope, connectionId: string, runId: string) => Promise<AcquisitionBatch | null>;
   getOwnerSubjectId: (req: unknown) => string;
   getProductRunHistoryForConnectionRunId?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     runId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
@@ -458,13 +460,14 @@ function runYieldFromHistory(history: ProductRunHistoryRecord): {
 //     run ids are not connection identity.
 function lookupRunHistory(
   ctx: MountRefStaticSecretSetupStatusContext,
+  scope: PersonScope,
   connectorInstanceId: string,
   requestedRunId: string | null
 ) {
   if (requestedRunId) {
-    return ctx.getProductRunHistoryForConnectionRunId?.(connectorInstanceId, requestedRunId);
+    return ctx.getProductRunHistoryForConnectionRunId?.(scope, connectorInstanceId, requestedRunId);
   }
-  return ctx.getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId);
+  return ctx.getLatestRunHistoryForProductByConnectionId?.(scope, connectorInstanceId);
 }
 
 function historyFailureReason(history: ProductRunHistoryRecord): string {
@@ -489,6 +492,7 @@ function setupStatusRunFromHistory(history: ProductRunHistoryRecord, requestedRu
 
 async function resolveRunEvidence(
   ctx: MountRefStaticSecretSetupStatusContext,
+  scope: PersonScope,
   store: ConnectorInstanceStore,
   connectorInstanceId: string,
   requestedRunId: string | null
@@ -500,7 +504,7 @@ async function resolveRunEvidence(
       lastRun: null,
     };
   }
-  const history = await lookupRunHistory(ctx, connectorInstanceId, requestedRunId);
+  const history = await lookupRunHistory(ctx, scope, connectorInstanceId, requestedRunId);
   if (!history) {
     return { activeRun: null, lastRun: null };
   }
@@ -647,7 +651,13 @@ async function handleRefStaticSecretSetupStatus(
     const setupKind = setupKindForConnection(instance.sourceBinding, manifest);
     const credentialMeta = await readCredentialMetadata(setupKind, credentialStore, namespace.connectorInstanceId);
     const requestedRunId = firstQueryValue(req.query?.run_id);
-    const { activeRun, lastRun } = await resolveRunEvidence(ctx, store, namespace.connectorInstanceId, requestedRunId);
+    const { activeRun, lastRun } = await resolveRunEvidence(
+      ctx,
+      ownPersonScope(req),
+      store,
+      namespace.connectorInstanceId,
+      requestedRunId
+    );
     const acquisitionStore = ctx.createRequestAcquisitionBatchStore();
     const importBatch = await readAcquisitionBatch(
       ctx,

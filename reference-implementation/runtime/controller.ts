@@ -17,7 +17,7 @@
 // come from `server/auth.js` directly; the controller does not re-export
 // them.
 
-import { installHasSeveralPeople, isPersonDisabled } from "../server/stores/people-store.ts";
+import { isPersonDisabled } from "../server/stores/people-store.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,7 +44,14 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import {
+  detachFromRequest,
+  type PersonScope,
+  personScopeForConnectionOwner,
+  personScopeFromCheckedSubject,
+  requirePersonScope,
+  systemScope,
+} from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -316,8 +323,6 @@ export interface RunNowOptions {
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
   manifest?: ConnectorManifest;
-  /** Authenticated subject used by the server admission boundary. */
-  ownerSubjectId?: string;
   ownerToken?: string;
   priorityClass?: "interactive" | "background";
   recoveryContinuationDepth?: number;
@@ -343,6 +348,12 @@ export interface RunNowOptions {
    */
   scheduleGeneration?: string;
   scenarioId?: string;
+  /**
+   * Whose run it is: the person the request was checked for, or, for a run the
+   * scheduler starts, the owner of the connection. Admission refuses a
+   * connection that is not this person's, and every store call of the run uses it.
+   */
+  scope: PersonScope;
   sourceWebhookEvent?: SourceWebhookRunEvent;
   traceContext?: SpineTraceContext;
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;
@@ -376,12 +387,13 @@ export interface AutoResumeSatisfiedActionsInput {
   connectorInstanceId?: string;
   evidence: SatisfactionEvidenceBag;
   manifest?: ConnectorManifest;
-  ownerSubjectId: string;
   ownerToken?: string;
   requiredActions: readonly RequiredAction[];
   rsUrl?: string;
   runId?: string;
   scenarioId?: string;
+  /** The signed-in person whose connection it is. */
+  scope: PersonScope;
   traceContext?: SpineTraceContext;
 }
 
@@ -401,12 +413,12 @@ function buildAutoResumeRunNowOptions(
 ): RunNowOptions {
   const options: RunNowOptions = {
     connectorInstanceId,
-    ownerSubjectId: input.ownerSubjectId,
     priorityClass: "interactive",
     // Credential capture is an owner-session setup operation. Its exact draft
     // is intentionally admitted through the setup capability before the run
     // is created; ordinary collection remains active-only.
     runAdmission: "setup",
+    scope: input.scope,
     triggerKind: "manual",
   };
   if (input.manifest !== undefined) {
@@ -917,10 +929,10 @@ export interface Controller {
    * path): the implementation installed now, and the guard that holds the
    * connector lifecycle lock across the spawn.
    */
-  admitLaunch: (connectorId: string, options?: RunNowOptions) => Promise<LaunchAdmission>;
+  admitLaunch: (connectorId: string, options: RunNowOptions) => Promise<LaunchAdmission>;
   cleanupIdleBrowserSurfaces: () => Promise<BrowserSurfaceProjection[]>;
   clearNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => void;
-  deleteSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
+  deleteSchedule: (scope: PersonScope, connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
   /**
    * Graceful-shutdown drain: await all in-flight `runConnector` promises,
    * bounded by `timeoutMs`. Returns a summary of which runs finished
@@ -953,11 +965,15 @@ export interface Controller {
   /** Classifies connector management without exposing allocator operations. */
   getBrowserSurfaceRuntimeManagement: (connectorId: string) => BrowserSurfaceRuntimeManagement;
   getPendingInteraction: (runId: string) => PendingInteractionProjection | null;
-  getSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<ScheduleApi | null>;
+  getSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options?: ConnectorInstanceOptions
+  ) => Promise<ScheduleApi | null>;
   isNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => boolean;
   issueRuntimeOwnerToken: (ownerSubjectId?: string) => Promise<string>;
   listBrowserSurfaceRunProjections: () => BrowserSurfaceRunProjection[];
-  listSchedules: () => Promise<ScheduleApi[]>;
+  listSchedules: (scope: PersonScope) => Promise<ScheduleApi[]>;
   /**
    * Same enrichment as `listSchedules()`/`getSchedule()` (`scheduleToApi` —
    * runtime projection, refresh policy, schedule history), but scoped to a
@@ -969,7 +985,10 @@ export interface Controller {
    * history index N times or fetching every owner's schedule to answer one
    * page's worth of connections.
    */
-  listSchedulesForConnections: (connectorInstanceIds: readonly string[]) => Promise<Map<string, ScheduleApi>>;
+  listSchedulesForConnections: (
+    scope: PersonScope,
+    connectorInstanceIds: readonly string[]
+  ) => Promise<Map<string, ScheduleApi>>;
   markNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => void;
   /**
    * Reads one current dynamic allocator inventory. Call once per full health
@@ -999,8 +1018,9 @@ export interface Controller {
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
   ) => Promise<ReadonlyMap<string, ConnectorImplementationState>>;
   respondToInteraction: (runId: string, input?: RunInteractionResponseInput) => RunInteractionAck;
-  runNow: (connectorId: string, options?: RunNowOptions) => Promise<RunNowResult>;
+  runNow: (connectorId: string, options: RunNowOptions) => Promise<RunNowResult>;
   setScheduleEnabled: (
+    scope: PersonScope,
     connectorId: string,
     enabled: boolean,
     options?: ConnectorInstanceOptions
@@ -1015,10 +1035,22 @@ export interface Controller {
    */
   sweepBrowserSurfaceLeases: () => Promise<void>;
   upsertSchedule: (
+    scope: PersonScope,
     connectorId: string,
     input: ConnectorSchedulePatch,
     options?: ConnectorInstanceOptions
   ) => Promise<ScheduleUpsertResult>;
+}
+
+/** What `finalizeRunCleanup` needs to release one run's slot, as the run's person. */
+interface RunCleanupInput {
+  readonly browserSurfaceLease: BrowserSurfaceLease | null;
+  readonly connectorId: string;
+  readonly connectorInstanceId: string;
+  readonly key: string;
+  readonly runId: string;
+  readonly scope: PersonScope;
+  readonly traceContext: SpineTraceContext;
 }
 
 export interface DrainSummary {
@@ -1524,7 +1556,7 @@ async function inspectConnectionInstall(store: ConnectorInstallStore, connectorI
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
-  _options?: RunNowOptions,
+  _options?: unknown,
   localStore: LocalConnectorSourceStore = localConnectorSourceStore,
   installStore: ConnectorInstallStore = activeConnectorInstallStore
 ): Promise<string | null> {
@@ -2732,27 +2764,27 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // projections (next_due_at, last_finished_at, last_error_code). Until
   // then we accept them in the type but don't read them here.
 
+  /**
+   * The install-wide reads of active-run claims: the release at start of the
+   * claims a previous process left, and the browser-surface lease reconciler,
+   * which reads every claim to decide which leases are still held.
+   */
+  const activeRunClaimSweeps = systemScope("release and reconcile the active-run claims a previous process left");
+
   function listPersistedActiveRuns(): Promise<readonly PersistedActiveRun[]> {
-    return Promise.resolve(schedulerStore.listActiveRuns());
+    return Promise.resolve(schedulerStore.listAllActiveRuns(activeRunClaimSweeps));
   }
 
-  function getPersistedActiveRun(connectorInstanceId: string): Promise<PersistedActiveRun | null> {
-    return Promise.resolve(
-      typeof schedulerStore.getActiveRun === "function"
-        ? schedulerStore.getActiveRun(connectorInstanceId)
-        : Promise.resolve(schedulerStore.listActiveRuns()).then((rows) => {
-            const found = rows.find((row) => (row.connector_instance_id ?? row.connector_id) === connectorInstanceId);
-            return found ?? null;
-          })
-    );
+  function getPersistedActiveRun(scope: PersonScope, connectorInstanceId: string): Promise<PersistedActiveRun | null> {
+    return Promise.resolve(schedulerStore.getActiveRun(scope, connectorInstanceId));
   }
 
-  async function persistActiveRun(record: PersistedActiveRun): Promise<boolean> {
-    return await schedulerStore.upsertActiveRun(record);
+  async function persistActiveRun(scope: PersonScope, record: PersistedActiveRun): Promise<boolean> {
+    return await schedulerStore.upsertActiveRun(scope, record);
   }
 
-  async function clearPersistedActiveRun(connectorInstanceId: string, runId: string): Promise<void> {
-    await schedulerStore.deleteActiveRun(connectorInstanceId, runId);
+  async function clearPersistedActiveRun(scope: PersonScope, connectorInstanceId: string, runId: string): Promise<void> {
+    await schedulerStore.deleteActiveRun(scope, connectorInstanceId, runId);
   }
 
   async function runAlreadyTerminal(runId: string, connectorInstanceId: string): Promise<boolean> {
@@ -2807,7 +2839,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
     for (const row of rows) {
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-      await clearPersistedActiveRun(row.connector_instance_id ?? row.connector_id, row.run_id);
+      await schedulerStore.releaseActiveRunClaim(
+        activeRunClaimSweeps,
+        row.connector_instance_id ?? row.connector_id,
+        row.run_id
+      );
     }
 
     for (const row of rows) {
@@ -2844,8 +2880,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   const startupControllerRunReconciliation = reconcileStartupRunState();
 
-  function getScheduleRecord(connectorId: string): Promise<Schedule | null> {
-    return Promise.resolve(schedulerStore.getSchedule(connectorId));
+  function getScheduleRecord(scope: PersonScope, connectorInstanceId: string): Promise<Schedule | null> {
+    return Promise.resolve(schedulerStore.getSchedule(scope, connectorInstanceId));
   }
 
   function currentRsUrl(override: string | undefined): string {
@@ -2954,8 +2990,16 @@ export function createController(opts: ControllerOptions = {}): Controller {
     listPersistedActiveRuns,
     log,
     pendingBrowserSurfaceLaunches,
-    resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
-      (await opts.resolveOwnerSubjectIdForConnectorInstance?.(connectorInstanceId)) ?? null,
+    // A restart lost the queued run's launch options, so its scope is made again
+    // from the connection's owner. The browser-surface manager calls this only
+    // from a promotion, which it runs outside any request, even when the end of
+    // a run a request started is what frees the browser surface.
+    resolveRunScopeForConnectorInstance: async (connectorInstanceId) => {
+      const owner = await opts.resolveOwnerSubjectIdForConnectorInstance?.(connectorInstanceId);
+      return owner
+        ? personScopeForConnectionOwner(systemScope("start a queued sync whose launch options a restart lost"), owner)
+        : null;
+    },
     scheduleRun(connectorId, options, onFailure) {
       detachControllerTask(runNow(connectorId, options).catch(onFailure));
     },
@@ -2982,10 +3026,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
-  async function getLastRunTimeMs(connectorId: string, connectorInstanceId: string): Promise<number> {
+  async function getLastRunTimeMs(
+    scope: PersonScope,
+    connectorId: string,
+    connectorInstanceId: string
+  ): Promise<number> {
     const [lastRunRows, historyRows] = await Promise.all([
-      Promise.resolve(schedulerStore.listLastRunTimes()).catch(() => []),
-      Promise.resolve(schedulerStore.listRunHistory(500)).catch(() => []),
+      Promise.resolve(schedulerStore.listLastRunTimes(scope)).catch(() => []),
+      Promise.resolve(schedulerStore.listRunHistory(scope, 500)).catch(() => []),
     ]);
     let latest = 0;
     for (const row of lastRunRows ?? []) {
@@ -3041,7 +3089,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // controller's read tracks the same operator-visible window without
   // pulling unbounded rows.
   const SCHEDULE_HISTORY_PROJECTION_LIMIT = 500;
-  async function loadScheduleHistoryIndex(): Promise<ScheduleHistoryIndex> {
+  async function loadScheduleHistoryIndex(scope: PersonScope): Promise<ScheduleHistoryIndex> {
     // One bounded read of recent run history, grouped per connector. The
     // store returns rows in chronological order (oldest to newest); we walk
     // newest-first so the first row we see for each (connector, kind)
@@ -3050,8 +3098,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // bounded window; it surfaces `last_finished_at` honestly in that
     // case so the dashboard does not regress to "never ran".
     const [history, lastRunTimes] = await Promise.all([
-      Promise.resolve(schedulerStore.listRunHistory(SCHEDULE_HISTORY_PROJECTION_LIMIT)),
-      Promise.resolve(schedulerStore.listLastRunTimes()),
+      Promise.resolve(schedulerStore.listRunHistory(scope, SCHEDULE_HISTORY_PROJECTION_LIMIT)),
+      Promise.resolve(schedulerStore.listLastRunTimes(scope)),
     ]);
     const facts = new Map<string, MutableScheduleHistoryFacts>();
     const ensure = (connectorId: string) => ensureScheduleHistoryFacts(facts, connectorId);
@@ -3094,13 +3142,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
     );
   }
 
-  async function listSchedules(): Promise<ScheduleApi[]> {
-    const schedules = await schedulerStore.listSchedules();
+  async function listSchedules(scope: PersonScope): Promise<ScheduleApi[]> {
+    const schedules = await schedulerStore.listSchedules(scope);
     // Single bounded read of run history + last-run-time map, indexed once
     // per `listSchedules()` call so per-connector projection avoids N+1
     // queries. The same indexer is reused by the single-row `getSchedule`
     // path with a smaller history slice.
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const apis = await Promise.all(
       schedules.map(async (schedule) => {
         const policy = await getConnectorRefreshPolicy(schedule.connector_id);
@@ -3122,19 +3170,20 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function listSchedulesForConnections(
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ): Promise<Map<string, ScheduleApi>> {
     const result = new Map<string, ScheduleApi>();
     if (connectorInstanceIds.length === 0 || typeof schedulerStore.listSchedulesByConnectionIds !== "function") {
       return result;
     }
-    const schedules = await Promise.resolve(schedulerStore.listSchedulesByConnectionIds(connectorInstanceIds));
+    const schedules = await Promise.resolve(schedulerStore.listSchedulesByConnectionIds(scope, connectorInstanceIds));
     if (schedules.length === 0) {
       return result;
     }
     // Same shared-index amortization as `listSchedules()`: one bounded
     // history read for this whole batch, not one per connection.
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     await Promise.all(
       schedules.map(async (schedule) => {
         const policy = await getConnectorRefreshPolicy(schedule.connector_id);
@@ -3158,14 +3207,21 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return result;
   }
 
-  async function getSchedule(connectorId: string, options: ConnectorInstanceOptions = {}): Promise<ScheduleApi | null> {
+  async function getSchedule(
+    scope: PersonScope,
+    connectorId: string,
+    options: ConnectorInstanceOptions = {}
+  ): Promise<ScheduleApi | null> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
-    const directSchedule = await getScheduleRecord(connectorInstanceId);
+    const directSchedule = await getScheduleRecord(scope, connectorInstanceId);
     let schedule = directSchedule;
     if (!(schedule || options.connectorInstanceId)) {
-      const activeConnectorInstanceIds = await listActiveConnectorInstanceIds(ownerSubjectId, resolvedConnectorId);
-      const matches = (await schedulerStore.listSchedules()).filter(
+      const activeConnectorInstanceIds = await listActiveConnectorInstanceIds(
+        requirePersonScope(scope).personId,
+        resolvedConnectorId
+      );
+      const matches = (await schedulerStore.listSchedules(scope)).filter(
         (candidate) =>
           candidate.connector_id === resolvedConnectorId &&
           activeConnectorInstanceIds.has(candidate.connector_instance_id)
@@ -3182,7 +3238,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       return null;
     }
     const policy = await getConnectorRefreshPolicy(resolvedConnectorId);
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const runtimeProjection = getRuntimeProjection(
       resolvedConnectorId,
       schedule.connector_instance_id,
@@ -3193,6 +3249,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function upsertSchedule(
+    scope: PersonScope,
     connectorId: string,
     input: ConnectorSchedulePatch,
     options: ConnectorInstanceOptions = {}
@@ -3206,16 +3263,16 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (ineligibilityReason) {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
-    const existing = await getScheduleRecord(connectorInstanceId);
+    const existing = await getScheduleRecord(scope, connectorInstanceId);
     if (existing) {
-      await schedulerStore.updateSchedule(connectorInstanceId, {
+      await schedulerStore.updateSchedule(scope, connectorInstanceId, {
         enabled: validated.enabled,
         interval_seconds: validated.interval_seconds,
         jitter_seconds: validated.jitter_seconds,
         updated_at: now,
       });
     } else {
-      await schedulerStore.createSchedule({
+      await schedulerStore.createSchedule(scope, {
         connector_id: resolvedConnectorId,
         connector_instance_id: connectorInstanceId,
         created_at: now,
@@ -3225,9 +3282,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
         updated_at: now,
       });
     }
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const schedule = await scheduleToApi(
-      await getScheduleRecord(connectorInstanceId),
+      await getScheduleRecord(scope, connectorInstanceId),
       getRuntimeProjection(resolvedConnectorId, connectorInstanceId, browserSurfaceLeaseManager, historyIndex),
       policy,
       historyIndex.get(connectorInstanceId)
@@ -3243,13 +3300,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function setScheduleEnabled(
+    scope: PersonScope,
     connectorId: string,
     enabled: boolean,
     options: ConnectorInstanceOptions = {}
   ): Promise<ScheduleApi | null> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
-    const existing = await getScheduleRecord(connectorInstanceId);
+    const existing = await getScheduleRecord(scope, connectorInstanceId);
     if (!existing) {
       throw new ControllerError(`Schedule not found for connector: ${resolvedConnectorId}`, "not_found");
     }
@@ -3258,10 +3316,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (ineligibilityReason) {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
-    await schedulerStore.setScheduleEnabled(connectorInstanceId, enabled, nowIso());
-    const historyIndex = await loadScheduleHistoryIndex();
+    await schedulerStore.setScheduleEnabled(scope, connectorInstanceId, enabled, nowIso());
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     return await scheduleToApi(
-      await getScheduleRecord(connectorInstanceId),
+      await getScheduleRecord(scope, connectorInstanceId),
       getRuntimeProjection(
         resolvedConnectorId,
         existing.connector_instance_id,
@@ -3280,14 +3338,18 @@ export function createController(opts: ControllerOptions = {}): Controller {
     needsHumanAttention.delete(runtimeKey(connectorId, options.connectorInstanceId));
   }
 
-  async function deleteSchedule(connectorId: string, options: ConnectorInstanceOptions = {}): Promise<boolean> {
+  async function deleteSchedule(
+    scope: PersonScope,
+    connectorId: string,
+    options: ConnectorInstanceOptions = {}
+  ): Promise<boolean> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
-    const existing = await getScheduleRecord(connectorInstanceId);
+    const existing = await getScheduleRecord(scope, connectorInstanceId);
     if (!existing) {
       return false;
     }
-    await schedulerStore.deleteSchedule(connectorInstanceId);
+    await schedulerStore.deleteSchedule(scope, connectorInstanceId);
     return true;
   }
 
@@ -3395,11 +3457,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly connectorId: string;
     readonly connectorInstanceId: string;
     readonly key: string;
-    readonly ownerSubjectId: string;
     readonly runId: string;
     readonly resetState?: boolean;
+    /** Whose run it is; a source event's run is that person's too. */
+    readonly scope: PersonScope;
     readonly sourceWebhookEvent?: SourceWebhookRunEvent;
-    readonly sourceWebhookOwnerSubjectId?: string;
     readonly startedAt: string;
     readonly traceContext: SpineTraceContext;
   }): Promise<
@@ -3422,15 +3484,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     };
     let inserted: boolean;
     if (input.sourceWebhookEvent) {
-      const webhookOwnerSubjectId = input.sourceWebhookOwnerSubjectId;
-      if (!webhookOwnerSubjectId || typeof schedulerStore.admitSourceWebhookRun !== "function") {
+      if (typeof schedulerStore.admitSourceWebhookRun !== "function") {
         throw new ControllerError(
           "Source-webhook run receipt storage is unavailable; refusing non-durable dispatch.",
           "source_webhook_receipt_unavailable"
         );
       }
       const outcome = await Promise.resolve(
-        schedulerStore.admitSourceWebhookRun({
+        schedulerStore.admitSourceWebhookRun(input.scope, {
           active_run: activeRun,
           source_event: {
             action: input.sourceWebhookEvent.action,
@@ -3438,7 +3499,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             automation_summary: input.automationMetadata.automation_summary ?? null,
             body_hash: input.sourceWebhookEvent.bodyHash,
             event_id: input.sourceWebhookEvent.eventId,
-            owner_subject_id: webhookOwnerSubjectId,
+            owner_subject_id: input.scope.personId,
             received_at: input.sourceWebhookEvent.receivedAt,
             source_id: input.sourceWebhookEvent.sourceId,
           },
@@ -3454,9 +3515,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
         if (!schedulerStore.resetStateAndUpsertActiveRun) {
           throw new ControllerError("Atomic source reset is unavailable.", "reset_state_unavailable");
         }
-        inserted = await schedulerStore.resetStateAndUpsertActiveRun(activeRun);
+        inserted = await schedulerStore.resetStateAndUpsertActiveRun(input.scope, activeRun);
       } else {
-        inserted = await persistActiveRun(activeRun);
+        inserted = await persistActiveRun(input.scope, activeRun);
       }
     }
     if (inserted === false) {
@@ -3482,7 +3543,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       blobUploadToken: mintRunBlobUploadCredential({
         connectorId: input.connectorId,
         connectorInstanceId: input.connectorInstanceId,
-        ownerSubjectId: input.ownerSubjectId,
+        ownerSubjectId: input.scope.personId,
         runId: input.runId,
       }),
       kind: "admitted",
@@ -3586,11 +3647,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly connectorId: string;
     readonly connectorInstanceId: string;
     readonly runId: string;
+    readonly scope: PersonScope;
     readonly traceId: string;
   }): Promise<void> {
     const at = new Date().toISOString();
     try {
-      await schedulerStore.appendRunHistory({
+      await schedulerStore.appendRunHistory(input.scope, {
         attempt: 0,
         checkpointSummary: null,
         completedAt: at,
@@ -3612,14 +3674,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
-  async function finalizeRunCleanup(input: {
-    readonly browserSurfaceLease: BrowserSurfaceLease | null;
-    readonly connectorId: string;
-    readonly connectorInstanceId: string;
-    readonly key: string;
-    readonly runId: string;
-    readonly traceContext: SpineTraceContext;
-  }): Promise<void> {
+  async function finalizeRunCleanup(input: RunCleanupInput): Promise<void> {
     // Let a claimed capture finish before the slot is released, so its
     // currency check still sees the run as the slot owner.
     const capture = signInProofCaptures.get(input.runId);
@@ -3673,7 +3728,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     try {
       activeRunTraceContexts.delete(input.runId);
       activeRunCancellations.delete(input.runId);
-      clearPersistedActiveRun(input.connectorInstanceId, input.runId).catch((err) => {
+      clearPersistedActiveRun(input.scope, input.connectorInstanceId, input.runId).catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         log.warn?.(`[controller] failed to clear active run ${input.runId} for ${input.connectorId}: ${message}`);
       });
@@ -3765,8 +3820,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
    *   still impossible.
    * - If absent: returns (no conflict).
    */
-  async function assertNoConflictingDurableActiveRun(connectorInstanceId: string): Promise<void> {
-    const existing = await getPersistedActiveRun(connectorInstanceId);
+  async function assertNoConflictingDurableActiveRun(scope: PersonScope, connectorInstanceId: string): Promise<void> {
+    const existing = await getPersistedActiveRun(scope, connectorInstanceId);
     if (!existing) {
       return;
     }
@@ -3777,7 +3832,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           `(run_id=${existing.run_id}, connector_instance_id=${existingConnectorInstanceId}); ` +
           "its run already reached a terminal state — allowing new run"
       );
-      await clearPersistedActiveRun(existingConnectorInstanceId, existing.run_id);
+      await clearPersistedActiveRun(scope, existingConnectorInstanceId, existing.run_id);
       return;
     }
     throw new ControllerError(`Connector already has an active run: ${existing.run_id}`, "run_already_active", {
@@ -3969,18 +4024,28 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // this run to forward collection instead of draining recovery, which is a
   // strictly worse failure mode than occasionally missing one debt-bounded
   // forward run — the next tick/run re-evaluates.
-  async function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
-    try {
-      const schedule = await getScheduleRecord(connectorInstanceId);
-      const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
-      await reconcileDirtyConnectorSummaryEvidence([connectorInstanceId]);
-      const evidence = await getConnectorSummaryEvidence(connectorInstanceId);
-      return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
-      return false;
-    }
+  //
+  // A manual run reaches this probe while the request that asked for it is still
+  // being handled. The repair acts for the connection's owner, which a request
+  // may not do (it acts for the person who sent it), so the probe runs apart from
+  // the request. Inside the request the repair would be refused and the
+  // connection's evidence marked failed, and the run would divert to forward
+  // collection.
+  function probeForwardEvidenceDebt(scope: PersonScope, connectorId: string, connectorInstanceId: string): Promise<boolean> {
+    return detachFromRequest(async () => {
+      try {
+        const schedule = await getScheduleRecord(scope, connectorInstanceId);
+        const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
+        const repairScope = systemScope("repair summary evidence before the controller checks for forward evidence debt");
+        await reconcileDirtyConnectorSummaryEvidence(repairScope, [connectorInstanceId]);
+        const evidence = await getConnectorSummaryEvidence(repairScope, connectorInstanceId);
+        return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
+        return false;
+      }
+    });
   }
 
   // Recovery-first work selection for `runNow` (shared policy:
@@ -4024,7 +4089,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // recovery-first default here could starve forward evidence on manual
     // runs exactly as it could on scheduled ticks.
     const forwardEvidenceDebt = nonPressureRecoveryEligible
-      ? await probeForwardEvidenceDebt(connectorId, connectorInstanceId)
+      ? await probeForwardEvidenceDebt(options.scope, connectorId, connectorInstanceId)
       : false;
     return resolveRecoveryFirstMode({
       forwardEvidenceDebt,
@@ -4043,7 +4108,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // here is what made the permission decision stale, so the field is gone
     // rather than merely unread.
     readonly options: RunNowOptions;
-    readonly ownerSubjectId: string;
     readonly ownerToken: string;
     readonly result: Awaited<ReturnType<RunConnectorFn>> | undefined;
     readonly rsUrl?: string;
@@ -4192,10 +4256,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // `options.manifest` precedence over its own registry read, so
         // whatever is put here is final for this envelope.
         manifest: admittedManifest,
-        ownerSubjectId: input.ownerSubjectId,
         ownerToken: input.ownerToken,
         recoveryContinuationDepth: depth + 1,
         recoveryOnly: true,
+        scope: input.options.scope,
         triggerKind: "manual",
         ...(input.options.priorityClass ? { priorityClass: input.options.priorityClass } : {}),
         ...(input.rsUrl ? { rsUrl: input.rsUrl } : {}),
@@ -4233,9 +4297,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // Use base interval 0 when no schedule is known — the cooldown still
     // computes a valid decision and any connector-authored
     // nextAttemptAfter floor is honoured.
-    const schedule = await Promise.resolve(schedulerStore.getSchedule(connectorInstanceId)).catch(() => null);
+    const schedule = await Promise.resolve(schedulerStore.getSchedule(options.scope, connectorInstanceId)).catch(
+      () => null
+    );
     const baseIntervalMs = schedule ? Math.max(1, schedule.interval_seconds) * 1000 : 0;
-    const lastRunTimeMs = await getLastRunTimeMs(connectorId, connectorInstanceId);
+    const lastRunTimeMs = await getLastRunTimeMs(options.scope, connectorId, connectorInstanceId);
     // Route through the connection variant so the profile is resolved +
     // asserted (no bare cooldown call can bypass §10-B). This gate only
     // reads `isSourcePressureCooldownDeferring`, so the escalation health
@@ -4324,7 +4390,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
     if (!options.sourceWebhookEvent) {
       assertNoConflictingActiveRun(key);
-      await assertNoConflictingDurableActiveRun(key);
+      await assertNoConflictingDurableActiveRun(options.scope, key);
     }
     if (!connectorPath) {
       throw new ControllerError(
@@ -4479,14 +4545,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly generation: number;
     readonly key: string;
     readonly manifest: ConnectorManifest;
-    readonly ownerSubjectId: string;
     readonly runId: string;
+    readonly scope: PersonScope;
     readonly traceContext: SpineTraceContext;
   }): void {
     if (!Number.isFinite(maxRunWallClockMs) || maxRunWallClockMs <= 0) {
       return;
     }
-    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, ownerSubjectId: runOwnerSubjectId, runId, traceContext } =
+    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, runId, scope, traceContext } =
       input;
     let resolveSettlement!: () => void;
     const settlementPromise = new Promise<void>((resolve) => {
@@ -4540,7 +4606,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // Capture terminal evidence while the lease is still held, under the
         // run's actual terminal status (a run that already completed must not
         // record failure evidence).
-        const terminalStatus = await getRunTerminalStatus(runId, runOwnerSubjectId).catch(() => null);
+        const terminalStatus = await getRunTerminalStatus(runId, scope.personId).catch(() => null);
         await recordSignInProofForRun({
           browserSurfaceLease,
           connectorId,
@@ -4551,7 +4617,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           runId,
           status: terminalStatus === "completed" ? "succeeded" : (terminalStatus ?? "failed"),
         });
-        await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
+        await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, scope, traceContext });
       };
       emitAndFinalize()
         .catch((err) => {
@@ -4591,7 +4657,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Run admission owns ordered source-webhook replay, active-run, browser-surface, and runtime-launch state transitions.
-  async function runNow(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
+  async function runNow(connectorId: string, options: RunNowOptions): Promise<RunNowResult> {
     const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
     const dataDir = connectorLifecycleDataDir();
     return withConnectorLifecycleLock(dataDir, lifecycleId, () => {
@@ -4600,13 +4666,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     });
   }
 
-  async function runNowUnlocked(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
-    // The controller's own owner stands in only on a one-person install. With several people a run that does
-    // not say whose it is would start, and alert, as the install owner.
-    if (options.ownerSubjectId === undefined && (await installHasSeveralPeople())) {
-      throw new Error("A run on an install with several people must say whose it is.");
-    }
-    const runOwnerSubjectId = options.ownerSubjectId ?? ownerSubjectId;
+  async function runNowUnlocked(connectorId: string, options: RunNowOptions): Promise<RunNowResult> {
+    // Every run says whose it is. Admission below refuses a connection that is
+    // not this person's, and the run's store calls are filtered to the person.
+    const scope = requirePersonScope(options.scope);
+    const runOwnerSubjectId = scope.personId;
     const admittedConnection = await resolveAdmittedRunConnection(
       opts,
       connectorId,
@@ -4689,10 +4753,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
       connectorId: admittedConnectorId,
       connectorInstanceId,
       key,
-      ownerSubjectId: runOwnerSubjectId,
       runId,
       ...(options.resetState ? { resetState: true } : {}),
-      ...(sourceWebhookEvent ? { sourceWebhookEvent, sourceWebhookOwnerSubjectId: runOwnerSubjectId } : {}),
+      scope,
+      ...(sourceWebhookEvent ? { sourceWebhookEvent } : {}),
       startedAt,
       traceContext,
     });
@@ -4721,6 +4785,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           connectorInstanceId,
           key,
           runId,
+          scope,
           traceContext,
         });
         return acquireResult.result;
@@ -4733,16 +4798,22 @@ export function createController(opts: ControllerOptions = {}): Controller {
       // A refusal releases what this run holds and records nothing.
       if (
         options.scheduleGeneration !== undefined &&
-        !(await admitAutomaticStart((id) => schedulerStore.getSchedule(id), {
+        !(await admitAutomaticStart((id) => schedulerStore.getSchedule(scope, id), {
           connectorInstanceId,
           generation: options.scheduleGeneration,
         }))
       ) {
-        await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
+        await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, scope, traceContext });
         if (options.scheduleGeneration === PRE_UPGRADE_SCHEDULE_GENERATION) {
           // This run waited through the upgrade and may be one a person asked for.
           // It never started, so nothing else records it: leave a "could not start" row.
-          await recordQueuedBeforeUpgradeNotStarted({ connectorId, connectorInstanceId, runId, traceId: traceContext.trace_id });
+          await recordQueuedBeforeUpgradeNotStarted({
+            connectorId,
+            connectorInstanceId,
+            runId,
+            scope,
+            traceId: traceContext.trace_id,
+          });
         }
         return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
       }
@@ -4753,6 +4824,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         connectorInstanceId,
         key,
         runId,
+        scope,
         traceContext,
       });
       throw err;
@@ -4829,307 +4901,309 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // release() to complete and prevent stale singleton-lock files (see
     // polyfill-connectors/src/profile-lock.ts).
     let runResult: Awaited<ReturnType<RunConnectorFn>> | undefined;
-    const runPromise = Promise.resolve()
-      .then(() =>
-        runConnectorImpl({
-          admitRunConnection: async (candidate) => {
-            await Promise.resolve();
-            if (
-              candidate.connectorId !== admittedConnectorId ||
-              candidate.connectorInstanceId !== connectorInstanceId ||
-              candidate.ownerSubjectId !== runOwnerSubjectId
-            ) {
-              throw new ControllerError("runtime run admission identity mismatch", "invalid_request");
-            }
-            return {
-              connectorId: admittedConnectorId,
-              connectorInstanceId,
-              ownerSubjectId: runOwnerSubjectId,
-            };
-          },
-          connectorId: admittedConnectorId,
-          ...(opts.interactionTimeoutTimers
-            ? { interactionTimeoutTimers: opts.interactionTimeoutTimers }
-            : {}),
-          ...(opts.approvedEnvironmentBindings
-            ? { approvedEnvironmentBindings: opts.approvedEnvironmentBindings }
-            : {}),
-          ...(opts.approvedProxyConnectorIds ? { approvedProxyConnectorIds: opts.approvedProxyConnectorIds } : {}),
-          connectorInstanceId,
-          connectorPath,
-          manifest,
-          ownerSubjectId: runOwnerSubjectId,
-          ownerToken,
-          state,
-          withLaunchAuthority: withRunLaunchAuthority(
-            admittedConnectorId,
-            { connectorPath, manifest },
-            { ...options, connectorInstanceId },
-            cancellation.signal
-          ),
-          ...(scopedResources ? { scope: { streams: scopedResources } } : {}),
-          automationMode: automationMetadata.automation_mode ?? null,
-          blobUploadToken,
-          browserSurfaceEnv,
-          cancelSignal: cancellation.signal,
-          collectionMode,
-          // Use the owner's declared scope, but neither send nor replace the
-          // connector checkpoint when reading a separately submitted export.
-          ...(options.manualImport ? { persistState: false } : {}),
-          onInteraction: interactionHandler,
-          onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
-          ...(opts.onAssistanceRequestRecordedForTest
-            ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
-            : {}),
-          onProgress: handleAssistanceProgress,
-          recoveryOnly: effectiveRecoveryOnly,
-          referenceBaseUrl: currentReferenceBaseUrl(),
-          rsUrl: currentRsUrl(options.rsUrl),
-          runId,
-          ...(runSource ? { runSource } : {}),
-          staticSecretEnv,
-          // Mode-A streaming registration env. Both fields must be present
-          // for runConnector to thread them into the spawn env; either
-          // omitted is a graceful no-op.
-          streamingRegistrationToken: streamingNonce,
-          traceContext,
-          triggerKind,
-        })
-      )
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-      .then(async (result) => {
-        runResult = result;
-        await recordSignInProofForRun({
-          browserSurfaceLease,
-          connectorId,
-          connectorInstanceId,
-          generation: myRunGeneration,
-          key,
-          manifest,
-          runId,
-          status: result?.status,
-        });
-        // A managed dynamic surface can pass pre-flight readiness and still
-        // wedge before the connector reaches any record/progress. The
-        // connector-runtime source boundary (browser-launch.ts's
-        // connectOverCdpWithRetry) is the only place that classifies THIS
-        // narrow attach-session race; it tags the exhausted-budget failure
-        // with a stable connector_error.code
-        // (`browser_surface_attach_exhausted`), carried through DONE.error
-        // untouched. Consume ONLY that typed code here — never re-parse
-        // connector_error.message. No-op for a static/operator-owned
-        // surface (see recycleAttachExhaustedManagedSurfaceAfterRun's guard).
-        if (
-          browserSurfaceLease &&
-          result?.status === "failed" &&
-          (result.records_emitted ?? 0) === 0 &&
-          isBrowserSurfaceAttachExhausted(result?.connector_error)
-        ) {
-          // A stable, runtime-authored detail string — not the raw
-          // connector_error.message. That untrusted text is already
-          // persisted, bounded, once on the run's own terminal event
-          // (connector_error_message); it must not be duplicated
-          // unbounded into this event too.
-          await browserSurface.recycleAttachExhaustedManagedSurfaceAfterRun({
-            connectorId,
-            lease: browserSurfaceLease,
-            probeCode: BROWSER_SURFACE_ATTACH_EXHAUSTED_CODE,
-            probeDetail: "browser-profile attach-session race exhausted its retry budget (connector_error.code)",
+    // The run outlives the request that started it. Its background steps act as
+    // the run's person through `scope`, so they start outside the request.
+    detachFromRequest(() => {
+      const started = Promise.resolve()
+        .then(() =>
+          runConnectorImpl({
+            admitRunConnection: async (candidate) => {
+              await Promise.resolve();
+              if (
+                candidate.connectorId !== admittedConnectorId ||
+                candidate.connectorInstanceId !== connectorInstanceId ||
+                candidate.ownerSubjectId !== runOwnerSubjectId
+              ) {
+                throw new ControllerError("runtime run admission identity mismatch", "invalid_request");
+              }
+              return {
+                connectorId: admittedConnectorId,
+                connectorInstanceId,
+                ownerSubjectId: runOwnerSubjectId,
+              };
+            },
+            connectorId: admittedConnectorId,
+            ...(opts.interactionTimeoutTimers
+              ? { interactionTimeoutTimers: opts.interactionTimeoutTimers }
+              : {}),
+            ...(opts.approvedEnvironmentBindings
+              ? { approvedEnvironmentBindings: opts.approvedEnvironmentBindings }
+              : {}),
+            ...(opts.approvedProxyConnectorIds ? { approvedProxyConnectorIds: opts.approvedProxyConnectorIds } : {}),
+            connectorInstanceId,
+            connectorPath,
+            manifest,
+            ownerSubjectId: runOwnerSubjectId,
+            ownerToken,
+            state,
+            withLaunchAuthority: withRunLaunchAuthority(
+              admittedConnectorId,
+              { connectorPath, manifest },
+              { ...options, connectorInstanceId },
+              cancellation.signal
+            ),
+            ...(scopedResources ? { scope: { streams: scopedResources } } : {}),
+            automationMode: automationMetadata.automation_mode ?? null,
+            blobUploadToken,
+            browserSurfaceEnv,
+            cancelSignal: cancellation.signal,
+            collectionMode,
+            // Use the owner's declared scope, but neither send nor replace the
+            // connector checkpoint when reading a separately submitted export.
+            ...(options.manualImport ? { persistState: false } : {}),
+            onInteraction: interactionHandler,
+            onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
+            ...(opts.onAssistanceRequestRecordedForTest
+              ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+              : {}),
+            onProgress: handleAssistanceProgress,
+            recoveryOnly: effectiveRecoveryOnly,
+            referenceBaseUrl: currentReferenceBaseUrl(),
+            rsUrl: currentRsUrl(options.rsUrl),
             runId,
+            ...(runSource ? { runSource } : {}),
+            staticSecretEnv,
+            // Mode-A streaming registration env. Both fields must be present
+            // for runConnector to thread them into the spawn env; either
+            // omitted is a graceful no-op.
+            streamingRegistrationToken: streamingNonce,
             traceContext,
+            triggerKind,
+          })
+        )
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+        .then(async (result) => {
+          runResult = result;
+          await recordSignInProofForRun({
+            browserSurfaceLease,
+            connectorId,
+            connectorInstanceId,
+            generation: myRunGeneration,
+            key,
+            manifest,
+            runId,
+            status: result?.status,
           });
-        }
-        if (
-          usedStaticSecret &&
-          result?.connector_error?.code === "credential_rejected" &&
-          opts.markStaticSecretCredentialRejected
-        ) {
-          try {
-            await opts.markStaticSecretCredentialRejected({
+          // A managed dynamic surface can pass pre-flight readiness and still
+          // wedge before the connector reaches any record/progress. The
+          // connector-runtime source boundary (browser-launch.ts's
+          // connectOverCdpWithRetry) is the only place that classifies THIS
+          // narrow attach-session race; it tags the exhausted-budget failure
+          // with a stable connector_error.code
+          // (`browser_surface_attach_exhausted`), carried through DONE.error
+          // untouched. Consume ONLY that typed code here — never re-parse
+          // connector_error.message. No-op for a static/operator-owned
+          // surface (see recycleAttachExhaustedManagedSurfaceAfterRun's guard).
+          if (
+            browserSurfaceLease &&
+            result?.status === "failed" &&
+            (result.records_emitted ?? 0) === 0 &&
+            isBrowserSurfaceAttachExhausted(result?.connector_error)
+          ) {
+            // A stable, runtime-authored detail string — not the raw
+            // connector_error.message. That untrusted text is already
+            // persisted, bounded, once on the run's own terminal event
+            // (connector_error_message); it must not be duplicated
+            // unbounded into this event too.
+            await browserSurface.recycleAttachExhaustedManagedSurfaceAfterRun({
               connectorId,
-              connectorInstanceId,
-              ownerSubjectId: runOwnerSubjectId,
-              reason: typeof result.connector_error.message === "string" ? result.connector_error.message : null,
-              rejectedAt: nowIso(),
+              lease: browserSurfaceLease,
+              probeCode: BROWSER_SURFACE_ATTACH_EXHAUSTED_CODE,
+              probeDetail: "browser-profile attach-session race exhausted its retry budget (connector_error.code)",
               runId,
+              traceContext,
             });
-          } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            log.warn?.(
-              `[controller] failed to mark stored credential rejected for ${connectorId} ` +
-                `(connection=${connectorInstanceId}, run_id=${runId}): ${message}`
-            );
           }
-        }
-        return result;
-      })
-      .catch(async (err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        log.error?.(
-          `[controller] run failed for ${connectorId} (run_id=${runId}, trace_id=${traceContext.trace_id}): ${message}`
-        );
-        // Run-generation fencing: if a newer generation has been admitted for
-        // this connector_instance (watchdog reclaimed us and started a new run),
-        // this run is a zombie. Refuse the terminal write so the zombie cannot
-        // corrupt the new run's spine stream. The watchdog already emitted the
-        // correct run_timed_out terminal under the new generation.
-        const currentGeneration = runGenerations.get(key);
-        if (currentGeneration !== undefined && currentGeneration !== myRunGeneration) {
-          log.warn?.(
-            `[controller] run_superseded: refusing launch-failure terminal for stale run ${runId} ` +
-              `(my_generation=${myRunGeneration}, current_generation=${currentGeneration})`
+          if (
+            usedStaticSecret &&
+            result?.connector_error?.code === "credential_rejected" &&
+            opts.markStaticSecretCredentialRejected
+          ) {
+            try {
+              await opts.markStaticSecretCredentialRejected({
+                connectorId,
+                connectorInstanceId,
+                ownerSubjectId: runOwnerSubjectId,
+                reason: typeof result.connector_error.message === "string" ? result.connector_error.message : null,
+                rejectedAt: nowIso(),
+                runId,
+              });
+            } catch (err: unknown) {
+              const message = err instanceof Error ? err.message : String(err);
+              log.warn?.(
+                `[controller] failed to mark stored credential rejected for ${connectorId} ` +
+                  `(connection=${connectorInstanceId}, run_id=${runId}): ${message}`
+              );
+            }
+          }
+          return result;
+        })
+        .catch(async (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          log.error?.(
+            `[controller] run failed for ${connectorId} (run_id=${runId}, trace_id=${traceContext.trace_id}): ${message}`
           );
-          return;
-        }
-        // The run rejected before a result existed: capture failure evidence
-        // while the lease is still held (the fence above and in the recorder
-        // keep a reclaimed run out).
-        await recordSignInProofForRun({
-          browserSurfaceLease,
-          connectorId,
-          connectorInstanceId,
-          generation: myRunGeneration,
-          key,
-          manifest,
-          runId,
-          status: "failed",
-        });
-        // Close the phantom-202 window: a throw before the runtime's
-        // `run.started` emit (env/spawn prep) used to leave a 202-returned
-        // run id with ZERO spine events — log-and-forget. Emit a typed
-        // terminal `run.failed` with the config refusal or launch_failed so the handle stays
-        // resolvable. Guarded by the same terminal-existence probe the boot
-        // reconciler uses, because post-spawn rejections reach this catch
-        // AFTER the runtime already recorded its own terminal event.
-        try {
-          if (!(await runAlreadyTerminal(runId, connectorInstanceId))) {
-            // A run cancelled before its child started is the owner's stop,
-            // not a failure to launch; the runtime records `run.cancelled`
-            // with the same reason only for a child that did start.
-            const cancelledBeforeStart = err instanceof ControllerError && err.code === "run_cancelled_before_launch";
-            if (cancelledBeforeStart) {
+          // Run-generation fencing: if a newer generation has been admitted for
+          // this connector_instance (watchdog reclaimed us and started a new run),
+          // this run is a zombie. Refuse the terminal write so the zombie cannot
+          // corrupt the new run's spine stream. The watchdog already emitted the
+          // correct run_timed_out terminal under the new generation.
+          const currentGeneration = runGenerations.get(key);
+          if (currentGeneration !== undefined && currentGeneration !== myRunGeneration) {
+            log.warn?.(
+              `[controller] run_superseded: refusing launch-failure terminal for stale run ${runId} ` +
+                `(my_generation=${myRunGeneration}, current_generation=${currentGeneration})`
+            );
+            return;
+          }
+          // The run rejected before a result existed: capture failure evidence
+          // while the lease is still held (the fence above and in the recorder
+          // keep a reclaimed run out).
+          await recordSignInProofForRun({
+            browserSurfaceLease,
+            connectorId,
+            connectorInstanceId,
+            generation: myRunGeneration,
+            key,
+            manifest,
+            runId,
+            status: "failed",
+          });
+          // Close the phantom-202 window: a throw before the runtime's
+          // `run.started` emit (env/spawn prep) used to leave a 202-returned
+          // run id with ZERO spine events — log-and-forget. Emit a typed
+          // terminal `run.failed` with the config refusal or launch_failed so the handle stays
+          // resolvable. Guarded by the same terminal-existence probe the boot
+          // reconciler uses, because post-spawn rejections reach this catch
+          // AFTER the runtime already recorded its own terminal event.
+          try {
+            if (!(await runAlreadyTerminal(runId, connectorInstanceId))) {
+              // A run cancelled before its child started is the owner's stop,
+              // not a failure to launch; the runtime records `run.cancelled`
+              // with the same reason only for a child that did start.
+              const cancelledBeforeStart = err instanceof ControllerError && err.code === "run_cancelled_before_launch";
+              if (cancelledBeforeStart) {
+                await emitSpineEvent({
+                  actor_id: connectorId,
+                  actor_type: "owner",
+                  data: {
+                    source: buildRunSource(connectorId),
+                    ...buildRunConnectionIdentity(connectorInstanceId),
+                    reason: OWNER_CANCELLED_RUN_REASON,
+                    records_emitted: 0,
+                  },
+                  event_type: "run.cancelled",
+                  object_id: runId,
+                  object_type: "run",
+                  run_id: runId,
+                  scenario_id: traceContext.scenario_id,
+                  status: "cancelled",
+                  trace_id: traceContext.trace_id,
+                });
+                return;
+              }
+              const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
+              const configFailure = describeRunConfigFailure(configReason);
+              const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;
               await emitSpineEvent({
                 actor_id: connectorId,
-                actor_type: "owner",
+                actor_type: "runtime",
                 data: {
                   source: buildRunSource(connectorId),
                   ...buildRunConnectionIdentity(connectorInstanceId),
-                  reason: OWNER_CANCELLED_RUN_REASON,
+                  ...(configFailure
+                    ? {
+                        failure_message: configFailure.message,
+                        runtime_failure: { code: configFailure.code, retryable: configFailure.retryable },
+                      }
+                    : {}),
+                  failure_reason: reason,
+                  message: boundedLaunchFailureMessage(message),
+                  reason,
                   records_emitted: 0,
                 },
-                event_type: "run.cancelled",
+                event_type: "run.failed",
                 object_id: runId,
                 object_type: "run",
                 run_id: runId,
                 scenario_id: traceContext.scenario_id,
-                status: "cancelled",
+                status: "failed",
                 trace_id: traceContext.trace_id,
               });
-              return;
             }
-            const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
-            const configFailure = describeRunConfigFailure(configReason);
-            const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;
-            await emitSpineEvent({
-              actor_id: connectorId,
-              actor_type: "runtime",
-              data: {
-                source: buildRunSource(connectorId),
-                ...buildRunConnectionIdentity(connectorInstanceId),
-                ...(configFailure
-                  ? {
-                      failure_message: configFailure.message,
-                      runtime_failure: { code: configFailure.code, retryable: configFailure.retryable },
-                    }
-                  : {}),
-                failure_reason: reason,
-                message: boundedLaunchFailureMessage(message),
-                reason,
-                records_emitted: 0,
-              },
-              event_type: "run.failed",
-              object_id: runId,
-              object_type: "run",
-              run_id: runId,
-              scenario_id: traceContext.scenario_id,
-              status: "failed",
-              trace_id: traceContext.trace_id,
-            });
+          } catch (emitErr) {
+            const emitMessage = emitErr instanceof Error ? emitErr.message : String(emitErr);
+            log.warn?.(`[controller] failed to emit launch-failure terminal event for ${runId}: ${emitMessage}`);
           }
-        } catch (emitErr) {
-          const emitMessage = emitErr instanceof Error ? emitErr.message : String(emitErr);
-          log.warn?.(`[controller] failed to emit launch-failure terminal event for ${runId}: ${emitMessage}`);
-        }
-      })
-      .finally(async () => {
-        await finalizeRunCleanup({
-          browserSurfaceLease,
-          connectorId,
-          connectorInstanceId,
-          key,
-          runId,
-          traceContext,
+        })
+        .finally(async () => {
+          await finalizeRunCleanup({
+            browserSurfaceLease,
+            connectorId,
+            connectorInstanceId,
+            key,
+            runId,
+            scope,
+            traceContext,
+          });
+          // A run that SUCCEEDED answered whatever the human was needed for.
+          // Clear the gate on proven success, whatever triggered the run.
+          //
+          // Previously this cleared only for `triggerKind === "manual"`, so a
+          // scheduled run could succeed indefinitely while the connection kept
+          // rendering `AttentionClear=false reason=needs_human_attention` and a
+          // "Missing data" pill. Observed live on ChatGPT
+          // (`cin_484604984db7c091bd08b259`): runs at 19:39 and 20:40 BOTH
+          // succeeded with every stream complete, zero open rows in
+          // `connector_attention_records`, and the row still read needs_attention.
+          //
+          // The flag is process-local (`needsHumanAttention`, a Set in this
+          // module) with no durable backing — `connector_schedules` has no
+          // `human_attention_needed` column — so nothing else could ever correct
+          // it. Only a restart or a manual run cleared it, which is why the
+          // contradiction survived two successful automatic runs.
+          //
+          // Success is the evidence, not the trigger. A failed or skipped run
+          // leaves the gate exactly as it was: if the owner is still needed, the
+          // next run re-marks it through the normal path.
+          if (runResult?.status === "succeeded") {
+            needsHumanAttention.delete(key);
+          }
+          const continuationInput: {
+            connectorId: string;
+            connectorInstanceId: string;
+            options: RunNowOptions;
+            ownerToken: string;
+            result: Awaited<ReturnType<RunConnectorFn>> | undefined;
+            rsUrl?: string;
+          } = {
+            connectorId,
+            connectorInstanceId,
+            options,
+            ownerToken,
+            result: runResult,
+            ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+          };
+          await maybeContinueRecoveryAfterProgress(continuationInput);
         });
-        // A run that SUCCEEDED answered whatever the human was needed for.
-        // Clear the gate on proven success, whatever triggered the run.
-        //
-        // Previously this cleared only for `triggerKind === "manual"`, so a
-        // scheduled run could succeed indefinitely while the connection kept
-        // rendering `AttentionClear=false reason=needs_human_attention` and a
-        // "Missing data" pill. Observed live on ChatGPT
-        // (`cin_484604984db7c091bd08b259`): runs at 19:39 and 20:40 BOTH
-        // succeeded with every stream complete, zero open rows in
-        // `connector_attention_records`, and the row still read needs_attention.
-        //
-        // The flag is process-local (`needsHumanAttention`, a Set in this
-        // module) with no durable backing — `connector_schedules` has no
-        // `human_attention_needed` column — so nothing else could ever correct
-        // it. Only a restart or a manual run cleared it, which is why the
-        // contradiction survived two successful automatic runs.
-        //
-        // Success is the evidence, not the trigger. A failed or skipped run
-        // leaves the gate exactly as it was: if the owner is still needed, the
-        // next run re-marks it through the normal path.
-        if (runResult?.status === "succeeded") {
-          needsHumanAttention.delete(key);
-        }
-        const continuationInput: {
-          connectorId: string;
-          connectorInstanceId: string;
-          options: RunNowOptions;
-          ownerSubjectId: string;
-          ownerToken: string;
-          result: Awaited<ReturnType<RunConnectorFn>> | undefined;
-          rsUrl?: string;
-        } = {
-          connectorId,
-          connectorInstanceId,
-          options,
-          ownerSubjectId: runOwnerSubjectId,
-          ownerToken,
-          result: runResult,
-          ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
-        };
-        await maybeContinueRecoveryAfterProgress(continuationInput);
+      activeRunPromises.set(runId, started);
+      // Arm the wall-clock watchdog. If runConnectorImpl hangs (never resolves
+      // or rejects), the .finally() above never fires, leaving a phantom entry
+      // in activeRuns that blocks all future run-nows with 409 until restart.
+      // armRunWatchdog bounds this: it force-finalizes the run after the budget
+      // expires and is a no-op when maxRunWallClockMs is Infinity or zero.
+      armRunWatchdog({
+        browserSurfaceLease,
+        connectorId,
+        connectorInstanceId,
+        generation: myRunGeneration,
+        key,
+        manifest,
+        runId,
+        scope,
+        traceContext,
       });
-    activeRunPromises.set(runId, runPromise);
-    // Arm the wall-clock watchdog. If runConnectorImpl hangs (never resolves
-    // or rejects), the .finally() above never fires, leaving a phantom entry
-    // in activeRuns that blocks all future run-nows with 409 until restart.
-    // armRunWatchdog bounds this: it force-finalizes the run after the budget
-    // expires and is a no-op when maxRunWallClockMs is Infinity or zero.
-    armRunWatchdog({
-      browserSurfaceLease,
-      connectorId,
-      connectorInstanceId,
-      generation: myRunGeneration,
-      key,
-      manifest,
-      ownerSubjectId: runOwnerSubjectId,
-      runId,
-      traceContext,
     });
-
     return { run_id: runId, status: "started", trace_id: traceContext.trace_id, ...automationMetadata };
   }
 
@@ -5202,7 +5276,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
 
     try {
-      await reattachSatisfiedScheduleContracts(input.connectorId, connectorInstanceId, satisfied);
+      await reattachSatisfiedScheduleContracts(input.scope, input.connectorId, connectorInstanceId, satisfied);
       const started = await runNow(input.connectorId, buildAutoResumeRunNowOptions(input, connectorInstanceId));
       const terminalStatus = input.awaitCompletion ? await awaitRun(started.run_id) : undefined;
       return {
@@ -5226,6 +5300,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function reattachSatisfiedScheduleContracts(
+    scope: PersonScope,
     connectorId: string,
     connectorInstanceId: string,
     actions: readonly RequiredAction[]
@@ -5233,9 +5308,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (!actions.some((action) => action.satisfied_when.kind === "schedule_attached_and_enabled")) {
       return;
     }
-    const schedule = await getSchedule(connectorId, { connectorInstanceId });
+    const schedule = await getSchedule(scope, connectorId, { connectorInstanceId });
     if (schedule && schedule.enabled !== true) {
-      await setScheduleEnabled(connectorId, true, { connectorInstanceId });
+      await setScheduleEnabled(scope, connectorId, true, { connectorInstanceId });
     }
   }
 
@@ -5380,7 +5455,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   return {
-    admitLaunch: (connectorId: string, options: RunNowOptions = {}) => admitLaunch(connectorId, options),
+    admitLaunch: (connectorId: string, options: RunNowOptions) => admitLaunch(connectorId, options),
     autoResumeSatisfiedActions,
     awaitRun,
     // Re-exported so the scheduler can route managed-connector runs through the

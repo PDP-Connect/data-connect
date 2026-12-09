@@ -15,6 +15,8 @@ import { createDeviceSilenceStage } from "../server/stores/device-silence-stage.
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2040-01-03T00:00:00.000Z";
 const OLD = "2040-01-01T00:00:00.000Z";
@@ -81,7 +83,7 @@ function summaries(): OwnedRow[] {
 }
 
 test("summary evidence sweep repairs one person's dirtied connection without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
-  const sweep = () => runBoundedSummaryEvidenceSweep({ maxDurationMs: 30_000, pageSize: 25 });
+  const sweep = () => runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 30_000, pageSize: 25 });
   const warm = await sweep();
   assert.equal(warm.failed, 0);
   const initial = summaries();

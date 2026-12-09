@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   listRetainedSizeConnectionsByInstanceIds,
   listRetainedSizeStreamsByInstanceIds,
@@ -42,14 +43,15 @@ async function countRawPrepareCalls<T>(fn: () => Promise<T>): Promise<{ calls: n
 }
 
 function readAll(ids: readonly string[]) {
+  const scope = personScopeFromCheckedSubject("test-owner", "owner_session");
   const acquisition = createSqliteAcquisitionBatchStore();
   const credentials = createSqliteConnectorInstanceCredentialStore();
   return Promise.all([
     Promise.resolve(acquisition.listByConnectionIds(ids, { limit: 5 })),
     credentials.getMetadataByInstanceIds(ids),
     listSourceInstanceHeartbeatsByConnectionIds(ids),
-    listRetainedSizeConnectionsByInstanceIds(ids),
-    listRetainedSizeStreamsByInstanceIds(ids),
+    listRetainedSizeConnectionsByInstanceIds(scope, ids),
+    listRetainedSizeStreamsByInstanceIds(scope, ids),
   ]);
 }
 

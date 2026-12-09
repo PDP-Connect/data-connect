@@ -196,21 +196,29 @@ export interface MountRefConnectorsContext {
     connectorInstanceId: string,
     options: { ownerSubjectId: string; now?: string | undefined }
   ) => Promise<ConnectionDeleteSummary>;
-  deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
+  deleteSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options: { connectorInstanceId?: string | null }
+  ) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string, options: { readonly ownerSubjectId: string }) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, options: { readonly scope: PersonScope }) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
+    options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
   ) => Promise<unknown | null> | unknown | null;
-  getFleetHealthVerdict: (ownerSubjectId: string) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+  getFleetHealthVerdict: (scope: PersonScope) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
-  getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
+  getSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options: { connectorInstanceId?: string | null }
+  ) => Promise<unknown> | unknown;
   handleError: (res: unknown, err: unknown) => void;
   invalidateConnectorSummariesCache?: () => void;
   listConnectorSummaryPage?: (
-    ownerSubjectId: string,
+    scope: PersonScope,
     request: ConnectorSummaryPageRequest
   ) =>
     | Promise<{
@@ -225,7 +233,7 @@ export interface MountRefConnectorsContext {
         readonly has_more: boolean;
         readonly next_cursor: string | null;
       };
-  listSchedules: () => Promise<ScheduleRow[]> | ScheduleRow[];
+  listSchedules: (scope: PersonScope) => Promise<ScheduleRow[]> | ScheduleRow[];
   // Marks the maintained connector-summary read-model evidence for exactly one
   // connection dirty after a cookie-authed `/_ref` mutation (run / schedule /
   // rename / revoke / reactivate / delete). Injected (not imported) to match the
@@ -286,11 +294,13 @@ export interface MountRefConnectorsContext {
       runAdmission?: RunAdmission;
       runId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
+      scope: PersonScope;
     }
   ) => Promise<unknown>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
-  resetConnectionState?: (input: { connectorInstanceId: string; ownerSubjectId: string }) => Promise<unknown>;
+  resetConnectionState?: (input: { connectorInstanceId: string; scope: PersonScope }) => Promise<unknown>;
   setScheduleEnabled: (
+    scope: PersonScope,
     connectorId: string,
     enabled: boolean,
     options: { connectorInstanceId?: string | null }
@@ -313,6 +323,7 @@ export interface MountRefConnectorsContext {
       | { status: "active"; updatedAt: string; revokedAt: null }
   ) => Promise<RevokedInstance> | RevokedInstance;
   upsertSchedule: (
+    scope: PersonScope,
     connectorId: string,
     input: unknown,
     options: { connectorInstanceId?: string | null }
@@ -406,7 +417,7 @@ async function sendRefConnectionDetail(
   const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
   const store = ctx.createRequestConnectorInstanceStore();
   const instance = await store.get(namespace.connectorInstanceId);
-  const schedule = await ctx.getSchedule(namespace.connectorId, {
+  const schedule = await ctx.getSchedule(ownPersonScope(req), namespace.connectorId, {
     connectorInstanceId: namespace.connectorInstanceId,
   });
   const schedulesByInstanceId = new Map<string, unknown>(schedule ? [[namespace.connectorInstanceId, schedule]] : []);
@@ -429,7 +440,7 @@ async function sendConnectionScopedConnectorSummary(
   ctx: MountRefConnectorsContext,
   req: RouteRequest,
   res: RouteResponse,
-  ownerSubjectId: string
+  scope: PersonScope
 ): Promise<boolean> {
   const connectionSelector = ctx.resolveSingleConnectorIdQueryValue(req.query.connection);
   if (!connectionSelector) {
@@ -454,11 +465,11 @@ async function sendConnectionScopedConnectorSummary(
     listConnectorSummaries: async () => {
       let summary: unknown;
       if (profile === "identity_inventory") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, profile });
       } else if (profile === "retained_count_summary") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, profile });
       } else {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope });
       }
       if (summary === null || summary === undefined) {
         return [];
@@ -484,7 +495,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const ownerSubjectId = ownDataOwner(req);
+        const scope = ownPersonScope(req);
         // No route-owned barrier call here (Sol P1.2): `listConnectorSummaries`/
         // `getConnectorSummaryForRoute` below always run their own barrier
         // internally via `loadConnectorSummaryProjectionDeps` — scoped to the
@@ -499,7 +510,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // configured connection exactly as before. The scoped read goes through
         // the same per-connection projection (`ref-control.ts`), so a
         // single-connection summary cannot diverge from its entry in the list.
-        if (await sendConnectionScopedConnectorSummary(ctx, req, res, ownerSubjectId)) {
+        if (await sendConnectionScopedConnectorSummary(ctx, req, res, scope)) {
           return;
         }
         // Terminal-gate revision (2026-07-29): the unparameterized compat
@@ -531,7 +542,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // `routes/rs-mutation.ts`).
         const pageRequest = parseConnectorSummaryPageRequest(
           req.query,
-          ownerSubjectId,
+          scope.personId,
           (id) => ctx.canonicalConnectorKey(id) ?? id
         ) as ConnectorSummaryPageRequest;
         const { listConnectorSummaryPage } = ctx;
@@ -552,7 +563,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           getRuntimeStatus: ctx.getRuntimeStatus,
           listConnectorSummaries: () => [],
           listConnectorSummariesPage: () =>
-            listConnectorSummaryPage(ownerSubjectId, pageRequest) as unknown as RefConnectorsListPage,
+            listConnectorSummaryPage(scope, pageRequest) as unknown as RefConnectorsListPage,
         });
         res.json(envelope);
       } catch (err) {
@@ -593,7 +604,7 @@ export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        res.json(await ctx.getFleetHealthVerdict(ownDataOwner(req)));
+        res.json(await ctx.getFleetHealthVerdict(ownPersonScope(req)));
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -623,7 +634,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id, { ownerSubjectId: ownDataOwner(req) });
+                const detail = await ctx.getConnectorDetail(id, { scope: ownPersonScope(req) });
                 if (!detail) {
                   return null;
                 }
@@ -671,7 +682,7 @@ export function mountRefConnectorScheduleGet(app: AppLike, ctx: MountRefConnecto
           { connectorId: namespace.connectorInstanceId },
           {
             getConnectorSchedule: async () =>
-              ctx.getSchedule(namespace.connectorId, {
+              ctx.getSchedule(ownPersonScope(req), namespace.connectorId, {
                 connectorInstanceId: namespace.connectorInstanceId,
               }),
           }
@@ -711,7 +722,7 @@ export function mountRefConnectionsList(app: AppLike, ctx: MountRefConnectorsCon
         const status = ctx.resolveSingleConnectorIdQueryValue(req.query.status);
         const store = ctx.createRequestConnectorInstanceStore();
         const instances = await store.listByOwner(ownerSubjectId);
-        const schedules = await ctx.listSchedules();
+        const schedules = await ctx.listSchedules(ownPersonScope(req));
         const schedulesByInstanceId = new Map<string, unknown>(
           schedules
             .filter((schedule) => schedule?.connector_instance_id)
@@ -835,7 +846,7 @@ export function mountRefConnectionSetDisplayName(app: AppLike, ctx: MountRefConn
         // marks summary evidence dirty in the SAME transaction as the
         // display_name write (server/stores/connector-instance-store.ts) —
         // a separate post-hoc call here would be redundant, not additive.
-        const schedule = await ctx.getSchedule(updated.connectorId, {
+        const schedule = await ctx.getSchedule(ownPersonScope(req), updated.connectorId, {
           connectorInstanceId: updated.connectorInstanceId,
         });
         res.json(
@@ -1018,10 +1029,10 @@ async function executeRunNow(
       connectorInstanceId: namespace.connectorInstanceId,
       force: audit.force,
       fullRefresh,
-      ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
       ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
       ...(resources ? { resources } : {}),
       ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
+      scope: ownPersonScope(req),
     });
   } catch (err) {
     if (importRun) await ctx.undoManualImportRun?.(ownPersonScope(req), namespace.connectorInstanceId, importRun.runId);
@@ -1185,7 +1196,7 @@ export function mountRefConnectorScheduleUpsert(app: AppLike, ctx: MountRefConne
         await ctx.resolveRegisteredConnectorManifest(connectorId);
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
         assertRemoteControlSupported(namespace);
-        const result = await ctx.upsertSchedule(namespace.connectorId, req.body || {}, {
+        const result = await ctx.upsertSchedule(ownPersonScope(req), namespace.connectorId, req.body || {}, {
           connectorInstanceId: namespace.connectorInstanceId,
         });
         await ctx.onScheduleMutation?.();
@@ -1221,7 +1232,7 @@ export function mountRefConnectionScheduleUpsert(app: AppLike, ctx: MountRefConn
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         assertRemoteControlSupported(namespace);
         await ctx.resolveRegisteredConnectorManifest(namespace.connectorId);
-        const result = await ctx.upsertSchedule(namespace.connectorId, req.body || {}, {
+        const result = await ctx.upsertSchedule(ownPersonScope(req), namespace.connectorId, req.body || {}, {
           connectorInstanceId: namespace.connectorInstanceId,
         });
         await ctx.onScheduleMutation?.();
@@ -1245,13 +1256,14 @@ export function mountRefConnectionScheduleUpsert(app: AppLike, ctx: MountRefConn
 
 async function executeScheduleToggle(
   ctx: MountRefConnectorsContext,
+  scope: PersonScope,
   res: RouteResponse,
   namespace: ConnectorNamespace,
   enabled: boolean,
   reason: string
 ): Promise<void> {
   assertRemoteControlSupported(namespace);
-  const schedule = await ctx.setScheduleEnabled(namespace.connectorId, enabled, {
+  const schedule = await ctx.setScheduleEnabled(scope, namespace.connectorId, enabled, {
     connectorInstanceId: namespace.connectorInstanceId,
   });
   await ctx.onScheduleMutation?.();
@@ -1275,6 +1287,7 @@ export function mountRefConnectorSchedulePause(app: AppLike, ctx: MountRefConnec
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
         await executeScheduleToggle(
           ctx,
+          ownPersonScope(req),
           res,
           namespace,
           false,
@@ -1299,6 +1312,7 @@ export function mountRefConnectionSchedulePause(app: AppLike, ctx: MountRefConne
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         await executeScheduleToggle(
           ctx,
+          ownPersonScope(req),
           res,
           namespace,
           false,
@@ -1323,6 +1337,7 @@ export function mountRefConnectorScheduleResume(app: AppLike, ctx: MountRefConne
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
         await executeScheduleToggle(
           ctx,
+          ownPersonScope(req),
           res,
           namespace,
           true,
@@ -1347,6 +1362,7 @@ export function mountRefConnectionScheduleResume(app: AppLike, ctx: MountRefConn
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         await executeScheduleToggle(
           ctx,
+          ownPersonScope(req),
           res,
           namespace,
           true,
@@ -1361,12 +1377,13 @@ export function mountRefConnectionScheduleResume(app: AppLike, ctx: MountRefConn
 
 async function executeScheduleDelete(
   ctx: MountRefConnectorsContext,
+  scope: PersonScope,
   res: RouteResponse,
   namespace: ConnectorNamespace,
   notFoundMessage: string
 ): Promise<void> {
   assertRemoteControlSupported(namespace);
-  const deleted = await ctx.deleteSchedule(namespace.connectorId, {
+  const deleted = await ctx.deleteSchedule(scope, namespace.connectorId, {
     connectorInstanceId: namespace.connectorInstanceId,
   });
   if (!deleted) {
@@ -1394,7 +1411,13 @@ export function mountRefConnectorScheduleDelete(app: AppLike, ctx: MountRefConne
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
-        await executeScheduleDelete(ctx, res, namespace, `Schedule not found for connector: ${connectorId}`);
+        await executeScheduleDelete(
+          ctx,
+          ownPersonScope(req),
+          res,
+          namespace,
+          `Schedule not found for connector: ${connectorId}`
+        );
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -1412,7 +1435,13 @@ export function mountRefConnectionScheduleDelete(app: AppLike, ctx: MountRefConn
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
-        await executeScheduleDelete(ctx, res, namespace, `Schedule not found for connection: ${connectorInstanceId}`);
+        await executeScheduleDelete(
+          ctx,
+          ownPersonScope(req),
+          res,
+          namespace,
+          `Schedule not found for connection: ${connectorInstanceId}`
+        );
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -1694,11 +1723,10 @@ export function mountRefConnectionResetState(app: AppLike, ctx: MountRefConnecto
       try {
         if (!ctx.resetConnectionState) throw new Error("Connection state reset is unavailable.");
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
-        const ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         const started = (await ctx.resetConnectionState({
           connectorInstanceId: namespace.connectorInstanceId,
-          ownerSubjectId,
+          scope: ownPersonScope(req),
         })) as { run_id?: unknown };
         if (typeof started?.run_id !== "string") throw new Error("Reset did not admit a full sync run.");
         res.status(202).json({

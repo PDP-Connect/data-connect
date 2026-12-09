@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { recordSignInProofAfterRun } from "../runtime/browser-surface/sign-in-proof-recorder.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
 	getConnectorSummaryForRoute,
 	invalidateConnectorSummariesCache,
@@ -16,6 +17,7 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "provider_invalidation_browser_connector";
 const INSTANCE_ID = "cin_test_provider_invalidation";
 const NOW = "2026-05-20T12:00:00.000Z";
@@ -84,7 +86,7 @@ async function appendRun(
 ): Promise<void> {
 	const scheduler = createSqliteSchedulerStore();
 	await Promise.resolve(
-		scheduler.appendRunHistory({
+		scheduler.appendRunHistory(OWNER_SCOPE, {
 			attempt: 1,
 			checkpointSummary: null,
 			completedAt: NOW,
@@ -116,6 +118,7 @@ async function appendRun(
 	);
 	await Promise.resolve(
 		createSqliteSchedulerStore().upsertLastRunTime(
+			OWNER_SCOPE,
 			INSTANCE_ID,
 			Date.parse(NOW),
 			NOW,

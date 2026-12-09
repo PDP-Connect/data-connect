@@ -42,6 +42,7 @@ import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -50,8 +51,12 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+// The seeded connection rows below belong to this owner, and the store refuses a write by anyone else.
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 let tempDbCounter = 0;
 function tempDbName(label: string): string {
@@ -165,8 +170,8 @@ async function primeCurrentEvidence(connectorId: string, connectorInstanceId: st
     run_id: runId,
     status: "succeeded",
   });
-  await rebuildConnectorSummaryEvidence();
-  await reconcileConnectorSummaryEvidence(null);
+  await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 }
 
 async function waitFor(condition: () => Promise<boolean> | boolean, timeoutMs: number): Promise<void> {
@@ -192,7 +197,7 @@ async function runOneWedgeThroughDefaultStore(connectorId: string, connectorInst
   const completedRuns: RunRecord[] = [];
   let scheduler: Scheduler | null = null;
   // Recording the wedge needs the schedule to be enabled in the durable store.
-  await seedEnabledSchedule(getDefaultSchedulerStore(), connectorId, connectorInstanceId);
+  await seedEnabledSchedule(OWNER_SCOPE, getDefaultSchedulerStore(), connectorId, connectorInstanceId);
   try {
     scheduler = createScheduler({
       admitRunConnection: ({ connectorId: cid, connectorInstanceId: iid, ownerSubjectId }) =>
@@ -209,8 +214,8 @@ async function runOneWedgeThroughDefaultStore(connectorId: string, connectorInst
           intervalMs: 25,
           manifest: { capabilities: { refresh_policy: { background_safe: true } } },
           maxRetries: 0,
-          ownerSubjectId: "owner-wedge",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       dispatchLivenessCeilingMs: 60,
@@ -266,7 +271,7 @@ async function assertWedgedSummaryShape(connectorInstanceId: string): Promise<vo
 
 async function appendOrdinaryProseFailure(connectorId: string, connectorInstanceId: string): Promise<void> {
   await Promise.resolve(
-    getDefaultSchedulerStore().appendRunHistory({
+    getDefaultSchedulerStore().appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: NOW,

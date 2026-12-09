@@ -40,6 +40,9 @@ import {
   type DispatchGovernorRuntimeState,
 } from "../runtime/scheduler/dispatch-governor.ts";
 import type { RunRecord, TerminalReason } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID = "slack-restart-anchor-connector";
 const INTERVAL_MS = 12 * 60 * 60 * 1000; // 12h, the production schedule shape
@@ -74,7 +77,7 @@ function schedule(overrides = {}) {
     connectorPath: "/unused",
     intervalMs: INTERVAL_MS,
     manifest: {},
-    ownerSubjectId: "owner_local",
+    scope: OWNER_SCOPE,
     ownerToken: "owner-token",
     ...overrides,
   };

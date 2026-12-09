@@ -16,11 +16,13 @@ import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 const CONNECTOR_ID = "owner-repair-flow-fixture";
 const INSTANCE_ID = "cin_owner_repair_flow";
 const NOW = "2026-05-20T12:00:00.000Z";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const SCHEDULER_MANIFEST = {
   capabilities: { refresh_policy: { background_safe: true, recommended_mode: "automatic" } },
@@ -110,8 +112,8 @@ async function runThroughScheduler(
         intervalMs: 25,
         manifest: SCHEDULER_MANIFEST as never,
         maxRetries: 2,
-        ownerSubjectId: "owner_local",
         ownerToken: "test-owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId ?? CONNECTOR_ID),

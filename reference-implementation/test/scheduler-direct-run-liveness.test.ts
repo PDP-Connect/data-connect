@@ -13,6 +13,7 @@ import type { Scheduler } from "../runtime/scheduler.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunCancellationRegistration, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -21,6 +22,7 @@ import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 const CONNECTOR_ID = "scheduler-direct-liveness";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_direct_liveness";
 const TEST_OWNER = "owner_scheduler_liveness";
+const TEST_SCOPE = personScopeFromCheckedSubject(TEST_OWNER, "owner_session");
 
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -117,7 +119,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   let scheduler: Scheduler | null = null;
 
   t.after(() => {
@@ -140,8 +142,8 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,
@@ -158,7 +160,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   }, "connector did not start");
 
   const active = await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     const row = rows.find((candidate) => candidate.connector_instance_id === CONNECTOR_INSTANCE_ID);
     assert.ok(row, "active-run row should exist while direct scheduled run is paused");
     assert.equal(row.connector_id, CONNECTOR_ID);
@@ -180,13 +182,13 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   connector.release();
 
   await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     assert.equal(
       rows.some((candidate) => candidate.run_id === active.run_id),
       false,
       "active-run row should be cleared after terminal"
     );
-    const history = await schedulerStore.listRunHistory(10);
+    const history = await schedulerStore.listRunHistory(TEST_SCOPE, 10);
     const record = history.find((candidate) => candidate.runId === active.run_id);
     assert.equal(record?.status, "succeeded");
   }, "active-run row was not cleared");
@@ -197,7 +199,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const completedRuns: RunRecord[] = [];
   const unregistered: string[] = [];
   let scheduler: Scheduler | null = null;
@@ -226,8 +228,8 @@ test("direct scheduled run cancellation registers by run id and terminals as can
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,
@@ -273,13 +275,13 @@ test("direct scheduled run cancellation registers by run id and terminals as can
     assert.equal(record.status, "cancelled");
     assert.equal(record.terminalReason, "owner_cancelled");
 
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     assert.equal(
       rows.some((candidate) => candidate.run_id === registration.runId),
       false,
       "active-run row should be cleared after cancellation"
     );
-    const history = await schedulerStore.listRunHistory(10);
+    const history = await schedulerStore.listRunHistory(TEST_SCOPE, 10);
     const stored = history.find((candidate) => candidate.runId === registration.runId);
     assert.equal(stored?.status, "cancelled");
     assert.equal(stored?.terminalReason, "owner_cancelled");
@@ -299,10 +301,10 @@ test("direct scheduled run skips without spawning a child when durable active-ru
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   let scheduler: Scheduler | null = null;
 
-  await schedulerStore.upsertActiveRun({
+  await schedulerStore.upsertActiveRun(TEST_SCOPE, {
     connector_id: CONNECTOR_ID,
     connector_instance_id: CONNECTOR_INSTANCE_ID,
     run_generation: 1,
@@ -332,8 +334,8 @@ test("direct scheduled run skips without spawning a child when durable active-ru
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,
@@ -361,7 +363,7 @@ test("direct scheduled run skips without spawning a child when durable active-ru
   assert.equal(conflictRecord?.status, "skipped");
   assert.equal(conflictRecord?.connectorInstanceId, CONNECTOR_INSTANCE_ID);
 
-  const rows = await schedulerStore.listActiveRuns();
+  const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
   assert.equal(rows.length, 1, "durable incumbent row must remain intact");
   const [incumbent] = rows;
   assert.ok(incumbent, "expected the durable incumbent row");

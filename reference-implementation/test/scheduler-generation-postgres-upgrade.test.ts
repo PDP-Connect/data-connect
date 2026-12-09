@@ -27,11 +27,11 @@ import {
 } from "@opendatalabs/remote-surface/leases";
 import { Pool } from "pg";
 import { readSyncHistory } from "../lib/sync-history.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import { registerConnector, seedPreRegisteredClients } from "../server/auth.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION } from "../server/schedule-generation.ts";
@@ -54,6 +54,7 @@ const OCCUPANT = "managed";
 const QUEUED = "other-managed";
 const QUEUED_INSTANCE = "cin_queued_managed";
 const OWNER = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
 const NOW = "2026-05-12T12:00:00.000Z";
 
 async function withAdmin<T>(fn: (admin: Pool) => Promise<T>): Promise<T> {
@@ -197,7 +198,7 @@ test("Postgres schedule edits, enabled flips and scheduler stops each give the s
   await resetSchema();
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
   const store = createPostgresSchedulerStore();
-  await store.createSchedule({
+  await store.createSchedule(OWNER_SCOPE, {
     connector_id: QUEUED,
     connector_instance_id: QUEUED_INSTANCE,
     created_at: NOW,
@@ -206,43 +207,43 @@ test("Postgres schedule edits, enabled flips and scheduler stops each give the s
     jitter_seconds: 0,
     updated_at: NOW,
   });
-  const generation = async () => (await store.getSchedule(QUEUED_INSTANCE))?.generation;
+  const generation = async () => (await store.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation;
   const created = await generation();
   assert.ok(created, "a created schedule has a generation");
 
-  await store.setScheduleEnabled(QUEUED_INSTANCE, true, NOW);
+  await store.setScheduleEnabled(OWNER_SCOPE, QUEUED_INSTANCE, true, NOW);
   assert.equal(await generation(), created, "writing the flag it already has keeps the generation");
 
-  await store.setScheduleEnabled(QUEUED_INSTANCE, false, NOW);
+  await store.setScheduleEnabled(OWNER_SCOPE, QUEUED_INSTANCE, false, NOW);
   const disabled = await generation();
   assert.notEqual(disabled, created, "a disable takes a fresh generation");
 
-  await store.setScheduleEnabled(QUEUED_INSTANCE, true, NOW);
+  await store.setScheduleEnabled(OWNER_SCOPE, QUEUED_INSTANCE, true, NOW);
   const reenabled = await generation();
   assert.ok(reenabled !== created && reenabled !== disabled, "a re-enable takes another fresh generation");
 
-  await store.updateSchedule(QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: NOW });
+  await store.updateSchedule(OWNER_SCOPE, QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: NOW });
   const edited = await generation();
   assert.ok(edited !== reenabled, "an edit takes a fresh generation");
-  assert.equal((await store.getSchedule(QUEUED_INSTANCE))?.interval_seconds, 7200);
+  assert.equal((await store.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.interval_seconds, 7200);
 
   assert.ok(store.bumpScheduleGenerations, "the store can bump generations");
-  await store.bumpScheduleGenerations([QUEUED_INSTANCE]);
+  await store.bumpScheduleGenerations(OWNER_SCOPE, [QUEUED_INSTANCE]);
   assert.notEqual(await generation(), edited, "a stop takes a fresh generation");
-  assert.equal((await store.getSchedule(QUEUED_INSTANCE))?.invalidationPending, undefined);
+  assert.equal((await store.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.invalidationPending, undefined);
 
   // A stop whose write cannot reach the database is remembered, and its schedule is not trusted.
   await closePostgresStorage();
   const bump = store.bumpScheduleGenerations;
   assert.ok(bump, "the store can bump generations");
   await assert.rejects(async () => {
-    await bump([QUEUED_INSTANCE]);
+    await bump(OWNER_SCOPE, [QUEUED_INSTANCE]);
   });
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
-  assert.equal((await store.getSchedule(QUEUED_INSTANCE))?.invalidationPending, true, "the failed stop is pending");
+  assert.equal((await store.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.invalidationPending, true, "the failed stop is pending");
   assert.ok(store.reconcileScheduleInvalidations, "the store can retry a failed stop");
-  await store.reconcileScheduleInvalidations();
-  assert.equal((await store.getSchedule(QUEUED_INSTANCE))?.invalidationPending, undefined, "the retry clears it");
+  await store.reconcileScheduleInvalidations(systemScope("test: retry a failed stop"));
+  assert.equal((await store.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.invalidationPending, undefined, "the retry clears it");
 });
 
 const succeeded = (): RuntimeRunConnectorResult => ({
@@ -432,7 +433,7 @@ test("Postgres: a run queued before the upgrade is refused and released at promo
   const w = await world(t);
   const first = await w.boot();
   const now = new Date().toISOString();
-  await w.schedulerStore.createSchedule({
+  await w.schedulerStore.createSchedule(OWNER_SCOPE, {
     connector_id: QUEUED,
     connector_instance_id: QUEUED_INSTANCE,
     created_at: now,
@@ -441,20 +442,20 @@ test("Postgres: a run queued before the upgrade is refused and released at promo
     jitter_seconds: 0,
     updated_at: now,
   });
-  const generation = (await w.schedulerStore.getSchedule(QUEUED_INSTANCE))?.generation;
+  const generation = (await w.schedulerStore.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation;
   assert.ok(generation, "the schedule has a generation");
 
   // A scheduled run waits behind a busy surface, as the previous release left it, then the
   // occupant finishes and only the waiting lease stays durable.
-  await first.controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant" });
+  await first.controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant", scope: OWNER_SCOPE });
   const queued = await first.controller.runNow(QUEUED, {
     connectorInstanceId: QUEUED_INSTANCE,
     manifest: manifest("queued-profile", true),
-    ownerSubjectId: OWNER,
     ownerToken: "t",
     priorityClass: "background",
     runId: "run_queued",
     scheduleGeneration: generation,
+    scope: OWNER_SCOPE,
     triggerKind: "scheduled",
   });
   assert.equal(queued.status, "waiting_for_browser_surface", "the run waits behind the busy surface");
@@ -499,7 +500,7 @@ test("Postgres: a run queued before the upgrade is refused and released at promo
         connectorId: QUEUED,
         connectorInstanceId: QUEUED_INSTANCE,
         manifest: manifest("queued-profile", true),
-        ownerSubjectId: OWNER,
+        scope: OWNER_SCOPE,
       }),
     ],
     isManagedConnector: () => true,
@@ -524,7 +525,7 @@ test("Postgres: a queued scheduled run never starts in a new process after a sto
   const w = await world(t);
   const first = await w.boot();
   const now = new Date().toISOString();
-  await w.schedulerStore.createSchedule({
+  await w.schedulerStore.createSchedule(OWNER_SCOPE, {
     connector_id: QUEUED,
     connector_instance_id: QUEUED_INSTANCE,
     created_at: now,
@@ -533,17 +534,17 @@ test("Postgres: a queued scheduled run never starts in a new process after a sto
     jitter_seconds: 0,
     updated_at: now,
   });
-  const generation = (await w.schedulerStore.getSchedule(QUEUED_INSTANCE))?.generation;
+  const generation = (await w.schedulerStore.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation;
   assert.ok(generation, "the schedule has a generation");
-  await first.controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant" });
+  await first.controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant", scope: OWNER_SCOPE });
   await first.controller.runNow(QUEUED, {
     connectorInstanceId: QUEUED_INSTANCE,
     manifest: manifest("queued-profile", true),
-    ownerSubjectId: OWNER,
     ownerToken: "t",
     priorityClass: "background",
     runId: "run_queued",
     scheduleGeneration: generation,
+    scope: OWNER_SCOPE,
     triggerKind: "scheduled",
   });
   w.releaseOccupant();
@@ -556,7 +557,7 @@ test("Postgres: a queued scheduled run never starts in a new process after a sto
       connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
       ownerSubjectId: input.ownerSubjectId ?? OWNER,
     }),
-    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE, scope: OWNER_SCOPE })],
     onInteraction: async () => ({ accepted: true, status: "cancelled" }),
     readinessChecker: async () => ({ ready: false, reason: "not used" }),
     rsUrl: "http://localhost.invalid",
@@ -570,13 +571,13 @@ test("Postgres: a queued scheduled run never starts in a new process after a sto
   assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop did not reach storage");
   assert.equal(
     await leaseGenerationOf("run_queued"),
-    (await createPostgresSchedulerStore().getSchedule(QUEUED_INSTANCE))?.generation,
+    (await createPostgresSchedulerStore().getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation,
     "nothing durable fences the queued run: its lease still carries the schedule's generation"
   );
 
   // A new process: a store with no memory of the stop, and the boot step.
   const store = createPostgresSchedulerStore();
-  await invalidateAdmittedWorkAtBoot(store);
+  await invalidateAdmittedWorkAtBoot(store, systemScope("test: boot step"));
   const restarted = await w.boot(store);
   w.advance(600_001);
   await restarted.controller.cleanupIdleBrowserSurfaces();

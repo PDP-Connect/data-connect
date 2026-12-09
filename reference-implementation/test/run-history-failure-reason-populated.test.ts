@@ -39,8 +39,10 @@ import {
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/failure-reason-populated";
 const CONNECTOR_INSTANCE_ID = "cin_failure_reason_populated";
 
@@ -134,8 +136,8 @@ function schedule(connectorPath: string): ConnectorSchedule {
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 }
 

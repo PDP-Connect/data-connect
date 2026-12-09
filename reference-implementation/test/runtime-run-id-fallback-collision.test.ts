@@ -44,6 +44,7 @@ import {
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   admitOwnerRunConnection,
@@ -276,6 +277,7 @@ test("runtime/index.ts: two runConnector invocations with no caller-supplied run
 // direct runConnector callers (e.g. two `pdpp seed` processes). ──
 
 const SCHEDULER_OWNER_SUBJECT_ID = "run_id_scheduler_test_user";
+const SCHEDULER_OWNER_SCOPE = personScopeFromCheckedSubject(SCHEDULER_OWNER_SUBJECT_ID, "owner_session");
 const CONNECTOR_ID_A = "run-id-scheduler-collision-a";
 const CONNECTOR_ID_B = "run-id-scheduler-collision-b";
 const CONNECTOR_INSTANCE_ID_A = makeDefaultAccountConnectorInstanceId(SCHEDULER_OWNER_SUBJECT_ID, CONNECTOR_ID_A);
@@ -327,8 +329,8 @@ function schedulerSchedule(
     intervalMs: 60_000,
     manifest: schedulerManifest(connectorId),
     maxRetries: 0,
-    ownerSubjectId: SCHEDULER_OWNER_SUBJECT_ID,
     ownerToken,
+    scope: SCHEDULER_OWNER_SCOPE,
   };
 }
 
@@ -488,22 +490,27 @@ function createControllerCollisionSchedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (active.get(connectorInstanceId)?.run_id === runId) {
         active.delete(connectorInstanceId);
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => active.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => active.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...active.values()],
+    listAllActiveRuns: () => [...active.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: () => undefined,
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       active.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
@@ -579,13 +586,13 @@ async function runConcurrentControllerRunNow(frozenNowMs: number): Promise<{
     [handleA, handleB] = await Promise.all([
       controller.runNow(CONTROLLER_CONNECTOR_ID_A, {
         manifest: controllerCollisionManifest(CONTROLLER_CONNECTOR_ID_A),
-        ownerSubjectId: "owner_run_id_controller_collision_a",
         ownerToken: "owner-token-a",
+        scope: personScopeFromCheckedSubject("owner_run_id_controller_collision_a", "owner_session"),
       }),
       controller.runNow(CONTROLLER_CONNECTOR_ID_B, {
         manifest: controllerCollisionManifest(CONTROLLER_CONNECTOR_ID_B),
-        ownerSubjectId: "owner_run_id_controller_collision_b",
         ownerToken: "owner-token-b",
+        scope: personScopeFromCheckedSubject("owner_run_id_controller_collision_b", "owner_session"),
       }),
     ]);
   } finally {

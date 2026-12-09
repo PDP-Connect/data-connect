@@ -21,6 +21,7 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { activateDraftConnection, startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { mountRefStaticSecretCredentialCapture } from "../server/routes/ref-static-secret-credentials.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -40,6 +41,7 @@ const RUN_ID_PATTERN = /^run_/;
 
 const OWNER_PASSWORD = "static-secret-probe-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const TEST_KEY = "static-secret-probe-test-key";
 const GOOD_SECRET = "valid synthetic app password";
 const ALTERNATE_SECRET = "alternate synthetic app password";
@@ -782,7 +784,8 @@ test("an active first-sync connection with no recorded identity fails closed on 
       //    `maybeActivateDraftAfterIngest` calls after a successful sync.
       await activateDraftConnection(
         connectionId,
-        instanceStore as unknown as Parameters<typeof activateDraftConnection>[1],
+        OWNER_SCOPE,
+        instanceStore as unknown as Parameters<typeof activateDraftConnection>[2],
         () => Promise.resolve(null)
       );
       const activeInstance = await instanceStore.get(connectionId);
@@ -931,7 +934,8 @@ test("resubmitting the same claimed setup-field identity with a different secret
       const instanceStore = createSqliteConnectorInstanceStore();
       await activateDraftConnection(
         connectionId,
-        instanceStore as unknown as Parameters<typeof activateDraftConnection>[1],
+        OWNER_SCOPE,
+        instanceStore as unknown as Parameters<typeof activateDraftConnection>[2],
         () => Promise.resolve(null)
       );
       const activeInstance = await instanceStore.get(connectionId);

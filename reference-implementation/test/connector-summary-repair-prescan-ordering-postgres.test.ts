@@ -74,6 +74,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-28T00:00:00.000Z";
@@ -242,7 +244,7 @@ test("FAIL-BEFORE/PASS-AFTER: the canonical scan must run even when a read that 
   // (still-throwing) streams read is ever reached.
   __resetTestOnlyCanonicalScanPageCallCountForTest();
   const admission = await withEnv("PDPP_TEST_THROW_STATEMENT_TIMEOUT_AT_STAGE", "streams_read", () =>
-    reconcileConnectorSummaryEvidence([ORDERING_INSTANCE_ID])
+    reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [ORDERING_INSTANCE_ID])
   );
 
   assert.equal(admission.failed, 0, "a deterministic read timeout must defer this unit, never mark it failed");
@@ -294,7 +296,7 @@ test("FAIL-BEFORE/PASS-AFTER: a trailing read that times out AFTER the scan comp
   // this must log the FLAT line (`noteRepairTimeoutAfterCompletedScan`),
   // never the escalating one.
   const first = await withEnv("PDPP_TEST_THROW_STATEMENT_TIMEOUT_AT_STAGE", "streams_read", () =>
-    runCountingBackoffLines(() => reconcileConnectorSummaryEvidence([BACKOFF_INSTANCE_ID]))
+    runCountingBackoffLines(() => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [BACKOFF_INSTANCE_ID]))
   );
   assert.equal(first.result.failed, 0, "a completed-scan trailing timeout must defer this unit, never fail it");
   assert.equal(first.result.repaired, 0, "the streams read always throws, so this admission cannot publish");
@@ -325,7 +327,7 @@ test("FAIL-BEFORE/PASS-AFTER: a trailing read that times out AFTER the scan comp
   // again, with no escalation, because `noteRepairTimeoutAfterCompletedScan`
   // deliberately never touches `repairTimeoutStrikes`.
   const second = await withEnv("PDPP_TEST_THROW_STATEMENT_TIMEOUT_AT_STAGE", "streams_read", () =>
-    runCountingBackoffLines(() => reconcileConnectorSummaryEvidence([BACKOFF_INSTANCE_ID]))
+    runCountingBackoffLines(() => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [BACKOFF_INSTANCE_ID]))
   );
   assert.equal(second.result.failed, 0, "a completed-scan trailing timeout must defer this unit, never fail it");
   assert.equal(
@@ -429,7 +431,7 @@ test("the moved manifest/generation/streams reads still feed a fully correct pub
     await closePostgresStorage();
   });
 
-  const result = await reconcileConnectorSummaryEvidence([instanceId]);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
   assert.equal(result.repaired, 1, "a small connection must converge in one admission with no seam armed");
 
   const evidence = await readEvidence(instanceId);

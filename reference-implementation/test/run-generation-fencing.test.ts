@@ -38,10 +38,12 @@ import { getRunTerminalEvent, listSpineEventsPage } from "../lib/spine.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/generation-fence-test";
 // A wall-clock budget the replacement run cannot reach inside a test. Its own
 // watchdog must never fire, so any terminal event on that run is necessarily a
@@ -96,23 +98,28 @@ function createCapturingSchedulerStore(): CapturingSchedulerStore {
     // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
     appendRunHistory: () => {},
     createSchedule: () => unimplemented("createSchedule"),
-    deleteActiveRun: (connectorInstanceId: string, runId: string) => {
+    deleteActiveRun: (_scope, connectorInstanceId: string, runId: string) => {
       const key = connectorInstanceId;
       if (activeRuns.get(key)?.run_id === runId) {
         activeRuns.delete(key);
       }
     },
     deleteSchedule: () => unimplemented("deleteSchedule"),
-    getActiveRun: (connectorInstanceId: string) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId: string) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => unimplemented("getLatestRunHistoryForConnection"),
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: () => unimplemented("releaseActiveRunClaim"),
     setScheduleEnabled: () => unimplemented("setScheduleEnabled"),
     updateSchedule: () => unimplemented("updateSchedule"),
-    upsertActiveRun: (record: ActiveRunRecord) => {
+    upsertActiveRun: (_scope, record: ActiveRunRecord) => {
       const key = record.connector_instance_id ?? record.connector_id;
       activeRuns.set(key, record);
       upsertLog.push({ ...record });
@@ -188,6 +195,7 @@ test("first admitted run for a connector_instance gets run_generation=1", async 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_gen_a_1",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -223,6 +231,7 @@ test("generation increments to 2 when a stale run is reclaimed and a new run is 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_gen_b_1",
+    scope: OWNER_SCOPE,
   });
 
   const gen1Upsert = store._upsertLog.find((r) => r.run_id === "run_gen_b_1");
@@ -242,6 +251,7 @@ test("generation increments to 2 when a stale run is reclaimed and a new run is 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_gen_b_2",
+    scope: OWNER_SCOPE,
   });
 
   const gen2Upsert = store._upsertLog.find((r) => r.run_id === "run_gen_b_2");
@@ -331,6 +341,7 @@ test("zombie run (stale generation) is refused when emitting launch-failure term
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_zombie_1",
+    scope: OWNER_SCOPE,
   });
 
   // Capture run_1's reject (index 0) before any more calls.
@@ -356,6 +367,7 @@ test("zombie run (stale generation) is refused when emitting launch-failure term
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_zombie_2",
+      scope: OWNER_SCOPE,
     });
   } catch (err) {
     assert.fail(
@@ -440,6 +452,7 @@ test("REGRESSION: a normal run (current generation) completes successfully witho
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_normal_1",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle.status, "started");
   await controller.drainActiveRuns(1000);
@@ -450,6 +463,7 @@ test("REGRESSION: a normal run (current generation) completes successfully witho
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_normal_2",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle2.status, "started");
   await controller.drainActiveRuns(1000);
@@ -482,6 +496,7 @@ test("run_generation is persisted in the DB row via upsertActiveRun", async (t) 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_persist_1",
+    scope: OWNER_SCOPE,
   });
 
   // The upsert must have been called with run_generation=1.

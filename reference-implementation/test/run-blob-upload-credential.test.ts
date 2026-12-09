@@ -18,6 +18,7 @@ import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "../server/run-blob-upload-credentials.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
@@ -26,6 +27,7 @@ import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-05-18T12:00:00.000Z";
 const OWNER = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
 
 // ---------------------------------------------------------------------------
 // Controller lifecycle: minted at admission, revoked at run end.
@@ -94,6 +96,7 @@ test("controller mints a run credential bound to the run's connection and revoke
       manifest: CONTROLLER_MANIFEST,
       ownerToken: "owner-bearer-for-the-parent",
       runId,
+      scope: OWNER_SCOPE,
     });
     await controller.drainActiveRuns(1000);
   }
@@ -142,6 +145,7 @@ test("controller without credential hooks gives the child no blob credential", a
     manifest: CONTROLLER_MANIFEST,
     ownerToken: "owner-bearer-for-the-parent",
     runId: "run_blob_cred_none",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.deepEqual(tokens, [null]);
@@ -324,16 +328,16 @@ async function schedulerCredentialFixture(
       history, running: true,
     },
     schedulerStore: {
-      appendRunHistory: async (record) => { persisted.push(record); },
+      appendRunHistory: async (_scope, record) => { persisted.push(record); },
       upsertActiveRun: async () => true,
-      deleteActiveRun: async (_instanceId, runId) => { removed.push(runId); },
+      deleteActiveRun: async (_scope, _instanceId, runId) => { removed.push(runId); },
     },
     setState: async () => undefined,
     ...overrides,
   });
   const run = () => executor.launchRun({
     connectorId: "amazon", connectorInstanceId: "cin_scheduler_blob", connectorPath: "/not-spawned.ts",
-    intervalMs: 60_000, manifest: CONTROLLER_MANIFEST, ownerSubjectId: OWNER,
+    intervalMs: 60_000, manifest: CONTROLLER_MANIFEST, scope: OWNER_SCOPE,
     ownerToken: "synthetic-parent-only", maxRetries: 2,
   }, false, projectRunAutomationPolicy({ triggerKind: "scheduled" }));
   return { run, history, completed, persisted, removed };

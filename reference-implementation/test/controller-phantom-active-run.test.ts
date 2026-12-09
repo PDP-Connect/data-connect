@@ -60,6 +60,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import {
@@ -72,6 +73,8 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/phantom-run-test";
 const MANIFEST = {
@@ -88,22 +91,31 @@ function createSchedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
@@ -121,9 +133,14 @@ function createDurableConflictSchedulerStore(existingRow: ActiveRunRecord | null
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => (existingRow ? [{ ...existingRow }] : []),
+    listAllActiveRuns: () => (existingRow ? [{ ...existingRow }] : []),
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: () => undefined,
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
     upsertActiveRun: () => false,
@@ -147,23 +164,32 @@ function createMutableDurableRowSchedulerStore(existingRow: ActiveRunRecord): Sc
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
     currentRow: () => (row ? { ...row } : null),
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (row?.run_id === runId && (row.connector_instance_id ?? row.connector_id) === connectorInstanceId) {
         row = null;
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) =>
+    getActiveRun: (_scope, connectorInstanceId) =>
       row && (row.connector_instance_id ?? row.connector_id) === connectorInstanceId ? { ...row } : null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => (row ? [{ ...row }] : []),
+    listAllActiveRuns: () => (row ? [{ ...row }] : []),
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (row?.run_id === runId && (row.connector_instance_id ?? row.connector_id) === connectorInstanceId) {
+        row = null;
+      }
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       if (row) {
         return false;
       }
@@ -200,7 +226,7 @@ async function waitForPersistedActiveRunCleared(
   connectorInstanceId: string
 ): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if ((await store.getActiveRun(connectorInstanceId)) === null) {
+    if ((await store.getActiveRun(OWNER_SCOPE, connectorInstanceId)) === null) {
       return;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Deliberately sequential polling for asynchronous boot reconciliation.
@@ -294,6 +320,7 @@ test("watchdog force-finalizes a hung run and allows a subsequent run-now to suc
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_hang_1",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle1.run_id, "run_hang_1");
   assert.equal(handle1.status, "started");
@@ -319,6 +346,7 @@ test("watchdog force-finalizes a hung run and allows a subsequent run-now to suc
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_hang_2",
+      scope: OWNER_SCOPE,
     });
   } catch (err) {
     assert.fail(`run-now after watchdog should not throw; got: ${err instanceof Error ? err.message : err}`);
@@ -352,6 +380,7 @@ test("watchdog emits a typed run_timed_out terminal spine event for hung run", a
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_timeout_event",
+    scope: OWNER_SCOPE,
   });
 
   // Wait for watchdog.
@@ -395,6 +424,7 @@ test("watchdog does not fire for a run that completes within budget", async (t) 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_fast",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -446,6 +476,7 @@ test("a run that has fully settled (drained) does not block a subsequent run-now
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stale_1",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -456,6 +487,7 @@ test("a run that has fully settled (drained) does not block a subsequent run-now
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stale_2",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle2.status, "started");
   await controller.drainActiveRuns(1000);
@@ -493,6 +525,7 @@ test("durable active-run row blocks manual and recovery admission after restart"
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_manual_conflict",
+        scope: OWNER_SCOPE,
         triggerKind: "manual",
       }),
     (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === "run_restart_live"
@@ -507,6 +540,7 @@ test("durable active-run row blocks manual and recovery admission after restart"
         recoveryContinuationDepth: 1,
         recoveryOnly: true,
         runId: "run_recovery_conflict",
+        scope: OWNER_SCOPE,
         triggerKind: "manual",
       }),
     (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === "run_restart_live"
@@ -575,7 +609,7 @@ test("a stuck durable row with a dead session (terminal spine event, no live pro
   // fire-and-forget durable delete in `finalizeRunCleanup` is lost (DB
   // error, race — never retried). The durable row outlives the run.
   const orphanedRunId = "run_wedged_session_never_started";
-  const inserted = store.upsertActiveRun({
+  const inserted = store.upsertActiveRun(OWNER_SCOPE, {
     connector_id: CONNECTOR_ID,
     connector_instance_id: "cin_wedged",
     run_generation: 1,
@@ -610,6 +644,7 @@ test("a stuck durable row with a dead session (terminal spine event, no live pro
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_try_again",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(handle.status, "started", "Try Again must succeed once the wedged run is proven terminal");
@@ -655,7 +690,7 @@ test("a durable row with NO terminal spine event (genuinely live or unproven) st
   // run has not reached a terminal state, so it must still be presumed
   // live (fail-closed): a real concurrent run must never be let through.
   const liveRunId = "run_live_durable";
-  const inserted = store.upsertActiveRun({
+  const inserted = store.upsertActiveRun(OWNER_SCOPE, {
     connector_id: CONNECTOR_ID,
     connector_instance_id: "cin_live_durable",
     run_generation: 1,
@@ -673,6 +708,7 @@ test("a durable row with NO terminal spine event (genuinely live or unproven) st
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_try_again_2",
+        scope: OWNER_SCOPE,
       }),
     (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === liveRunId
   );
@@ -688,7 +724,7 @@ test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live du
   const foreignConnectorInstanceId = "cin_sqlite_terminal_elsewhere";
   const sharedRunId = "run_sqlite_reused";
   const store = createSqliteSchedulerStore();
-  await store.upsertActiveRun({
+  await store.upsertActiveRun(OWNER_SCOPE, {
     connector_id: CONNECTOR_ID,
     connector_instance_id: connectorInstanceId,
     run_generation: 0,
@@ -710,7 +746,7 @@ test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live du
   await waitForPersistedActiveRunCleared(store, connectorInstanceId);
 
   assert.equal(
-    await store.upsertActiveRun({
+    await store.upsertActiveRun(OWNER_SCOPE, {
       connector_id: CONNECTOR_ID,
       connector_instance_id: connectorInstanceId,
       run_generation: 1,
@@ -743,11 +779,12 @@ test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live du
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_sqlite_must_not_start",
+        scope: OWNER_SCOPE,
       }),
     (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === sharedRunId
   );
   assert.equal(
-    (await store.getActiveRun(connectorInstanceId))?.run_id,
+    (await store.getActiveRun(OWNER_SCOPE, connectorInstanceId))?.run_id,
     sharedRunId,
     "the foreign terminal event must not evict the live SQLite claim"
   );
@@ -772,9 +809,10 @@ test("SQLite: a foreign terminal event sharing a run_id cannot reclaim a live du
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sqlite_reclaimed",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle.status, "started", "a matching terminal event reclaims the real SQLite durable row");
-  assert.equal((await store.getActiveRun(connectorInstanceId))?.run_id, handle.run_id);
+  assert.equal((await store.getActiveRun(OWNER_SCOPE, connectorInstanceId))?.run_id, handle.run_id);
 
   hang.release();
   await controller.drainActiveRuns(1000);
@@ -802,6 +840,7 @@ test("a genuinely live in-flight run still returns 409 run_already_active", asyn
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_live_1",
+    scope: OWNER_SCOPE,
   });
 
   // A second run-now for the same connector must 409.
@@ -812,6 +851,7 @@ test("a genuinely live in-flight run still returns 409 run_already_active", asyn
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_live_2",
+      scope: OWNER_SCOPE,
     });
   } catch (err) {
     caughtError = err;
@@ -849,6 +889,7 @@ test("a run that completes normally then has its entry reclaimed is not double-f
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_idempotent_1",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -858,6 +899,7 @@ test("a run that completes normally then has its entry reclaimed is not double-f
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_idempotent_2",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle2.status, "started");
   await controller.drainActiveRuns(1000);
@@ -903,6 +945,7 @@ test("awaitRun returns once the watchdog force-finalizes a run whose impl never 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_await_never_settles",
+    scope: OWNER_SCOPE,
   });
 
   // Without the fix this call hangs forever — the test's own timeout is the
@@ -965,6 +1008,7 @@ test("awaitRun returns the true status for a run that completes normally, watchd
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_await_normal",
+    scope: OWNER_SCOPE,
   });
 
   const status = await controller.awaitRun(handle.run_id);
@@ -994,6 +1038,7 @@ test("awaitRun on a run the watchdog force-finalizes reads the watchdog's own te
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_await_watchdog_terminal",
+    scope: OWNER_SCOPE,
   });
 
   await controller.awaitRun(handle.run_id);
@@ -1059,6 +1104,7 @@ test("a suspended finalize for run A must not evict a live run B admitted on the
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_evict_a",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handleA.status, "started");
 
@@ -1085,6 +1131,7 @@ test("a suspended finalize for run A must not evict a live run B admitted on the
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_evict_b",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handleB.status, "started");
   assert.ok(controller.findActiveRunByRunId("run_evict_b"), "B must be active immediately after admission");
@@ -1131,6 +1178,7 @@ test("next tick after a watchdog-forced settle: scheduler can dispatch the insta
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_recovery_next_tick_1",
+    scope: OWNER_SCOPE,
   });
 
   // Model the scheduler's managed-run seam: routeScheduledManagedRun -> via ->
@@ -1146,6 +1194,7 @@ test("next tick after a watchdog-forced settle: scheduler can dispatch the insta
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_recovery_next_tick_2",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle2.status, "started", "connector instance must recover on the next tick, not stay blacked out");
 
@@ -1211,6 +1260,7 @@ test("runWatchdogSettlements drains after a run completes normally (watchdog arm
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_drain_normal",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1241,6 +1291,7 @@ test("runWatchdogSettlements drains after the watchdog force-finalizes a timed-o
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_drain_timeout",
+    scope: OWNER_SCOPE,
   });
 
   // awaitRun races the raw run promise against the watchdog settlement — once
@@ -1280,6 +1331,7 @@ test("runWatchdogSettlements drains after an owner cancels a run", async (t) => 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_drain_cancel",
+    scope: OWNER_SCOPE,
   });
 
   const result = await controller.cancelRun("run_drain_cancel", "owner_local");
@@ -1355,7 +1407,7 @@ test("postgres: a stuck durable row with a dead session (terminal spine event, n
         await waitForBootstrapRowCleared(store);
 
         const orphanedRunId = "run_wedged_session_never_started_pg";
-        const inserted = store.upsertActiveRun({
+        const inserted = store.upsertActiveRun(OWNER_SCOPE, {
           connector_id: CONNECTOR_ID,
           connector_instance_id: "cin_wedged_pg",
           run_generation: 1,
@@ -1387,6 +1439,7 @@ test("postgres: a stuck durable row with a dead session (terminal spine event, n
           manifest: MANIFEST,
           ownerToken: "owner-token",
           runId: "run_try_again_pg",
+          scope: OWNER_SCOPE,
         });
 
         assert.equal(handle.status, "started", "Try Again must succeed once the wedged run is proven terminal");
@@ -1445,7 +1498,7 @@ test("postgres: a durable row with NO terminal spine event (genuinely live or un
         await waitForBootstrapRowCleared(store);
 
         const liveRunId = "run_live_durable_pg";
-        const inserted = store.upsertActiveRun({
+        const inserted = store.upsertActiveRun(OWNER_SCOPE, {
           connector_id: CONNECTOR_ID,
           connector_instance_id: "cin_live_durable_pg",
           run_generation: 1,
@@ -1463,6 +1516,7 @@ test("postgres: a durable row with NO terminal spine event (genuinely live or un
               manifest: MANIFEST,
               ownerToken: "owner-token",
               runId: "run_try_again_2_pg",
+              scope: OWNER_SCOPE,
             }),
           (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === liveRunId
         );
@@ -1499,7 +1553,7 @@ test("PostgreSQL: a foreign terminal event sharing a run_id cannot reclaim a liv
         const foreignConnectorInstanceId = "cin_pg_terminal_elsewhere";
         const sharedRunId = "run_pg_reused";
         const store = createPostgresSchedulerStore();
-        await store.upsertActiveRun({
+        await store.upsertActiveRun(OWNER_SCOPE, {
           connector_id: CONNECTOR_ID,
           connector_instance_id: connectorInstanceId,
           run_generation: 0,
@@ -1521,7 +1575,7 @@ test("PostgreSQL: a foreign terminal event sharing a run_id cannot reclaim a liv
         await waitForPersistedActiveRunCleared(store, connectorInstanceId);
 
         assert.equal(
-          await store.upsertActiveRun({
+          await store.upsertActiveRun(OWNER_SCOPE, {
             connector_id: CONNECTOR_ID,
             connector_instance_id: connectorInstanceId,
             run_generation: 1,
@@ -1554,11 +1608,12 @@ test("PostgreSQL: a foreign terminal event sharing a run_id cannot reclaim a liv
               manifest: MANIFEST,
               ownerToken: "owner-token",
               runId: "run_pg_must_not_start",
+              scope: OWNER_SCOPE,
             }),
           (err) => err instanceof ControllerError && err.code === "run_already_active" && err.runId === sharedRunId
         );
         assert.equal(
-          (await store.getActiveRun(connectorInstanceId))?.run_id,
+          (await store.getActiveRun(OWNER_SCOPE, connectorInstanceId))?.run_id,
           sharedRunId,
           "the foreign terminal event must not evict the live PostgreSQL claim"
         );
@@ -1583,9 +1638,10 @@ test("PostgreSQL: a foreign terminal event sharing a run_id cannot reclaim a liv
           manifest: MANIFEST,
           ownerToken: "owner-token",
           runId: "run_pg_reclaimed",
+          scope: OWNER_SCOPE,
         });
         assert.equal(handle.status, "started", "a matching terminal event reclaims the real PostgreSQL durable row");
-        assert.equal((await store.getActiveRun(connectorInstanceId))?.run_id, handle.run_id);
+        assert.equal((await store.getActiveRun(OWNER_SCOPE, connectorInstanceId))?.run_id, handle.run_id);
 
         hang.release();
         await controller.drainActiveRuns(1000);

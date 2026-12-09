@@ -228,14 +228,17 @@ test("a shutdown during the last start-up await rejects the start and leaves not
 		aborted = resolve;
 	});
 	const store = getDefaultSchedulerStore();
-	const originalListSchedules = store.listSchedules;
-	store.listSchedules = (() => {
+	const originalListAllSchedules = store.listAllSchedules;
+	store.listAllSchedules = (scope) => {
+		if (scope.purpose !== "scheduled syncs") {
+			return originalListAllSchedules(scope);
+		}
 		setImmediate(() => {
 			handle.abort("shutdown");
 			aborted();
 		});
 		return [];
-	}) as typeof store.listSchedules;
+	};
 	const log = recordingLogger();
 	let outcome: Awaited<ReturnType<typeof startCancelled>>;
 	try {
@@ -251,7 +254,7 @@ test("a shutdown during the last start-up await rejects the start and leaves not
 			},
 		});
 	} finally {
-		store.listSchedules = originalListSchedules;
+		store.listAllSchedules = originalListAllSchedules;
 	}
 	const { error, listeners } = outcome;
 	assert.match(String((error as Error | undefined)?.message), /pairwise identity: start cancelled by shutdown \(start complete\)/u);
@@ -435,28 +438,20 @@ function fakeRelationKeyIndexMaintainer() {
 	return { factory, maintainer, passStarted, state };
 }
 
-/**
- * The schedule list is read early in the start (admitted-work invalidation) and again when the scheduler starts; only
- * the read that starts the scheduler comes after the first relationship-key index pass can have begun.
- */
-function readsSchedulesToStartTheScheduler(): boolean {
-	return new Error().stack?.includes("buildConnectors") === true;
-}
-
 // The first relationship-key index pass starts as soon as manifest reconciliation settles, which is before the
 // scheduler starts. A start that fails at the scheduler therefore has a pass in flight holding a pooled connection, and
 // it must stop it and wait for it before it rejects, or storage is closed under it.
 test("a start that fails at the scheduler stops the relationship-key index first pass and waits for it", async () => {
 	const fake = fakeRelationKeyIndexMaintainer();
 	const store = getDefaultSchedulerStore();
-	const originalListSchedules = store.listSchedules;
-	store.listSchedules = (async () => {
-		if (!readsSchedulesToStartTheScheduler()) {
-			return [];
+	const originalListAllSchedules = store.listAllSchedules;
+	store.listAllSchedules = async (scope) => {
+		if (scope.purpose !== "scheduled syncs") {
+			return originalListAllSchedules(scope);
 		}
 		await fake.passStarted;
 		throw new Error("the scheduler could not start");
-	}) as unknown as typeof store.listSchedules;
+	};
 	const log = recordingLogger();
 	let heldWhenTheStartRejected: boolean | undefined;
 	try {
@@ -474,7 +469,7 @@ test("a start that fails at the scheduler stops the relationship-key index first
 		assert.equal(heldWhenTheStartRejected, false, "the start rejected while the first pass still held its resource");
 		assert.ok(fake.state.stopCalls >= 1, "the failed start stopped the maintainer");
 	} finally {
-		store.listSchedules = originalListSchedules;
+		store.listAllSchedules = originalListAllSchedules;
 		await fake.maintainer.stop();
 	}
 });
@@ -494,15 +489,16 @@ test("a shutdown while the first relationship-key index pass waits for manifest 
 		markReconciliationStarted = resolve;
 	});
 	const store = getDefaultSchedulerStore();
-	const originalListSchedules = store.listSchedules;
-	store.listSchedules = (async () => {
-		if (readsSchedulesToStartTheScheduler()) {
-			// The shutdown lands while the reconciliation, which the first pass waits for, is held.
-			await reconciliationUnderWay;
-			handle.abort("shutdown");
+	const originalListAllSchedules = store.listAllSchedules;
+	store.listAllSchedules = async (scope) => {
+		if (scope.purpose !== "scheduled syncs") {
+			return originalListAllSchedules(scope);
 		}
+		// The shutdown lands while the reconciliation, which the first pass waits for, is held.
+		await reconciliationUnderWay;
+		handle.abort("shutdown");
 		return [];
-	}) as unknown as typeof store.listSchedules;
+	};
 	const log = recordingLogger();
 	try {
 		const { error } = await startCancelled({
@@ -524,7 +520,7 @@ test("a shutdown while the first relationship-key index pass waits for manifest 
 		for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(fake.state.firstPassCalls, 0, "the first pass ran after the start was cancelled");
 	} finally {
-		store.listSchedules = originalListSchedules;
+		store.listAllSchedules = originalListAllSchedules;
 		releaseReconciliation();
 		await fake.maintainer.stop();
 	}

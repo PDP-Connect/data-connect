@@ -57,6 +57,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
@@ -65,6 +66,8 @@ import type {
 	SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID =
 	"https://registry.pdpp.dev/connectors/sign-in-proof-fence-test";
@@ -112,23 +115,32 @@ function schedulerStore(): SchedulerStore {
 	return {
 		appendRunHistory: () => undefined,
 		createSchedule: () => unimplemented("createSchedule"),
-		deleteActiveRun: (instanceId: string, runId: string) => {
+		deleteActiveRun: (_scope: unknown, instanceId: string, runId: string) => {
 			if (active.get(instanceId)?.run_id === runId) {
 				active.delete(instanceId);
 			}
 		},
 		deleteSchedule: () => unimplemented("deleteSchedule"),
-		getActiveRun: (instanceId: string) => active.get(instanceId) ?? null,
+		getActiveRun: (_scope: unknown, instanceId: string) => active.get(instanceId) ?? null,
 		getLatestRunHistoryForConnection: () =>
 			unimplemented("getLatestRunHistoryForConnection"),
 		getSchedule: () => null,
 		listActiveRuns: () => [...active.values()],
+		listAllActiveRuns: () => [...active.values()],
+		listAllLastRunTimes: () => [],
+		listAllRunHistory: () => [],
+		listAllSchedules: () => [],
 		listLastRunTimes: () => [],
 		listRunHistory: () => [],
 		listSchedules: () => [],
+		releaseActiveRunClaim: (_system: unknown, instanceId: string, runId: string) => {
+			if (active.get(instanceId)?.run_id === runId) {
+				active.delete(instanceId);
+			}
+		},
 		setScheduleEnabled: () => unimplemented("setScheduleEnabled"),
 		updateSchedule: () => unimplemented("updateSchedule"),
-		upsertActiveRun: (record: ActiveRunRecord) => {
+		upsertActiveRun: (_scope: unknown, record: ActiveRunRecord) => {
 			active.set(record.connector_instance_id ?? record.connector_id, record);
 			return true;
 		},
@@ -233,6 +245,7 @@ const runOptions = (runId: string) => ({
 	manifest: MANIFEST,
 	ownerToken: "owner-token",
 	runId,
+	scope: OWNER_SCOPE,
 });
 
 test("the watchdog captures failure evidence while the run still owns its slot", async (t) => {

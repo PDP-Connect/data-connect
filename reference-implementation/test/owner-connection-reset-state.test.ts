@@ -26,13 +26,17 @@ test("owner reset-state route delegates an allowed reset", async () => {
     requireOwner: () => undefined,
     requireToken: () => undefined,
     resetConnectionState: async (input) => {
-      resetInput = input;
+      resetInput = { connectorInstanceId: input.connectorInstanceId, ownerSubjectId: input.scope.personId };
       return { run_id: "run-reset-1" };
     },
   });
   assert.ok(handler);
   await handler(
-    { params: { connectorInstanceId: "source-1" }, readAuthority: await mintReadAuthority("person_session", "owner-1") },
+    {
+      params: { connectorInstanceId: "source-1" },
+      readAuthority: await mintReadAuthority("person_session", "owner-1"),
+      tokenInfo: { subject_id: "owner-1" },
+    },
     {
       json(value: unknown) {
         body = value;
@@ -111,8 +115,8 @@ test("owner-session reset-state route resolves the connection and clears its sta
       handleError: (_res: unknown, error: unknown) => assert.fail(String(error)),
       requireOwnerSession: () => undefined,
       requireReadAuthority: () => undefined,
-      resetConnectionState: async (input: unknown) => {
-        resetInput = input;
+      resetConnectionState: async (input: { connectorInstanceId: string; scope: { personId: string } }) => {
+        resetInput = { connectorInstanceId: input.connectorInstanceId, ownerSubjectId: input.scope.personId };
         return { run_id: "run-reset-2" };
       },
       resolveOwnerConnectorNamespace: async (

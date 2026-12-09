@@ -35,12 +35,13 @@ import { canonicalConnectorKey } from "./connector-key.ts";
 import { getConnectorSummaryEvidence, reconcileDirtyConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { detachFromRequest, type PersonScope, personScopeForConnectionOwner, systemScope } from "./person-scope.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./stores/connector-instance-store.ts";
-import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
   buildSchedulerPushText,
@@ -81,9 +82,9 @@ interface Controller {
     options: {
       connectorInstanceId: string;
       scheduleGeneration?: string;
-      ownerSubjectId: string;
       ownerToken: string;
       priorityClass: "background";
+      scope: PersonScope;
       recoveryOnly?: boolean;
       triggerKind: "scheduled";
       rsUrl?: string;
@@ -200,22 +201,13 @@ interface SchedulerManagerOptions {
     selfCallRsUrl?: string | null;
     selfCallReferenceBaseUrl?: string | null;
   };
-  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & {
-    listSchedules: () => Promise<readonly ScheduleRow[]> | readonly ScheduleRow[];
-  };
+  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & Pick<SchedulerStore, "listAllSchedules">;
   readonly storageTargetForConnectorNamespace: (namespace: { connectorId: string; connectorInstanceId?: string }) => {
     connector_id: string;
     connector_instance_id?: string;
   };
   readonly webPushConfig: ReturnType<typeof resolveWebPushConfig>;
   readonly webPushSubscriptionStore: ReturnType<typeof createWebPushSubscriptionStore>;
-}
-
-interface ScheduleRow {
-  readonly connector_id: string;
-  readonly connector_instance_id: string;
-  readonly enabled: boolean;
-  readonly interval_seconds: number;
 }
 
 interface PressureGap {
@@ -572,10 +564,10 @@ export function createRunManagedConnectorViaController(
     const handle = await controller.runNow(connectorId, {
       ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
       connectorInstanceId: opts.connectorInstanceId,
-      ownerSubjectId: opts.ownerSubjectId,
       ownerToken: opts.ownerToken,
       priorityClass: opts.priorityClass,
       recoveryOnly: opts.recoveryOnly === true,
+      scope: opts.scope,
       triggerKind: opts.triggerKind,
       ...(opts.rsUrl === undefined ? {} : { rsUrl: opts.rsUrl }),
       ...(opts.referenceBaseUrl === undefined ? {} : { referenceBaseUrl: opts.referenceBaseUrl }),
@@ -598,7 +590,7 @@ export function createRunManagedConnectorViaController(
     // itself never settles: the watchdog (maxRunWallClockMs) force-finalizes
     // the run and resolves the race independently of the raw promise.
     const terminalStatus = await controller.awaitRun(handle.run_id);
-    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId)) as TerminalEvent | null;
+    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.scope.personId)) as TerminalEvent | null;
     return projectManagedControllerTerminalRun(handle, terminalStatus, terminalEvent);
   };
 }
@@ -623,6 +615,9 @@ export function createReferenceSchedulerManager({
   let scheduler: Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
+  // Reads every schedule on the install. Each connection then syncs as its own
+  // owner, never as the install's configured owner.
+  const scheduledSyncs = systemScope("scheduled syncs");
 
   // The SAME connection-scoped setup-material resolver the controller uses for
   // manual runs, bound to the scheduler's owner subject. Scheduled and manual
@@ -649,12 +644,22 @@ export function createReferenceSchedulerManager({
     });
 
   async function buildConnectors() {
-    const schedules = await Promise.resolve(schedulerStore.listSchedules());
+    const schedules = await Promise.resolve(schedulerStore.listAllSchedules(scheduledSyncs));
     const enabledSchedules = schedules.filter((schedule) => schedule?.enabled === true);
     const connectors = await enabledSchedules.reduce(async (connectorsPromise, schedule) => {
       const builtConnectors = await connectorsPromise;
       const connector = await (async (): Promise<ConnectorSchedule | null> => {
         try {
+          // A schedule whose connection has no owner on record has no one to
+          // sync as, so it does not run.
+          if (!schedule.connection_owner) {
+            logger.warn(
+              { connector_id: schedule.connector_id, connector_instance_id: schedule.connector_instance_id },
+              "skipping scheduled connector whose connection has no owner"
+            );
+            return null;
+          }
+          const scope = personScopeForConnectionOwner(scheduledSyncs, schedule.connection_owner);
           // Canonicalize at the autonomous-scheduler boundary. A legacy /
           // migration `connector_schedules` row can carry a URL-shaped or
           // legacy-alias `connector_id`: the controller's `upsertSchedule`
@@ -692,8 +697,8 @@ export function createReferenceSchedulerManager({
             connectorPath,
             intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
             manifest,
-            ownerSubjectId,
-            ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
+            ownerToken: await controller.issueRuntimeOwnerToken(scope.personId),
+            scope,
           };
         } catch (err) {
           logScheduleRefreshSkip(logger, schedule, err);
@@ -794,8 +799,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair summary evidence for connections the scheduler ran");
+          await reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]);
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -1014,7 +1020,9 @@ export function createReferenceSchedulerManager({
   }
 
   function refresh() {
-    refreshChain = refreshChain.then(restart, restart);
+    // A route that changes a schedule asks for a refresh; the scheduler then
+    // runs on its own, as each connection's owner, not as that request.
+    refreshChain = detachFromRequest(() => refreshChain.then(restart, restart));
     return refreshChain;
   }
 

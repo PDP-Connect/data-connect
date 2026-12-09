@@ -44,6 +44,7 @@ import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { getDb } from "../server/db.ts";
 import { __setRecordIngestedObserverForTest } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
@@ -109,6 +110,7 @@ async function closeServer(server: TestServer) {
 
 const CONNECTOR_ID = "timeout-honesty";
 const OWNER_SUBJECT_ID = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 // The RS requires a real, already-provisioned connector_instances row before
 // ingest will accept records (connector_instance_not_found otherwise). The
 // default-account id is the one path the store auto-provisions without a
@@ -425,8 +427,8 @@ function schedule(connectorPath: string, ownerToken: string): ConnectorSchedule 
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: OWNER_SUBJECT_ID,
     ownerToken,
+    scope: OWNER_SCOPE,
   };
 }
 

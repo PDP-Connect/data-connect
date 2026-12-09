@@ -60,8 +60,13 @@ import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+
+const OWNER_LOCAL_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
+const STATIC_SECRET_USER_SCOPE = personScopeFromCheckedSubject("scheduler_static_secret_user", "owner_session");
+const CREDS_REQUIRED_USER_SCOPE = personScopeFromCheckedSubject("scheduler_creds_required_user", "owner_session");
 
 const BACKGROUND_SAFE_MANIFEST = {
   capabilities: {
@@ -622,8 +627,8 @@ test("scheduled runs inject store credentials env-absent for every static-secret
             connectorPath,
             intervalMs: 60_000,
             manifest: BACKGROUND_SAFE_MANIFEST,
-            ownerSubjectId: "scheduler_static_secret_user",
             ownerToken,
+            scope: STATIC_SECRET_USER_SCOPE,
           },
         ],
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
@@ -828,6 +833,7 @@ test("startServer controller and scheduler-manager pass operator policy into spa
       connectorInstanceId: "cin_google_maps_data_portability_policy",
       manifest: providerManifest,
       runId: "run_provider_policy",
+      scope: OWNER_LOCAL_SCOPE,
     });
     await server.controller.awaitRun(providerHandle.run_id);
     const providerEnv = JSON.parse(readFileSync(provider.snapshotPath, "utf8"));
@@ -844,6 +850,7 @@ test("startServer controller and scheduler-manager pass operator policy into spa
       connectorInstanceId: "cin_whatsapp_policy",
       manifest: manualManifest,
       runId: "run_manual_policy",
+      scope: OWNER_LOCAL_SCOPE,
     });
     await server.controller.awaitRun(manualHandle.run_id);
     const manualEnv = JSON.parse(readFileSync(manual.snapshotPath, "utf8"));
@@ -852,6 +859,7 @@ test("startServer controller and scheduler-manager pass operator policy into spa
     assert.equal(manualEnv.SIBLING_SECRET, null);
 
     await server.controller.upsertSchedule(
+      OWNER_LOCAL_SCOPE,
       "nested-auth-policy-test",
       { enabled: true, interval_seconds: 60, jitter_seconds: 0 },
       { connectorInstanceId: "cin_nested_policy" }
@@ -1083,6 +1091,7 @@ test("connector stderr progress and retained diagnostics redact secret and proxy
       connectorInstanceId: "cin_stderr_server",
       manifest: BACKGROUND_SAFE_MANIFEST,
       runId: "run_stderr_server",
+      scope: OWNER_LOCAL_SCOPE,
     });
     await server.controller.awaitRun(handle.run_id);
     const terminal = await getRunTerminalEvent(handle.run_id, "owner_local");
@@ -1314,8 +1323,8 @@ test("a store row suppresses credentials_required on the scheduled path (and its
                 human_interaction: ["credentials"],
               },
             },
-            ownerSubjectId: "scheduler_creds_required_user",
             ownerToken,
+            scope: CREDS_REQUIRED_USER_SCOPE,
           },
         ],
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
@@ -1391,8 +1400,8 @@ test("scheduled launch defers for owner repair when source-scoped credential is 
         connectorPath,
         intervalMs: 60_000,
         manifest: BACKGROUND_SAFE_MANIFEST,
-        ownerSubjectId: "owner_local",
         ownerToken: "owner-token",
+        scope: OWNER_LOCAL_SCOPE,
       },
     ],
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
