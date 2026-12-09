@@ -146,7 +146,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.ok(html.includes("Receipt organizer"));
   assert.doesNotMatch(html, /Never read/);
   assert.match(html, /Practice Notebook/);
-  assert.match(html, /127\.0\.0\.1/);
+  assert.match(html, /It runs on this computer\./);
+  assert.doesNotMatch(html, /127\.0\.0\.1|After you approve, you go back/);
   assert.doesNotMatch(html, /An app that gave no name/);
   assert.ok(html.includes(`/apps/approvals/${approvalId}`));
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);

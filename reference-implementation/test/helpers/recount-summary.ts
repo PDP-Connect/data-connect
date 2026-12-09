@@ -38,7 +38,7 @@ export async function readRecountSummary(instanceId: string) {
   invalidateConnectorSummariesCache();
   const [detail, fullList, retainedPage] = await Promise.all([
     getConnectorSummaryForRoute(instanceId),
-    listConnectorSummaries(),
+    listConnectorSummaries(null, { scope: scopeFor("owner_local") }),
     listConnectorSummaryPage(null, { limit: 10, scope: scopeFor("owner_local"), profile: "retained_count_summary" }),
   ]);
   assert.ok(detail);
