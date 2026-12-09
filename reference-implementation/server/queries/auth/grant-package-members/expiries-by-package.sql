@@ -32,8 +32,10 @@ SELECT gpm.package_id,
        g.status AS grant_status,
        g.expires_at AS grant_expires_at
 FROM grant_package_members gpm
-JOIN grants g ON gpm.grant_id = g.grant_id
+JOIN grant_packages gp ON gp.package_id = gpm.package_id
+JOIN grants g ON gpm.grant_id = g.grant_id AND g.subject_id = gp.subject_id
 WHERE gpm.package_id = ?
+  AND gp.subject_id = ?
   AND gpm.grant_id > ?
 ORDER BY gpm.grant_id
 LIMIT 256
