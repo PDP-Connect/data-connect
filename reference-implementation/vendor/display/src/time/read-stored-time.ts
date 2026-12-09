@@ -14,9 +14,10 @@ const UNREADABLE = { kind: "unreadable" } as const;
 const MINUTE_MS = 60_000;
 
 /** Read the stored spelling once. For a written day or wall time, UTC milliseconds are only a formatting frame. */
-export function readStoredTime(value: PersonTimeValue): ReadTime {
+export function readStoredTime(value: PersonTimeValue, kind: "auto" | "written-day" = "auto"): ReadTime {
   if (value == null) return UNREADABLE;
   if (typeof value === "number") {
+    if (kind === "written-day") return UNREADABLE;
     const ms = new Date(value).getTime();
     return Number.isFinite(ms) ? { kind: "instant", ms } : UNREADABLE;
   }
@@ -35,12 +36,17 @@ export function readStoredTime(value: PersonTimeValue): ReadTime {
   if (hours > 23 || minutes > 59 || seconds > 59) return UNREADABLE;
   const milliseconds = Number(fraction.slice(0, 3).padEnd(3, "0"));
   const wallMs = dayMs + (hours * 60 + minutes) * MINUTE_MS + seconds * 1000 + milliseconds;
-  if (zone === undefined) return { kind: "wall-time", day, dayMs, wallMs };
-  if (zone[0] !== "+" && zone[0] !== "-") return { kind: "instant", ms: wallMs };
+  if (zone === undefined) {
+    return kind === "written-day" ? { kind: "calendar-day", day, dayMs } : { kind: "wall-time", day, dayMs, wallMs };
+  }
+  if (zone[0] !== "+" && zone[0] !== "-") {
+    return kind === "written-day" ? { kind: "calendar-day", day, dayMs } : { kind: "instant", ms: wallMs };
+  }
 
   const offsetHours = Number(zone.slice(1, 3));
   const offsetMinutes = Number(zone.slice(-2));
   if (offsetHours > 23 || offsetMinutes > 59) return UNREADABLE;
+  if (kind === "written-day") return { kind: "calendar-day", day, dayMs };
   const sign = zone[0] === "+" ? 1 : -1;
   return { kind: "instant", ms: wallMs - sign * (offsetHours * 60 + offsetMinutes) * MINUTE_MS };
 }

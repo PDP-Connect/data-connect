@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatCount } from "@pdpp/display/plain-words";
-import { relativeTime } from "@pdpp/display/relative-time";
 import type { DeviceExporter, DeviceSourceInstance } from "../lib/ref-client.ts";
 
 export type FreshnessState = "fresh" | "stale" | "never";
@@ -18,10 +17,6 @@ export function classifyHeartbeatFreshness(lastHeartbeatAt: string | null | unde
   return stale || !Number.isFinite(heartbeatTime) || now - heartbeatTime > MAX_HEARTBEAT_AGE_MS
     ? "stale"
     : "fresh";
-}
-
-export function formatRelativeTime(value: string | null | undefined, now = new Date()): string {
-  return relativeTime(value, { now: now.getTime(), language: "en-US", zone: 0 });
 }
 
 /**

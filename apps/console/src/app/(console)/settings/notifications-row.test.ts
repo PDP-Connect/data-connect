@@ -6,7 +6,18 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { checkNotifications, NotificationsRow, type NotificationEnvironment } from "./notifications-row.tsx";
+
+test("the initial check has a reload link separate from the Notifications link", (t) => {
+  Object.assign(globalThis, { React });
+  const dom = new JSDOM(renderToStaticMarkup(createElement(NotificationsRow)));
+  t.after(() => dom.window.close());
+  const links = Array.from(dom.window.document.querySelectorAll("a"));
+  assert.ok(links.some(link => link.getAttribute("href") === "/notifications"));
+  assert.equal(links.find(link => link.textContent === "Reload")?.getAttribute("href"), "");
+});
+
 for (const desktop of [false, true]) for (const state of ['unsupported','on','off','failed'] as const) test(`notification summary reads ${desktop ? 'this app' : 'this browser'}: ${state}`, async () => {
   const dom = new JSDOM('<div id="root"></div>');
   if (desktop) Object.assign(dom.window, { __PDPP_DESKTOP_WEBVIEW__: true });

@@ -10,6 +10,8 @@ import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { CONNECTION_HEALTH_VOCABULARY, type StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
 import { formatRelative } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import Link from "next/link";
 import {
   pdppLocalCollectorDoctorCommand,
@@ -112,6 +114,8 @@ export interface ConnectionDiagnosticsProps {
   sourceInstancesError: string | null;
   /** Recovery summaries can live beside the status sentence while diagnostics stay folded. */
   showRecoverySummary?: boolean;
+  /** The language and zone the page is written in: recovery times are said in them. */
+  person: PersonDateSettings;
 }
 
 export function ConnectionDiagnostics({
@@ -130,6 +134,7 @@ export function ConnectionDiagnostics({
   sourceInstances,
   sourceInstancesError,
   showRecoverySummary = true,
+  person,
 }: ConnectionDiagnosticsProps) {
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   return (
@@ -144,6 +149,7 @@ export function ConnectionDiagnostics({
           localDeviceProgress={localDeviceProgress}
           language={language}
           now={now}
+          person={person}
           renderedVerdict={renderedVerdict}
           sourceInstances={sourceInstances}
         />
@@ -196,11 +202,11 @@ export function ConnectionDiagnostics({
 
 type ConnectionRecoverySummaryProps = Pick<
   ConnectionDiagnosticsProps,
-  "connectionHealth" | "language" | "localDeviceProgress" | "now" | "renderedVerdict" | "sourceInstances"
+  "connectionHealth" | "language" | "localDeviceProgress" | "now" | "person" | "renderedVerdict" | "sourceInstances"
 >;
 
 export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps) {
-  const { connectionHealth, language = "en-US", localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
+  const { connectionHealth, language = "en-US", localDeviceProgress, now, person, renderedVerdict, sourceInstances } = props;
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
     hasDeviceLocalRemediation,
@@ -226,8 +232,8 @@ export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps)
       : null;
   return (
     <>
-      {recoveryPanel ? <RecoveryPanel model={recoveryPanel} /> : null}
-      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel language={language} summary={backgroundDrain} /> : null}
+      {recoveryPanel ? <RecoveryPanel model={recoveryPanel} person={person} /> : null}
+      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel language={language} person={person} summary={backgroundDrain} /> : null}
     </>
   );
 }
@@ -257,10 +263,10 @@ export function hasDeviceRecoverySteps({ connectionHealth, localDeviceProgress, 
   }) !== null);
 }
 
-function recoveryTimeLabel(value: string | null): string | null {
+function recoveryTimeLabel(value: string | null, person: PersonDateSettings): string | null {
   if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : formatRelative(date, Date.now());
+  const words = formatRelative(value, Date.now(), person);
+  return words === TIME_NOT_AVAILABLE ? null : words;
 }
 
 interface BackgroundLocalDeviceDrain {
@@ -308,7 +314,7 @@ function computerHoldingData(labels: readonly string[], language: string): strin
   return `the ${computer} this data (${joinList(labels, language)})`;
 }
 
-function BackgroundLocalDeviceDrainPanel({ language, summary }: { language: string; summary: BackgroundLocalDeviceDrain }) {
+function BackgroundLocalDeviceDrainPanel({ language, person, summary }: { language: string; person: PersonDateSettings; summary: BackgroundLocalDeviceDrain }) {
   const hostPhrase = computerHoldingData(summary.hostLabels, language);
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
@@ -324,8 +330,8 @@ function BackgroundLocalDeviceDrainPanel({ language, summary }: { language: stri
         className="pdpp-caption text-muted-foreground tabular-nums"
         data-testid="diagnostics-background-drain-progress"
       >
-        {summary.ingestAt ? `Last upload ${recoveryTimeLabel(summary.ingestAt) ?? "time unavailable"}` : "No upload yet"}
-        {summary.heartbeatAt ? ` · DataConnect there last checked in ${recoveryTimeLabel(summary.heartbeatAt) ?? "time unavailable"}` : null}
+        {summary.ingestAt ? `Last upload ${recoveryTimeLabel(summary.ingestAt, person) ?? "time unavailable"}` : "No upload yet"}
+        {summary.heartbeatAt ? ` · DataConnect there last checked in ${recoveryTimeLabel(summary.heartbeatAt, person) ?? "time unavailable"}` : null}
       </p>
     </div>
   );
@@ -337,7 +343,7 @@ function BackgroundLocalDeviceDrainPanel({ language, summary }: { language: stri
  * work is not running now), and recent non-secret evidence. A stalled or
  * system-issue step reads as a system condition, never as an automatic retry promise.
  */
-function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
+function RecoveryPanel({ model, person }: { model: RecoveryPanelViewModel; person: PersonDateSettings }) {
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-recovery-step={model.step} data-testid="diagnostics-recovery-panel">
       <p className="pdpp-caption font-medium text-foreground" data-testid="diagnostics-recovery-sentence">
@@ -350,9 +356,9 @@ function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
       ) : null}
       {model.nextEligibleAt ? (
         <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-recovery-next-attempt">
-          {recoveryTimeLabel(model.nextEligibleAt) ? (
+          {recoveryTimeLabel(model.nextEligibleAt, person) ? (
             <>
-              Retry allowed {recoveryTimeLabel(model.nextEligibleAt)} · <IcTimestamp mode="absolute" value={model.nextEligibleAt} />
+              Retry allowed {recoveryTimeLabel(model.nextEligibleAt, person)} · <IcTimestamp mode="absolute" value={model.nextEligibleAt} />
             </>
           ) : (
             "Retry timing is not known"

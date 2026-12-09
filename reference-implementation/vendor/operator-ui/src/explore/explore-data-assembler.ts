@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { storedTimeSortKey } from "@pdpp/display/date-words";
 import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
@@ -1471,7 +1472,7 @@ function toTimeRangeEntry({
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
-    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime.trim(), data, declaredFieldRoles) : undefined,
+    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime, data, declaredFieldRoles) : undefined,
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
@@ -1861,7 +1862,7 @@ async function loadTimeRangeFeed(
     return true;
   });
   warnings.push(...summarizeFanInFailures(failures));
-  entries.sort((a, b) => (Date.parse(b.displayAt) || 0) - (Date.parse(a.displayAt) || 0));
+  entries.sort((a, b) => (storedTimeSortKey(b.eventAt ?? b.displayAt) ?? -Infinity) - (storedTimeSortKey(a.eventAt ?? a.displayAt) ?? -Infinity));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
   // A window the page could not read to its end is a part of the window. It is said so, and an empty list from such
   // a read never passes as "no records".

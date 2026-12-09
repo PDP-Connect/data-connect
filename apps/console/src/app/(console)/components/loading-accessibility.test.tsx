@@ -35,12 +35,14 @@ async function skeletons(): Promise<Record<string, React.ReactElement>> {
   };
 }
 
-test("every loading screen has one status, outside the busy region", async () => {
+test("every loading screen has one status per phase, outside the busy region", async () => {
   for (const [name, element] of Object.entries(await skeletons())) {
     const dom = new JSDOM(`<body>${renderToStaticMarkup(element)}</body>`);
-    const statuses = dom.window.document.querySelectorAll('[role="status"]');
-    assert.equal(statuses.length, 1, `${name}: exactly one status`);
-    assert.equal(statuses[0]?.closest('[aria-busy="true"]'), null, `${name}: the status is not inside aria-busy`);
+    for (const phase of ["pending", "expired"]) {
+      const statuses = dom.window.document.querySelectorAll(`.rr-g-bounded-loading__${phase} [role="status"]`);
+      assert.equal(statuses.length, 1, `${name}: exactly one ${phase} status`);
+      assert.equal(statuses[0]?.closest('[aria-busy="true"]'), null, `${name}: the status is not inside aria-busy`);
+    }
     assert.ok(dom.window.document.querySelector('[aria-busy="true"]'), `${name}: the content is marked busy`);
   }
 });

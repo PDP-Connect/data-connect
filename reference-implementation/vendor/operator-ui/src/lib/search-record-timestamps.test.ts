@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
+  recordEventTime,
   searchTimestampMetadataKey,
 } from "./search-record-timestamps.ts";
 
@@ -89,4 +90,9 @@ test("pickSearchDisplayTimestamp keeps the canonical field name apart from the h
   });
   assert.equal(display.field, "diagnosed_at");
   assert.equal(display.label, "diagnosed at");
+});
+
+test("a written event clock takes precedence over the calendar-only grouping date", () => {
+  const eventAt = "2026-11-25 00:30:00";
+  assert.equal(recordEventTime("2026-11-25", { starts_at: eventAt }, { starts_at: "event-time" }), eventAt);
 });

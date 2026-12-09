@@ -257,6 +257,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 
@@ -10170,7 +10171,7 @@ function pendingGapToRecoveryRow(gap: PendingDetailGapSummary, connectorId: stri
     ...(typeof gap.retryable === "boolean" ? { retryable: gap.retryable } : {}),
     status: typeof gap.status === "string" ? gap.status : null,
     stream: typeof gap.stream === "string" ? gap.stream : null,
-    updated_at: typeof gap.updated_at === "string" ? gap.updated_at : null,
+    updated_at: zoneStoredUtcTimestamp(typeof gap.updated_at === "string" ? gap.updated_at : null),
   };
 }
 

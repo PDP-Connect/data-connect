@@ -1,4 +1,6 @@
+import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
+import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
@@ -255,9 +257,9 @@ export function AppsBlock({ data }: { data: HomeData }) {
 /** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
 export function AppsPending({ appsHref }: { appsHref: string }) {
   return (
-    <div aria-busy="true" className="rr-home-apps__pending">
+    <div className="rr-home-apps__pending">
       <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
-        <div className="rr-g-stack"><p className="rr-g-second">Checking app access…</p></div>
+        <div className="rr-g-stack"><BoundedLoading><p aria-busy="true" className="rr-g-second">Checking app access…</p></BoundedLoading></div>
       </RowGroup>
     </div>
   );
@@ -279,7 +281,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
 
 export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null, language }: { data: HomeData; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
-    return <ListPage title="Today">
+    return <ListPage title={productPageNames.today}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
     </ListPage>;
   }
@@ -295,7 +297,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
       summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
-      title="Today"
+      title={productPageNames.today}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {summarySlot ?? <HomeSummaryFeedback data={data} />}

@@ -1,4 +1,5 @@
 import { unstable_rethrow } from "next/navigation";
+import { productPageNames } from "@pdpp/display/product-words";
 import { PendingButton } from "../components/pending-button.tsx";
 import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -238,9 +239,9 @@ function SourcesPage({
   return (
     <div className="rr-g-contents" data-pdpp-reference-revision={REFERENCE_REVISION}>
       <ListPage
-        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>}
+        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>{productPageNames.addDataSource}</Link>}
         intro={notice}
-        title="Data sources"
+        title={productPageNames.dataSources}
       >
         {error ? (
           <p role="status"><StateMark tone="attention">{error}</StateMark></p>
