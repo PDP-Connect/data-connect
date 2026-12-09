@@ -88,7 +88,7 @@ test("rs.records.ingest preserves store/provenance order inside a batch", async 
       }
       return outcomes;
     },
-    recordAcquisitionProvenance: ({ recordKey }: { recordKey: string }) => {
+    recordAcquisitionProvenance: (_scope: unknown, { recordKey }: { recordKey: string }) => {
       events.push(`provenance:${recordKey}`);
     },
     rejectMutation: (_res: unknown, _req: unknown, _ctx: unknown, err: Error) => Promise.reject(err),

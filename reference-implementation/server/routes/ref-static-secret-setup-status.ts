@@ -104,7 +104,8 @@ interface AcquisitionBatch {
 }
 
 interface AcquisitionBatchStore {
-  listByConnection: (
+  listOwnedByConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     options?: { readonly limit?: number }
   ) => Promise<readonly AcquisitionBatch[]> | readonly AcquisitionBatch[];
@@ -588,7 +589,7 @@ async function readAcquisitionBatch(
   }
   const runBatch = runId ? await ctx.getImportBatchForRun?.(scope, connectorInstanceId, runId) : null;
   if (runBatch) return runBatch;
-  const acquisitionBatches = await acquisitionStore.listByConnection(connectorInstanceId, { limit: 1 });
+  const acquisitionBatches = await acquisitionStore.listOwnedByConnection(scope, connectorInstanceId, { limit: 1 });
   return acquisitionBatches[0] ?? null;
 }
 

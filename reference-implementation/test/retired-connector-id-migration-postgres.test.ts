@@ -28,6 +28,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const NOW = "2026-11-14T00:00:00.000Z";
@@ -98,7 +99,7 @@ if (POSTGRES_URL) {
           if ((collisionTables as readonly string[]).includes(scenario)) await assertCollision(query, scenario);
           else if ((observationScenarios as readonly string[]).includes(scenario)) await assertObservationScenario(query, scenario);
           else await assertBindingScenario(query, scenario);
-          if (scenario === "acquisition_batches") assert.equal((await createPostgresAcquisitionBatchStore().findByArtifactHash("owner_local", "claude-code", "same-digest"))?.batchId, "batch_new");
+          if (scenario === "acquisition_batches") assert.equal((await createPostgresAcquisitionBatchStore().findByArtifactHash(personScopeFromCheckedSubject("owner_local", "owner_session"), "claude-code", "same-digest"))?.batchId, "batch_new");
           const state = JSON.stringify(await query(`SELECT * FROM ${(observationScenarios as readonly string[]).includes(scenario) ? "connector_observation_runs" : (collisionTables as readonly string[]).includes(scenario) ? scenario : "device_source_instances"} ORDER BY 1, 2, 3`));
           if (snapshot) assert.equal(state, snapshot);
           snapshot = state;

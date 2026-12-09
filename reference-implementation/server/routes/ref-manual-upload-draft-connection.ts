@@ -28,7 +28,12 @@ import {
   manualUploadSetupFromManifest,
 } from "../connection-setup-plan.ts";
 import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
-import { type PersonScope, personScopeFromCheckedSubject, type SystemScope } from "../person-scope.ts";
+import {
+  type PersonScope,
+  personScopeForConnectionOwner,
+  personScopeFromCheckedSubject,
+  type SystemScope,
+} from "../person-scope.ts";
 import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes, manualUploadSingleFileMessage } from "../manual-upload-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -171,8 +176,8 @@ interface AcquisitionBatch {
 }
 
 interface AcquisitionBatchStore {
-  get: (id: string) => Promise<AcquisitionBatch | null> | AcquisitionBatch | null;
-  insertOwnerArtifactBatch: (record: {
+  get: (scope: PersonScope, id: string) => Promise<AcquisitionBatch | null> | AcquisitionBatch | null;
+  insertOwnerArtifactBatch: (scope: PersonScope, record: {
     acquisitionMethod: "owner_artifact";
     artifactSha256: string | null;
     batchId?: string;
@@ -181,7 +186,7 @@ interface AcquisitionBatchStore {
     eventTimeEnd?: string | null;
     eventTimeStart?: string | null;
     mediaCoverage?: unknown;
-    ownerSubjectId: string;
+    ownerSubjectId?: string;
     parsedCount?: number | null;
     parserVersion?: string | null;
     receipt?: unknown;
@@ -212,29 +217,43 @@ interface ManualUploadArtifact {
 }
 
 interface ManualUploadArtifactStore {
-  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => Promise<boolean> | boolean;
-  deleteInFlight: (artifactId: string) => Promise<void> | void;
-  claimStagedForSet: (id: string, ownerEpoch: string | null) => Promise<boolean> | boolean;
-  claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean> | boolean;
-  get: (artifactId: string) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
-  insert: (record: {
+  claimExpiredStaging: (
+    system: SystemScope,
+    artifactId: string,
+    cutoff: string,
+    now: string
+  ) => Promise<boolean> | boolean;
+  deleteInFlight: (scope: PersonScope, artifactId: string) => Promise<void> | void;
+  claimStagedForSet: (scope: PersonScope, id: string, ownerEpoch: string | null) => Promise<boolean> | boolean;
+  claimForSweep: (
+    system: SystemScope,
+    artifactId: string,
+    currentEpoch: string | null,
+    nowIso: string
+  ) => Promise<boolean> | boolean;
+  get: (scope: PersonScope, artifactId: string) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
+  getForSweep: (system: SystemScope, artifactId: string) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
+  insert: (scope: PersonScope, record: {
     artifactId: string;
     connectorId: string;
     connectorInstanceId?: string | null;
     fileName: string;
     ownerEpoch?: string | null;
-    ownerSubjectId: string;
+    ownerSubjectId?: string;
     stagingPath: string;
     status?: "uploaded" | "validating" | "staged" | "duplicate" | "failed";
   }) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
   listByConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     options?: { limit?: number }
   ) => Promise<ManualUploadArtifact[]> | ManualUploadArtifact[];
   listInFlightNotOwnedByEpoch: (
+    system: SystemScope,
     currentEpoch: string | null
   ) => Promise<ManualUploadArtifact[]> | ManualUploadArtifact[];
   update: (
+    scope: PersonScope,
     artifactId: string,
     patch: {
       acquisitionBatchId?: string | null;
@@ -427,8 +446,14 @@ async function requireManualUploadSetup(
   });
 }
 
+/** The signed-in owner the route already resolved from the session (`ctx.getOwnerSubjectId(req)`), as a scope. */
+function ownerScope(ownerSubjectId: string): PersonScope {
+  return personScopeFromCheckedSubject(ownerSubjectId, "owner_session");
+}
+
 interface StagingClaim {
   artifactId: string;
+  scope: PersonScope;
   stagingPath: string;
 }
 
@@ -438,13 +463,13 @@ async function claimManualUploadStaging(
 ): Promise<StagingClaim> {
   const artifactId = `mua_${randomBytes(18).toString("base64url")}`;
   const stagingPath = join(ctx.importBaseDir, "_staging", safePathSegment(args.connectorId), artifactId, args.fileName);
+  const scope = ownerScope(args.ownerSubjectId);
   // Commit the claim before creating the directory so the sweep can treat an old unclaimed path as abandoned.
-  const artifact = await ctx.createRequestManualUploadArtifactStore().insert({
+  const artifact = await ctx.createRequestManualUploadArtifactStore().insert(scope, {
     artifactId,
     connectorId: args.connectorId,
     connectorInstanceId: args.connectorInstanceId ?? null,
     fileName: args.fileName,
-    ownerSubjectId: args.ownerSubjectId,
     ownerEpoch: currentBootEpochId(),
     stagingPath,
     status: "uploaded",
@@ -452,7 +477,7 @@ async function claimManualUploadStaging(
   if (!artifact) {
     throw new Error("Could not start staging the upload.");
   }
-  return { artifactId, stagingPath };
+  return { artifactId, scope, stagingPath };
 }
 
 async function discardStagingClaim(
@@ -460,7 +485,7 @@ async function discardStagingClaim(
   claim: StagingClaim
 ): Promise<void> {
   await removeStagingArtifact(claim.stagingPath);
-  await ctx.createRequestManualUploadArtifactStore().deleteInFlight(claim.artifactId);
+  await ctx.createRequestManualUploadArtifactStore().deleteInFlight(claim.scope, claim.artifactId);
 }
 
 /**
@@ -869,7 +894,7 @@ async function publishManualImportSet(
     throw Object.assign(new Error("Choose files with distinct filenames."), { code: "import_file_name_rejected" });
   }
   // `args.ownerSubjectId` is the signed-in owner the route already resolved from the session.
-  const scope = personScopeFromCheckedSubject(args.ownerSubjectId, "owner_session");
+  const scope = ownerScope(args.ownerSubjectId);
   const identity = {
     connectorId: args.connectorId,
     hash: manualImportSetHash(pairs),
@@ -916,7 +941,7 @@ async function publishManualImportSet(
         artifact: first,
       }));
     const connectionId = connection.connectorInstanceId;
-    await ctx.createRequestAcquisitionBatchStore().insertOwnerArtifactBatch({
+    await ctx.createRequestAcquisitionBatchStore().insertOwnerArtifactBatch(scope, {
       acquisitionMethod: "owner_artifact",
       artifactSha256: null,
       batchId: id,
@@ -940,7 +965,7 @@ async function publishManualImportSet(
     await Promise.all(
       artifacts.map(async (artifact) => {
         if (!artifact.artifactId) return;
-        await artifactStore.update(artifact.artifactId, {
+        await artifactStore.update(scope, artifact.artifactId, {
           acquisitionBatchId: id,
           connectorInstanceId: connectionId,
           finalPath: join(directory, artifact.fileName),
@@ -990,7 +1015,10 @@ export async function cleanRetryableManualImportSets(scope: SystemScope, baseDir
 export async function cleanExpiredManualUploadStaging(
   scope: SystemScope,
   baseDir: string,
-  artifactStore: Pick<SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore, "get" | "claimExpiredStaging">,
+  artifactStore: Pick<
+    SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore,
+    "getForSweep" | "claimExpiredStaging"
+  >,
   now = Date.now()
 ): Promise<void> {
   await cleanUnclaimedManualImportSets(scope, baseDir);
@@ -1022,7 +1050,7 @@ export async function cleanExpiredManualUploadStaging(
                 });
                 if (!info || info.mtimeMs > now - MANUAL_IMPORT_SET_TTL_MS) return;
               }
-              const artifact = await artifactStore.get(entry.name);
+              const artifact = await artifactStore.getForSweep(scope, entry.name);
               if (artifact && dirname(artifact.stagingPath) === directory) {
                 if (artifact.status === "uploaded" || artifact.status === "validating") {
                   return;
@@ -1032,7 +1060,7 @@ export async function cleanExpiredManualUploadStaging(
                 if (
                   artifact.status === "staged" &&
                   !artifact.finalPath &&
-                  !(await artifactStore.claimExpiredStaging(artifact.artifactId, cutoff, nowIso))
+                  !(await artifactStore.claimExpiredStaging(scope, artifact.artifactId, cutoff, nowIso))
                 ) {
                   return;
                 }
@@ -1060,11 +1088,12 @@ async function validateAndStageArtifact(
   }
 ): Promise<void> {
   const artifactStore = ctx.createRequestManualUploadArtifactStore();
-  const artifact = await artifactStore.get(args.artifactId);
+  const scope = ownerScope(args.ownerSubjectId);
+  const artifact = await artifactStore.get(scope, args.artifactId);
   if (!artifact) {
     return;
   }
-  await artifactStore.update(args.artifactId, { error: null, status: "validating" });
+  await artifactStore.update(scope, args.artifactId, { error: null, status: "validating" });
   try {
     const validation = await validateStagedArtifact(
       {
@@ -1078,7 +1107,7 @@ async function validateAndStageArtifact(
       args.setup.validation?.maxFileBytes ?? null
     );
     if (validation && validation.status !== "valid") {
-      await artifactStore.update(args.artifactId, {
+      await artifactStore.update(scope, args.artifactId, {
         error: {
           code: `import_file_${validation.status}`,
           message: validation.remediation ?? "Choose a supported import file.",
@@ -1091,13 +1120,13 @@ async function validateAndStageArtifact(
     }
 
     if (args.deferPublication) {
-      await artifactStore.update(args.artifactId, { status: "staged", validation });
+      await artifactStore.update(scope, args.artifactId, { status: "staged", validation });
       return;
     }
 
     const result = await publishManualImportSet(ctx, args, [{ ...artifact, validation }]);
     if (result.duplicate) {
-      await artifactStore.update(args.artifactId, {
+      await artifactStore.update(scope, args.artifactId, {
         acquisitionBatchId: result.connectionId ? result.batchId : null,
         connectorInstanceId: result.connectionId,
         error: { code: "import_file_duplicate", already_imported: result.alreadyImported },
@@ -1107,7 +1136,7 @@ async function validateAndStageArtifact(
     }
     await removeStagingArtifact(artifact.stagingPath);
   } catch (err) {
-    await artifactStore.update(args.artifactId, {
+    await artifactStore.update(scope, args.artifactId, {
       error: {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         code: (err as { code?: unknown })?.code === "manual_upload_too_large" ? "import_file_too_large" : "api_error",
@@ -1143,7 +1172,7 @@ async function sendValidationPreviewResponse(
   let duplicateBatch: AcquisitionBatch | null = null;
   if (args.targetConnectionId && (!args.validation || args.validation.status === "valid")) {
     const set = await findManualImportSet(
-      personScopeFromCheckedSubject(args.ownerSubjectId, "owner_session"),
+      ownerScope(args.ownerSubjectId),
       {
         connectorId: args.connectorId,
         hash: manualImportSetHash([[args.fileName, args.sha256]]),
@@ -1151,7 +1180,7 @@ async function sendValidationPreviewResponse(
       },
       true
     );
-    duplicateBatch = set ? await args.acquisitionStore.get(set.set_id) : null;
+    duplicateBatch = set ? await args.acquisitionStore.get(ownerScope(args.ownerSubjectId), set.set_id) : null;
   }
   await emitManualUploadAudit(ctx, req, res, {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -1457,7 +1486,7 @@ function mountGetStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftConn
           ctx.pdppError(res, 404, "manual_upload_artifact_not_found", `Upload artifact '${artifactId}' was not found.`);
           return;
         }
-        const artifact = await ctx.createRequestManualUploadArtifactStore().get(artifactId);
+        const artifact = await ctx.createRequestManualUploadArtifactStore().get(ownerScope(ownerSubjectId), artifactId);
         if (!artifact || artifact.ownerSubjectId !== ownerSubjectId) {
           ctx.pdppError(res, 404, "manual_upload_artifact_not_found", `Upload artifact '${artifactId}' was not found.`);
           return;
@@ -1554,7 +1583,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         });
         const { artifactId, stagingPath } = staging;
         const written = await writeUploadBodyToPath(req.body, stagingPath, setup.validation?.maxFileBytes ?? null);
-        const artifact = await ctx.createRequestManualUploadArtifactStore().update(artifactId, {
+        const artifact = await ctx.createRequestManualUploadArtifactStore().update(staging.scope, artifactId, {
           artifactSha256: written.sha256,
           fileSizeBytes: written.fileSizeBytes,
         });
@@ -1651,18 +1680,20 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
         return;
       }
       const artifactStore = ctx.createRequestManualUploadArtifactStore();
+      const scope = ownerScope(ownerSubjectId);
       const pending: ManualUploadArtifact[] = [];
       const locked: ManualUploadArtifact[] = [];
       const cleanUnpublished = () =>
         Promise.all(
           locked.splice(0).map(async (artifact) => {
-            const current = await artifactStore.get(artifact.artifactId);
-            if (current?.status === "validating") await artifactStore.update(artifact.artifactId, { status: "failed" });
+            const current = await artifactStore.get(scope, artifact.artifactId);
+            if (current?.status === "validating")
+              await artifactStore.update(scope, artifact.artifactId, { status: "failed" });
             await removeStagingArtifact(artifact.stagingPath);
           })
         );
       try {
-        const artifacts = await Promise.all(ids.map((id: string) => artifactStore.get(id)));
+        const artifacts = await Promise.all(ids.map((id: string) => artifactStore.get(scope, id)));
         for (const artifact of artifacts) {
           if (
             artifact &&
@@ -1682,7 +1713,7 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
           if (artifact.status !== "staged") continue;
           // Acquire in a stable order. A replay or overlapping set cannot remove the winner's bytes.
           // biome-ignore lint/performance/noAwaitInLoops: the lock order must stay deterministic.
-          if (!(await artifactStore.claimStagedForSet(artifact.artifactId, currentBootEpochId()))) {
+          if (!(await artifactStore.claimStagedForSet(scope, artifact.artifactId, currentBootEpochId()))) {
             ctx.pdppError(res, 409, "import_file_duplicate", "These files were already uploaded.");
             return;
           }
@@ -1834,7 +1865,7 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
           return;
         }
         if (!connectionId) throw new Error("The import did not return a source.");
-        const batch = await ctx.createRequestAcquisitionBatchStore().get(result.batchId);
+        const batch = await ctx.createRequestAcquisitionBatchStore().get(ownerScope(ownerSubjectId), result.batchId);
         await emitManualUploadAudit(ctx, req, res, {
           connectionId,
           connectorId,
@@ -2067,17 +2098,18 @@ function currentBootEpochId(): string | null {
  * leftovers from servers that used to create files before claiming them.
  */
 export async function reconcileAbandonedManualUploadArtifactsAtBoot(
+  system: SystemScope,
   ctx: Pick<MountRefManualUploadDraftConnectionContext, "createRequestManualUploadArtifactStore" | "now">,
   options: { ownerEpoch?: string | null } = {}
 ): Promise<{ swept: number }> {
   const currentEpoch = options.ownerEpoch === undefined ? currentBootEpochId() : options.ownerEpoch;
   const nowIso = ctx.now ? ctx.now() : new Date().toISOString();
   const artifactStore = ctx.createRequestManualUploadArtifactStore();
-  const stuck = await artifactStore.listInFlightNotOwnedByEpoch(currentEpoch);
+  const stuck = await artifactStore.listInFlightNotOwnedByEpoch(system, currentEpoch);
   let swept = 0;
   for (const artifact of stuck) {
     // biome-ignore lint/performance/noAwaitInLoops: bounded, infrequent (startup-only) sweep; sequential updates keep each artifact's DB+disk cleanup atomic relative to the next.
-    const claimed = await artifactStore.claimForSweep(artifact.artifactId, currentEpoch, nowIso);
+    const claimed = await artifactStore.claimForSweep(system, artifact.artifactId, currentEpoch, nowIso);
     if (!claimed) {
       // Lost the race to a concurrent sweeper (another process, or a
       // second boot-time call): that owner is responsible for this row's
@@ -2085,7 +2117,7 @@ export async function reconcileAbandonedManualUploadArtifactsAtBoot(
       continue;
     }
     // biome-ignore lint/performance/noAwaitInLoops: see above.
-    await artifactStore.update(artifact.artifactId, {
+    await artifactStore.update(personScopeForConnectionOwner(system, artifact.ownerSubjectId), artifact.artifactId, {
       error: {
         code: "manual_upload_interrupted",
         message: "This import was interrupted by a server restart. Upload the file again to retry.",

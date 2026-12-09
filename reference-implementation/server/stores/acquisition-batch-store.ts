@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import { postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_LIST_LIMIT = 25;
@@ -78,7 +79,8 @@ export interface AcquisitionBatchInsert {
   failedCount?: number | null;
   mediaCoverage?: unknown;
   now?: string;
-  ownerSubjectId: string;
+  /** Optional echo of the scope's person; a different person is refused. The scope is the owner. */
+  ownerSubjectId?: string;
   parsedCount?: number | null;
   parserVersion?: string | null;
   receipt?: unknown;
@@ -146,33 +148,48 @@ interface NormalizedInsert {
 }
 
 export interface SqliteAcquisitionBatchStore {
-  findByArtifactHash: (ownerSubjectId: string, connectorId: string, artifactSha256: string) => AcquisitionBatch | null;
-  get: (batchId: string) => AcquisitionBatch | null;
-  insertOwnerArtifactBatch: (record: AcquisitionBatchInsert) => AcquisitionBatch | null;
+  findByArtifactHash: (scope: PersonScope, connectorId: string, artifactSha256: string) => AcquisitionBatch | null;
+  get: (scope: PersonScope, batchId: string) => AcquisitionBatch | null;
+  insertOwnerArtifactBatch: (scope: PersonScope, record: AcquisitionBatchInsert) => AcquisitionBatch | null;
   listByConnection: (connectorInstanceId: string, opts?: ListOptions) => (AcquisitionBatch | null)[];
   listByConnectionIds: (connectorInstanceIds: readonly string[], opts?: ListOptions) => Map<string, AcquisitionBatch[]>;
-  markCommittedForConnection: (connectorInstanceId: string, opts?: MarkCommittedOptions) => AcquisitionBatch | null;
-  recordRecordProvenance: (input: RecordProvenanceInput) => RecordProvenanceResult;
+  listOwnedByConnection: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    opts?: ListOptions
+  ) => (AcquisitionBatch | null)[];
+  markCommittedForConnection: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    opts?: MarkCommittedOptions
+  ) => AcquisitionBatch | null;
+  recordRecordProvenance: (scope: PersonScope, input: RecordProvenanceInput) => RecordProvenanceResult;
 }
 
 export interface PostgresAcquisitionBatchStore {
   findByArtifactHash: (
-    ownerSubjectId: string,
+    scope: PersonScope,
     connectorId: string,
     artifactSha256: string
   ) => Promise<AcquisitionBatch | null>;
-  get: (batchId: string) => Promise<AcquisitionBatch | null>;
-  insertOwnerArtifactBatch: (record: AcquisitionBatchInsert) => Promise<AcquisitionBatch | null>;
+  get: (scope: PersonScope, batchId: string) => Promise<AcquisitionBatch | null>;
+  insertOwnerArtifactBatch: (scope: PersonScope, record: AcquisitionBatchInsert) => Promise<AcquisitionBatch | null>;
   listByConnection: (connectorInstanceId: string, opts?: ListOptions) => Promise<(AcquisitionBatch | null)[]>;
   listByConnectionIds: (
     connectorInstanceIds: readonly string[],
     opts?: ListOptions
   ) => Promise<Map<string, AcquisitionBatch[]>>;
+  listOwnedByConnection: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    opts?: ListOptions
+  ) => Promise<(AcquisitionBatch | null)[]>;
   markCommittedForConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     opts?: MarkCommittedOptions
   ) => Promise<AcquisitionBatch | null>;
-  recordRecordProvenance: (input: RecordProvenanceInput) => Promise<RecordProvenanceResult>;
+  recordRecordProvenance: (scope: PersonScope, input: RecordProvenanceInput) => Promise<RecordProvenanceResult>;
 }
 
 function hashKey(value: string): string {
@@ -276,9 +293,10 @@ interface RequiredInsertFields {
 
 // Assert the four fields that have no fallback and would otherwise persist an
 // invalid owner-artifact batch. Throws the same messages the inline guards did.
-function assertRequiredInsertFields(record: AcquisitionBatchInsert): RequiredInsertFields {
-  if (!record.ownerSubjectId) {
-    throw new Error("ownerSubjectId is required.");
+function assertRequiredInsertFields(scope: PersonScope, record: AcquisitionBatchInsert): RequiredInsertFields {
+  const { personId } = requirePersonScope(scope);
+  if (record.ownerSubjectId !== undefined && record.ownerSubjectId !== personId) {
+    throw new Error("ownerSubjectId does not match the person scope.");
   }
   if (!record.connectorId) {
     throw new Error("connectorId is required.");
@@ -293,12 +311,15 @@ function assertRequiredInsertFields(record: AcquisitionBatchInsert): RequiredIns
     artifactSha256: record.artifactSha256,
     connectorId: record.connectorId,
     connectorInstanceId: record.connectorInstanceId,
-    ownerSubjectId: record.ownerSubjectId,
+    ownerSubjectId: personId,
   };
 }
 
-function normalizeInsert(record: AcquisitionBatchInsert): NormalizedInsert {
-  const { ownerSubjectId, connectorId, connectorInstanceId, artifactSha256 } = assertRequiredInsertFields(record);
+function normalizeInsert(scope: PersonScope, record: AcquisitionBatchInsert): NormalizedInsert {
+  const { ownerSubjectId, connectorId, connectorInstanceId, artifactSha256 } = assertRequiredInsertFields(
+    scope,
+    record
+  );
   const now = record.now ?? new Date().toISOString();
   return {
     acceptedCount: record.acceptedCount ?? 0,
@@ -328,7 +349,8 @@ function normalizeInsert(record: AcquisitionBatchInsert): NormalizedInsert {
 
 export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore {
   return {
-    findByArtifactHash(ownerSubjectId: string, connectorId: string, artifactSha256: string): AcquisitionBatch | null {
+    findByArtifactHash(scope: PersonScope, connectorId: string, artifactSha256: string): AcquisitionBatch | null {
+      const { personId } = requirePersonScope(scope);
       // REVIEWED-DYNAMIC: single-row lookup for the store-owned table.
       const row = sqliteGetOne(
         `SELECT *
@@ -339,17 +361,23 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
             AND superseded_by_batch_id IS NULL
           ORDER BY created_at ASC
           LIMIT 1`,
-        [ownerSubjectId, connectorId, artifactSha256]
+        [personId, connectorId, artifactSha256]
       );
       return mapRow(row);
     },
 
-    get(batchId: string): AcquisitionBatch | null {
+    get(scope: PersonScope, batchId: string): AcquisitionBatch | null {
+      const { personId } = requirePersonScope(scope);
       // REVIEWED-DYNAMIC: single-row lookup for the store-owned table.
-      return mapRow(sqliteGetOne("SELECT * FROM acquisition_batches WHERE batch_id = ? LIMIT 1", [batchId]));
+      return mapRow(
+        sqliteGetOne("SELECT * FROM acquisition_batches WHERE batch_id = ? AND owner_subject_id = ? LIMIT 1", [
+          batchId,
+          personId,
+        ])
+      );
     },
-    insertOwnerArtifactBatch(record: AcquisitionBatchInsert): AcquisitionBatch | null {
-      const row = normalizeInsert(record);
+    insertOwnerArtifactBatch(scope: PersonScope, record: AcquisitionBatchInsert): AcquisitionBatch | null {
+      const row = normalizeInsert(scope, record);
       // REVIEWED-DYNAMIC: store-owned mutation; acquisition_batches is created
       // by this change and has no registered query artifact yet.
       execDynamicSqlAcknowledged(
@@ -364,7 +392,8 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
          ON CONFLICT(batch_id) DO UPDATE SET
            connector_instance_id = excluded.connector_instance_id,
            uploaded_file_name = excluded.uploaded_file_name,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE acquisition_batches.owner_subject_id = excluded.owner_subject_id`,
         [
           row.batchId,
           row.ownerSubjectId,
@@ -390,7 +419,7 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
           row.updatedAt,
         ]
       );
-      return this.get(row.batchId);
+      return this.get(scope, row.batchId);
     },
 
     listByConnection(
@@ -406,6 +435,26 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
           ORDER BY created_at DESC, batch_id DESC
           LIMIT ?`,
         [connectorInstanceId, limit]
+      );
+      return rows.map(mapRow);
+    },
+
+    listOwnedByConnection(
+      scope: PersonScope,
+      connectorInstanceId: string,
+      { limit = DEFAULT_LIST_LIMIT, legacyOnly = false }: ListOptions = {}
+    ): (AcquisitionBatch | null)[] {
+      const { personId } = requirePersonScope(scope);
+      // REVIEWED-DYNAMIC: bounded listing for the store-owned table, one person's rows only.
+      const rows = sqliteList(
+        `SELECT *
+           FROM acquisition_batches
+          WHERE connector_instance_id = ?
+            AND owner_subject_id = ?
+            ${legacyOnly ? "AND batch_id NOT IN (SELECT set_id FROM manual_import_sets)" : ""}
+          ORDER BY created_at DESC, batch_id DESC
+          LIMIT ?`,
+        [connectorInstanceId, personId, limit]
       );
       return rows.map(mapRow);
     },
@@ -437,9 +486,11 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
     },
 
     markCommittedForConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       { acceptedCount = 0, failedCount = 0, updatedAt, batchId }: MarkCommittedOptions = {}
     ): AcquisitionBatch | null {
+      const { personId } = requirePersonScope(scope);
       const now = updatedAt ?? new Date().toISOString();
       // REVIEWED-DYNAMIC: store-owned mutation that targets the latest active
       // batch for one connection.
@@ -449,36 +500,39 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
                 accepted_count = COALESCE(accepted_count, 0) + ?,
                 failed_count = COALESCE(failed_count, 0) + ?,
                 updated_at = ?
-          WHERE batch_id = (
+          WHERE owner_subject_id = ?
+            AND batch_id = (
             SELECT batch_id
               FROM acquisition_batches
              WHERE connector_instance_id = ?
+               AND owner_subject_id = ?
                AND status IN ('validated', 'committed')
                ${batchId ? "AND batch_id = ?" : ""}
              ORDER BY created_at DESC, batch_id DESC
              LIMIT 1
           )`,
-        [acceptedCount, failedCount, now, connectorInstanceId, ...(batchId ? [batchId] : [])]
+        [acceptedCount, failedCount, now, personId, connectorInstanceId, personId, ...(batchId ? [batchId] : [])]
       );
-      return batchId ? this.get(batchId) : (this.listByConnection(connectorInstanceId, { limit: 1 })[0] ?? null);
+      return batchId
+        ? this.get(scope, batchId)
+        : (this.listOwnedByConnection(scope, connectorInstanceId, { limit: 1 })[0] ?? null);
     },
 
-    recordRecordProvenance({
-      connectorInstanceId,
-      stream,
-      recordKey,
-      batchId,
-      acquisitionMethod = "owner_artifact",
-      createdAt,
-    }: RecordProvenanceInput): RecordProvenanceResult {
+    recordRecordProvenance(
+      scope: PersonScope,
+      { connectorInstanceId, stream, recordKey, batchId, acquisitionMethod = "owner_artifact", createdAt }: RecordProvenanceInput
+    ): RecordProvenanceResult {
       const now = createdAt ?? new Date().toISOString();
+      // The connection must not belong to another person: the shared connection filter, on the value being written.
+      const owned = sqlitePersonConnectionFilter(scope, "?");
       // REVIEWED-DYNAMIC: store-owned provenance mutation.
       execDynamicSqlAcknowledged(
         `INSERT OR IGNORE INTO record_acquisition_provenance(
            connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
          )
-         VALUES(?, ?, ?, ?, ?, ?)`,
-        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now]
+         SELECT ?, ?, ?, ?, ?, ?
+          WHERE ${owned.sql}`,
+        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now, connectorInstanceId, ...owned.binds]
       );
       return { batchId, connectorInstanceId, recordKey, stream };
     },
@@ -488,10 +542,11 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
 export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchStore {
   return {
     async findByArtifactHash(
-      ownerSubjectId: string,
+      scope: PersonScope,
       connectorId: string,
       artifactSha256: string
     ): Promise<AcquisitionBatch | null> {
+      const { personId } = requirePersonScope(scope);
       const result = await postgresQuery<AcquisitionBatchRow>(
         `SELECT *
            FROM acquisition_batches
@@ -501,19 +556,21 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
             AND superseded_by_batch_id IS NULL
           ORDER BY created_at ASC
           LIMIT 1`,
-        [ownerSubjectId, connectorId, artifactSha256]
+        [personId, connectorId, artifactSha256]
       );
       return mapRow(result.rows[0]);
     },
 
-    async get(batchId: string): Promise<AcquisitionBatch | null> {
-      const result = await postgresQuery<AcquisitionBatchRow>("SELECT * FROM acquisition_batches WHERE batch_id = $1", [
-        batchId,
-      ]);
+    async get(scope: PersonScope, batchId: string): Promise<AcquisitionBatch | null> {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery<AcquisitionBatchRow>(
+        "SELECT * FROM acquisition_batches WHERE batch_id = $1 AND owner_subject_id = $2",
+        [batchId, personId]
+      );
       return mapRow(result.rows[0]);
     },
-    async insertOwnerArtifactBatch(record: AcquisitionBatchInsert): Promise<AcquisitionBatch | null> {
-      const row = normalizeInsert(record);
+    async insertOwnerArtifactBatch(scope: PersonScope, record: AcquisitionBatchInsert): Promise<AcquisitionBatch | null> {
+      const row = normalizeInsert(scope, record);
       await postgresQuery(
         `INSERT INTO acquisition_batches(
            batch_id, owner_subject_id, connector_id, connector_instance_id,
@@ -526,7 +583,8 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
          ON CONFLICT(batch_id) DO UPDATE SET
            connector_instance_id = EXCLUDED.connector_instance_id,
            uploaded_file_name = EXCLUDED.uploaded_file_name,
-           updated_at = EXCLUDED.updated_at`,
+           updated_at = EXCLUDED.updated_at
+         WHERE acquisition_batches.owner_subject_id = EXCLUDED.owner_subject_id`,
         [
           row.batchId,
           row.ownerSubjectId,
@@ -552,7 +610,7 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
           row.updatedAt,
         ]
       );
-      return await this.get(row.batchId);
+      return await this.get(scope, row.batchId);
     },
 
     async listByConnection(
@@ -567,6 +625,25 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
           ORDER BY created_at DESC, batch_id DESC
           LIMIT $2`,
         [connectorInstanceId, limit]
+      );
+      return result.rows.map(mapRow);
+    },
+
+    async listOwnedByConnection(
+      scope: PersonScope,
+      connectorInstanceId: string,
+      { limit = DEFAULT_LIST_LIMIT, legacyOnly = false }: ListOptions = {}
+    ): Promise<(AcquisitionBatch | null)[]> {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery<AcquisitionBatchRow>(
+        `SELECT *
+           FROM acquisition_batches
+          WHERE connector_instance_id = $1
+            AND owner_subject_id = $2
+            ${legacyOnly ? "AND batch_id NOT IN (SELECT set_id FROM manual_import_sets)" : ""}
+          ORDER BY created_at DESC, batch_id DESC
+          LIMIT $3`,
+        [connectorInstanceId, personId, limit]
       );
       return result.rows.map(mapRow);
     },
@@ -594,9 +671,11 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
     },
 
     async markCommittedForConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       { acceptedCount = 0, failedCount = 0, updatedAt, batchId }: MarkCommittedOptions = {}
     ): Promise<AcquisitionBatch | null> {
+      const { personId } = requirePersonScope(scope);
       const now = updatedAt ?? new Date().toISOString();
       await postgresQuery(
         `UPDATE acquisition_batches
@@ -604,38 +683,39 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
                 accepted_count = COALESCE(accepted_count, 0) + $1,
                 failed_count = COALESCE(failed_count, 0) + $2,
                 updated_at = $3
-          WHERE batch_id = (
+          WHERE owner_subject_id = $5
+            AND batch_id = (
             SELECT batch_id
               FROM acquisition_batches
              WHERE connector_instance_id = $4
+               AND owner_subject_id = $5
                AND status IN ('validated', 'committed')
-               ${batchId ? "AND batch_id = $5" : ""}
+               ${batchId ? "AND batch_id = $6" : ""}
              ORDER BY created_at DESC, batch_id DESC
              LIMIT 1
           )`,
-        [acceptedCount, failedCount, now, connectorInstanceId, ...(batchId ? [batchId] : [])]
+        [acceptedCount, failedCount, now, connectorInstanceId, personId, ...(batchId ? [batchId] : [])]
       );
-      if (batchId) return await this.get(batchId);
-      const rows = await this.listByConnection(connectorInstanceId, { limit: 1 });
+      if (batchId) return await this.get(scope, batchId);
+      const rows = await this.listOwnedByConnection(scope, connectorInstanceId, { limit: 1 });
       return rows[0] ?? null;
     },
 
-    async recordRecordProvenance({
-      connectorInstanceId,
-      stream,
-      recordKey,
-      batchId,
-      acquisitionMethod = "owner_artifact",
-      createdAt,
-    }: RecordProvenanceInput): Promise<RecordProvenanceResult> {
+    async recordRecordProvenance(
+      scope: PersonScope,
+      { connectorInstanceId, stream, recordKey, batchId, acquisitionMethod = "owner_artifact", createdAt }: RecordProvenanceInput
+    ): Promise<RecordProvenanceResult> {
       const now = createdAt ?? new Date().toISOString();
+      // The connection must not belong to another person: the shared connection filter, on the value being written.
+      const owned = postgresPersonConnectionFilter(scope, 7, "$1::text");
       await postgresQuery(
         `INSERT INTO record_acquisition_provenance(
            connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
          )
-         VALUES($1, $2, $3, $4, $5, $6)
+         SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text
+          WHERE ${owned.sql}
          ON CONFLICT (connector_instance_id, stream, record_key, batch_id) DO NOTHING`,
-        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now]
+        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now, owned.param]
       );
       return { batchId, connectorInstanceId, recordKey, stream };
     },

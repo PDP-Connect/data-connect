@@ -52,11 +52,14 @@ import {
   prepareManualImportRun,
   releaseRetryableImportSets,
 } from "../server/stores/manual-import-set-store.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { createPostgresManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const OWNER_LOCAL = personScopeFromCheckedSubject("owner_local", "owner_session");
+const SYSTEM_TEST = systemScope("test sweep");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -157,26 +160,26 @@ if (POSTGRES_URL) {
       const cutoff = "2026-06-09T00:00:00.000Z";
       const old = "2026-06-01T00:00:00.000Z";
       await insertArtifact({ artifactId: "mua_active", status: "uploaded", updatedAt: old });
-      assert.equal(await store.claimExpiredStaging("mua_active", cutoff, now), false);
+      assert.equal(await store.claimExpiredStaging(SYSTEM_TEST, "mua_active", cutoff, now), false);
       await insertArtifact({ artifactId: "mua_recent", status: "staged", updatedAt: now });
-      assert.equal(await store.claimExpiredStaging("mua_recent", cutoff, now), false);
+      assert.equal(await store.claimExpiredStaging(SYSTEM_TEST, "mua_recent", cutoff, now), false);
       await insertArtifact({ artifactId: "mua_race", status: "staged", updatedAt: old });
       const [expired, finalizing] = await Promise.all([
-        store.claimExpiredStaging("mua_race", cutoff, now),
-        store.claimStagedForSet("mua_race", CURRENT_EPOCH),
+        store.claimExpiredStaging(SYSTEM_TEST, "mua_race", cutoff, now),
+        store.claimStagedForSet(OWNER_LOCAL, "mua_race", CURRENT_EPOCH),
       ]);
       assert.notEqual(expired, finalizing);
-      assert.equal((await store.get("mua_race"))?.status, expired ? "failed" : "validating");
+      assert.equal((await store.get(OWNER_LOCAL, "mua_race"))?.status, expired ? "failed" : "validating");
     })
   );
 
   function insertArtifact(
-    overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[0]> & {
+    overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[1]> & {
       artifactId: string;
     }
   ) {
     const store = createPostgresManualUploadArtifactStore();
-    return store.insert({
+    return store.insert(OWNER_LOCAL, {
       artifactSha256: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
       connectorId: CONNECTOR_ID,
       fileName: "export.txt",
@@ -190,9 +193,10 @@ if (POSTGRES_URL) {
   /** Runs the sweep as the CURRENT_EPOCH incarnation against Postgres. */
   function sweepAsCurrentEpoch(): Promise<{ swept: number }> {
     return reconcileAbandonedManualUploadArtifactsAtBoot(
+      SYSTEM_TEST,
       {
         createRequestManualUploadArtifactStore: createPostgresManualUploadArtifactStore,
-      } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[0],
+      } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[1],
       { ownerEpoch: CURRENT_EPOCH }
     );
   }
@@ -206,7 +210,7 @@ if (POSTGRES_URL) {
       });
 
       const store = createPostgresManualUploadArtifactStore();
-      const artifact = await store.get("mua_pg_large_file");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_large_file");
       assert.ok(artifact, "expected the large-file artifact row");
       assert.equal(artifact.fileSizeBytes, 3109689284);
     })
@@ -246,7 +250,7 @@ if (POSTGRES_URL) {
       assert.equal(result.swept, 1, "expected exactly one orphaned artifact to be swept");
 
       const store = createPostgresManualUploadArtifactStore();
-      const artifact = await store.get("mua_pg_stuck_validating");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_stuck_validating");
       assert.ok(artifact, "expected the artifact row to still exist");
       assert.equal(artifact?.status, "failed", "stuck artifact must be terminalized to failed, not left validating");
       assert.equal((artifact?.error as { code?: string } | null)?.code, "manual_upload_interrupted");
@@ -262,7 +266,7 @@ if (POSTGRES_URL) {
 
       assert.equal(result.swept, 1);
       const store = createPostgresManualUploadArtifactStore();
-      const artifact = await store.get("mua_pg_stuck_uploaded");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_stuck_uploaded");
       assert.equal(artifact?.status, "failed");
     })
   );
@@ -280,7 +284,7 @@ if (POSTGRES_URL) {
 
       assert.equal(result.swept, 0, "an in-flight artifact owned by the current epoch must not be swept");
       const store = createPostgresManualUploadArtifactStore();
-      const artifact = await store.get("mua_pg_still_running");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_still_running");
       assert.equal(artifact?.status, "validating", "live artifact status must be untouched");
       assert.equal(artifact?.ownerEpoch, CURRENT_EPOCH, "its owner epoch must be untouched too");
     })
@@ -292,7 +296,7 @@ if (POSTGRES_URL) {
       await insertArtifact({ artifactId: "mua_pg_legacy_null_epoch", ownerEpoch: null, status: "validating" });
       const store = createPostgresManualUploadArtifactStore();
       assert.equal(
-        (await store.get("mua_pg_legacy_null_epoch"))?.ownerEpoch,
+        (await store.get(OWNER_LOCAL, "mua_pg_legacy_null_epoch"))?.ownerEpoch,
         null,
         "baseline: the seeded legacy row really does have a NULL owner_epoch"
       );
@@ -300,7 +304,7 @@ if (POSTGRES_URL) {
       const result = await sweepAsCurrentEpoch();
 
       assert.equal(result.swept, 1, "a NULL owner_epoch row is unowned, so it must be swept");
-      const artifact = await store.get("mua_pg_legacy_null_epoch");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_legacy_null_epoch");
       assert.equal(artifact?.status, "failed");
       assert.equal((artifact?.error as { code?: string } | null)?.code, "manual_upload_interrupted");
     })
@@ -313,16 +317,17 @@ if (POSTGRES_URL) {
       await insertArtifact({ artifactId: "mua_pg_no_epoch_null", ownerEpoch: null, status: "uploaded" });
 
       const result = await reconcileAbandonedManualUploadArtifactsAtBoot(
+        SYSTEM_TEST,
         {
           createRequestManualUploadArtifactStore: createPostgresManualUploadArtifactStore,
-        } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[0],
+        } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[1],
         { ownerEpoch: null }
       );
 
       assert.equal(result.swept, 2, "with no current epoch, both in-flight rows qualify");
       const store = createPostgresManualUploadArtifactStore();
-      assert.equal((await store.get("mua_pg_no_epoch_prior"))?.status, "failed");
-      assert.equal((await store.get("mua_pg_no_epoch_null"))?.status, "failed");
+      assert.equal((await store.get(OWNER_LOCAL, "mua_pg_no_epoch_prior"))?.status, "failed");
+      assert.equal((await store.get(OWNER_LOCAL, "mua_pg_no_epoch_null"))?.status, "failed");
     })
   );
 
@@ -344,7 +349,7 @@ if (POSTGRES_URL) {
       const store = createPostgresManualUploadArtifactStore();
       for (const status of ["staged", "failed", "duplicate"] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded 3-item assertion loop.
-        const artifact = await store.get(`mua_pg_terminal_${status}`);
+        const artifact = await store.get(OWNER_LOCAL, `mua_pg_terminal_${status}`);
         assert.equal(artifact?.status, status, `${status} artifact status must be untouched by the sweep`);
       }
     })
@@ -393,7 +398,7 @@ if (POSTGRES_URL) {
       });
 
       const store = createPostgresManualUploadArtifactStore();
-      const stuck = await store.listInFlightNotOwnedByEpoch(CURRENT_EPOCH);
+      const stuck = await store.listInFlightNotOwnedByEpoch(SYSTEM_TEST, CURRENT_EPOCH);
       assert.deepEqual(
         stuck.map((row) => row.artifactId),
         ["mua_pg_scan_very_old_validating", "mua_pg_scan_old_uploaded", "mua_pg_scan_null_epoch_uploaded"],
@@ -414,32 +419,32 @@ if (POSTGRES_URL) {
       const store = createPostgresManualUploadArtifactStore();
 
       assert.equal(
-        await store.claimForSweep("mua_pg_claim_orphan", CURRENT_EPOCH, nowIso),
+        await store.claimForSweep(SYSTEM_TEST, "mua_pg_claim_orphan", CURRENT_EPOCH, nowIso),
         true,
         "a genuinely orphaned in-flight row must be claimable"
       );
       assert.equal(
-        await store.claimForSweep("mua_pg_claim_orphan", CURRENT_EPOCH, nowIso),
+        await store.claimForSweep(SYSTEM_TEST, "mua_pg_claim_orphan", CURRENT_EPOCH, nowIso),
         false,
         "a second claim attempt on the SAME already-claimed row must lose: the winning claim stamped it with the current epoch, so it is now owned"
       );
       assert.equal(
-        await store.claimForSweep("mua_pg_claim_live", CURRENT_EPOCH, nowIso),
+        await store.claimForSweep(SYSTEM_TEST, "mua_pg_claim_live", CURRENT_EPOCH, nowIso),
         false,
         "a row owned by the current epoch must never be claimable, even if its status is in-flight"
       );
       assert.equal(
-        await store.claimForSweep("mua_pg_claim_terminal", CURRENT_EPOCH, nowIso),
+        await store.claimForSweep(SYSTEM_TEST, "mua_pg_claim_terminal", CURRENT_EPOCH, nowIso),
         false,
         "a terminal-status row must never be claimable, whatever epoch owns it"
       );
 
-      const claimed = await store.get("mua_pg_claim_orphan");
+      const claimed = await store.get(OWNER_LOCAL, "mua_pg_claim_orphan");
       assert.equal(claimed?.status, "validating", "the claim itself only re-stamps status to 'validating'/updated_at");
       assert.equal(claimed?.ownerEpoch, CURRENT_EPOCH, "the winning claim takes ownership by stamping its own epoch");
-      const untouchedLive = await store.get("mua_pg_claim_live");
+      const untouchedLive = await store.get(OWNER_LOCAL, "mua_pg_claim_live");
       assert.equal(untouchedLive?.status, "validating");
-      const untouchedTerminal = await store.get("mua_pg_claim_terminal");
+      const untouchedTerminal = await store.get(OWNER_LOCAL, "mua_pg_claim_terminal");
       assert.equal(untouchedTerminal?.status, "failed");
       assert.equal(untouchedTerminal?.ownerEpoch, PRIOR_EPOCH, "a losing claim must not re-stamp ownership");
     })
@@ -449,7 +454,7 @@ if (POSTGRES_URL) {
     "[postgres] insert/get JSONB round-trip: validation and error payloads survive exactly through the ::jsonb cast",
     withPostgresFixture(async () => {
       const store = createPostgresManualUploadArtifactStore();
-      await store.insert({
+      await store.insert(OWNER_LOCAL, {
         artifactId: "mua_pg_jsonb_roundtrip",
         connectorId: CONNECTOR_ID,
         error: { code: "manual_upload_interrupted", detail: { nested: true, values: [1, 2, 3] } },
@@ -459,7 +464,7 @@ if (POSTGRES_URL) {
         validation: { streamCounts: { items: 2 }, warnings: ["a", "b"] },
       });
 
-      const artifact = await store.get("mua_pg_jsonb_roundtrip");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_jsonb_roundtrip");
       assert.deepEqual(artifact?.validation, { streamCounts: { items: 2 }, warnings: ["a", "b"] });
       assert.deepEqual(artifact?.error, {
         code: "manual_upload_interrupted",
@@ -472,7 +477,7 @@ if (POSTGRES_URL) {
     "[postgres] update patch preserves untouched JSONB columns and applies COALESCE semantics identically to the SQLite oracle",
     withPostgresFixture(async () => {
       const store = createPostgresManualUploadArtifactStore();
-      await store.insert({
+      await store.insert(OWNER_LOCAL, {
         artifactId: "mua_pg_patch_coalesce",
         connectorId: CONNECTOR_ID,
         fileName: "export.txt",
@@ -481,8 +486,8 @@ if (POSTGRES_URL) {
         validation: { warnings: [] },
       });
 
-      await store.update("mua_pg_patch_coalesce", { status: "staged" });
-      const afterStatusPatch = await store.get("mua_pg_patch_coalesce");
+      await store.update(OWNER_LOCAL, "mua_pg_patch_coalesce", { status: "staged" });
+      const afterStatusPatch = await store.get(OWNER_LOCAL, "mua_pg_patch_coalesce");
       assert.equal(afterStatusPatch?.status, "staged");
       assert.deepEqual(
         afterStatusPatch?.validation,
@@ -490,8 +495,8 @@ if (POSTGRES_URL) {
         "a patch that does not mention validation must leave the existing JSONB value untouched"
       );
 
-      await store.update("mua_pg_patch_coalesce", { validation: { warnings: ["late"] } });
-      const afterValidationPatch = await store.get("mua_pg_patch_coalesce");
+      await store.update(OWNER_LOCAL, "mua_pg_patch_coalesce", { validation: { warnings: ["late"] } });
+      const afterValidationPatch = await store.get(OWNER_LOCAL, "mua_pg_patch_coalesce");
       assert.equal(afterValidationPatch?.status, "staged", "a validation-only patch must not regress status");
       assert.deepEqual(afterValidationPatch?.validation, { warnings: ["late"] });
     })
@@ -553,7 +558,7 @@ if (POSTGRES_URL) {
       // the loser's intended stamp, so only a genuinely atomic
       // compare-and-swap can separate them.
       const [parentClaimed, childClaimed] = await Promise.all([
-        store.claimForSweep("mua_pg_concurrent_race", CURRENT_EPOCH, nowIso),
+        store.claimForSweep(SYSTEM_TEST, "mua_pg_concurrent_race", CURRENT_EPOCH, nowIso),
         spawnClaimChild(databaseUrl, "mua_pg_concurrent_race", CURRENT_EPOCH, nowIso),
       ]);
 
@@ -564,7 +569,7 @@ if (POSTGRES_URL) {
         `expected EXACTLY ONE of the two concurrent claimers to win, got parent=${String(parentClaimed)} child=${String(childClaimed)}`
       );
 
-      const artifact = await store.get("mua_pg_concurrent_race");
+      const artifact = await store.get(OWNER_LOCAL, "mua_pg_concurrent_race");
       assert.equal(artifact?.status, "validating", "the claim itself only re-stamps status to 'validating'/updated_at");
     })
   );

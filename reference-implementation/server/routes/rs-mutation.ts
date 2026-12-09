@@ -87,6 +87,7 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -179,6 +180,7 @@ async function maybeActivateDraftAfterIngest(
 
 async function maybeMarkAcquisitionBatchCommitted(
   ctx: MountRsMutationContext,
+  scope: PersonScope,
   storageNamespace: ConnectorNamespaceLike | null,
   counts: { recordsAccepted: number; recordsRejected: number },
   runId: string | null
@@ -191,6 +193,7 @@ async function maybeMarkAcquisitionBatchCommitted(
     return;
   }
   await ctx.markAcquisitionBatchCommitted(
+    scope,
     resolvedInstanceId,
     {
       acceptedCount: counts.recordsAccepted,
@@ -211,6 +214,7 @@ function recordKeyFromIngestRecord(record: unknown): string | null {
 
 async function maybeRecordAcquisitionProvenance(
   ctx: MountRsMutationContext,
+  scope: PersonScope,
   storageNamespace: ConnectorNamespaceLike,
   batch: AcquisitionBatchLike | null,
   stream: string,
@@ -223,7 +227,7 @@ async function maybeRecordAcquisitionProvenance(
   if (!recordKey) {
     return;
   }
-  await ctx.recordAcquisitionProvenance({
+  await ctx.recordAcquisitionProvenance(scope, {
     acquisitionMethod: batch.acquisitionMethod ?? "owner_artifact",
     batchId: batch.batchId,
     connectorInstanceId: storageNamespace.connectorInstanceId,
@@ -426,6 +430,7 @@ export interface MountRsMutationContext {
   readonly getDefaultClientEventSubscriptionStore: () => unknown;
   readonly getDefaultDeliveryWorker: () => { tick: () => Promise<void> };
   readonly getAcquisitionBatchForIngest?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     runId: string | null
   ) => Promise<AcquisitionBatchLike | null> | AcquisitionBatchLike | null;
@@ -480,6 +485,7 @@ export interface MountRsMutationContext {
     stream: string;
   }) => Promise<unknown> | unknown;
   readonly markAcquisitionBatchCommitted?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     counts: { acceptedCount?: number; failedCount?: number; updatedAt?: string },
     runId: string | null
@@ -497,7 +503,7 @@ export interface MountRsMutationContext {
     data: Buffer;
   }) => Promise<unknown>;
   readonly putSyncState: (target: StorageTargetLike, map: unknown, args: unknown) => Promise<unknown>;
-  readonly recordAcquisitionProvenance?: (record: {
+  readonly recordAcquisitionProvenance?: (scope: PersonScope, record: {
     acquisitionMethod: string;
     batchId: string;
     connectorInstanceId: string;
@@ -1186,6 +1192,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
     try {
       let storageNamespace: ConnectorNamespaceLike | null = null;
       let acquisitionBatchPromise: Promise<AcquisitionBatchLike | null> | null = null;
+      // The owner token this request already passed: the person whose manual-import batches this ingest may touch.
+      const ingestScope = personScopeFromOwnerToken(req);
       // Explicit owner ingest addresses a concrete storage namespace. Paused
       // connections remain writable for owner-supplied backlog/manual ingest,
       // while connector-only fan-in stays active-only. `allowStatuses` is
@@ -1216,10 +1224,11 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
           if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
-              ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
+              ctx.getAcquisitionBatchForIngest(ingestScope, namespace.connectorInstanceId, runId)
             );
             await maybeRecordAcquisitionProvenance(
               ctx,
+              ingestScope,
               namespace,
               await acquisitionBatchPromise,
               // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -1277,10 +1286,11 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                     return;
                   }
                   acquisitionBatchPromise ??= Promise.resolve(
-                    getAcquisitionBatch(connectorInstanceIdForBatch, runId) ?? null
+                    getAcquisitionBatch(ingestScope, connectorInstanceIdForBatch, runId) ?? null
                   );
                   await maybeRecordAcquisitionProvenance(
                     ctx,
+                    ingestScope,
                     namespace,
                     await acquisitionBatchPromise,
                     streamName,
@@ -1349,6 +1359,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       await maybeActivateDraftAfterIngest(ctx, storageNamespace, output.envelope.records_accepted);
       await maybeMarkAcquisitionBatchCommitted(
         ctx,
+        ingestScope,
         storageNamespace,
         {
           recordsAccepted: output.envelope.records_accepted,

@@ -17,6 +17,9 @@
 
 import { initDb } from "../server/db.ts";
 import { createRequestManualUploadArtifactStore } from "../server/request-store-factories.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const SYSTEM_TEST = systemScope("test sweep");
 
 async function main(): Promise<void> {
   const [dbPath, artifactId, currentEpoch, nowIso] = process.argv.slice(2);
@@ -25,7 +28,7 @@ async function main(): Promise<void> {
   }
   initDb(dbPath);
   const store = createRequestManualUploadArtifactStore();
-  const claimed = await store.claimForSweep(artifactId, currentEpoch, nowIso);
+  const claimed = await store.claimForSweep(SYSTEM_TEST, artifactId, currentEpoch, nowIso);
   process.stdout.write(`${JSON.stringify({ claimed })}\n`);
 }
 

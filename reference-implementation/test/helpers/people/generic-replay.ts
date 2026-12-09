@@ -1123,7 +1123,7 @@ async function seedPerson(
 	const packageToken = packageResult.token ?? "no-package-token";
 	ids.artifactId = `mua_people_${Label}`;
 	ids.uploadConnectionId = P.upload.connectionId;
-	await createRequestManualUploadArtifactStore().insert({
+	await createRequestManualUploadArtifactStore().insert(personScopeFromCheckedSubject(P.subject, "owner_session"), {
 		artifactId: ids.artifactId,
 		connectorId: P.upload.connectorId,
 		connectorInstanceId: P.upload.connectionId,

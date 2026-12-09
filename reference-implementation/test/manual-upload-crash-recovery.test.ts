@@ -31,6 +31,10 @@ import { fileURLToPath } from "node:url";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createRequestManualUploadArtifactStore } from "../server/request-store-factories.ts";
 import { reconcileAbandonedManualUploadArtifactsAtBoot } from "../server/routes/ref-manual-upload-draft-connection.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+
+const OWNER_LOCAL = personScopeFromCheckedSubject("owner_local", "owner_session");
+const SYSTEM_TEST = systemScope("test sweep");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLAIM_CHILD_ENTRYPOINT = join(__dirname, "manual-upload-claim-sweep-child.ts");
@@ -92,7 +96,7 @@ function seedInFlightArtifact(args: {
 
   insertConnectorRow(args.connectorId);
   const store = createRequestManualUploadArtifactStore();
-  store.insert({
+  store.insert(OWNER_LOCAL, {
     artifactId: args.artifactId,
     artifactSha256: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
     connectorId: args.connectorId,
@@ -109,9 +113,10 @@ function seedInFlightArtifact(args: {
 /** Runs the sweep as the CURRENT_EPOCH incarnation. */
 function sweepAsCurrentEpoch(): Promise<{ swept: number }> {
   return reconcileAbandonedManualUploadArtifactsAtBoot(
+    SYSTEM_TEST,
     {
       createRequestManualUploadArtifactStore,
-    } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[0],
+    } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[1],
     { ownerEpoch: CURRENT_EPOCH }
   );
 }
@@ -133,7 +138,7 @@ test(
     assert.equal(result.swept, 1, "expected exactly one orphaned artifact to be swept");
 
     const store = createRequestManualUploadArtifactStore();
-    const artifact = await store.get("mua_stuck_validating");
+    const artifact = await store.get(OWNER_LOCAL, "mua_stuck_validating");
     assert.ok(artifact, "expected the artifact row to still exist");
     assert.equal(artifact?.status, "failed", "stuck artifact must be terminalized to failed, not left validating");
     assert.equal((artifact?.error as { code?: string } | null)?.code, "manual_upload_interrupted");
@@ -162,7 +167,7 @@ test(
 
     assert.equal(result.swept, 1);
     const store = createRequestManualUploadArtifactStore();
-    const artifact = await store.get("mua_stuck_uploaded");
+    const artifact = await store.get(OWNER_LOCAL, "mua_stuck_uploaded");
     assert.equal(artifact?.status, "failed");
   })
 );
@@ -188,7 +193,7 @@ test(
 
     assert.equal(result.swept, 0, "an in-flight artifact owned by the current epoch must not be swept");
     const store = createRequestManualUploadArtifactStore();
-    const artifact = await store.get("mua_still_running");
+    const artifact = await store.get(OWNER_LOCAL, "mua_still_running");
     assert.equal(artifact?.status, "validating", "live artifact status must be untouched");
     assert.equal(artifact?.ownerEpoch, CURRENT_EPOCH, "its owner epoch must be untouched too");
     assert.ok(existsSync(stagingPath), "a live upload's staged file must NOT be deleted out from under it");
@@ -207,7 +212,7 @@ test(
     });
     const store = createRequestManualUploadArtifactStore();
     assert.equal(
-      (await store.get("mua_legacy_null_epoch"))?.ownerEpoch,
+      (await store.get(OWNER_LOCAL, "mua_legacy_null_epoch"))?.ownerEpoch,
       null,
       "baseline: the seeded legacy row really does have a NULL owner_epoch"
     );
@@ -215,7 +220,7 @@ test(
     const result = await sweepAsCurrentEpoch();
 
     assert.equal(result.swept, 1, "a NULL owner_epoch row is unowned, so it must be swept");
-    const artifact = await store.get("mua_legacy_null_epoch");
+    const artifact = await store.get(OWNER_LOCAL, "mua_legacy_null_epoch");
     assert.equal(artifact?.status, "failed");
     assert.equal((artifact?.error as { code?: string } | null)?.code, "manual_upload_interrupted");
     assert.ok(!existsSync(stagingPath), "its staged file must be cleaned up");
@@ -241,16 +246,17 @@ test(
     });
 
     const result = await reconcileAbandonedManualUploadArtifactsAtBoot(
+      SYSTEM_TEST,
       {
         createRequestManualUploadArtifactStore,
-      } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[0],
+      } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[1],
       { ownerEpoch: null }
     );
 
     assert.equal(result.swept, 2, "with no current epoch, both in-flight rows qualify");
     const store = createRequestManualUploadArtifactStore();
-    assert.equal((await store.get("mua_no_epoch_prior"))?.status, "failed");
-    assert.equal((await store.get("mua_no_epoch_null"))?.status, "failed");
+    assert.equal((await store.get(OWNER_LOCAL, "mua_no_epoch_prior"))?.status, "failed");
+    assert.equal((await store.get(OWNER_LOCAL, "mua_no_epoch_null"))?.status, "failed");
   })
 );
 
@@ -261,7 +267,7 @@ test(
     mkdirSync(stagingDir, { recursive: true });
     insertConnectorRow("crash-recovery-test");
     const store = createRequestManualUploadArtifactStore();
-    store.insert({
+    store.insert(OWNER_LOCAL, {
       artifactId: "mua_already_staged",
       artifactSha256: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
       connectorId: "crash-recovery-test",
@@ -278,7 +284,7 @@ test(
     const result = await sweepAsCurrentEpoch();
 
     assert.equal(result.swept, 0, "an already-terminal artifact must never be swept, whatever epoch owns it");
-    const artifact = await store.get("mua_already_staged");
+    const artifact = await store.get(OWNER_LOCAL, "mua_already_staged");
     assert.equal(artifact?.status, "staged");
   })
 );
@@ -347,7 +353,7 @@ test(
     // winner's stamp is indistinguishable from the loser's intended stamp,
     // so only a genuinely atomic compare-and-swap can separate them.
     const [parentClaimed, childClaimed] = await Promise.all([
-      Promise.resolve(store.claimForSweep("mua_concurrent_race", CURRENT_EPOCH, nowIso)),
+      Promise.resolve(store.claimForSweep(SYSTEM_TEST, "mua_concurrent_race", CURRENT_EPOCH, nowIso)),
       runClaimChild(dbPath, "mua_concurrent_race", CURRENT_EPOCH, nowIso),
     ]);
 
@@ -360,7 +366,7 @@ test(
 
     // The artifact must reflect a single, well-defined post-claim state --
     // not a torn write from two overlapping UPDATEs.
-    const artifact = await store.get("mua_concurrent_race");
+    const artifact = await store.get(OWNER_LOCAL, "mua_concurrent_race");
     assert.equal(artifact?.status, "validating", "the claim itself only re-stamps status to 'validating'/updated_at");
   })
 );
