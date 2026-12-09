@@ -40,7 +40,7 @@ export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[])
   const duplicates = new Map<string, ConnectionNameRow[]>();
   for (const row of rows) {
     // An archived entry has its own name (see `sourceConnectionDisplayName`): it never makes a live one need a caption.
-    if (isArchivedSource(row)) continue;
+    if (isArchivedRow(row)) continue;
     const name = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
     const key = JSON.stringify([row.connector_id, name.toLowerCase().replace(/\s+/gu, " ")]);
     const group = duplicates.get(key) ?? [];
@@ -66,7 +66,7 @@ export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<str
     id: row.connection_id,
     service: row.connector_id,
     serviceName: row.connector_display_name,
-    archived: isArchivedSource(row),
+    archived: isArchivedRow(row),
   })));
   for (const row of rows) {
     if (row.connection_account_label !== undefined) labels.set(row.connection_id, row.connection_account_label);
@@ -77,7 +77,7 @@ export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<str
 /** One display name for a service and the account label chosen for that connection. */
 export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel = row.connection_account_label): string {
   const service = connectionDisplayName(null, row.connector_display_name, row.connector_id);
-  if (isArchivedSource(row)) return removedSourceName(archivedEntryName(service, accountLabel ?? statedAccountOf(row)));
+  if (isArchivedRow(row)) return removedSourceName(archivedEntryName(service, accountLabel ?? statedAccountOf(row)));
   const saved = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
   return !accountLabel || saved === accountLabel || saved === `${service} - ${accountLabel}`
     ? saved
@@ -102,7 +102,7 @@ export function connectionPresentationNames(
       connectedAt: row.connection_added_at,
     };
     // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
-    if (isArchivedSource(row)) {
+    if (isArchivedRow(row)) {
       const account = input.account?.trim() || null;
       archived.set(row.connection_id, {
         line: removedSourceName(archivedEntryName(input.service, account)),
@@ -117,6 +117,10 @@ export function connectionPresentationNames(
   }
   return new Map([...[...grouped.values()].flatMap(group => group.map(row =>
     [row.id, sourcePresentationName(row, group, formatDate)] as const)), ...archived]);
+}
+
+function isArchivedRow(row: ConnectionNameRow): boolean {
+  return isArchivedSource({ source_visibility: row.source_visibility ?? null });
 }
 
 function statedAccountOf(row: ConnectionNameRow): string {
