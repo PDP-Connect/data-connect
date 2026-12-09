@@ -1,0 +1,105 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The sign-in apps page draws what the server's list route sends. The form used to read a field
+ * list under a name the route never sends, so any listed group threw while the page was drawn and
+ * the person saw "Server checks couldn't load." This test takes the group from the real GET route
+ * and draws the real form with it.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  type MountRefProviderAppConfigContext,
+  mountRefProviderAppConfigGet,
+  type ProviderIdentityGroupDescriptor,
+} from "../../../../../../../reference-implementation/server/routes/ref-provider-app-config.ts";
+import type { ProviderAppConfigListResponse } from "../../lib/ref-client.ts";
+import { GroupForm } from "./group-form.tsx";
+
+// The node:test transform uses the classic JSX runtime here (see identity-display.test.ts).
+(globalThis as { React?: typeof React }).React = React;
+
+const GROUP: ProviderIdentityGroupDescriptor = {
+  fields: [
+    { envAlias: null, label: "Client ID", logicalKey: "client_id", secret: false },
+    { envAlias: null, label: "Client secret", logicalKey: "client_secret", secret: true },
+  ],
+  identityGroup: "shared-fixture-app",
+  providerIdentityLabel: "Fixture account access",
+};
+
+type Handler = (req: { query?: Record<string, string> }, res: unknown) => Promise<unknown>;
+
+/** GET /_ref/provider-app-config (the list) with one group whose keys in `stored` are saved. */
+async function listFromRoute(stored: readonly string[]): Promise<ProviderAppConfigListResponse> {
+  const passThrough = (_req: unknown, _res: unknown, next?: unknown) => (typeof next === "function" ? next() : undefined);
+  const ctx: MountRefProviderAppConfigContext = {
+    createRequestProviderAppConfigStore: () => ({
+      listConfiguredKeys: () => Promise.resolve([...stored]),
+      setMany: () => Promise.resolve(),
+    }),
+    handleError: (_res, err) => {
+      throw err;
+    },
+    isEnvAliasSatisfied: () => false,
+    listProviderIdentityGroups: () => Promise.resolve([GROUP]),
+    pdppError: (_res, _status, _code, message) => {
+      throw new Error(message);
+    },
+    requireOwnerSession: passThrough,
+    requireServerAdmin: passThrough,
+    resolveProviderIdentityGroup: () => Promise.resolve(GROUP),
+  };
+  let handler: Handler | null = null;
+  const app = {
+    get(_path: string, ...handlers: unknown[]) {
+      handler = handlers.at(-1) as Handler;
+      return app;
+    },
+    post() {
+      return app;
+    },
+  };
+  mountRefProviderAppConfigGet(app, ctx);
+  assert.ok(handler, "the GET route was mounted");
+  let body: unknown;
+  const res = {
+    json(value: unknown) {
+      body = value;
+      return res;
+    },
+    status() {
+      return res;
+    },
+  };
+  await (handler as Handler)({ query: {} }, res);
+  return body as ProviderAppConfigListResponse;
+}
+
+function draw(list: ProviderAppConfigListResponse): string {
+  const [group] = list.groups;
+  assert.ok(group, "the route lists the group");
+  return renderToStaticMarkup(GroupForm({ action: () => undefined, group }));
+}
+
+test("a sign-in app the server lists draws its form with every field", async () => {
+  const html = draw(await listFromRoute([]));
+  assert.match(html, />Fixture account access</);
+  assert.match(html, />Client ID</);
+  assert.match(html, />Client secret</);
+  assert.match(html, /name="field_client_id"/);
+  assert.match(html, /name="field_client_secret"[^>]*type="password"|type="password"[^>]*name="field_client_secret"/);
+  assert.match(html, />Missing</);
+  assert.match(html, />Save</);
+});
+
+test("a saved sign-in app draws as configured, with Update", async () => {
+  const html = draw(await listFromRoute(["client_id", "client_secret"]));
+  assert.doesNotMatch(html, />Missing</);
+  assert.match(html, />Update</);
+  assert.match(html, /Leave blank to keep the current value/);
+});
