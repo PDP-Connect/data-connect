@@ -15,8 +15,9 @@ import { after, before, test } from "node:test";
 
 import { approveGrant, getPendingConsent, initiateGrant, parsePendingConsentRequestUri } from "../server/auth.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { rpc } from "./helpers/people/mcp-calls.ts";
 import { change, worldReads } from "./helpers/people/unowned-reads.ts";
-import { gmailManifest, OWNER_PASSWORD, type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
+import { gmailManifest, OWNER_PASSWORD, type PeopleWorld, type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 const BEFORE = { mark: "zqarchivedbefore", secret: "zqsecretarchived" };
 const LIVE = { mark: "zqlivesecond", secret: "zqsecretlive" };
@@ -37,6 +38,21 @@ async function messages(token: string): Promise<string> {
 	const response = await fetch(`${solo.rsUrl}/v1/streams/messages/records?limit=200`, { headers: { Authorization: `Bearer ${token}` } });
 	return `${response.status} ${await response.text()}`;
 }
+
+/** Whether the app's token gets `secret` back, on app /v1 (records, search) and on MCP (query_records, search). */
+async function appReads(token: string, mark: string, secret: string): Promise<Record<string, boolean>> {
+	const search = await fetch(`${solo.rsUrl}/v1/search?q=${mark}`, { headers: { Authorization: `Bearer ${token}` } });
+	const world = solo as unknown as PeopleWorld;
+	const texts: Record<string, string> = {
+		"/v1 records": await messages(token),
+		"/v1 search": `${search.status} ${await search.text()}`,
+		"MCP query_records": (await rpc(world, token, "tools/call", { arguments: { stream: "messages" }, name: "query_records" })).text,
+		"MCP search": (await rpc(world, token, "tools/call", { arguments: { q: mark }, name: "search" })).text,
+	};
+	return Object.fromEntries(Object.entries(texts).map(([read, text]) => [read, text.includes(secret)]));
+}
+
+const EVERY_READ = { "/v1 records": true, "/v1 search": true, "MCP query_records": true, "MCP search": true };
 
 /** An app approved now for every gmail data source the person has: no instance ids, so the server picks them. */
 async function approveForEveryGmailSource(): Promise<{ grant: Record<string, unknown>; token: string }> {
@@ -92,8 +108,11 @@ test("an app approved before a data source was removed reads its archived record
 	});
 	assert.equal(ingest.status, 200, await ingest.text());
 
-	// The data source is removed, then the before-invite check gives it back as an archived entry under its old id.
+	// The data source is removed (its row gone, its records kept, as older data left some), then the before-invite
+	// check gives it back as an archived entry under its old id. Bringing records back never gives an app more than it
+	// could read the moment before: the earlier app reads them on every path both before and after the check.
 	await change(`DELETE FROM connector_instances WHERE connector_instance_id = '${A.connectionId}'`);
+	assert.deepEqual(await appReads(A.app.accessToken, BEFORE.mark, BEFORE.secret), EVERY_READ, "before the check, the earlier app reads them");
 	const cookie = await signInAs(solo.asUrl, "", OWNER_PASSWORD);
 	const checked = await fetch(`${solo.asUrl}/owner/people/first-invite`, {
 		body: JSON.stringify({ signInName: "ada" }),
@@ -107,7 +126,7 @@ test("an app approved before a data source was removed reads its archived record
 	assert.equal(listed.find((row) => row.connection_id === A.connectionId)?.source_visibility, "archived");
 
 	// Approved before: its grant names the old id, so the server returns the archived records to it.
-	assert.match(await messages(A.app.accessToken), new RegExp(BEFORE.secret), "the earlier app reads the archived records");
+	assert.deepEqual(await appReads(A.app.accessToken, BEFORE.mark, BEFORE.secret), EVERY_READ, "after the check, the same");
 
 	// Approved after, for every gmail data source: the live one only.
 	const later = await approveForEveryGmailSource();
