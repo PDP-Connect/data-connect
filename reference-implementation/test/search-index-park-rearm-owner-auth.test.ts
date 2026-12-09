@@ -62,14 +62,14 @@ test("park and rearm routes reject an unauthenticated caller before mutation", a
       },
       parkSearchIndexDirtyScope: () => {
         mutations += 1;
-        return true;
+        return Promise.resolve(true);
       },
       pdppError: (res: TestResponse, statusCode: number, code: string) => {
         res.status(statusCode).json({ error: { code } });
       },
       rearmSearchIndexDirtyScope: () => {
         mutations += 1;
-        return true;
+        return Promise.resolve(true);
       },
       requireOwnerSession: auth.requireOwnerSession,
       resolveOwnerConnectorNamespace: () => ({

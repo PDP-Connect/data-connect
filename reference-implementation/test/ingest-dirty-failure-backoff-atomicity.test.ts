@@ -31,7 +31,11 @@ import {
   rearmSearchIndexDirtyScope,
   recordSearchIndexDirtyFailure,
 } from "../server/stores/search-index-dirty-store.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import Database from "./helpers/sqlite-driver.ts";
+
+// No connector_instances rows; person filter passes vacuously.
+const testScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
 
 const BACKOFF_SCHEDULE_SECONDS = [0, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 21_600, 86_400];
 
@@ -141,7 +145,7 @@ test("changed marks reset automatic backoff but preserve an explicit park", asyn
     };
     markSearchIndexDirtySqlite(parked, "2026-10-15T00:00:00.000Z");
     const parkRevision = rawRow(parked.connectorInstanceId, parked.stream).revision;
-    assert.equal(await parkSearchIndexDirtyScope(parked), true);
+    assert.equal(await parkSearchIndexDirtyScope(testScope, parked), true);
     markSearchIndexDirtySqlite(parked, "2026-10-15T00:01:00.000Z");
     const stillParked = rawRow(parked.connectorInstanceId, parked.stream);
     assert.equal(stillParked.operator_parked, 1);
@@ -156,7 +160,7 @@ test("changed marks reset automatic backoff but preserve an explicit park", asyn
       !(await listDirtySearchIndexScopes(10)).some((scope) => scope.connectorInstanceId === parked.connectorInstanceId),
       "an explicit park is excluded from automatic reconciliation"
     );
-    await rearmSearchIndexDirtyScope(parked);
+    await rearmSearchIndexDirtyScope(testScope, parked);
     const rearmed = rawRow(parked.connectorInstanceId, parked.stream);
     assert.equal(rearmed.operator_parked, 0);
     assert.equal(rearmed.attempts, 0);

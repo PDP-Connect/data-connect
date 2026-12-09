@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
   listDirtySearchIndexScopes,
@@ -21,6 +22,8 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
+// No connector_instances rows; person filter passes vacuously.
+const testScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
 
 if (POSTGRES_URL) {
   test("the dirty-scope list skips operator-parked scopes and lists them again once re-armed", async () => {
@@ -41,7 +44,7 @@ if (POSTGRES_URL) {
             await markSearchIndexDirtyPostgres(client, { ...kept, connectorId }, new Date().toISOString());
             await markSearchIndexDirtyPostgres(client, { ...parked, connectorId }, new Date().toISOString());
           });
-          assert.equal(await parkSearchIndexDirtyScope(parked), true);
+          assert.equal(await parkSearchIndexDirtyScope(testScope, parked), true);
 
           const listed = await listDirtySearchIndexScopes(10, { connectorId });
           assert.deepEqual(
@@ -49,7 +52,7 @@ if (POSTGRES_URL) {
             [kept.connectorInstanceId]
           );
 
-          assert.equal(await rearmSearchIndexDirtyScope(parked), true);
+          assert.equal(await rearmSearchIndexDirtyScope(testScope, parked), true);
           const relisted = await listDirtySearchIndexScopes(10, { connectorId });
           assert.deepEqual(relisted.map((scope) => scope.connectorInstanceId).sort(), [
             kept.connectorInstanceId,

@@ -243,13 +243,13 @@ export interface MountRefConnectorsContext {
   markConnectorSummaryEvidenceDirty?: (input: { connectorInstanceId: string; reason?: string }) => Promise<void> | void;
   now?: () => string;
   onScheduleMutation?: () => Promise<unknown> | unknown;
-  parkSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
+  parkSearchIndexDirtyScope?: (scope: PersonScope, key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   pdppError: PdppErrorFn;
   // Post-commit browser-profile purge for delete and revoke
   // (server/browser-profile-purge.ts). Never throws; its result is reported in
   // the response and the audit event.
   purgeBrowserProfile?: BrowserProfilePurger;
-  rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
+  rearmSearchIndexDirtyScope?: (scope: PersonScope, key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
   requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
@@ -1761,7 +1761,7 @@ export function mountRefConnectionSearchIndexControl(app: AppLike, ctx: MountRef
           const stream = decodeURIComponent(req.params.stream as string);
           const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
           const changed = mutate
-            ? await mutate({
+            ? await mutate(ownPersonScope(req), {
                 connectorInstanceId: namespace.connectorInstanceId,
                 stream,
               })

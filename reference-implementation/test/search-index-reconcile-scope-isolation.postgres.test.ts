@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import { startServer } from "../server/index.ts";
 import {
   bootstrapPostgresSchema,
@@ -44,6 +45,9 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const OPERATOR_MIGRATION_FAILURE = /forced operator classification migration failure/;
+// Instances in this test are created with the default owner ("owner_local"); the person
+// filter passes for any scope that names the same subject.
+const ownerScope = personScopeForConnectionOwner(systemScope("test"), "owner_local");
 const OPERATOR_OWNER_PASSWORD = "scope-isolation-owner-password";
 
 function cookiePair(response: Response, name: string): string | null {
@@ -296,7 +300,7 @@ if (POSTGRES_URL) {
     assert.equal(await clearSearchIndexDirty(key, initialRevision, new Date().toISOString()), false);
 
     const beforePark = Number(changed.rows[0]?.revision);
-    assert.equal(await parkSearchIndexDirtyScope(key), true);
+    assert.equal(await parkSearchIndexDirtyScope(ownerScope, key), true);
     const parkedRevision = await revisionOf(instance);
     assert.equal(parkedRevision, beforePark + 1);
     assert.equal(await recordSearchIndexDirtyFailure(key, beforePark, "pre-park failure"), false);
@@ -327,7 +331,7 @@ if (POSTGRES_URL) {
     const latestRevision = Number(parkedAfterIngest.rows[0]?.revision);
     assert.equal(await recordSearchIndexDirtyFailure(key, latestRevision, "parked failure"), false);
     assert.equal(await clearSearchIndexDirty(key, latestRevision, new Date().toISOString()), false);
-    assert.equal(await rearmSearchIndexDirtyScope(key), true);
+    assert.equal(await rearmSearchIndexDirtyScope(ownerScope, key), true);
     const rearmed = await postgresQuery<{
       attempts: number;
       dirty: number;
@@ -479,7 +483,7 @@ if (POSTGRES_URL) {
     const delaySeconds = (Date.parse(row.rows[0]?.next_attempt_at as string) - before) / 1000;
     assert.ok(delaySeconds > 3600, `attempt ${row.rows[0]?.attempts} backs off ${delaySeconds}s, expected > 3600s`);
 
-    await rearmSearchIndexDirtyScope(key);
+    await rearmSearchIndexDirtyScope(ownerScope, key);
     const rearmed = await postgresQuery<{
       next_attempt_at: string | null;
       attempts: number;

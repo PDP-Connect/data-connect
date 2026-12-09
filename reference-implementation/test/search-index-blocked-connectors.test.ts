@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeForConnectionOwner, systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   listSearchIndexBacklog,
@@ -29,6 +30,8 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const MARKED_AT = "2026-11-29T10:00:00.000Z";
+// No connector_instances rows; person filter passes vacuously.
+const testScope = personScopeForConnectionOwner(systemScope("test"), "owner:test");
 
 async function assertBlockedConnectors(mark: (connector: string, instance: string) => Promise<void>): Promise<void> {
   await mark("healthy", "cin_healthy");
@@ -39,7 +42,7 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
     await recordSearchIndexDirtyFailure({ connectorInstanceId: "cin_failing", stream: "items" }, 1, "boom");
   }
   await mark("parked", "cin_parked");
-  await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_parked", stream: "items" });
+  await parkSearchIndexDirtyScope(testScope, { connectorInstanceId: "cin_parked", stream: "items" });
 
   // One connector, four groups: a waiting one, two failing (the one retried
   // later, with the longer backoff, supplies the reason), and a parked one
@@ -57,7 +60,7 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
   await fail("cin_multi_a", SEARCH_INDEX_BLOCKED_AFTER_FAILURES, "reason A");
   await fail("cin_multi_b", SEARCH_INDEX_BLOCKED_AFTER_FAILURES + 1, "reason B");
   await recordSearchIndexDirtyEvidence({ connectorInstanceId: "cin_multi_parked", stream: "items" }, "evidence only");
-  await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_multi_parked", stream: "items" });
+  await parkSearchIndexDirtyScope(testScope, { connectorInstanceId: "cin_multi_parked", stream: "items" });
 
   // Two connectors where the alphabetically first failed earlier (fewer failures, shorter backoff):
   // its retry time must be older, so the aggregate reason can come from the other one.
