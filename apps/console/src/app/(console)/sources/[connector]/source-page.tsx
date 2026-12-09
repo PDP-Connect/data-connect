@@ -873,6 +873,7 @@ export function ConnectorPageView({
     hasLocalDeviceProgress: Boolean(overview.localDeviceProgress),
     manualStart: source.manual_start,
     now: new Date(now),
+    displayName: serviceName,
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
@@ -1124,7 +1125,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
     coverageHorizons, latestKnownGaps, streams, collectionFactsByStream, collectionOwnerActionByStream,
     connectorNotInstalled, coverageAsOf, providerOrigin, scheduleError, sourceInstancesError,
     configRevisions, configuration, displayName } = model;
-  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start, now: new Date(now) });
+  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start, now: new Date(now), displayName });
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
@@ -1222,6 +1223,11 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 message={dangerMessage ? "Done." : undefined}
                 pendingHorizons={coverageHorizons}
               />
+              {primaryAction.kind === "reinstall_needed" && !installPromptShown ? (
+                <Section title="Sync options">
+                  <p className="mb-2 text-sm text-muted-foreground" data-testid="reinstall-detail">{primaryAction.detail}</p>
+                </Section>
+              ) : null}
               {primaryAction.kind === "cooldown_wait" ? (
                 <Section title="Sync options">
                   <p className="mb-2 text-sm text-muted-foreground" data-testid="cooldown-detail">{primaryAction.detail}</p>
