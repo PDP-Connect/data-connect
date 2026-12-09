@@ -150,6 +150,22 @@ test("a failed read keeps the sentence, says so, and can be tried again", async 
 
 const linkedWithPassword = { ...linked, hasPassword: true }
 
+test("a failed read in the new-password way says so and can be tried again, as the first-password way does", async () => {
+  let calls = 0
+  await withSetting(
+    () => {
+      calls += 1
+      return calls === 1 ? new Response("down", { status: 503 }) : Response.json(linkedWithPassword)
+    },
+    { mode: "replace", signInName: "maya" },
+    async (root) => {
+      assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t check the sign-in service/u)
+      await act(async () => button(root, "Try again")?.click())
+      assert.ok(button(root, "Set a new password"), "after the retry, the way is offered")
+    },
+  )
+})
+
 test("someone who forgot their password can set a new one through the linked service, without the old one", async () => {
   await withSetting(linkedWithPassword, { mode: "replace", signInName: "maya" }, async (root, dom) => {
     assert.match(root.textContent ?? "", /Forgot your password\? Set a new one with Pocket ID\./u)

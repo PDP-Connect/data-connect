@@ -369,6 +369,8 @@ function renderLoginPage({
     : "";
   const providerFailure =
     error === "provider_person_unavailable" || error === "provider_login_incomplete";
+  // The Forgot password page decides which ways back in can work; this line only leads there.
+  const severalForgotLine = `${FORGOT_PASSWORD_WORDS.title} <a href="/owner/recover">${FORGOT_PASSWORD_WORDS.seeWaysBackIn}</a>. ${FORGOT_PASSWORD_WORDS.needInvite}`;
   const form = `<form class="hosted-ui-surface" method="POST" action="/owner/login" data-surface="human" aria-label="Sign in to DataConnect">
   ${renderCsrfHiddenField(csrfToken)}
   <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
@@ -393,7 +395,7 @@ function renderLoginPage({
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
   </div>
-  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. Need an invite? Ask the person who manages this DataConnect.</p>` : ""}
+  ${askSignInName ? `<p class="pdpp-body">${severalForgotLine}</p>` : ""}
 </form>`;
 
   // With a sign-in service on, the page leads with it. The password form shows
@@ -415,7 +417,7 @@ function renderLoginPage({
     !providerSignInLabel && passwordRequested && providerLinkBack
       ? `<p class="pdpp-body"><a href="${hostedEscape(`/owner/login${safeReturnTo ? `?return_to=${encodeURIComponent(safeReturnTo)}` : ""}`)}">Use your sign-in service instead</a></p>`
       : "",
-    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. Need an invite? Ask the person who manages this DataConnect.</p></details>`,
+    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">${severalForgotLine}</p></details>`,
   ].join("\n");
 
   return renderHostedDocument({

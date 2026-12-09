@@ -82,8 +82,7 @@ export function ProviderPasswordSetting({
   }
   if (load === null || load === "none") return lead
   if (load === "unreadable") {
-    // Someone who forgot their password still has Change password above; only the way that needs the service is missing.
-    if (replace) return null
+    // The same unknown state in both modes: say the check failed and let them try again, rather than drop the way.
     return (
       <div className="rr-g-stack">
         {lead}
