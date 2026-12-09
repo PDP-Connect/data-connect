@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
@@ -369,9 +368,3 @@ for (const [name, body] of [
     );
   });
 }
-
-test("the admin roster sends an absent total as unknown, not zero", () => {
-  const route = readFileSync(new URL("../server/owner-people-routes.ts", import.meta.url), "utf8");
-  assert.match(route, /get\("\/owner\/people", requireAdmin,/u);
-  assert.match(route, /storageBytes: totals\.get\(person\.subjectId\) \?\? null/u);
-});

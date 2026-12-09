@@ -12,7 +12,7 @@ import { getAsInternalUrl, withOwnerSessionCookie } from "../../lib/owner-token.
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
-import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
+import { firstInviteState, PEOPLE_PATH, peopleRoster, peopleStorage, STORAGE_PATH } from "./people-model.ts";
 
 export async function requestPeople(path: string, body?: object): Promise<Response> {
   try {
@@ -65,6 +65,26 @@ export async function loadPeople() {
     roster: { ...roster.data, now: Math.floor(Date.now() / 1000) },
     firstInvite: firstInvite.data,
   };
+}
+
+/** The admin's Storage page. Anyone else gets "Page not found", as on People. */
+export async function loadStorage() {
+  await requireDashboardAccess(STORAGE_PATH);
+  const list = await requestPeople("/owner/people?view=management");
+  if (list.status === 401) {
+    await redirectToOwnerLogin(STORAGE_PATH);
+  }
+  if (list.status === 404) {
+    notFound();
+  }
+  if (!list.ok) {
+    return null;
+  }
+  const storage = await list
+    .json()
+    .then((body: unknown) => peopleStorage.safeParse(body))
+    .catch(() => null);
+  return storage?.success ? storage.data : null;
 }
 
 // On a desktop, the listener can be loopback-only even after a separate

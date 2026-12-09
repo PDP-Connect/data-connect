@@ -68,6 +68,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         {ownerSessions.isAdmin ? (
           <RowGroup label="Server">
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
+            <Row href="/settings/storage" name="Storage" second="Space used by each person" />
           </RowGroup>
         ) : null}
         <RowGroup label="More">

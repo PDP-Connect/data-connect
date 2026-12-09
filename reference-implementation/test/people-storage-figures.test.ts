@@ -1,0 +1,150 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The space figures People and Storage show, on two people sharing one server (SQLite, or PostgreSQL
+// when the runner names one). The admin gets each person's total and the server's total, nothing
+// finer; a member gets neither. Per-source sizes stay each person's own (people-access-replay.test.ts).
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { applyRetainedSizeBlobDelta, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
+import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import type { PeopleWorld } from "./helpers/people/world.ts";
+import { startPeopleWorld } from "./helpers/people/world.ts";
+
+// The member test runs first: pausing B (below) ends B's sessions.
+let world: PeopleWorld;
+const people = createPeopleStore();
+
+before(async () => {
+  world = await startPeopleWorld();
+});
+after(async () => {
+  await world?.close();
+});
+
+interface Listed {
+  name: string;
+  state: string;
+  storageBytes: number | null;
+}
+interface Listing {
+  people: Listed[];
+  serverStorageBytes?: number | null;
+}
+
+function get(route: string, cookie: string) {
+  return fetch(new URL(route, world.asUrl), {
+    redirect: "manual",
+    headers: { Accept: "application/json", Cookie: cookie },
+  });
+}
+async function listing(cookie: string, view = ""): Promise<{ raw: string; body: Listing }> {
+  const response = await get(`/owner/people${view}`, cookie);
+  assert.equal(response.status, 200);
+  const raw = await response.text();
+  return { raw, body: JSON.parse(raw) as Listing };
+}
+const FIGURE_FIELDS = /storageBytes|serverStorageBytes/u;
+const bytesOf = (body: Listing, name: string) => body.people.find((entry) => entry.name === name)?.storageBytes;
+
+test("a member gets no one's total and no server total", async () => {
+  const { A, B } = world.people;
+  const unknown = await get("/owner/people-no-such-route", B.sessionCookie);
+  const unknownText = await unknown.text();
+  const views = ["", "?view=management"];
+  const denied = await Promise.all(
+    views.map(async (view) => {
+      const response = await get(`/owner/people${view}`, B.sessionCookie);
+      return { view, status: response.status, text: await response.text() };
+    })
+  );
+  for (const { view, status, text } of denied) {
+    assert.equal(status, unknown.status, view);
+    assert.equal(text.replace(`/owner/people${view}`, "/owner/people-no-such-route"), unknownText, view);
+    assert.doesNotMatch(text, FIGURE_FIELDS);
+  }
+  // The admin still gets the figures, so the refusal above is about who asks.
+  assert.ok("serverStorageBytes" in (await listing(A.sessionCookie)).body);
+});
+
+test("an admin gets each person's total and the server's total, and nothing finer", async () => {
+  const { A, B } = world.people;
+  const [a, b] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.ok(a && b);
+  // A third person who has not connected anything yet.
+  const invite = await createPeopleInvite(A.subject, "Cam Empty");
+  assert.ok(invite);
+  const joined = await redeemPeopleInvite({
+    token: invite.token,
+    name: "Cam Empty",
+    signInName: "cam-empty",
+    verifier: await createOwnerPasswordVerifier("people storage figures password"),
+    recoveryCodeHash: "synthetic-recovery-hash",
+  });
+  assert.equal(joined.kind, "joined");
+
+  // Never measured: no size and no server total, not 0. A person with no data source stores nothing: 0.
+  const cold = (await listing(A.sessionCookie)).body;
+  assert.equal(bytesOf(cold, a.name), null);
+  assert.equal(bytesOf(cold, b.name), null);
+  assert.equal(bytesOf(cold, "Cam Empty"), 0, "nothing to measure is a known 0, not never measured");
+  assert.equal(cold.serverStorageBytes, null, "no server total while anyone's size was never measured");
+
+  await rebuildRetainedSize();
+  const { raw, body } = await listing(A.sessionCookie);
+  assert.deepEqual(Object.keys(body).sort(), ["invites", "people", "serverStorageBytes"]);
+  const aBytes = bytesOf(body, a.name);
+  const bBytes = bytesOf(body, b.name);
+  assert.ok(typeof aBytes === "number" && aBytes > 0);
+  assert.ok(typeof bBytes === "number" && bBytes > 0);
+  assert.equal(bytesOf(body, "Cam Empty"), 0);
+  assert.equal(body.serverStorageBytes, aBytes + bBytes, "the server total is every person's total added");
+  for (const person of [A, B]) {
+    for (const marker of [person.connectionId, person.connectorId, person.recordKey, "attachments"]) {
+      assert.ok(!raw.includes(marker), `no per-source detail: ${marker}`);
+    }
+  }
+
+  // The People list (management view) and Storage (plain view) read the same figures.
+  const managed = (await listing(A.sessionCookie, "?view=management")).body;
+  assert.equal(managed.serverStorageBytes, body.serverStorageBytes);
+  for (const entry of body.people) {
+    assert.equal(bytesOf(managed, entry.name), entry.storageBytes, entry.name);
+  }
+
+  // A recount pending after B stores more: both figures stay at the last full measurement.
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 731,
+    connectorId: B.connectorId,
+    connectorInstanceId: B.connectionId,
+    stream: "attachments",
+  });
+  const pending = (await listing(A.sessionCookie)).body;
+  assert.equal(bytesOf(pending, b.name), bBytes);
+  assert.equal(pending.serverStorageBytes, body.serverStorageBytes);
+
+  // A paused person's data is still stored: their figure and the total stay.
+  const pause = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
+    method: "POST",
+    redirect: "manual",
+    headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: A.sessionCookie },
+    body: JSON.stringify({ action: "pause" }),
+  });
+  assert.equal(pause.status, 204);
+  try {
+    const paused = (await listing(A.sessionCookie)).body;
+    assert.equal(paused.people.find((entry) => entry.name === b.name)?.state, "paused");
+    assert.equal(bytesOf(paused, b.name), bBytes);
+    assert.equal(paused.serverStorageBytes, body.serverStorageBytes);
+  } finally {
+    const restore = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
+      method: "POST",
+      redirect: "manual",
+      headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: A.sessionCookie },
+      body: JSON.stringify({ action: "restore" }),
+    });
+    assert.equal(restore.status, 204);
+  }
+});

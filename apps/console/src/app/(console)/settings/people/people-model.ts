@@ -4,6 +4,7 @@
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
+export const STORAGE_PATH = "/settings/storage";
 
 const person = z.object({
   id: z.string().min(1),
@@ -30,6 +31,14 @@ export const peopleRoster = z.object({
 });
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
+
+/** Storage reads the admin's People list: the server's total and each person's, nothing finer. */
+export const peopleStorage = z.object({
+  serverStorageBytes: z.number().nonnegative().nullable(),
+  people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
+});
+
+export type PeopleStorageModel = z.infer<typeof peopleStorage>;
 
 export type PeopleChange = "make-admin" | "remove-admin" | "pause" | "remove" | "restore";
 export type PeopleActionResult = { ok: true } | { ok: false; message: string };

@@ -77,8 +77,8 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   });
   assert.equal(bearer.status, 401);
   // A person with no full measurement has no size to show (null), never a made-up 0; a recount supplies it.
-  const unmeasured = (await (await request(path, A.sessionCookie)).json()) as { people: { storageBytes: number | null }[] };
-  assert.ok(unmeasured.people.every((entry) => entry.storageBytes === null), "no size before a full measurement");
+  const unmeasured = (await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] };
+  assert.ok(unmeasured.people.every((entry) => entry.storageBytes === (entry.name === "Provider guest" ? 0 : null)), "no size before a full measurement; nothing connected is 0");
   await rebuildRetainedSize();
   const response = await request(path, A.sessionCookie);
   assert.equal(response.status, 200);

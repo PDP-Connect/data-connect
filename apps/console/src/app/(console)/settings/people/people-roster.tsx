@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Menu } from "@base-ui/react/menu";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -18,6 +17,7 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { spaceUsedWords } from "../space-used-words.ts";
 import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
@@ -43,6 +43,11 @@ function initials(name: string) {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("");
+}
+
+/** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
+function signInLine(person: PeopleRosterModel["people"][number]) {
+  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
 }
 
 function expiryLabel(expiresAt: number, now: number) {
@@ -194,14 +199,12 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  <p className={styles.signInName}>{[...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ") || "—"}</p>
+                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
                 </div>
               </div>
               <div className={styles.signInDetails}>
                 <p className={styles.method}>{person.signInMethod}</p>
-                <p className={styles.space}>
-                  {person.storageBytes === null ? "Calculating" : formatStorageBytes(person.storageBytes)}
-                </p>
+                <p className={styles.space}>{spaceUsedWords(person.storageBytes)}</p>
               </div>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />

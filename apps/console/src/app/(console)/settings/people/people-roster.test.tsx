@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import { personStoredBytes } from "pdpp-reference-implementation/people-storage";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PeopleRosterModel } from "./people-model.ts";
 
@@ -78,4 +79,35 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.ok(document.body.textContent?.includes("512 B"));
   assert.ok(document.body.textContent?.includes("Bring back"));
   assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
+});
+
+test("a size never worked out says so in words, and no line is a dash", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  // The server's own rule: one person's data sources were never all measured, the other has none.
+  const totals = new Map<string, number | null>([["subject-measuring", null]]);
+  const person = { current: false, canRestore: false, signInContact: null, signInMethod: "Password", role: "person", state: "active" } as const;
+  const roster: PeopleRosterModel = {
+    now: 1_000_000,
+    people: [
+      { ...person, id: "measuring", name: "Maya Rivera", signInName: "maya", storageBytes: personStoredBytes(totals, "subject-measuring") },
+      { ...person, id: "empty", name: "Jo Rivera", signInName: null, state: "paused", storageBytes: personStoredBytes(totals, "subject-empty") },
+    ],
+    invites: [],
+  };
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={null}
+        roster={roster}
+      />
+    )
+  ).window;
+  const rows = [...document.querySelectorAll("li")].map((item) => item.textContent ?? "");
+  assert.ok(rows[0]?.includes("Working out the size"), rows[0]);
+  assert.ok(rows[1]?.includes("0 B"), "a person with nothing connected stores nothing");
+  const text = document.body.textContent ?? "";
+  assert.ok(!text.includes("—"), "no dash anywhere");
+  assert.ok(!text.includes("Calculating"));
 });
