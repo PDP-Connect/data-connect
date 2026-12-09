@@ -31,7 +31,7 @@ import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { serverMayBeReachableFromOutside, startServer } from "../server/index.ts";
 import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
-import { unhostedRouteMayRemain } from "../server/reachability/host.ts";
+import { type StartedReachability, unhostedRouteMayRemain } from "../server/reachability/host.ts";
 import { OPERATIONS_FOLDER, ReachabilityOperations } from "../server/reachability/operations.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
 import { HOME_RECORD, REACHABILITY_HOME_ENV } from "../server/reachability/socket-home.ts";
@@ -476,10 +476,12 @@ test("with no host selected, only data on which remote access was never set up r
       assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
     })
   );
-  await t.test("the desktop row was asked for but not selected", () =>
+  await t.test("a desktop launch that was not selected is judged by the same data", () =>
     withDataFolder({}, async (dataDir) => {
       const env = { PDPP_MANAGED_DESKTOP_HOST: "1" };
-      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true);
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), false, "fresh data");
+      writeFileSync(join(dataDir, HOME_RECORD), "{}");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true, "data with a desktop home record");
     })
   );
   await t.test("the owner chose a remote access home", () =>
@@ -517,8 +519,27 @@ test("with no owner password and no host selected, the server refuses this devic
       await withServer({}, ({ asPort }) => refused(asPort));
     })
   );
-  await t.test("the desktop row was asked for, but its supervisor evidence does not match", () =>
-    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, () => withServer({}, ({ asPort }) => refused(asPort)))
+  await t.test("a desktop launch whose supervisor evidence does not match, on data with an earlier route start", () =>
+    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, async (dataDir) => {
+      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      await withServer({}, ({ asPort }) => refused(asPort));
+    })
+  );
+  await t.test("a desktop launch whose supervisor evidence does not match, on data where remote access was never set up", () =>
+    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, () =>
+      withServer({}, async ({ asPort }) => {
+        const answer = await timeline(asPort, `127.0.0.1:${asPort}`);
+        assert.equal(answer.status, 200, answer.body.slice(0, 200));
+      })
+    )
+  );
+  await t.test("a caller injects a context with no service and no reason, and an earlier run journaled a route start", () =>
+    withDataFolder({}, async (dataDir) => {
+      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      // The type refuses this shape (a context with no service must say why); a caller outside the checker may not.
+      const reachability = { service: null, usage: () => ({ kind: "attached" }) } as unknown as StartedReachability;
+      await withServer({ reachability }, ({ asPort }) => refused(asPort));
+    })
   );
 });
 

@@ -8,11 +8,11 @@ import { ownerPasswordOwnerSet } from "../owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../remote-access-config.ts";
 import { createRemoteAccessConfigStore } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
-import type { OwnerReachabilityContext } from "../routes/owner-reachability.ts";
 import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
 import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
+import type { StartedReachability } from "./host.ts";
 import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
@@ -129,7 +129,7 @@ export async function startDesktopReachability(input: {
   passwordConfigured: boolean;
   /** Test seam; when omitted the service keeps its production recovery policy. */
   recoveryRetry?: Partial<RecoveryRetry>;
-}): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> | undefined> {
+}): Promise<StartedReachability | undefined> {
   const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
   const dataDir = await realpath(input.dataDir);

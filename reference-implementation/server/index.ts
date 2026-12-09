@@ -10028,8 +10028,10 @@ async function startServerOwned(
   const remoteAccessPosture = remoteAccessPostureOnReader(runtimeDataDir);
   // Read before any host starts, as an earlier run left the data. It counts only if no host is selected:
   // nothing here can then list or close a route that run opened.
+  // An injected context without a service is read the same way: its type requires a reason, but a caller
+  // outside the type checker may still pass neither.
   const unhostedRouteMayRemainAtStart =
-    !opts.reachability && unhostedRouteMayRemain({ dataDir: runtimeDataDir, env: process.env });
+    !opts.reachability?.service && unhostedRouteMayRemain({ dataDir: runtimeDataDir, env: process.env });
   await remoteAccessPosture.ready;
   const reachableFromOutside =
     opts.reachableFromOutside ??

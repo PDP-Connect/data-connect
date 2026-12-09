@@ -16,11 +16,17 @@ import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
-/** What the process that hosts remote access injects into the server. */
-export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> & {
+/**
+ * What the process that hosts remote access injects into the server. It has a service, or says why it has none:
+ * a context with neither would leave the server unable to tell whether an earlier route is still live.
+ */
+export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "statePaths" | "usage"> & {
   /** Answers the service challenge on the resource-server listener. Absent where another process answers it. */
   serviceVerifier?: (req: unknown, res: unknown) => boolean;
-};
+} & (
+    | { service: NonNullable<OwnerReachabilityContext["service"]>; unavailable?: undefined }
+    | { service: null; unavailable: NonNullable<OwnerReachabilityContext["unavailable"]> }
+  );
 
 type Row = {
   capabilities: Record<
@@ -99,13 +105,12 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
 /**
  * With no host selected for this process, whether a route an earlier run opened may still deliver requests
  * here. No host can list or close such a route, so it is ruled out only when the data shows that remote access
- * was never set up for it: no desktop row asked for, no chosen home, no host folder or home record, and an
- * empty operation journal (every route start is journaled before it reaches the library). Anything else,
+ * was never set up for it: no chosen home, no host folder or home record, and an empty operation journal. Every
+ * route start is journaled in this folder before it reaches the library, whichever row started it, so a desktop
+ * launch whose supervisor evidence did not select the desktop row is judged by the same data. Anything else,
  * including a folder that cannot be read, keeps the route possible. Synchronous: start-up reads it in one step.
  */
 export function unhostedRouteMayRemain(input: { dataDir: string; env: NodeJS.ProcessEnv }): boolean {
-  // The desktop row was asked for but its supervisor evidence did not select it.
-  if (input.env.PDPP_MANAGED_DESKTOP_HOST === "1") return true;
   if (input.env[REACHABILITY_HOME_ENV]?.trim()) return true;
   const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
   for (const name of ["reachability", "reachability-home", HOME_RECORD]) {
