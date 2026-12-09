@@ -26,7 +26,7 @@ import { hostCapability, routePresentation } from "./presentation.ts";
 type EmbeddingApi = ReturnType<typeof import("@tnunamak/gozar").createGozar>;
 type RuntimeConsentReview = Awaited<ReturnType<typeof import("@tnunamak/gozar").reviewRouteConsent>>;
 
-import { ReachabilityError, requireRouteApproval, requireSetupApproval } from "./approvals.ts";
+import { hasOperationalScope, ReachabilityError, requireRouteApproval, requireSetupApproval } from "./approvals.ts";
 import { ConfigurationDraftSession } from "./drafts.ts";
 import { handleKey, type OperationRecord, type ReachabilityOperations, sameHandle } from "./operations.ts";
 
@@ -1426,7 +1426,7 @@ export class ReachabilityService {
   async approveRuntime(id: string, generation: number, digest: string): Promise<Route> {
     const route = this.route(id, generation);
     const review = this.runtimeReviews.get(id);
-    if (!review || review.consentFactsDigest !== digest) {
+    if (!review || !hasOperationalScope(review.scope) || review.consentFactsDigest !== digest) {
       throw new ReachabilityError("consent_changed");
     }
     this.runtimeReviews.delete(id);

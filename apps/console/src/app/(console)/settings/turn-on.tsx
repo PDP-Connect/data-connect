@@ -9,7 +9,7 @@ import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
 import { TechnicalDisclosure } from "../components/page-kinds.tsx";
-import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
+import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, setupOperationalDetails, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain, withoutVendorName } from "./plain-text.ts";
 import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, stepWords, TRAFFIC_READERS_LABEL, type WayWords } from "./way-words.ts";
@@ -141,6 +141,12 @@ export function TurnOnCard({
       {complete ? (
         <>
           {compact && words ? <p className="pdpp-caption">For {plain(words.title)}:</p> : null}
+          {steps.map((step) => {
+            const operational = setupOperationalDetails(step.consent?.disclosures);
+            return Object.keys(operational).length
+              ? <ConsentDisclosures key={step.id} value={operational} providerId={candidate.providerId} operational />
+              : null;
+          })}
           <ul className="grid gap-2">
             {shownLines.map((line) => (
               <FactLineItem key={line.text} line={line} />

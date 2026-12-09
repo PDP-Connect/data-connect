@@ -365,9 +365,13 @@ test("once a way is on, its route says whether the address has a port; without t
   const undecided = projectRouteFixture({ portInAddress: null, portNote: note });
   assert.deepEqual(undecided.properties, { address: { portInAddress: null, portNote: note } });
   assert.equal(routePortNote(undecided), undefined, "not known");
-  const partial = projectRouteFixture({ portInAddress: false });
-  assert.deepEqual(partial.properties, { address: { portInAddress: false } });
-  const absent = projectRouteFixture();
-  assert.equal(Object.hasOwn(absent, "properties"), false);
-  assert.equal(routePortNote(absent), undefined, "facts absent");
+  // In 0.5.12 both fields are required on the library address; no note is explicit null.
+  const noPort = projectRouteFixture({ portInAddress: false });
+  assert.deepEqual(noPort.properties, { address: { portInAddress: false, portNote: null } });
+  assert.equal(routePortNote(noPort), null);
+  const unknown = projectRouteFixture();
+  assert.deepEqual(unknown.properties, { address: { portInAddress: null, portNote: null } });
+  assert.equal(routePortNote(unknown), undefined, "the way has not determined whether the address has a port");
+  const { properties: _properties, ...legacy } = unknown;
+  assert.equal(routePortNote(legacy), undefined, "no facts on an older server response");
 });

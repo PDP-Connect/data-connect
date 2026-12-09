@@ -6,52 +6,21 @@ import type {
   Fact,
   Observation,
   Configuration as ProviderConfiguration,
-  ProviderInventory,
   RouteView as Route,
   SetupOperation,
   Candidate as RouteCandidate,
   Action as SetupAction,
 } from "@tnunamak/gozar";
+import { hasOperationalScope } from "./approvals.ts";
 
 type RuntimeConsentReview = Awaited<ReturnType<typeof import("@tnunamak/gozar").reviewRouteConsent>>;
 type ProviderList = Awaited<ReturnType<typeof import("@tnunamak/gozar").listProviders>>;
+type ApprovedSetupAction = Extract<ConsentDisclosures, { action: unknown }>["action"];
+type SetupPersonCopy = NonNullable<SetupAction["person"]>;
 
-// gozar#118 adds these facts. The installed version can still omit them.
-type AddressAndAccountFacts = {
-  inventory: {
-    accountFree?: Observation<boolean>;
-    portInAddress?: Observation<boolean>;
-    portNote?: string | null;
-  };
-  address: {
-    portInAddress?: boolean | null;
-    portNote?: string | null;
-  };
-};
-type OptionalWayFacts = "addressStability" | "displayName" | "needsAccount";
-/**
- * The words the relay library writes for a person, per way and per setup step, as its next release
- * declares them. They are optional here until the app depends on that release: a row without them
- * is sent without them, and the page then lists nothing for that way rather than guessing.
- */
-type PersonWordFacts = {
-  inventory: {
-    person?: {
-      title: Observation<string>;
-      line: Observation<string>;
-      sentenceName: Observation<string>;
-      reader: Observation<string>;
-    };
-    offered?: Observation<boolean>;
-  };
-  step: { person?: { title: string; obtainHelp: string | null; fieldLabel: string | null } };
-};
-type InventoryProvider = Omit<ProviderInventory, OptionalWayFacts> &
-  Partial<Pick<ProviderInventory, OptionalWayFacts>> & AddressAndAccountFacts["inventory"] & PersonWordFacts["inventory"];
-
-/** A setup step's or input's own words for a person, copied field by field; absent when the library sent none. */
-function stepPerson<T extends object>(item: T) {
-  const person = (item as T & PersonWordFacts["step"]).person;
+/** A setup step's or input's own words for a person, copied outside the approval. */
+function stepPerson(item: { person?: SetupPersonCopy }) {
+  const person = item.person;
   return person ? { person: { title: person.title, obtainHelp: person.obtainHelp, fieldLabel: person.fieldLabel } } : {};
 }
 
@@ -60,7 +29,7 @@ function consentValue(value: ConsentDisclosures): unknown {
     return null;
   }
   if ("action" in value) {
-    return { action: projectAction(value.action) };
+    return { action: projectApprovedSetupAction(value.action) };
   }
   if (!(value.traffic && value.address && value.cost && value.protocols && value.disclosure)) {
     return null;
@@ -125,9 +94,8 @@ function projectObtainSource(value: string | null | undefined) {
     : { hasRejectedObtainUrl: true };
 }
 
-export function projectAction(action: SetupAction) {
-  const snapshot = action.consent;
-  const scope = snapshot?.scope;
+// These are typed library disclosures, not private configuration or stored inputs.
+function projectSetupAuthority(action: SetupAction | ApprovedSetupAction) {
   return {
     artifact: action.artifact
       ? {
@@ -137,8 +105,69 @@ export function projectAction(action: SetupAction) {
           url: action.artifact.url,
         }
       : undefined,
+    command: action.command,
+    connect: action.connect ? {
+      host: action.connect.host, port: action.connect.port, transport: action.connect.transport,
+      hostKeyTrust: action.connect.hostKeyTrust, identity: action.connect.identity,
+    } : undefined,
+    digest: action.digest,
+    disclosure: disclosure(action.disclosure),
+    effects: action.effects
+      ? {
+          networkOrigins: action.effects.networkOrigins,
+          requiresPrivilege: action.effects.requiresPrivilege,
+          restartRequired: action.effects.restartRequired,
+          writes: action.effects.writes,
+        }
+      : undefined,
+    href: action.step?.browser ? undefined : action.href,
+    id: action.id,
+    inputId: action.inputId,
+    kind: action.kind,
+    listen: action.listen ? {
+      protocol: action.listen.protocol, transport: action.listen.transport,
+      address: action.listen.address, port: action.listen.port,
+    } : undefined,
+    record: action.record,
+    required: action.required,
+    requires: action.requires,
+    subject: action.subject,
+    uses: action.uses ? {
+      permissions: action.uses.permissions, actions: action.uses.actions,
+      requests: action.uses.requests?.map(({ method, url }) => ({ method, url })),
+    } : undefined,
+    valueFormat: action.valueFormat,
+    valueRange: action.valueRange ? { min: action.valueRange.min, max: action.valueRange.max } : undefined,
+  };
+}
+
+function projectSetupStep(step: NonNullable<ApprovedSetupAction["step"]>) {
+  return {
+    actor: step.actor,
+    permission: { id: step.permission.id },
+    verification: step.verification,
+    purpose: step.purpose,
+    prerequisites: step.prerequisites,
+    options: step.options?.map(({ value }) => ({ value })),
+    browser: step.browser ? { expiresAt: step.browser.expiresAt, pollAfterMs: step.browser.pollAfterMs } : undefined,
+    resourceHandle: step.resourceHandle,
+  };
+}
+
+export function projectApprovedSetupAction(action: ApprovedSetupAction) {
+  return {
+    ...projectSetupAuthority(action),
+    step: action.step ? projectSetupStep(action.step) : undefined,
+  };
+}
+
+export function projectAction(action: SetupAction) {
+  const snapshot = action.consent;
+  const scope = snapshot?.scope;
+  return {
+    ...projectSetupAuthority(action),
     consent:
-      snapshot && scope?.kind === "setup"
+      snapshot && scope?.kind === "setup" && hasOperationalScope(scope)
         ? {
             consentFactsDigest: snapshot.consentFactsDigest,
             disclosures: snapshot.disclosures === undefined ? undefined : consentValue(snapshot.disclosures),
@@ -150,6 +179,7 @@ export function projectAction(action: SetupAction) {
               disclosureRevision: scope.disclosureRevision,
               draftId: scope.draftId,
               kind: scope.kind,
+              operationalScope: scope.operationalScope,
               ...(scope.operation ? { operation: { id: scope.operation.id, revision: scope.operation.revision } } : {}),
               providerId: scope.providerId,
               registryId: scope.registryId,
@@ -157,40 +187,17 @@ export function projectAction(action: SetupAction) {
             },
           }
         : undefined,
-    digest: action.digest,
-    disclosure: disclosure(action.disclosure),
-    effects: action.effects
-      ? {
-          networkOrigins: action.effects.networkOrigins,
-          requiresPrivilege: action.effects.requiresPrivilege,
-          restartRequired: action.effects.restartRequired,
-          writes: action.effects.writes,
-        }
-      : undefined,
     help: action.help,
-    href: action.step?.browser ? undefined : action.href,
-    id: action.id,
-    inputId: action.inputId,
     instructions: action.instructions,
-    kind: action.kind,
     label: action.label,
     ...projectObtainSource(action.obtainUrl),
     ...stepPerson(action),
-    required: action.required,
     secretLabel: action.secretLabel,
     step: action.step ? {
-      actor: action.step.actor,
+      ...projectSetupStep(action.step),
       permission: { id: action.step.permission.id, label: action.step.permission.label },
-      verification: action.step.verification,
-      purpose: action.step.purpose,
-      prerequisites: action.step.prerequisites,
       options: action.step.options?.map(({ value, label }) => ({ value, label })),
-      browser: action.step.browser ? {
-        expiresAt: action.step.browser.expiresAt, pollAfterMs: action.step.browser.pollAfterMs,
-      } : undefined,
-      resourceHandle: action.step.resourceHandle,
     } : undefined,
-    valueFormat: action.valueFormat,
     valueLabel: action.valueLabel,
     valuePlaceholder: action.valuePlaceholder,
   };
@@ -257,6 +264,7 @@ function routeScope(scope: import("@tnunamak/gozar").RouteConsentScope) {
     configurationRevision: scope.configurationRevision,
     handleGeneration: scope.handleGeneration,
     kind: scope.kind,
+    operationalScope: scope.operationalScope,
     providerId: scope.providerId,
     query: {
       expectedOrigin: scope.query.expectedOrigin,
@@ -283,7 +291,7 @@ export function projectCandidate(candidate: RouteCandidate) {
           consentFactsDigest: candidate.consent.consentFactsDigest,
           disclosures: consentValue(candidate.consent.disclosures),
           facts: candidate.consent.facts.map(projectFact),
-          scope: candidate.consent.scope.kind === "route" ? routeScope(candidate.consent.scope) : null,
+          scope: candidate.consent.scope.kind === "route" && hasOperationalScope(candidate.consent.scope) ? routeScope(candidate.consent.scope) : null,
         }
       : null,
     consentFactsDigest: candidate.consentFactsDigest,
@@ -300,7 +308,7 @@ export function projectCandidate(candidate: RouteCandidate) {
     providerId: candidate.providerId,
   };
 }
-export function projectInventory(list: Omit<ProviderList, "providers"> & { providers: InventoryProvider[] }) {
+export function projectInventory(list: ProviderList) {
   return {
     catalogRevision: list.catalogRevision,
     observedAt: list.observedAt,
@@ -318,7 +326,10 @@ export function projectInventory(list: Omit<ProviderList, "providers"> & { provi
         sentenceName: observation(provider.person.sentenceName),
         reader: observation(provider.person.reader),
       } }),
-      ...(provider.offered === undefined ? {} : { offered: observation(provider.offered) }),
+      ...(provider.offered === undefined ? {} : { offered: {
+        ...observation(provider.offered),
+        ...(typeof provider.offered.reason === "string" ? { reason: provider.offered.reason } : {}),
+      } }),
       availability: Object.fromEntries(
         Object.entries(provider.availability as Record<string, { state: string; reason: string }>).map(
           ([usage, availability]) => [usage, { reason: availability.reason, state: availability.state }]
@@ -377,7 +388,7 @@ export function projectRoute(
   presentation?: ReturnType<typeof import("./presentation.ts").routePresentation>
 ) {
   const proof = route.verification;
-  const address: (Route["properties"]["address"] & AddressAndAccountFacts["address"]) | undefined = route.properties?.address;
+  const address = route.properties?.address;
   const { portInAddress, portNote } = address ?? {};
   return {
     presentation,
@@ -442,6 +453,6 @@ export function projectRuntimeReview(review: RuntimeConsentReview) {
     expiresAt: review.expiresAt,
     facts: review.facts.map(projectFact),
     kind: "route" as const,
-    scope: review.scope.kind === "route" ? routeScope(review.scope) : null,
+    scope: review.scope.kind === "route" && hasOperationalScope(review.scope) ? routeScope(review.scope) : null,
   };
 }

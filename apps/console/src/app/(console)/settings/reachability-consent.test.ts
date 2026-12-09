@@ -14,6 +14,7 @@ import fixture from "../../../../../../reference-implementation/test/fixtures/re
 import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { DiagnosticsContext } from "./diagnostics.tsx";
+import { SETUP_APPROVAL_DETAILS } from "./way-words.ts";
 
 const openSource = mock.fn(async () => true);
 mock.module(new URL("../../../../../../src/lib/open-resource.ts", import.meta.url).href, {
@@ -41,10 +42,11 @@ const turnOnCard = (candidate: ReturnType<typeof projectCandidate>) =>
   createElement(TurnOnCard, { review: { id: "review-1", kind: "route", candidate }, busy: false, changed: null, onTurnOn: () => {} });
 
 const base = fixture.configuration.actions[0] as SetupAction;
-const { consent: _baseConsent, step: _step, review: _review, ...actionDisclosure } = base;
+const actionDisclosure = approvedActionFixture(base);
 const routeScope = {
   kind: "route" as const,
   registryId: "registry-one",
+  operationalScope: "fixture-library-operational-route",
   scopeId: "scope-one",
   providerId: base.consent!.scope.providerId,
   configurationRevision: "revision-one",
@@ -242,8 +244,18 @@ test("canary private fields are absent from projected setup and route snapshots"
 type RawDraft = Parameters<typeof projectDraft>[0];
 type SetupConsent = NonNullable<SetupAction["consent"]>;
 
+function approvedActionFixture(action: SetupAction): SetupConsent["disclosures"]["action"] {
+  const { label: _label, help: _help, instructions: _instructions, valueLabel: _valueLabel,
+    secretLabel: _secretLabel, valuePlaceholder: _placeholder, obtainUrl: _obtainUrl,
+    person: _person, review: _review, consent: _consent, step, href, ...authority } = action;
+  const approvedStep = step ? {
+    ...step, permission: { id: step.permission.id }, ...(step.options ? { options: step.options.map(({ value }) => ({ value })) } : {}),
+  } : undefined;
+  return { ...authority, ...(step?.browser || href === undefined ? {} : { href }), ...(approvedStep ? { step: approvedStep } : {}) };
+}
+
 function actionWithConsent(
-  action: SetupConsent["disclosures"]["action"],
+  action: SetupAction,
   facts: SetupConsent["facts"],
   providerId = base.consent!.scope.providerId,
 ): SetupAction {
@@ -252,7 +264,7 @@ function actionWithConsent(
     consent: {
       ...base.consent!,
       facts,
-      disclosures: { action },
+      disclosures: { action: approvedActionFixture(action) },
       scope: {
         ...base.consent!.scope,
         providerId,
@@ -340,9 +352,9 @@ test("a domain setup shows one help line and keeps the full approval in a closed
     const fold = card.querySelector("details");
     assert.ok(fold);
     assert.equal(fold.open, false);
-    assert.equal(fold.querySelector("summary")?.textContent, "Everything this approval covers");
+    assert.equal(fold.querySelector("summary")?.textContent, SETUP_APPROVAL_DETAILS);
     assert.equal(card.lastElementChild, fold);
-    // Match the structured rows recorded before the change, including the traffic fact's evidence.
+    // GoZar 0.5.12 approves the precise action and disclosure, not its help, label or placeholder.
     assert.deepEqual(
       [...fold.querySelectorAll("[data-disclosure] dt + dd > [data-consent-value]")].map((node) => [
         node.parentElement?.previousElementSibling?.textContent,
@@ -350,12 +362,8 @@ test("a domain setup shows one help line and keeps the full approval in a closed
       ]),
       [
         ["Text", disclosure.text],
-        ["Help", help],
-        ["Label", inputAction.label],
         ["Required", "true"],
-        ["Value format", "domain"],
-        ["Value label", inputAction.valueLabel],
-        ["Value placeholder", inputAction.valuePlaceholder],
+        ["Value format", inputAction.valueFormat],
       ],
     );
     assert.deepEqual(
@@ -438,21 +446,21 @@ test("the library's where-to-get-it line is the link to the step's https address
 test("a way with several inputs shows only the current field and keeps its approval available", () => {
   const token = actionWithConsent({
     id: "account-token", kind: "provide-secret", digest: "token-digest", label: "Provide your account token",
-    help: "Copy the token from your account.", secretLabel: "Account token",
+    help: "Copy the token from your account.", secretLabel: "Account token", required: true,
     disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
   }, []);
   const name = actionWithConsent({
     id: "account-name", kind: "provide-value", digest: "name-digest", label: "Provide your account name",
-    help: "Use the name from your account.", valueLabel: "Account name",
+    help: "Use the name from your account.", valueLabel: "Account name", required: true, valueFormat: "text",
     disclosure: { revision: "two", text: "The relay can see the traffic.", links: [] },
   }, []);
   const draft = inputDraft([token, name], [
     { id: "token", actionId: token.id, kind: "text", label: "Token", help: token.help!, required: true, secret: true, obtainUrl: null, validation: "syntax-only" },
     { id: "name", actionId: name.id, kind: "text", label: "Name", help: name.help!, required: true, secret: false, obtainUrl: null, validation: "syntax-only" },
   ]);
-  for (const [index, label, type, otherHelp] of [
-    [0, token.secretLabel, "password", name.help],
-    [1, name.valueLabel, "text", token.help],
+  for (const [index, action, label, type, otherHelp] of [
+    [0, token, token.secretLabel, "password", name.help],
+    [1, name, name.valueLabel, "text", token.help],
   ] as const) {
     const dom = renderAllowCard(draft, index);
     try {
@@ -463,11 +471,26 @@ test("a way with several inputs shows only the current field and keeps its appro
       assert.equal(inputs[0]?.labels?.[0]?.textContent, label);
       assert.ok(!document.body.textContent?.includes(otherHelp!));
       const fold = document.querySelector("details");
-      assert.equal(fold?.open, false);
-      assert.ok(fold?.textContent?.includes(label!));
+      assert.ok(fold);
+      assert.equal(fold.open, false);
+      assert.equal(fold.querySelector("summary")?.textContent, SETUP_APPROVAL_DETAILS);
+      assert.deepEqual(
+        [...fold.querySelectorAll("[data-disclosure] dt + dd > [data-consent-value]")].map((node) => [
+          node.parentElement?.previousElementSibling?.textContent,
+          node.textContent,
+        ]),
+        [
+          ["Text", action.disclosure.text],
+          ["Required", String(action.required)],
+          ...(action.valueFormat ? [["Value format", action.valueFormat]] : []),
+        ],
+      );
+      assert.ok(!fold.textContent?.includes(label!));
       const visible = document.body.cloneNode(true) as HTMLElement;
       visible.querySelector("details")?.remove();
-      assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+      const visibleText = visible.textContent ?? "";
+      assert.equal(visibleText.split(action.help!).length - 1, 1);
+      assert.match(visibleText, /The relay can see the traffic\./);
       assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
     } finally {
       dom.window.close();
@@ -623,6 +646,25 @@ test("all declared prose remains visible when there is no reader fact", () => {
   } finally {
     dom.window.close();
   }
+});
+
+test("setup shows library words separately from the precise operational action it will approve", () => {
+  const shaped = actionWithConsent({
+    ...helpAction,
+    person: { title: "Library setup title", obtainHelp: null, fieldLabel: null },
+    command: ["preview-fixture", "read-only"],
+    requires: ["fixture-program"],
+    connect: { host: "relay.example.test", port: 4242, transport: "fixture-open-transport", hostKeyTrust: "fixture-trust", identity: "fixture-identity" },
+    uses: { requests: [{ method: "GET", url: "https://example.test/fixture-review" }] },
+  }, []);
+  const projected = projectAction(shaped);
+  assert.equal(projected.consent?.scope.operationalScope, base.consent!.scope.operationalScope);
+  const view = JSON.stringify(projected.consent?.disclosures);
+  assert.doesNotMatch(view, /Library setup title|valueLabel|obtainUrl|instructions|valuePlaceholder/);
+  assert.match(view, /fixture-open-transport/);
+  const html = renderToStaticMarkup(createElement(SetupApprovalCard, { action: projected, onApprove: () => {} }));
+  for (const expected of ["Library setup title", "preview-fixture", "fixture-program", "relay.example.test", "4242",
+    "fixture-open-transport", "https://example.test/fixture-review"]) assert.ok(html.includes(expected), expected);
 });
 
 test("a reader fact still has a labelled line when it repeats the help", () => {
