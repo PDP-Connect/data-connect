@@ -76,7 +76,7 @@ test("the hosted sign-in page for several people explains recovery inline", asyn
   assert.equal(html.match(/Forgot password\?/gu)?.length, 1, "Forgot password? appears once");
   assert.match(
     html,
-    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password\. Need an invite\? Ask the person who manages this DataConnect\.<\/p>/u,
+    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">See the ways back in<\/a>\. Need an invite\? Ask the person who manages this DataConnect\.<\/p>/u,
   );
   // Admin help is not built yet, so the page must not offer it.
   assert.doesNotMatch(html, /turned on help|ask them\./iu);
@@ -102,7 +102,7 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
   // The ruled sentence for the recovery-code way, word for word.
   assert.match(html, /Enter your recovery code and choose a new password\. You will need to sign in again on every device\./u);
-  assert.match(html, /Enter the code you saved when you joined\./u);
+  assert.match(html, /Enter the recovery code you saved\./u);
   assert.match(html, /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u);
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
