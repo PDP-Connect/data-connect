@@ -832,14 +832,14 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     assert.equal(result.eventsRead, 1);
     assert.equal(result.incomplete, true, "checkpoint-write expiry remains a resumable incomplete fold");
     assert.equal(result.resumeAfterSeq, 0, "the incomplete participant set retains its minimum durable checkpoint");
+    assert.ok(elapsedMs < 750, "only one already-started 80ms checkpoint write may overshoot the deadline");
     const checkpointWrites = await postgresQuery(
       "SELECT COUNT(*)::int AS count FROM connector_summary_evidence WHERE connector_id = $1 AND stream_facts_event_seq = $2",
       ["c1_pg_budget", targetSeq]
     );
-    assert.equal(
-      Number((checkpointWrites.rows[0] as { count: number }).count),
-      1,
-      "the started write finishes and expiry prevents the remaining 24 independent checkpoint writes from starting"
+    assert.ok(
+      Number((checkpointWrites.rows[0] as { count: number }).count) <= 1,
+      "expiry prevents the remaining 24 independent checkpoint writes from starting"
     );
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);

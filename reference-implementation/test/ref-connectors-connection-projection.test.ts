@@ -2758,7 +2758,7 @@ test("a source whose newest run stopped because DataConnect could not save proje
     await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
     await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(reason ? { reason } : {}), ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: reason ? "run.failed" : "run.succeeded", occurred_at: at, status: reason ? "failed" : "succeeded" });
   };
-  const summary = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const summary = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
   await run("save-1", "2026-06-10T12:00:00.000Z", "ingest_storage_stalled");
   assert.equal((await summary())?.saving_resume_tries, 0, "a stop no automatic try started");
   assert.equal((await summary())?.saving_stalled_after_ms, 1_200_000, "the limit in effect: 20 minutes by default");
@@ -2784,7 +2784,7 @@ test("a restart that cuts short the last automatic try reads end to end as savin
     await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1, ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: "run.started", occurred_at: at, status: "started" });
     await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(end.reason ? { reason: end.reason } : {}) }, event_type: end.status === "abandoned" ? "run.abandoned" : "run.failed", occurred_at: at, status: end.status });
   };
-  const summary = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const summary = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
   const consoleLib = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
   const wordsPath: string = new URL("source-status-words.ts", consoleLib).href;
   const { sourceAnswer } = await import(wordsPath) as { sourceAnswer: (source: unknown, options: { now: Date; viewerIsRunOwner?: boolean }) => { words: string; needsYou: boolean; action: { kind?: string } | null; problem: boolean } };
@@ -2827,7 +2827,7 @@ test("the limit in effect follows the storage hold limit when it is shorter than
   const before = process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
   process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "600000";
   try {
-    assert.equal((await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stalled_after_ms, 600_000);
+    assert.equal((await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stalled_after_ms, 600_000);
   } finally {
     if (before === undefined) delete process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
     else process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = before;

@@ -380,7 +380,6 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
-		const subject = adminSubject(req);
 		const [people, totals, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(systemScope("show retained storage totals on the People admin page")),

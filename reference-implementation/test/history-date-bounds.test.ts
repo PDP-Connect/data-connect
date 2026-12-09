@@ -94,10 +94,10 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     ] as const) {
       const event = { actorType:"runtime", connectorId:"mail", connectorInstanceId:"equal-account",
         data:{}, eventType:"run.completed", occurredAt:at, runId:id, status:"succeeded" };
-      if (client) await writePostgresRunHistoryForSpineEvent(client,event);
-      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      if (client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
       const range = { first:"1970-01-01", last:day, time_zone, offset,
-        connection_id:"equal-account", subject_id:"owner_local" };
+        connection_id:"equal-account", subject_id:"owner_local", scope:personScopeFromCheckedSubject("owner_local", "owner_session") };
       const days = await readSyncHistory({...range, days:1},backend,query);
       assert.equal(days.mode,"days");
       assert.equal(days.data[0]?.last_at,at);
