@@ -7,6 +7,7 @@ import { createMemoryOwnerSessionStore } from "../server/owner-session.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { hashRecoveryCode } from "../server/owner-recovery-code.ts";
 
 type App = Parameters<OwnerAuthPlaceholder["attachRoutes"]>[0];
 type Handler = Parameters<App["get"]>[1];
@@ -49,12 +50,15 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
 });
 
 // One person: the Forgot password? page knows who forgot, so it offers the recovery code only for a password
-// DataConnect keeps, and the form refuses a code for any other, by the same rule.
-for (const source of ["desktop", "env", "app"] as const) test(`the Forgot password? page offers a recovery code only when the form accepts one (${source})`, async () => {
+// DataConnect keeps and only when they have a code, and the form refuses a code for any other, by the same rule.
+// "app, no code": a password DataConnect keeps, added after joining through the sign-in service, so never given a code.
+for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`the Forgot password? page offers a recovery code only when the form accepts one (${variant})`, async () => {
+  const source = variant === "app, no code" ? "app" : variant;
   const routes = new Map<string, Handler>();
   initDb(":memory:");
   const peopleStore = createPeopleStore();
   await peopleStore.adoptInstallOwner("owner_local");
+  if (variant !== "app, no code") await peopleStore.setRecoveryCodeHash("owner_local", hashRecoveryCode("a-code-they-saved"));
   try {
     const auth = createOwnerAuthPlaceholder({
       peopleStore,
@@ -77,9 +81,11 @@ for (const source of ["desktop", "env", "app"] as const) test(`the Forgot passwo
     assert.match(html, /<h1[^>]*>Forgot password\?<\/h1>/u);
     assert.match(html, /A device that is still signed in keeps working\. It can’t set a new password without the old one\./u);
     assert.match(html, /<summary>If you can’t get back in<\/summary>/u);
-    if (source === "app") {
+    if (variant === "app") {
       assert.match(html, /Use your recovery code/u);
       assert.match(html, /action="\/owner\/recover"/u);
+    } else if (variant === "app, no code") {
+      assert.doesNotMatch(html, /Use your recovery code|action="\/owner\/recover"/u, "no code, so no code form");
     } else {
       assert.doesNotMatch(html, /recovery code|action="\/owner\/recover"/iu, "a password kept elsewhere is not offered a recovery code");
       assert.match(html, source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u : /Forgot it\? Ask whoever installed DataConnect to set a new one\./u);

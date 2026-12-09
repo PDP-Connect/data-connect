@@ -13,7 +13,9 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { hashRecoveryCode } from "../server/owner-recovery-code.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   B_PASSWORD,
   OWNER_PASSWORD,
@@ -26,6 +28,8 @@ let world: PeopleWorld;
 
 before(async () => {
   world = await startPeopleWorld();
+  // B has a password DataConnect keeps and, like anyone who joined with a password, a recovery code.
+  await createPeopleStore().setRecoveryCodeHash(world.people.B.subject, hashRecoveryCode("b-saved-code"));
 });
 
 after(async () => world?.close());
