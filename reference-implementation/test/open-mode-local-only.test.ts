@@ -278,3 +278,80 @@ test("with no owner password, the resource server answers owner routes only to a
     }
   });
 });
+
+/**
+ * Writes anyone may send, each checked by its own rule rather than by the owner gate. Every other write on
+ * the authorization server is an owner act, so a request that does not come from this device must stop at a
+ * gate (401 or 403) before the route reads its body.
+ */
+const OPEN_WRITES = new Set([
+  // An app's own sign-in and grant flow: each step is bound to a code, a request or a client the app holds.
+  "POST /oauth/register",
+  "POST /oauth/device_authorization",
+  "POST /oauth/par",
+  "POST /oauth/token",
+  "POST /oauth/revoke",
+  "POST /oauth/introspect",
+  "POST /agent-connect",
+  "POST /consent/exchange",
+  // A collector enrolls with a one-time code the owner issued.
+  "POST /_ref/device-exporters/enroll",
+  // Signing in and out. With no password set these answer owner_auth_disabled.
+  "POST /owner/login",
+  "POST /owner/logout",
+  "POST /owner/recover",
+  "POST /owner/invite/preview",
+  "POST /owner/invite/accept",
+  "POST /owner/password/change",
+  "POST /owner/desktop-pairings/redeem",
+  // Signs a caller's nonce with the server's public identity key; it reads nothing of the owner's.
+  "POST /owner/desktop-pairings/identity",
+]);
+
+type RegisteredRoute = { method: string; url: string };
+
+test("with no owner password, every owner write refuses a request that does not come from this device", async (t) => {
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ownerAuthSubjectId: "open_mode_local_only_owner",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    reconcilePolyfillManifests: false,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  try {
+    const routes = (server.asServer as unknown as { __pdppRegisteredRoutes: RegisteredRoute[] }).__pdppRegisteredRoutes;
+    const writes = routes.filter(
+      ({ method, url }) => ["DELETE", "PATCH", "POST", "PUT"].includes(method) && !OPEN_WRITES.has(`${method} ${url}`)
+    );
+    assert.ok(writes.length > 0, "the route table lists the owner writes");
+    // A tunnel's public host, and a rebinding page whose name only starts with 127.
+    const callers = [
+      { headers: { Host: "abc-123.lhr.life", "X-Forwarded-For": "203.0.113.9" }, name: "tunnel" },
+      { headers: { Host: `127.evil.example:${server.asPort}`, Origin: `http://127.evil.example:${server.asPort}` }, name: "rebinding" },
+    ];
+    for (const { headers, name } of callers) {
+      await t.test(name, async () => {
+        const passed: string[] = [];
+        for (const { method, url } of writes) {
+          const path = url.replace(/:[A-Za-z_]+/g, "x").replace(/\*/g, "x");
+          // The collector protocol header gets device-exporter routes past their version check to their gate.
+          const sent = { ...headers, "X-PDPP-Collector-Protocol": "1" };
+          const answer =
+            method === "DELETE"
+              ? await send(server.asPort, method, path, sent)
+              : await send(server.asPort, method, path, { "Content-Type": "application/json", ...sent }, "{}");
+          if (![401, 403].includes(answer.status)) {
+            passed.push(`${method} ${url} -> ${answer.status} ${answer.body.slice(0, 80)}`);
+          }
+        }
+        assert.deepEqual(passed, [], "each owner write stops at a gate");
+      });
+    }
+  } finally {
+    await closeTestServer(server);
+    closeDb();
+  }
+});
