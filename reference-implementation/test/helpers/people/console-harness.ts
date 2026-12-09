@@ -86,6 +86,7 @@ const CONSOLE_LIB = new URL(
 export interface PeopleActionsModule {
 	checkFirstInvite(signInName: string, displayName: string): Promise<Record<string, unknown>>;
 	claimUnassigned(checked: { displayName: string; signInName: string }): Promise<Record<string, unknown>>;
+	createInvite(name: string, idempotencyKey: string): Promise<Record<string, unknown>>;
 }
 
 export interface ConsoleHarness {

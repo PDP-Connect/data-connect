@@ -111,6 +111,11 @@ export async function createInvite(name: string, idempotencyKey: string): Promis
     };
   }
   const response = await postPeople("/owner/people/invites", { idempotencyKey, name });
+  if (response.status >= 500) {
+    // A lost connection (requestPeople answers 503 for it) or a server error says nothing about whether the
+    // invitation was saved. The page keeps this attempt's key, so the same press again returns that invitation.
+    return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
+  }
   if (response.status !== 201) {
     return failure(response, "Could not create an invitation. Try again.");
   }
