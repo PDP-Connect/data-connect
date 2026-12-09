@@ -201,6 +201,7 @@ export class RemoteAccessRoute {
     this.waitingForTarget = true;
     try {
       for (let attempt = 1; ; attempt++) {
+        if (this.released || this.offAsked) return;
         try {
           await this.options.gate.currentTarget();
           return;
@@ -234,6 +235,8 @@ export class RemoteAccessRoute {
     if (!this.booted) return Promise.reject(new ReachabilityError("busy"));
     const next = this.queue.then(async () => {
       if (settleFirst && this.bootFailed) await this.boot();
+      // Turn off may have ended the repeated check; earlier queued actions must not open the route.
+      if (settleFirst && this.offAsked) throw new ReachabilityError("busy");
       return run();
     });
     this.queue = next.catch(() => undefined);
@@ -244,7 +247,10 @@ export class RemoteAccessRoute {
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     if (!snapshot && !this.booted && this.leftOn) return { routeId: null, since: null, state: "returning" };
-    if (this.held && !this.route) return { ...this.held, routeId: null, state: "off-since" };
+    if (this.held && !this.route) {
+      if (this.exposure() === "unknown") return { routeId: null, state: "cleanup-unconfirmed" };
+      return { ...this.held, routeId: null, state: "off-since" };
+    }
     return stayOnStatus(snapshot, this.memory);
   }
 
@@ -349,6 +355,7 @@ export class RemoteAccessRoute {
 
   private async open(chosen: ChosenWay): Promise<RouteSnapshot> {
     const port = portOf(await this.options.gate.currentTarget());
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
     await this.saveChosen(chosen);
     this.chosen = chosen;
     this.acknowledged.clear();
@@ -358,6 +365,7 @@ export class RemoteAccessRoute {
     const saved = httpsOrigin(chosen.address);
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       port,
@@ -408,10 +416,14 @@ export class RemoteAccessRoute {
    * waiting for its listener stops waiting, and the route stays off.
    */
   async stop(): Promise<RouteSnapshot> {
-    if (!this.booted && this.waitingForTarget && !this.released) {
+    if (this.waitingForTarget && !this.released) {
       this.offAsked = true;
-      await this.booting?.catch(() => undefined);
-      this.offAsked = false;
+      try {
+        await this.booting?.catch(() => undefined);
+        return await this.exclusive(() => this.stopRoute(), false);
+      } finally {
+        this.offAsked = false;
+      }
     }
     return this.exclusive(() => this.stopRoute(), false);
   }
@@ -529,8 +541,15 @@ export class RemoteAccessRoute {
   }
 
   private async readChosen(): Promise<ChosenWay | null> {
+    let raw: string;
     try {
-      const parsed = JSON.parse(await readFile(this.options.wayFile, "utf8")) as Partial<ChosenWay>;
+      raw = await readFile(this.options.wayFile, "utf8");
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return null;
+      throw new ReachabilityError("saved_choice_unreadable");
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<ChosenWay>;
       if (typeof parsed.way !== "string" || !parsed.way || !isReach(parsed.need)) return null;
       return {
         address: typeof parsed.address === "string" ? parsed.address : null,

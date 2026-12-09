@@ -17,6 +17,10 @@ export type StayOnState =
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
 
+/** Console-only status for the first check, distinct from any later attempt to turn an address on again. */
+export type StayOnDisplayState = StayOnState | { state: "checking-left-on" };
+
+export const CHECKING_WHAT_WAS_LEFT_ON = "Checking what was left on…";
 export const TURNING_ON_AGAIN = "Turning on again…";
 export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
@@ -43,7 +47,7 @@ const OFF_REASONS: Record<string, string> = {
 const OFF_FALLBACK = "DataConnect could not turn it on again.";
 
 export type StayOnWords = {
-  headline: "On" | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
+  headline: "On" | typeof CHECKING_WHAT_WAS_LEFT_ON | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
   /** The sentence under the headline, or null when the headline says it all. */
   sentence: string | null;
   /** The one button, or null. Both lead to the normal Turn on, where the owner sees what they approve. */
@@ -55,11 +59,13 @@ export type StayOnWords = {
 };
 
 /** The words for one status. Null when there is nothing to say beyond the page's own Off. */
-export function stayOnWords(status: StayOnState | null | undefined, options: LocalTimeOptions): StayOnWords | null {
+export function stayOnWords(status: StayOnDisplayState | null | undefined, options: LocalTimeOptions): StayOnWords | null {
   if (!status) return null;
   switch (status.state) {
     case "off":
       return null;
+    case "checking-left-on":
+      return { headline: CHECKING_WHAT_WAS_LEFT_ON, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "returning":
       return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "on":
@@ -97,7 +103,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
 }
 
 /** The Settings row's one line: the same words, shortest form. */
-export function stayOnRowWords(status: StayOnState | null | undefined, options: LocalTimeOptions): string | null {
+export function stayOnRowWords(status: StayOnDisplayState | null | undefined, options: LocalTimeOptions): string | null {
   const words = stayOnWords(status, options);
   if (!words || words.headline === "On") return null;
   return words.headline === "Off" && words.sentence ? words.sentence.split(". ")[0] ?? "Off" : words.headline;
@@ -107,4 +113,13 @@ export function stayOnRowWords(status: StayOnState | null | undefined, options: 
 export function stayOnOf(data: unknown): StayOnState | null {
   const value = (data as { stayOn?: unknown } | null)?.stayOn;
   return value && typeof value === "object" && typeof (value as { state?: unknown }).state === "string" ? (value as StayOnState) : null;
+}
+
+/** An address was left on, but the first check has not found out what is still reachable. */
+export function stayOnForDisplay(data: unknown): StayOnDisplayState | null {
+  const answer = data as { route?: unknown; exposure?: unknown } | null;
+  const status = stayOnOf(data);
+  return answer?.route === null && answer.exposure === "unknown" && status?.state === "returning"
+    ? { state: "checking-left-on" }
+    : status;
 }

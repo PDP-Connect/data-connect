@@ -238,6 +238,95 @@ test("shutting down while a restart waits for the window changes nothing the nex
   assert.equal(existsSync(world.file), true, "the owner's way is kept for the next start");
 });
 
+test("a check that cannot settle takes precedence over an earlier Off since", async (t) => {
+  const world = leftOnWith(t, async () => notYet(), 1);
+  await world.route.boot();
+  assert.equal(world.route.stayOn().state, "off-since");
+  assert.equal(world.route.exposure(), "none");
+
+  world.library.settle = async () => { throw new ReachabilityError("cleanup_debt"); };
+  await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "cleanup_debt" });
+  assert.equal(world.route.exposure(), "unknown");
+  assert.deepEqual(world.route.stayOn(), { routeId: null, state: "cleanup-unconfirmed" });
+  assert.equal(world.routes.length, 0);
+});
+
+test("Turn off ends a repeated check's wait without starting the earlier queued Turn on", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const waiting = deferred();
+  let tries = 0;
+  const world = leftOnWith(t, async () => {
+    if (++tries === 1) {
+      setImmediate(waiting.resolve);
+      return notYet();
+    }
+    return "127.0.0.1:8765";
+  }, 3);
+  let settleFails = true;
+  world.library.settle = async (request) => {
+    if (request.intent === "off") return snapshotOf();
+    if (settleFails) throw new ReachabilityError("cleanup_debt");
+    return snapshotOf({ exposure: "unknown", intent: "on" });
+  };
+  await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
+  settleFails = false;
+  const start = () => world.route.start({ need: "internet", way: WAY }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  const starting = start();
+  await waiting.promise;
+  const queued = start();
+  const stopping = world.route.stop();
+  t.mock.timers.tick(2);
+  const [startError, queuedError, off] = await Promise.all([starting, queued, stopping]);
+  assert.equal(tries, 1, "Turn off prevents another lookup when the wait wakes");
+  for (const error of [startError, queuedError]) {
+    assert.ok(error instanceof ReachabilityError);
+    assert.equal(error.code, "busy");
+  }
+  assert.equal(off.intent, "off");
+  assert.equal(world.routes.length, 0);
+  assert.equal(existsSync(world.file), false);
+  assert.equal(world.route.stayOn().state, "off");
+
+  // Once Stop has completed, a new owner choice can still start normally.
+  await world.route.start({ need: "internet", way: WAY });
+  assert.equal(world.routes.length, 1);
+});
+
+test("a shutdown after the restart wait starts no route", async (t) => {
+  const opening = deferred();
+  const resume = deferred();
+  let tries = 0;
+  const world = leftOnWith(t, async () => {
+    if (++tries === 2) {
+      opening.resolve();
+      await resume.promise;
+    }
+    return "127.0.0.1:8765";
+  });
+  const booting = world.route.boot();
+  await opening.promise;
+  await world.route.release(50);
+  resume.resolve();
+  await booting;
+  assert.equal(world.routes.length, 0);
+  assert.equal(existsSync(world.file), true, "shutdown keeps the saved choice");
+});
+
+test("a read error leaves the saved choice alone and reports it as unreadable", async (t) => {
+  const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) });
+  // A directory at the fixture path gives a read error even when the runner can read all regular files.
+  mkdirSync(world.file, { recursive: true });
+  const reread = new RemoteAccessRoute(world.library, world.options);
+  await assert.rejects(reread.boot(), { code: "saved_choice_unreadable" });
+  assert.equal(existsSync(world.file), true);
+  assert.equal(world.routes.length, 0);
+  assert.equal(reread.exposure(), "unknown");
+});
+
 test("other programs are given the address only while it is proven, and locality fails closed", async (t) => {
   const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown" }) });
   assert.equal(world.route.mayCarryOutsideRequests(), true, "before the first settle nothing counts as this computer alone");
@@ -650,3 +739,11 @@ test("a failure the owner sees as unavailable is logged by class and code, never
   assert.equal((sent as { error: { code: string } }).error.code, "reachability_unavailable");
   assert.deepEqual(logged.at(-1), { code: null, errorClass: "undefined" });
 });
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
