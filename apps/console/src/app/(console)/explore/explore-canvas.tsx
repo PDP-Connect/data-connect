@@ -42,7 +42,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { SourceName } from "../../../components/source-name.tsx";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
@@ -1900,8 +1900,6 @@ function BurstRow({
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
   const { kindOf, language } = useContext(ExploreRowContext);
-  const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
-  const sourceName = rep ? exploreSourceName(rep) : "Data source";
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
@@ -1926,7 +1924,7 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · <SourceName value={sourceName} /></div>
+      <ExploreBurstHeading entry={rep} kindOf={kindOf} />
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
