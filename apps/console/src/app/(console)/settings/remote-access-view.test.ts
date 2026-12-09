@@ -34,6 +34,40 @@ test("no answer yet is unknown; no route is Off with the ways in the order the s
   assert.equal(view.possiblyLive, false);
 });
 
+test("before the server's first startup check succeeds, Off is never shown as safely off", () => {
+  // The server says what may be reachable; with no route yet, that answer alone decides.
+  const unknown = remoteAccessView(input({ state: stateOf(null, { exposure: "unknown" }) }));
+  assert.equal(unknown.screen === "off" && unknown.possiblyLive, true);
+  const none = remoteAccessView(input({ state: stateOf(null, { exposure: "none" }) }));
+  assert.equal(none.screen === "off" && none.possiblyLive, false);
+  // A route the library says is off and exposes nothing is off, whatever an older answer said.
+  const off = remoteAccessView(input({ state: stateOf(snapshot({ exposure: "none" }), { exposure: "none" }) }));
+  assert.equal(off.screen === "off" && off.possiblyLive, false);
+});
+
+test("an approval names who can read the traffic, with the way's own name; no other step does", () => {
+  const disclosures = {
+    address: { canChange: true, conditions: [], ports: null, scope: "public", stability: "ephemeral" as const },
+    cost: { kind: "free" as const, summary: "Free" },
+    reach: "internet" as const,
+    tlsEndsAt: "unknown" as const,
+    transport: "https" as const,
+    readers: { provider: true, others: ["The relay operator"], metadata: ["The network"] },
+  } as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
+  const route = { ...needsYou({ kind: "approve", reason: "first-time", disclosures }), way: { id: "maple:session", kind: "session", lifetime: "session", provider: "maple", words: { name: "Maple" } } } as unknown as ReturnType<typeof snapshot>;
+  const view = remoteAccessView(input({ state: stateOf(route) }));
+  assert.ok(view.screen === "needs-you" && view.step);
+  if (view.screen !== "needs-you" || !view.step) return;
+  assert.deepEqual(view.step.facts.at(-1), {
+    label: "Who can read your traffic",
+    value: "Maple; The relay operator. Connection details can be seen by: The network",
+  });
+  const unknown = stepView(step({ kind: "approve", reason: "first-time", disclosures: { ...disclosures, readers: { provider: null, others: [], metadata: [] } } }));
+  assert.deepEqual(unknown.facts.at(-1), { label: "Who can read your traffic", value: "Not known" });
+  const value = stepView(step({ kind: "value", disclosures }));
+  assert.equal(value.facts.some((fact) => fact.label === "Who can read your traffic"), false, "only an approval shows who can read");
+});
+
 test("an off route that carries an error says it in the owner's words and offers Turn on again", () => {
   const view = remoteAccessView(input({ state: stateOf(snapshot({ intent: "on", error: { code: "provider_unavailable", message: "library words with host_runtime codes" } })) }));
   assert.equal(view.screen === "off" && view.notice, "Couldn't reach the service. It may be busy or down. Try again.");

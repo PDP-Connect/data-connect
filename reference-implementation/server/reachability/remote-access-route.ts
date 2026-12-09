@@ -48,8 +48,21 @@ export type RouteGate = { prepare: () => Promise<void>; currentTarget: () => Pro
 export type ListedWay = RouteWay & { need: WayReach };
 export type WayList = { ways: ListedWay[]; absent: (RouteWayAbsence & { need: WayReach })[] };
 
-/** The way the owner chose, and the address apps were last given through it. */
-type ChosenWay = { way: string; need: WayReach; address?: string | null };
+/**
+ * The way the owner chose, and the address apps were last given through it. `held`: a restart could not bring it
+ * back (this computer's window to share never answered), so it was turned off and the next start tries again.
+ */
+type ChosenWay = { way: string; need: WayReach; address?: string | null; held?: boolean };
+/** Why a restart did not bring the route back, as the owner reads it: off since then, for that reason. */
+type Held = { since: string; cause: string; oldAddress: string | null };
+
+/** The gates that mean the owner, or this computer's settings, no longer allow a route: the choice is forgotten. */
+const REFUSALS = new Set(["owner_password_required", "host_policy_denied"]);
+const codeOf = (error: unknown): string | null => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : null;
+};
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 type OriginProof = Pick<OriginAcknowledgmentRequest, "handle" | "operationId" | "origin">;
 type AnsweringOrigin = { url: URL; proof: OriginProof | null };
 
@@ -62,6 +75,11 @@ export type RemoteAccessRouteOptions = {
   reaches?: readonly WayReach[];
   /** The id a lasting route keeps, so a route an earlier release made under this id is the same route. */
   routeId?: string;
+  /**
+   * At restart, how long to wait for the listener the route forwards to: this computer's window to share can
+   * start after this server. Default: 30 tries, 2 s apart.
+   */
+  targetWait?: { attempts: number; pauseMs: number };
 };
 
 const portOf = (target: string): number => {
@@ -106,6 +124,12 @@ export class RemoteAccessRoute {
   private bootFailed = false;
   /** The app is shutting down: nothing new starts. */
   private released = false;
+  /** A restart is waiting for the listener; a Turn off meanwhile ends the wait. */
+  private waitingForTarget = false;
+  private offAsked = false;
+  private booting: Promise<unknown> | null = null;
+  /** A restart could not bring the route back: it is off since then, and the owner's way is kept. */
+  private held: Held | null = null;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -124,16 +148,20 @@ export class RemoteAccessRoute {
    * turns that route off instead: it must not stay reachable while the install has no sign-in.
    */
   async boot(): Promise<RouteSnapshot | null> {
-    try {
-      const result = await this.settleAndResume();
-      this.bootFailed = false;
-      return result;
-    } catch (error) {
-      this.bootFailed = true;
-      throw error;
-    } finally {
-      this.booted = true;
-    }
+    const booting = (async () => {
+      try {
+        const result = await this.settleAndResume();
+        this.bootFailed = false;
+        return result;
+      } catch (error) {
+        this.bootFailed = true;
+        throw error;
+      } finally {
+        this.booted = true;
+      }
+    })();
+    this.booting = booting;
+    return booting;
   }
 
   private async settleAndResume(): Promise<RouteSnapshot | null> {
@@ -141,31 +169,71 @@ export class RemoteAccessRoute {
     this.exposureAtBoot = this.settled.exposure;
     const saved = await this.readChosen();
     this.memory.lastOn = saved?.address ?? null;
-    if (this.settled.intent !== "on") return this.snapshot();
-    let open = false;
-    if (saved) {
-      try {
-        await this.options.gate.prepare();
-        await this.open(saved);
-        open = true;
-      } catch {
-        open = false;
-      }
+    // A route an earlier start held off comes back as one the owner left on.
+    if (this.settled.intent !== "on" && !saved?.held) return this.snapshot();
+    // Left on, but with no way saved it cannot come back: take it down instead.
+    if (!saved) {
+      await this.stopRoute();
+      return this.snapshot();
     }
-    // Left on, but it may not come back (no way saved, or a gate refuses now): take it down instead.
-    if (!open) await this.stopRoute();
+    const chosen: ChosenWay = { address: saved.address ?? null, need: saved.need, way: saved.way };
+    try {
+      await this.options.gate.prepare();
+      await this.waitForTarget();
+      if (this.released || this.offAsked) return this.snapshot();
+      await this.open(chosen);
+    } catch (error) {
+      // Shutting down, or the owner turned it off meanwhile: that decides, not this restart.
+      if (this.released || this.offAsked) return this.snapshot();
+      const code = codeOf(error);
+      // The password is gone or this computer's settings turned remote access off: it must not stay
+      // reachable, and the choice is forgotten.
+      if (code !== null && REFUSALS.has(code)) await this.stopRoute();
+      // Anything else (most often the window to share never answered) must not erase the owner's choice.
+      else await this.hold(chosen, code ?? "host_supervisor_unavailable");
+    }
     return this.snapshot();
+  }
+
+  /** The listener can start after this server: ask again, bounded, unless a gate refuses or the wait is ended. */
+  private async waitForTarget(): Promise<void> {
+    const { attempts, pauseMs } = this.options.targetWait ?? { attempts: 30, pauseMs: 2000 };
+    this.waitingForTarget = true;
+    try {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.options.gate.currentTarget();
+          return;
+        } catch (error) {
+          const code = codeOf(error);
+          if (attempt >= attempts || (code !== null && REFUSALS.has(code)) || this.released || this.offAsked) throw error;
+        }
+        await pause(pauseMs);
+      }
+    } finally {
+      this.waitingForTarget = false;
+    }
+  }
+
+  /**
+   * A restart could not bring the route back: nothing an earlier run left stays reachable while the page
+   * says off, and the owner's way is kept, marked so the next start tries again.
+   */
+  private async hold(chosen: ChosenWay, cause: string): Promise<void> {
+    await this.saveChosen({ ...chosen, held: true });
+    this.settled = await this.library.settle({ app: REMOTE_ACCESS_APP, intent: "off", owner: this.options.owner });
+    this.held = { cause, oldAddress: chosen.address ?? null, since: new Date().toISOString() };
   }
 
   /**
    * Runs an owner action after the ones before it. Refused while the first settle runs and once the app
    * is shutting down; after a settle that failed, the action settles again first.
    */
-  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+  private exclusive<T>(run: () => Promise<T>, settleFirst = true): Promise<T> {
     if (this.released) return Promise.reject(new ReachabilityError("host_runtime_unavailable"));
     if (!this.booted) return Promise.reject(new ReachabilityError("busy"));
     const next = this.queue.then(async () => {
-      if (this.bootFailed) await this.boot();
+      if (settleFirst && this.bootFailed) await this.boot();
       return run();
     });
     this.queue = next.catch(() => undefined);
@@ -176,7 +244,17 @@ export class RemoteAccessRoute {
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     if (!snapshot && !this.booted && this.leftOn) return { routeId: null, since: null, state: "returning" };
+    if (this.held && !this.route) return { ...this.held, routeId: null, state: "off-since" };
     return stayOnStatus(snapshot, this.memory);
+  }
+
+  /**
+   * What may be reachable now, as the library says. "unknown" until the first startup check succeeds, and
+   * after it fails: what an earlier run left is not known then.
+   */
+  exposure(): RouteExposure {
+    if (!this.booted || this.bootFailed) return "unknown";
+    return this.snapshot()?.exposure ?? this.exposureAtBoot;
   }
 
   /** The current status object, or null before the first settle. */
@@ -291,6 +369,7 @@ export class RemoteAccessRoute {
       protection: "sign-in-required",
     });
     this.route = route;
+    this.held = null;
     this.follow(route);
     return route.snapshot();
   }
@@ -323,9 +402,18 @@ export class RemoteAccessRoute {
     });
   }
 
-  /** The owner turned remote access off: the route is removed and the chosen way forgotten. */
+  /**
+   * The owner turned remote access off: the route is removed and the chosen way forgotten. It never waits for a
+   * startup check that failed: the library turns off what an earlier run left without it. A restart still
+   * waiting for its listener stops waiting, and the route stays off.
+   */
   async stop(): Promise<RouteSnapshot> {
-    return this.exclusive(() => this.stopRoute());
+    if (!this.booted && this.waitingForTarget && !this.released) {
+      this.offAsked = true;
+      await this.booting?.catch(() => undefined);
+      this.offAsked = false;
+    }
+    return this.exclusive(() => this.stopRoute(), false);
   }
 
   private async stopRoute(): Promise<RouteSnapshot> {
@@ -335,10 +423,13 @@ export class RemoteAccessRoute {
     await this.saving;
     await rm(this.options.wayFile, { force: true });
     this.chosen = null;
+    this.held = null;
     this.memory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
     if (!route) {
       // Nothing runs here now: the library turns off what an earlier run left on, without starting it.
       this.settled = await this.library.settle({ app: REMOTE_ACCESS_APP, intent: "off", owner: this.options.owner });
+      // That settle answered for what an earlier run left: it is known now.
+      this.bootFailed = false;
       return this.settled;
     }
     try {
@@ -388,9 +479,7 @@ export class RemoteAccessRoute {
    * the first settle, and whenever the library cannot rule a route out, it is true.
    */
   mayCarryOutsideRequests(): boolean {
-    if (!this.booted || this.bootFailed) return true;
-    const snapshot = this.snapshot();
-    return (snapshot?.exposure ?? this.exposureAtBoot) !== "none";
+    return this.exposure() !== "none";
   }
 
   /**
@@ -443,7 +532,12 @@ export class RemoteAccessRoute {
     try {
       const parsed = JSON.parse(await readFile(this.options.wayFile, "utf8")) as Partial<ChosenWay>;
       if (typeof parsed.way !== "string" || !parsed.way || !isReach(parsed.need)) return null;
-      return { address: typeof parsed.address === "string" ? parsed.address : null, need: parsed.need, way: parsed.way };
+      return {
+        address: typeof parsed.address === "string" ? parsed.address : null,
+        need: parsed.need,
+        way: parsed.way,
+        ...(parsed.held === true ? { held: true } : {}),
+      };
     } catch {
       return null;
     }

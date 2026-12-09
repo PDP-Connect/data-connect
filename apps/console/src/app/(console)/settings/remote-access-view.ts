@@ -10,7 +10,7 @@
 //      shown as given. This file adds words only for what the library does not say.
 //   2. Only an approval shows what an action will do (`facts`, the listener, who can reach it). A value,
 //      secret, choice, open or wait step shows its own words and nothing operational, whatever its facts hold.
-import type { RouteSnapshot, RouteStep, RouteWay } from "@tnunamak/gozar";
+import type { RouteExposure, RouteSnapshot, RouteStep, RouteWay } from "@tnunamak/gozar";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
@@ -23,8 +23,11 @@ import { newAddressNote, stableAddressNeeded } from "./way-words.ts";
 
 export type NeedReach = "internet" | "tailnet" | "lan";
 export type ListedWay = RouteWay & { need: NeedReach };
-/** What GET /state answers. `route` is null before the library has said anything. */
-export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null };
+/**
+ * What GET /state answers. `route` is null before the library has said anything. `exposure` is what may be
+ * reachable now: "unknown" until the server's first startup check succeeds.
+ */
+export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null; exposure?: RouteExposure };
 /** What GET /ways answers. */
 export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need: NeedReach }[] };
 
@@ -41,6 +44,8 @@ export const HEADLINE_ON = "On";
 export const HEADLINE_TURNING_ON = "Turning on";
 export const HEADLINE_TURNING_OFF = "Turning off";
 export const HEADLINE_DOWN = "Down";
+/** Off, but the server cannot rule out a reachable address (or has not checked yet). */
+export const POSSIBLY_LIVE = "Unknown, possibly live";
 export const CHOOSE_A_WAY = "Choose a way";
 export const WORKS_FROM_INTERNET = "Works from the internet";
 export const WORKS_ON_DEVICES = "Works on your devices";
@@ -147,20 +152,21 @@ function factValue(fact: RouteStep["facts"][number]): string {
   return typeof value === "boolean" ? (value ? "Yes" : "No") : value === null ? "None" : String(value);
 }
 
-function trafficReaders(disclosures: RouteWay["disclosures"] | undefined): string {
+/** Who can read the traffic. `service` is the name of the way's own service, as the library gives it. */
+function trafficReaders(disclosures: RouteWay["disclosures"] | undefined, service: string | null): string {
   const readers = disclosures?.readers;
   if (!readers) return "Not known";
-  const names = [...(readers.provider === true ? ["This service"] : []), ...readers.others];
+  const names = [...(readers.provider === true ? [service ?? "The service that carries your address"] : []), ...readers.others];
   const traffic = readers.provider === null
-    ? (names.length ? `${names.join("; ")}. Whether this service can read it is not known.` : "Not known")
+    ? (names.length ? `${names.join("; ")}. Whether ${service ?? "the service that carries your address"} can read it is not known.` : "Not known")
     : (names.length ? names.join("; ") : "No one else");
   return readers.metadata.length
     ? `${traffic}${traffic.endsWith(".") ? "" : "."} Connection details can be seen by: ${readers.metadata.join("; ")}`
     : traffic;
 }
 
-/** One step, as the page draws it. Operational detail reaches the page only through an approval. */
-export function stepView(step: RouteStep): StepView {
+/** One step, as the page draws it. Operational detail reaches the page only through an approval. `service`: the way's name. */
+export function stepView(step: RouteStep, service: string | null = null): StepView {
   const approval = step.kind === "approve";
   return {
     kind: step.kind,
@@ -175,7 +181,7 @@ export function stepView(step: RouteStep): StepView {
     facts: approval
       ? [
           ...step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })),
-          ...(step.disclosures !== undefined ? [{ label: "Who can read your traffic", value: trafficReaders(step.disclosures) }] : []),
+          ...(step.disclosures !== undefined ? [{ label: "Who can read your traffic", value: trafficReaders(step.disclosures, service) }] : []),
         ]
       : [],
     target: approval ? text(step.target) : null,
@@ -215,7 +221,7 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
     name: way.words.name,
     description: text(way.words.description),
     needs: text(way.words.needs),
-    readers: trafficReaders(way.disclosures),
+    readers: trafficReaders(way.disclosures, way.words.name),
     note: forAssistant ? newAddressNote(assistant.name!) : null,
   };
 }
@@ -260,7 +266,7 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     case "starting":
       return { screen: "starting", headline: HEADLINE_TURNING_ON, words: text(route.progress?.words) };
     case "needs-you":
-      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step) : null };
+      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step, route.way?.words.name ?? null) : null };
     case "on": {
       const address = provenAddress(state, input.now);
       if (!address) {
@@ -288,8 +294,8 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
       return {
         screen: "off",
         passwordMissing: state.passwordSet === false,
-        // The library cannot rule out a reachable address: the page says so rather than "Off".
-        possiblyLive: route !== null && route.exposure !== "none",
+        // The server cannot rule out a reachable address (or has not checked yet): the page says so rather than "Off".
+        possiblyLive: (state.exposure ?? route?.exposure ?? "none") !== "none",
         notice: route?.error ? startError(route.error) : null,
         guidance:
           assistant?.reach === "internet" && assistant.name && input.ways !== null && rows.length > 0 && rows.every((row) => row.note !== null)

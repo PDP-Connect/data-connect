@@ -159,6 +159,8 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   get("/state", async () => ({
     passwordSet: ctx.passwordSet ? await ctx.passwordSet() : null,
     route: service().snapshot(),
+    // What may be reachable now: "unknown" until the first startup check succeeds, so no page says safely off before it.
+    exposure: service().exposure(),
     // The same status in the words every page shows for an address that stays on (settings/stay-on-status.ts).
     stayOn: service().stayOn(),
   }));

@@ -11,6 +11,10 @@ test("no route reads Off", () => {
   assert.equal(remoteAccessWords(state(null)), "Off")
   assert.equal(remoteAccessWords(state(snapshot())), "Off")
 })
+test("before the server's first startup check succeeds, the row says possibly live, never Off", () => {
+  assert.equal(remoteAccessWords({ route: null, stayOn: null, exposure: "unknown" } as Parameters<typeof remoteAccessWords>[0]), "Unknown, possibly live")
+  assert.equal(remoteAccessWords({ route: snapshot(), stayOn: null, exposure: "none" } as Parameters<typeof remoteAccessWords>[0]), "Off")
+})
 test("an address that is on reads On with where it works", () => {
   assert.equal(remoteAccessWords(state(onAt("https://a.example.test"))), "On · Works from the internet")
   assert.equal(

@@ -134,6 +134,6 @@ test("an address that needs a step from the owner says so in the stay-on words, 
   const stayOn = { state: "needs-you", reason: "approval-changed", routeId: "route-1", exposure: "none" };
   await withScreen(LOCAL, { "/state": withStayOn(snapshot({ intent: "on" }), stayOn) }, async ({ text }) => {
     assert.match(text(), /Remote access: Needs you/u);
-    assert.match(text(), /The temporary way changed what it tells you\. Review it to turn the address on again\./u);
+    assert.match(text(), /The way you chose changed what it tells you\. Review it to turn the address on again\./u);
   });
 });

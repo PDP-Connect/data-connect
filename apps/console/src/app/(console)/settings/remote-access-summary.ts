@@ -6,23 +6,29 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type { RouteSnapshot } from "@tnunamak/gozar";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
-import { HEADLINE_DOWN, remoteAccessView } from "./remote-access-view.ts";
+import { HEADLINE_DOWN, POSSIBLY_LIVE, remoteAccessView, type StateAnswer } from "./remote-access-view.ts";
 import { type StayOnState, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
 
 const UTC_ENGLISH: LocalTimeOptions = { language: "en", zone: 0 };
 
 /** What GET /state answers, as far as the row reads it. */
-export type RemoteAccessSummaryState = { route?: RouteSnapshot | null; stayOn?: StayOnState | null };
+export type RemoteAccessSummaryState = { route?: RouteSnapshot | null; stayOn?: StayOnState | null; exposure?: StateAnswer["exposure"] };
 
 export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.now(), dates: LocalTimeOptions = UTC_ENGLISH): string {
   // An address that stays on speaks through its own status, the same words the page shows.
   const stayed = stayOnRowWords(state.stayOn, dates);
   if (stayed) return stayed;
-  const view = remoteAccessView({ state: { passwordSet: null, route: state.route ?? null, stayOn: state.stayOn ?? null }, ways: null, now, dates });
+  const view = remoteAccessView({
+    state: { passwordSet: null, route: state.route ?? null, stayOn: state.stayOn ?? null, ...(state.exposure ? { exposure: state.exposure } : {}) },
+    ways: null,
+    now,
+    dates,
+  });
   switch (view.screen) {
     case "unknown":
-    case "off":
       return "Off";
+    case "off":
+      return view.possiblyLive ? POSSIBLY_LIVE : "Off";
     case "on":
       return `${view.headline} · ${view.where}`;
     default:
@@ -44,7 +50,7 @@ export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown 
     const stayed = stayOnWords((result.data as RemoteAccessSummaryState).stayOn, UTC_ENGLISH)?.headline;
     if (stayed === "Off" || stayed === NEEDS_YOU) return true;
     const words = remoteAccessWords(result.data as RemoteAccessSummaryState);
-    return words === NEEDS_YOU || words === HEADLINE_DOWN;
+    return words === NEEDS_YOU || words === HEADLINE_DOWN || words === POSSIBLY_LIVE;
   }
   return Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;
 }

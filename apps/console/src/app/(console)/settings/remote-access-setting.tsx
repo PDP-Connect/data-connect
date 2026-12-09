@@ -44,6 +44,7 @@ import {
   CHECK_AGAIN,
   CHOOSE_A_WAY,
   NO_WAYS,
+  POSSIBLY_LIVE,
   pollDelay,
   STILL_GETTING_READY,
   remoteAccessView,
@@ -87,7 +88,7 @@ function OffStatusRow({ possiblyLive }: { possiblyLive: boolean }) {
   return (
     <p className="rr-g-text-body font-medium" role="status">
       <span aria-hidden="true" className="mr-2 inline-block size-2.5 rounded-full bg-muted-foreground/50 align-middle" />
-      {possiblyLive ? "Unknown, possibly live " : "Off "}
+      {possiblyLive ? `${POSSIBLY_LIVE} ` : "Off "}
       {possiblyLive ? null : <span className="font-normal text-muted-foreground">· Only this computer can open DataConnect.</span>}
     </p>
   );
@@ -230,8 +231,13 @@ export function RemoteAccessSetting({
       return;
     }
     setReadError(null);
-    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null };
-    const next: StateAnswer = { passwordSet: data.passwordSet ?? null, route: data.route ?? null, stayOn: stayOnOf(stateRead.data) };
+    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null; exposure?: StateAnswer["exposure"] };
+    const next: StateAnswer = {
+      passwordSet: data.passwordSet ?? null,
+      route: data.route ?? null,
+      stayOn: stayOnOf(stateRead.data),
+      ...(data.exposure ? { exposure: data.exposure } : {}),
+    };
     answerNow.current = next;
     setAnswer(next);
     const off = next.route === null || next.route.status === "off";
@@ -518,6 +524,7 @@ export function RemoteAccessSetting({
               </div>
             ) : null}
             <OffStatusRow possiblyLive={view.possiblyLive} />
+            {view.possiblyLive ? turnOffButton : null}
             {view.notice ? (
               <p className="rr-g-text-body" role="status">
                 {view.notice}

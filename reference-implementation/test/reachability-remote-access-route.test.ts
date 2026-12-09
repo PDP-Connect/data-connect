@@ -144,6 +144,98 @@ test("left on, but it cannot come back through the gates: it is taken down inste
     assert.equal(world.route.stayOn().state, "off", label);
     assert.equal(existsSync(world.file), false, `${label}: the choice is forgotten`);
   }
+  // The same refusal from the listener check, after the gates passed once, is the same answer.
+  const denied = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) }, {
+    currentTarget: async () => {
+      throw new ReachabilityError("host_policy_denied");
+    },
+  });
+  mkdirSync(join(denied.file, ".."), { recursive: true });
+  writeFileSync(denied.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  await denied.route.boot();
+  assert.equal(existsSync(denied.file), false, "the remote access setting turned it off: the choice is forgotten");
+  assert.equal(denied.route.stayOn().state, "off");
+});
+
+/** A route left on through WAY at https://first.example, whose window to share answers as `target` says. */
+function leftOnWith(t: TestContext, target: () => Promise<string>, attempts = 5) {
+  const world = routeOver(t, {
+    // As the library does: once the route was turned off, a later settle finds it off.
+    settle: async () => world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off")
+      ? snapshotOf()
+      : snapshotOf({ exposure: "unknown", intent: "on" }),
+  }, { currentTarget: target });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: "https://first.example", need: "internet", way: WAY }));
+  const options = { ...world.options, targetWait: { attempts, pauseMs: 2 } };
+  return { ...world, options, route: new RemoteAccessRoute(world.library, options) };
+}
+
+const notYet = () => {
+  throw new ReachabilityError("host_supervisor_unavailable");
+};
+
+test("a restart waits for this computer's window to answer, then brings the route back through the saved way", async (t) => {
+  let tries = 0;
+  const world = leftOnWith(t, async () => (++tries < 4 ? notYet() : "127.0.0.1:8765"));
+  assert.equal(world.route.stayOn().state, "returning");
+  await world.route.boot();
+  assert.ok(tries >= 4, "the window was asked again until it answered");
+  assert.equal(world.routes.length, 1, "the route comes back once the window answers");
+  assert.equal(world.last()!.request.way, WAY);
+  assert.equal(existsSync(world.file), true, "the owner's way is kept");
+  assert.equal(world.route.stayOn().state, "returning");
+});
+
+test("a restart whose window never answers keeps the owner's way, says since when it is off, and tries again next start", async (t) => {
+  let answers = false;
+  const world = leftOnWith(t, async () => (answers ? "127.0.0.1:8765" : notYet()));
+  await world.route.boot();
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 0, "nothing starts without the window");
+  assert.equal(existsSync(world.file), true, "the owner's way is never erased by a window that did not answer");
+  assert.deepEqual(world.calls.at(-1), ["settle", { app: "dataconnect", intent: "off", owner: "fixture-owner" }], "nothing an earlier run left stays reachable");
+  assert.equal(world.route.mayCarryOutsideRequests(), false);
+  const status = world.route.stayOn();
+  assert.equal(status.state, "off-since");
+  assert.deepEqual({ ...status, since: undefined }, {
+    cause: "host_supervisor_unavailable",
+    oldAddress: "https://first.example",
+    routeId: null,
+    since: undefined,
+    state: "off-since",
+  });
+  assert.ok(Number.isFinite(Date.parse((status as { since: string }).since)));
+
+  // The next start, with the window answering, brings it back through the same way.
+  answers = true;
+  const again = new RemoteAccessRoute(world.library, world.options);
+  await again.boot();
+  assert.equal(world.routes.length, 1);
+  assert.equal(world.last()!.request.way, WAY);
+  assert.equal(again.stayOn().state, "returning");
+});
+
+test("Turn off while a restart waits for the window ends the wait and forgets the way", async (t) => {
+  const world = leftOnWith(t, async () => notYet(), 10_000);
+  const booting = world.route.boot();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const off = await world.route.stop();
+  await booting;
+  assert.equal(off.intent, "off");
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 0);
+  assert.equal(existsSync(world.file), false, "the owner turned it off: the choice is forgotten");
+  assert.equal(world.route.stayOn().state, "off");
+});
+
+test("shutting down while a restart waits for the window changes nothing the next start needs", async (t) => {
+  const world = leftOnWith(t, async () => notYet(), 10_000);
+  const booting = world.route.boot().catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await world.route.release(50);
+  await booting;
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 0, "nothing starts after shutdown");
+  assert.equal(world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"), false, "the route is not turned off");
+  assert.equal(existsSync(world.file), true, "the owner's way is kept for the next start");
 });
 
 test("other programs are given the address only while it is proven, and locality fails closed", async (t) => {
@@ -228,8 +320,14 @@ test("the one stay-on status, from the library's status object", () => {
       { reason: "approval-changed", routeId: null, state: "needs-you" },
     ],
     [
-      "the address stopped",
+      // Home says what Settings says: Down while the library retries is Turning on again, with no Turn on again.
+      "the address stopped and the library is replacing it",
       snapshotOf({ down: { cause: "provider", retrying: true, since: "2026-12-09T01:00:00.000Z", words: "" }, intent: "on", status: "down" }),
+      { routeId: null, since: "2026-12-09T01:00:00.000Z", state: "returning" },
+    ],
+    [
+      "the address stopped and the library stopped retrying",
+      snapshotOf({ down: { cause: "provider", retrying: false, since: "2026-12-09T01:00:00.000Z", words: "" }, intent: "on", status: "down" }),
       { cause: "address_stopped", oldAddress: "https://old.example", routeId: null, since: "2026-12-09T01:00:00.000Z", state: "off-since" },
     ],
     [
@@ -247,8 +345,8 @@ test("the one stay-on status, from the library's status object", () => {
   const stale = onAt("https://on.example", {});
   assert.deepEqual(
     stayOnStatus(stale, memory, Date.parse(stale.address!.validUntil!) + 1),
-    { cause: "not_confirmed", oldAddress: "https://on.example", routeId: null, since: stale.address!.validUntil, state: "off-since" },
-    "past the time its last check holds, with no newer check, it is not on"
+    { routeId: null, since: stale.address!.validUntil, state: "returning" },
+    "past the time its last check holds, with no newer check, it is not on: the library is checking again, as Settings says"
   );
 });
 
@@ -295,7 +393,7 @@ test("the owner routes: state, ways, start, answer and stop, each answered with 
   };
   mount(true);
   assert.deepEqual((await call("GET /v1/owner/reachability/state")).body, {
-    data: { passwordSet: null, route: snapshotOf(), stayOn: { routeId: null, state: "off" } },
+    data: { exposure: "none", passwordSet: null, route: snapshotOf(), stayOn: { routeId: null, state: "off" } },
   });
   const ways = (await call("GET /v1/owner/reachability/ways")).body.data as unknown as { ways: { id: string; need: string }[] };
   assert.deepEqual(ways.ways.map((way) => [way.id, way.need]), [[WAY, "internet"]]);
@@ -381,6 +479,53 @@ test("a settle that fails rules nothing out, and the next owner action settles a
   await world.route.start({ need: "internet", way: WAY });
   assert.equal(world.calls.filter(([name]) => name === "settle").length, 3);
   assert.equal(world.calls.filter(([name]) => name === "start").length, 1);
+});
+
+test("Turn off works while the startup check keeps failing: it turns the route off without that check", async (t) => {
+  const world = routeOver(t, {
+    settle: async () => {
+      throw Object.assign(new Error("journal unreadable"), { code: "cleanup_debt" });
+    },
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
+  const off = await world.route.stop();
+  assert.equal(off.intent, "off");
+  assert.equal(off.exposure, "none");
+  assert.deepEqual(world.calls.at(-1), ["settle", { app: "dataconnect", intent: "off", owner: "fixture-owner" }]);
+  assert.equal(existsSync(world.file), false);
+  assert.equal(world.route.mayCarryOutsideRequests(), false, "the library confirmed the route is off");
+  assert.equal(world.route.stayOn().state, "off");
+});
+
+test("/state says exposure is unknown until the first startup check succeeds", async (t) => {
+  const stateOf = async (route: RemoteAccessRoute) => {
+    let get: ((request: unknown, response: unknown) => Promise<unknown>) | undefined;
+    const allow = () => undefined;
+    mountOwnerReachability({
+      get: (path: string, ...args: unknown[]) => void (path.endsWith("/state") && (get = args.at(-1) as never)),
+      post: () => undefined,
+    } as never, { requireAdmin: allow, requireAdminBearer: allow, requireOwner: allow, requireToken: allow, service: route });
+    let sent: { data?: { exposure?: string; route?: unknown } } = {};
+    const res = { json: (value: unknown) => void (sent = value as typeof sent), setHeader() {}, status: () => res };
+    await get!({ body: undefined, params: {}, query: {} }, res);
+    return sent.data!;
+  };
+  let finish: (snapshot: RouteSnapshot) => void = () => undefined;
+  const pending = routeOver(t, { settle: () => new Promise<RouteSnapshot>((resolve) => (finish = resolve)) });
+  assert.equal((await stateOf(pending.route)).exposure, "unknown", "before the first check");
+  const booting = pending.route.boot();
+  assert.equal((await stateOf(pending.route)).exposure, "unknown", "while the first check runs");
+  finish(snapshotOf());
+  await booting;
+  assert.equal((await stateOf(pending.route)).exposure, "none", "the check found nothing reachable");
+
+  const failed = routeOver(t, { settle: async () => Promise.reject(Object.assign(new Error("x"), { code: "cleanup_debt" })) });
+  await assert.rejects(failed.route.boot());
+  const state = await stateOf(failed.route);
+  assert.equal(state.route, null);
+  assert.equal(state.exposure, "unknown", "a failed check rules nothing out");
 });
 
 test("a boot cleanup failure stays unresolved and the next owner action settles again", async (t) => {

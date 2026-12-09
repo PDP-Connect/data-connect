@@ -166,12 +166,32 @@ test("who can read traffic is visible before the owner turns on a way", async ()
     ),
   }, async ({ container, count }) => {
     const rows = [...container.querySelectorAll("fieldset [aria-label^='Turn on']")].map((button) => button.parentElement?.textContent ?? "");
-    assert.match(rows[0]!, /Who can read your traffic: This service/u);
+    assert.match(rows[0]!, /Who can read your traffic: First;/u, "the way's own service is named");
     assert.ok(rows[0]!.includes(reader));
     assert.ok(rows[0]!.includes(metadataReader), "declared connection-detail readers remain visible too");
     assert.match(rows[1]!, /Who can read your traffic: Not known/u);
     assert.match(rows[2]!, /Who can read your traffic: No one else/u);
     assert.equal(count("/start"), 0);
+  });
+});
+
+test("an Off page that may still be reachable says so and offers Turn off; a safely Off page does not", async () => {
+  let exposure = "unknown";
+  await withScreen({
+    "/state": () => stateOf(null, { exposure }),
+    "/stop": () => {
+      exposure = "none";
+      return ok(snapshot());
+    },
+  }, async ({ text, has, press, count, settle }) => {
+    assert.match(text(), /Unknown, possibly live/u);
+    assert.equal(/Only this computer can open DataConnect/u.test(text()), false);
+    assert.ok(has("Turn off"));
+    await press("Turn off");
+    await settle();
+    assert.equal(count("/stop"), 1);
+    assert.match(text(), /Only this computer can open DataConnect/u);
+    assert.equal(has("Turn off"), false);
   });
 });
 

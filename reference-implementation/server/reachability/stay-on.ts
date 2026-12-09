@@ -51,14 +51,11 @@ export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemo
     case "on": {
       const address = snapshot.address;
       const origin = address ? originOf(address.url) : null;
-      // No check for longer than the last one said it would hold: not on.
+      // No check for longer than the last one said it would hold: not on. The library is still checking it, so
+      // this is Turning on again, as Settings shows it (Down, retrying), never a Turn on again that does nothing.
       if (!origin || !provenOn(snapshot, now)) {
         const until = address?.validUntil;
-        return {
-          cause: "not_confirmed", oldAddress: origin, routeId,
-          since: until && Number.isFinite(Date.parse(until)) ? until : memory.seenAt,
-          state: "off-since",
-        };
+        return { routeId, since: until && Number.isFinite(Date.parse(until)) ? until : memory.seenAt, state: "returning" };
       }
       return { address: origin, changedFrom: memory.changedFrom && memory.changedFrom !== origin ? memory.changedFrom : null, routeId, state: "on" };
     }
@@ -69,9 +66,9 @@ export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemo
       return { reason: changed ? "approval-changed" : "setup", routeId, state: "needs-you" };
     }
     case "down":
-      // The address stopped answering its check: apps that have it can't reach this server now. The library
-      // replaces it, and the new address is announced when it is proven.
-      if (snapshot.down?.cause === "provider" || snapshot.down?.retrying === false) {
+      // While the library retries, this is Turning on again, as Settings shows it: a new address is announced
+      // when it is proven. Once it stops retrying, it is off, and Turn on again is the owner's to press.
+      if (snapshot.down?.retrying === false) {
         return {
           cause: snapshot.down?.cause === "provider" ? "address_stopped" : "not_confirmed",
           oldAddress: memory.lastOn,
