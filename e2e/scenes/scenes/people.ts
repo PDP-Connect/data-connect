@@ -300,7 +300,8 @@ export const peopleScenes = [
     pages: [{
       name: "password", path: inviteLink("maya"),
       signedOut: true,
-      actions: [{ role: "button", name: "Continue" }, { role: "button", name: "Set a password" }],
+      // No sign-in service is set up in this world, so Continue goes straight to the password step.
+      actions: [{ role: "button", name: "Continue" }],
       expect: "Your name and password",
     }],
   }),
@@ -312,8 +313,8 @@ export const peopleScenes = [
       name: "recovery", path: inviteLink("maya"),
       signedOut: true,
       actions: [
+        // No sign-in service is set up in this world, so Continue goes straight to the password step.
         { role: "button", name: "Continue" },
-        { role: "button", name: "Set a password" },
         { fill: "Sign-in name", text: "maya" },
         { fill: "Password", text: MAYA_PASSWORD },
       ],
