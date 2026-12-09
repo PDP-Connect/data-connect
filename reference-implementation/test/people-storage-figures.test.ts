@@ -524,7 +524,7 @@ test("deleting the source that first stored a shared file leaves it counted once
 test("when the last source that uses a file is deleted, the total drops by the file only if the server reclaims it", async () => {
   // Runs after the tests above. B's main source stores a file and B's empty source binds it too; then the main
   // source stops using it (a stream reset does that; here its binding row is removed). Deleting the empty source
-  // drops the file's last binding: PostgreSQL reclaims the file, SQLite keeps it on disk.
+  // drops the file's last binding: both stores reclaim the file and take it off the source that stored it.
   const { A, B } = world.people;
   const lonely = Buffer.from("kept only by the second source");
   assert.equal((await uploadAs(B, B.connectionId, "attach_b_lonely", lonely)).status, 200);
@@ -541,7 +541,7 @@ test("when the last source that uses a file is deleted, the total drops by the f
   const ownB = (await ownStorage(B)).total_retained_bytes;
 
   assert.equal((await deleteSource(B, "cin_people_b_empty")).status, 200);
-  const reclaimed = isPostgresStorageBackend() ? lonely.byteLength : 0;
+  const reclaimed = lonely.byteLength;
   for (const moment of ["after the delete", "after the pass"]) {
     if (moment === "after the pass") {
       await reconcileB();

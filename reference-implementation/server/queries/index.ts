@@ -434,6 +434,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDeleteAddSharedBlobBytesToHeirsByInstance: MutationQuery;
   readonly recordsDeleteCountRecordsByInstance: ReadOneQuery;
   readonly recordsDeleteCountRecordsByStream: ReadOneQuery;
+  readonly recordsDeleteDebitReclaimedBlobsFromHolders: MutationQuery;
   readonly recordsDeleteDeleteAttentionRecordsByInstance: MutationQuery;
   readonly recordsDeleteDeleteBlobBindingsByInstance: MutationReturningManyQuery;
   readonly recordsDeleteDeleteBlobBindingsByStream: MutationReturningManyQuery;
@@ -942,6 +943,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteDeleteBlobsByStream",
     "recordsDeleteAddSharedBlobBytesToHeirsByInstance",
     "recordsDeleteHandOnSharedBlobsByInstance",
+    "recordsDeleteDebitReclaimedBlobsFromHolders",
     "recordsDeleteDeleteUnboundBlobCandidates",
     "recordsDeleteDeleteAttentionRecordsByInstance",
     "recordsDeleteListInstanceStreamsByConnector",

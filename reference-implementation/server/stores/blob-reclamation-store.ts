@@ -33,9 +33,14 @@ export function deleteSqliteBlobBindingsAndOrphans(connectorInstanceId: string, 
     const detached = execReturningMany<{ blob_id: string }>(bindings, SQLITE_BLOB_DELETE_BATCH_SIZE, scope);
     const finished = detached.length < SQLITE_BLOB_DELETE_BATCH_SIZE;
     if (detached.length > 0) {
+      const blobIds = detached.map((row) => row.blob_id);
+      // A file the reclaim deletes first leaves the stored-by figure of the connection that holds it, as in
+      // PostgreSQL's reclaim. The holder may still be live: it stopped binding the file before this delete.
+      const ids = JSON.stringify([...new Set(blobIds)]);
+      exec(referenceQueries.recordsDeleteDebitReclaimedBlobsFromHolders, [ids, ids]);
       reclaimDetachedSqliteBlobs({
         [detachedBlobBindings]: true,
-        blobIds: detached.map((row) => row.blob_id),
+        blobIds,
       });
     }
     if (finished) {
