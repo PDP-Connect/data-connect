@@ -1382,7 +1382,12 @@ interface PendingOwnerDeviceRow {
 }
 
 interface ConsentRequestEnvelope {
-  client?: { client_id?: string; set_up_on_server?: true };
+  client?: {
+    client_display?: { name?: string | null } | null;
+    client_id?: string;
+    registration_mode?: string;
+    set_up_on_server?: true;
+  };
   entries?: unknown[];
   request_kind?: string;
   selection?: {
@@ -1443,6 +1448,8 @@ interface OwnerDeviceApproval {
 
 type Approval = ConsentApproval | OwnerDeviceApproval;
 type PendingConsentApproval = ConsentApproval & {
+  /** The client the server validated and stored with this request; see `requestBoundClientFacts`. */
+  readonly requestClient: RequestClientFacts | null;
   readonly setUpOnServer?: true;
   readonly requestReturnHost: string | null;
 };
@@ -10339,6 +10346,7 @@ async function buildConsentApproval(row: PendingConsentRow): Promise<PendingCons
     client: null,
     client_id: request.client?.client_id || null,
     ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
+    requestClient: requestClientFacts(request.client),
     requestReturnHost: requestReturnHost ?? null,
     created_at: row.created_at,
     damaged: stored === null,
@@ -10404,6 +10412,39 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   };
 }
 
+/** What the server validated about the app when it stored this exact request. */
+interface RequestClientFacts {
+  readonly client_id: string;
+  readonly name: string | null;
+  readonly registration_mode: string;
+}
+
+/** The stored request's own client, or null when the request predates storing a registration mode. */
+function requestClientFacts(client: ConsentRequestEnvelope["client"]): RequestClientFacts | null {
+  if (!client?.client_id || typeof client.registration_mode !== "string" || client.registration_mode === "") return null;
+  return { client_id: client.client_id, name: client.client_display?.name?.trim() || null, registration_mode: client.registration_mode };
+}
+
+/**
+ * The one answer to "who is asking" for a request: the client the server stored with it, which is what the hosted
+ * review reads. The registered-client row is only a fallback for a request that stored none. A client the server
+ * resolved from its own metadata document has no registered row, and it must not read as unknown here.
+ * `created_at` still comes from the registered row when there is one.
+ */
+export function requestBoundClientFacts(
+  stored: RequestClientFacts | null,
+  registered: RegisteredClientFacts | null
+): RegisteredClientFacts | null {
+  if (!stored) return registered;
+  const sameClient = registered !== null && registered.client_id === stored.client_id;
+  return {
+    client_id: stored.client_id,
+    created_at: sameClient ? registered.created_at : null,
+    metadata: { client_name: stored.name ?? (sameClient ? registered.metadata.client_name ?? null : null) },
+    registration_mode: stored.registration_mode,
+  };
+}
+
 /** How long the approvals list waits for one app's identity before showing it nameless. */
 const CLIENT_IDENTITY_LOOKUP_DEADLINE_MS = 2000;
 
@@ -10432,12 +10473,11 @@ export async function listPendingApprovals(
 ): Promise<Approval[]> {
   const approvals = await readPendingApprovals(scope, allowUnbound);
   const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
-  const clients = new Map<string, RefApprovalClient | null>(
+  const registeredByClient = new Map<string, RegisteredClientFacts | null>(
     await Promise.all(
-      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+      clientIds.map(async (clientId): Promise<[string, RegisteredClientFacts | null]> => {
         try {
-          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
-          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+          return [clientId, await withLookupDeadline(lookup(clientId), deadlineMs)];
         } catch {
           // Fixed text: nothing from the error or the client is written to the log.
           console.warn("[approvals] an app's identity could not be read; listing it without a name");
@@ -10447,10 +10487,12 @@ export async function listPendingApprovals(
     )
   );
   return approvals.map((approval) => {
-    const client = clients.get(approval.client_id ?? "") ?? null;
-    if (approval.kind !== "consent") return { ...approval, client };
-    const { requestReturnHost, setUpOnServer, ...row } = approval;
-    if (!client) return { ...row, client };
+    const registered = registeredByClient.get(approval.client_id ?? "") ?? null;
+    if (approval.kind !== "consent") return { ...approval, client: registered ? projectRefApprovalClient(registered) : null };
+    const { requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
+    const facts = requestBoundClientFacts(requestClient, registered);
+    if (!facts) return { ...row, client: null };
+    const client = projectRefApprovalClient(facts);
     return {
       ...row,
       client: {
@@ -10545,7 +10587,8 @@ export async function getConsentRequestOutcome(approvalId: string, scope: Person
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;
   const registered = clientId ? await getRegisteredClient(clientId) : null;
-  const client = registered ? projectRefApprovalClient(registered) : null;
+  const facts = requestBoundClientFacts(requestClientFacts(request?.client), registered);
+  const client = facts ? projectRefApprovalClient(facts) : null;
   let state: "waiting" | "approved" | "refused" | "expired";
   if (row.status === "approved") state = "approved";
   else if (row.status === "denied") state = "refused";
