@@ -7,6 +7,6 @@ export const PASSWORD_PROMPT =
   "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."
 
 // What choosing a password does to what is already signed in, said before the person confirms.
-export const PASSWORD_EFFECT = "Other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."
+export const PASSWORD_EFFECT = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."
 
 export const CHOOSE_PASSWORD = "Choose a password"
