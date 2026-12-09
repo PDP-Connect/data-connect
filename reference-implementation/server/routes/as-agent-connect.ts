@@ -27,7 +27,6 @@ import { parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
-import { type SystemScope, requireSystemScope, systemScope } from "../person-scope.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // ─── Attempt store ───────────────────────────────────────────────────────────
@@ -285,8 +284,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     }
     return body;
   };
-  const tokenIsActive = async (scope: SystemScope, tokenId: string | undefined): Promise<boolean> => {
-    requireSystemScope(scope);
+  const tokenIsActive = async (tokenId: string | undefined): Promise<boolean> => {
     if (!tokenId) {
       return false;
     }
@@ -310,13 +308,11 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     return Boolean(row?.ok);
   };
   const revokeTokenIfNoLiveSibling = async (
-    scope: SystemScope,
     tokenId: string | undefined,
     requestUri: string,
     excludingId: string,
     now: number
   ): Promise<void> => {
-    requireSystemScope(scope);
     if (!tokenId) {
       return;
     }
@@ -348,7 +344,6 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     exec(referenceQueries.authAgentConnectAttemptsDeleteById, [id]);
   };
   const markAttemptApproved = async (
-    scope: SystemScope,
     requestUri: string,
     token: string,
     grant: Record<string, unknown>,
@@ -373,7 +368,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         );
         const expiredId = expired.rows[0]?.id;
         if (expiredId) {
-          await revokeTokenIfNoLiveSibling(scope, token, requestUri, expiredId, Date.now());
+          await revokeTokenIfNoLiveSibling(token, requestUri, expiredId, Date.now());
         }
       }
       return;
@@ -390,12 +385,11 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         requestUri,
       ]);
       if (expired) {
-        await revokeTokenIfNoLiveSibling(scope, token, requestUri, expired.id, Date.now());
+        await revokeTokenIfNoLiveSibling(token, requestUri, expired.id, Date.now());
       }
     }
   };
-  const getRecoveredApprovedConsent = async (scope: SystemScope, requestUri: string): Promise<RecoveredApprovedConsent | undefined> => {
-    requireSystemScope(scope);
+  const getRecoveredApprovedConsent = async (requestUri: string): Promise<RecoveredApprovedConsent | undefined> => {
     const deviceCode = parsePendingConsentRequestUri(requestUri);
     if (!deviceCode) {
       return;
@@ -421,8 +415,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       undefined
     );
   };
-  const getPendingConsentStatus = async (scope: SystemScope, requestUri: string): Promise<string | null> => {
-    requireSystemScope(scope);
+  const getPendingConsentStatus = async (requestUri: string): Promise<string | null> => {
     const deviceCode = parsePendingConsentRequestUri(requestUri);
     if (!deviceCode) {
       return null;
@@ -452,28 +445,28 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     }
     exec(referenceQueries.authAgentConnectAttemptsMarkFailed, ["denied", completedAt, requestUri]);
   };
-  const recoverApprovedAttempt = async (scope: SystemScope, attempt: AgentConnectAttempt, now: number): Promise<AgentConnectAttempt> => {
+  const recoverApprovedAttempt = async (attempt: AgentConnectAttempt, now: number): Promise<AgentConnectAttempt> => {
     if (attempt.status !== "pending" || attempt.expiresAt <= now) {
       return attempt;
     }
-    const recovered = await getRecoveredApprovedConsent(scope, attempt.requestUri);
+    const recovered = await getRecoveredApprovedConsent(attempt.requestUri);
     if (!recovered?.token_id) {
       return attempt;
     }
     const grant = grantFromRecoveredConsent(recovered);
-    if (!(grant && (await tokenIsActive(scope, recovered.token_id)))) {
+    if (!(grant && (await tokenIsActive(recovered.token_id)))) {
       return attempt;
     }
-    await markAttemptApproved(scope, attempt.requestUri, recovered.token_id, grant, recovered.grant_id ?? null);
+    await markAttemptApproved(attempt.requestUri, recovered.token_id, grant, recovered.grant_id ?? null);
     return (await getRow(attempt.id)) ?? attempt;
   };
-  const reconcilePendingConsent = async (scope: SystemScope, attempt: AgentConnectAttempt, now: number): Promise<AgentConnectAttempt> => {
+  const reconcilePendingConsent = async (attempt: AgentConnectAttempt, now: number): Promise<AgentConnectAttempt> => {
     if (attempt.status !== "pending") {
       return attempt;
     }
-    const consentStatus = await getPendingConsentStatus(scope, attempt.requestUri);
+    const consentStatus = await getPendingConsentStatus(attempt.requestUri);
     if (consentStatus === "approved") {
-      return recoverApprovedAttempt(scope, attempt, now);
+      return recoverApprovedAttempt(attempt, now);
     }
     if (consentStatus === "denied") {
       await markAttemptDenied(attempt.requestUri);
@@ -497,17 +490,17 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     const result = exec(referenceQueries.authAgentConnectAttemptsMarkExpiredById, [completedAt, id]);
     return result.changes > 0;
   };
-  const cleanupExpiredAttempt = async (scope: SystemScope, attempt: AgentConnectAttempt, now: number): Promise<void> => {
+  const cleanupExpiredAttempt = async (attempt: AgentConnectAttempt, now: number): Promise<void> => {
     const { requestUri, status } = attempt;
     if (!(attempt.token || status === "pending" || status === "expired")) {
       return;
     }
-    let recovered = await getRecoveredApprovedConsent(scope, requestUri);
+    let recovered = await getRecoveredApprovedConsent(requestUri);
     if (!(attempt.token || recovered?.token_id)) {
       if (cleanupAfterMissForTest) {
         await cleanupAfterMissForTest();
       }
-      recovered = await getRecoveredApprovedConsent(scope, requestUri);
+      recovered = await getRecoveredApprovedConsent(requestUri);
     }
     if (cleanupBeforeExpireForTest) {
       await cleanupBeforeExpireForTest();
@@ -518,16 +511,14 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       latest?.token ||
       attempt.token ||
       recovered?.token_id ||
-      (await getRecoveredApprovedConsent(scope, requestUri))?.token_id ||
+      (await getRecoveredApprovedConsent(requestUri))?.token_id ||
       undefined;
-    await revokeTokenIfNoLiveSibling(scope, token, requestUri, attempt.id, now);
+    await revokeTokenIfNoLiveSibling(token, requestUri, attempt.id, now);
   };
   const deleteExpiredTombstoneIfConsentTerminal = (
-    scope: SystemScope,
     attempt: AgentConnectAttempt,
     now: number
   ): Promise<boolean> | boolean => {
-    requireSystemScope(scope);
     const deviceCode = parsePendingConsentRequestUri(attempt.requestUri);
     if (!deviceCode) {
       if (isPostgresStorageBackend()) {
@@ -570,7 +561,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     ]);
     return result.changes > 0;
   };
-  const cleanupExpiredPendingAttempts = async (scope: SystemScope, now: number): Promise<void> => {
+  const cleanupExpiredPendingAttempts = async (now: number): Promise<void> => {
     for (;;) {
       let attempts: AgentConnectAttempt[];
       if (isPostgresStorageBackend()) {
@@ -598,7 +589,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       }
       for (const attempt of attempts) {
         // biome-ignore lint/performance/noAwaitInLoops: cleanup is intentionally ordered so each CAS/revoke completes before the next batch row is observed.
-        await cleanupExpiredAttempt(scope, attempt, now);
+        await cleanupExpiredAttempt(attempt, now);
       }
     }
   };
@@ -632,8 +623,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       }
     }
   };
-  const pruneExpiredTombstones = async (scope: SystemScope, now: number): Promise<void> => {
-    requireSystemScope(scope);
+  const pruneExpiredTombstones = async (now: number): Promise<void> => {
     for (;;) {
       let attempts: AgentConnectAttempt[];
       if (isPostgresStorageBackend()) {
@@ -671,9 +661,9 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         // The candidate query and delete accept the same canonical and historic
         // request-URI shapes, so each full page must make durable progress.
         // biome-ignore lint/performance/noAwaitInLoops: each durable delete must complete before the next page is inspected.
-        const tombstoneDeleted = await deleteExpiredTombstoneIfConsentTerminal(scope, attempt, now);
+        const tombstoneDeleted = await deleteExpiredTombstoneIfConsentTerminal(attempt, now);
         if (tombstoneDeleted) {
-          await cleanupExpiredAttempt(scope, attempt, now);
+          await cleanupExpiredAttempt(attempt, now);
           deleted += 1;
         }
       }
@@ -689,11 +679,10 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         return;
       }
       completeFailureForTest?.();
-      const scope = systemScope("agent-connect consent completion updates the attempt and may revoke an orphaned token");
       const completedAt = new Date().toISOString();
       if (isPostgresStorageBackend()) {
         if (outcome.status === "approved") {
-          await markAttemptApproved(scope, requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+          await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
           return;
         }
         await postgresQuery(
@@ -705,14 +694,12 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         return;
       }
       if (outcome.status === "approved") {
-        await markAttemptApproved(scope, requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+        await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
         return;
       }
       exec(referenceQueries.authAgentConnectAttemptsMarkFailed, [outcome.status, completedAt, requestUri]);
     },
     async create(opts): Promise<AgentConnectAttempt | undefined> {
-      const scope = systemScope("agent-connect create registers a polling attempt before any person is known");
-      requireSystemScope(scope);
       const createdAt = new Date().toISOString();
       const pollingCodeHash = hashPollingCode(opts.pollingCode);
       const attempt: AgentConnectAttempt = {
@@ -818,10 +805,9 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     },
 
     async prune(now = Date.now()): Promise<void> {
-      const scope = systemScope("agent-connect prune evicts expired attempts and revokes orphaned tokens");
-      await cleanupExpiredPendingAttempts(scope, now);
+      await cleanupExpiredPendingAttempts(now);
       await pruneExpiredHistoricTombstones(now);
-      await pruneExpiredTombstones(scope, now);
+      await pruneExpiredTombstones(now);
       if (isPostgresStorageBackend()) {
         await postgresQuery(
           `DELETE FROM agent_connect_attempts
@@ -835,14 +821,13 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     },
 
     async redeem(id, pollingCode, now = Date.now()) {
-      const scope = systemScope("agent-connect redeem reconciles consent and validates token before returning the bearer");
       let attempt = await getRow(id);
       if (!(attempt?.pollingCodeHash && pollingCodeMatches(attempt.pollingCodeHash, pollingCode))) {
         return { outcome: "missing" };
       }
-      attempt = await reconcilePendingConsent(scope, attempt, now);
+      attempt = await reconcilePendingConsent(attempt, now);
       if (attempt.expiresAt <= now) {
-        await cleanupExpiredAttempt(scope, attempt, now);
+        await cleanupExpiredAttempt(attempt, now);
         return { outcome: "failed", status: "expired" };
       }
       if (attempt.status === "pending") {
@@ -852,7 +837,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         await this.delete(attempt.id);
         return { outcome: "failed", status: attempt.status };
       }
-      if (!(await tokenIsActive(scope, attempt.token))) {
+      if (!(await tokenIsActive(attempt.token))) {
         await this.delete(attempt.id);
         return { outcome: "missing" };
       }
