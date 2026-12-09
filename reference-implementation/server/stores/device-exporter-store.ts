@@ -602,6 +602,85 @@ export async function advancePostgresDeviceIngestPrefix(
   await requirePostgresCollectionRevisionInTransaction(client, record.connectorInstanceId, batchRecordRevision());
 }
 
+/** The PostgreSQL revoke cascade, run inside the caller's transaction after the caller decided who may revoke. */
+async function revokeDeviceRows(
+  client: PostgresTransactionClient,
+  deviceId: string,
+  revokedAt: string,
+  onlyUnused: boolean
+): Promise<boolean> {
+    if (onlyUnused) {
+      const active = await client.query(
+        "SELECT device_id FROM device_exporters WHERE device_id = $1 AND status = 'active' FOR UPDATE",
+        [deviceId]
+      );
+      if (!active.rowCount) return false;
+      // A fresh snapshot after acquiring the lock sees the first request's evidence.
+      const unused = await client.query(
+        `SELECT 1 FROM device_exporters d WHERE d.device_id = $1 AND ${UNUSED_DEVICE}`,
+        [deviceId]
+      );
+      if (!unused.rowCount) return false;
+    }
+    await client.query(
+      `UPDATE device_exporters SET status = 'revoked', revoked_at = $1, updated_at = $1 WHERE device_id = $2`,
+      [revokedAt, deviceId]
+    );
+    await client.query(
+      `UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = $1 WHERE device_id = $2 AND status <> 'revoked'`,
+      [revokedAt, deviceId]
+    );
+    // Cascade revoke to the local-collector source instances bound to this
+    // device and, where safe, to the connector_instances those source
+    // instances reference. Source instances are revoked first so the
+    // connector_instance update can use NOT EXISTS to spare any
+    // connector_instance still referenced by another device's non-revoked
+    // source instance (stable-binding re-enrollment lane).
+    await client.query(
+      `UPDATE device_source_instances
+          SET status = 'revoked', revoked_at = $1, updated_at = $1
+        WHERE device_id = $2 AND status <> 'revoked'`,
+      [revokedAt, deviceId]
+    );
+    await client.query(
+      `UPDATE connector_instances ci
+          SET status = 'revoked', revoked_at = $1, updated_at = $1
+        WHERE ci.status <> 'revoked'
+          AND ci.connector_instance_id IN (
+            SELECT connector_instance_id
+            FROM device_source_instances
+            WHERE device_id = $2
+              AND connector_instance_id IS NOT NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM device_source_instances active
+            WHERE active.connector_instance_id = ci.connector_instance_id
+              AND active.status <> 'revoked'
+          )`,
+      [revokedAt, deviceId]
+    );
+    return true;
+}
+
+/** The SQLite revoke cascade; the caller opens the write transaction and decides who may revoke. */
+function revokeSqliteDeviceRows(deviceId: string, revokedAt: string, onlyUnused: boolean): boolean {
+    if (onlyUnused && !getDb().prepare(
+      `SELECT 1 FROM device_exporters d WHERE d.device_id = ? AND d.status = 'active' AND ${UNUSED_DEVICE}`
+    ).get(deviceId)) return false;
+    exec(referenceQueries.deviceExportersRevokeDevice, [revokedAt, revokedAt, deviceId]);
+    exec(referenceQueries.deviceExportersRevokeCredentialsForDevice, [revokedAt, deviceId]);
+    // Cascade revoke to the local-collector source instances bound to this
+    // device and, where safe, to the connector_instances those source
+    // instances reference. Source instances are revoked first so the
+    // connector_instance update can use NOT EXISTS to spare any
+    // connector_instance still referenced by another device's non-revoked
+    // source instance (stable-binding re-enrollment lane).
+    exec(referenceQueries.deviceExportersRevokeSourceInstancesForDevice, [revokedAt, revokedAt, deviceId]);
+    exec(referenceQueries.deviceExportersRevokeConnectorInstancesForDevice, [revokedAt, revokedAt, deviceId]);
+    return true;
+}
+
 export function createSqliteDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
@@ -972,23 +1051,26 @@ export function createSqliteDeviceExporterStore() {
       return { adopted: false, deviceId: params.candidateDeviceId, sourceInstanceId: params.candidateSourceInstanceId };
     },
 
-    revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
+    /** Revoke a device the signed-in person enrolled; another person's device is left as it is. */
+    revokeDevice(scope: PersonScope, deviceId: string, revokedAt: string, onlyUnused = false) {
+      const { personId } = requirePersonScope(scope);
       return writeTransaction(() => {
-        if (onlyUnused && !getDb().prepare(
-          `SELECT 1 FROM device_exporters d WHERE d.device_id = ? AND d.status = 'active' AND ${UNUSED_DEVICE}`
-        ).get(deviceId)) return false;
-        exec(referenceQueries.deviceExportersRevokeDevice, [revokedAt, revokedAt, deviceId]);
-        exec(referenceQueries.deviceExportersRevokeCredentialsForDevice, [revokedAt, deviceId]);
-        // Cascade revoke to the local-collector source instances bound to this
-        // device and, where safe, to the connector_instances those source
-        // instances reference. Source instances are revoked first so the
-        // connector_instance update can use NOT EXISTS to spare any
-        // connector_instance still referenced by another device's non-revoked
-        // source instance (stable-binding re-enrollment lane).
-        exec(referenceQueries.deviceExportersRevokeSourceInstancesForDevice, [revokedAt, revokedAt, deviceId]);
-        exec(referenceQueries.deviceExportersRevokeConnectorInstancesForDevice, [revokedAt, revokedAt, deviceId]);
-        return true;
+        if (
+          !getDb().prepare("SELECT 1 FROM device_exporters WHERE device_id = ? AND owner_subject_id = ?").get(deviceId, personId)
+        ) {
+          return false;
+        }
+        return revokeSqliteDeviceRows(deviceId, revokedAt, onlyUnused);
       });
+    },
+
+    /**
+     * Revoke the device that the caller's own device credential names (self-revoke,
+     * and the enrollment race that abandons the device the request just made).
+     * The caller proved the credential or made the device itself, so no person scope applies.
+     */
+    revokeDeviceByCredential(deviceId: string, revokedAt: string, onlyUnused = false) {
+      return writeTransaction(() => revokeSqliteDeviceRows(deviceId, revokedAt, onlyUnused));
     },
 
     revokeEnrollmentCode(enrollmentCodeId: string, revokedAt: string) {
@@ -1719,61 +1801,26 @@ export function createPostgresDeviceExporterStore() {
       });
     },
 
-    async revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
+    /** Revoke a device the signed-in person enrolled; another person's device is left as it is. */
+    async revokeDevice(scope: PersonScope, deviceId: string, revokedAt: string, onlyUnused = false) {
+      const { personId } = requirePersonScope(scope);
       return await withPostgresTransaction(async (client) => {
-        if (onlyUnused) {
-          const active = await client.query(
-            "SELECT device_id FROM device_exporters WHERE device_id = $1 AND status = 'active' FOR UPDATE",
-            [deviceId]
-          );
-          if (!active.rowCount) return false;
-          // A fresh snapshot after acquiring the lock sees the first request's evidence.
-          const unused = await client.query(
-            `SELECT 1 FROM device_exporters d WHERE d.device_id = $1 AND ${UNUSED_DEVICE}`,
-            [deviceId]
-          );
-          if (!unused.rowCount) return false;
-        }
-        await client.query(
-          `UPDATE device_exporters SET status = 'revoked', revoked_at = $1, updated_at = $1 WHERE device_id = $2`,
-          [revokedAt, deviceId]
+        const owned = await client.query(
+          "SELECT device_id FROM device_exporters WHERE device_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+          [deviceId, personId]
         );
-        await client.query(
-          `UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = $1 WHERE device_id = $2 AND status <> 'revoked'`,
-          [revokedAt, deviceId]
-        );
-        // Cascade revoke to the local-collector source instances bound to this
-        // device and, where safe, to the connector_instances those source
-        // instances reference. Source instances are revoked first so the
-        // connector_instance update can use NOT EXISTS to spare any
-        // connector_instance still referenced by another device's non-revoked
-        // source instance (stable-binding re-enrollment lane).
-        await client.query(
-          `UPDATE device_source_instances
-              SET status = 'revoked', revoked_at = $1, updated_at = $1
-            WHERE device_id = $2 AND status <> 'revoked'`,
-          [revokedAt, deviceId]
-        );
-        await client.query(
-          `UPDATE connector_instances ci
-              SET status = 'revoked', revoked_at = $1, updated_at = $1
-            WHERE ci.status <> 'revoked'
-              AND ci.connector_instance_id IN (
-                SELECT connector_instance_id
-                FROM device_source_instances
-                WHERE device_id = $2
-                  AND connector_instance_id IS NOT NULL
-              )
-              AND NOT EXISTS (
-                SELECT 1
-                FROM device_source_instances active
-                WHERE active.connector_instance_id = ci.connector_instance_id
-                  AND active.status <> 'revoked'
-              )`,
-          [revokedAt, deviceId]
-        );
-        return true;
+        if (!owned.rowCount) return false;
+        return await revokeDeviceRows(client, deviceId, revokedAt, onlyUnused);
       });
+    },
+
+    /**
+     * Revoke the device that the caller's own device credential names (self-revoke,
+     * and the enrollment race that abandons the device the request just made).
+     * The caller proved the credential or made the device itself, so no person scope applies.
+     */
+    async revokeDeviceByCredential(deviceId: string, revokedAt: string, onlyUnused = false) {
+      return await withPostgresTransaction(async (client) => revokeDeviceRows(client, deviceId, revokedAt, onlyUnused));
     },
 
     async revokeEnrollmentCode(enrollmentCodeId: string, revokedAt: string) {

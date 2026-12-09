@@ -114,3 +114,27 @@ eachBackend("device exporter store: another person's device is not returned by i
     "a scope that was not made by the scope module is refused"
   );
 });
+
+eachBackend("device exporter store: only the owner revokes a device, and another person's attempt changes nothing", async () => {
+  const s = store();
+  await seedDevice(s, "person_a", "dev_a");
+  const before = JSON.stringify([await s.getDeviceForOwner(PERSON_A, "dev_a"), await s.listSourceInstancesForOwner(PERSON_A)]);
+
+  assert.equal(await s.revokeDevice(PERSON_B, "dev_a", "2026-12-09T00:00:00.000Z"), false, "another person cannot revoke it");
+  assert.equal(await s.revokeDevice(PERSON_B, "dev_a", "2026-12-09T00:00:00.000Z", true), false);
+  assert.equal(
+    JSON.stringify([await s.getDeviceForOwner(PERSON_A, "dev_a"), await s.listSourceInstancesForOwner(PERSON_A)]),
+    before,
+    "the device, its sources and its connection are unchanged"
+  );
+  assert.equal((await s.getDeviceForOwner(PERSON_A, "dev_a"))?.status, "active");
+
+  assert.equal(await s.revokeDevice(PERSON_A, "dev_a", "2026-12-09T00:00:00.000Z"), true, "the owner revokes it");
+  assert.equal((await s.getDeviceForOwner(PERSON_A, "dev_a"))?.status, "revoked");
+
+  await assert.rejects(
+    async () => s.revokeDevice({ kind: "person", personId: "person_a", source: "owner_session" } as never, "dev_a", "x"),
+    TypeError,
+    "a scope that was not made by the scope module is refused"
+  );
+});

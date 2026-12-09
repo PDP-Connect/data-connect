@@ -416,7 +416,8 @@ interface DeviceExporterStore {
     collectorProtocolVersion: string | null;
     now: string;
   }) => Promise<{ deviceId: string; sourceInstanceId: string; adopted: boolean }>;
-  revokeDevice: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
+  revokeDevice: (scope: PersonScope, deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
+  revokeDeviceByCredential: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
   revokeEnrollmentCode: (id: string, at: string) => Promise<void>;
   // Revoke every non-revoked credential for the device and install exactly one
   // fresh credential (idempotent re-enroll rotation). See
@@ -1061,7 +1062,7 @@ async function performFirstEnrollment(
     // winner, e.g. a revoke raced in): this attempt's device is not the one
     // that actually won the code. Revoke it so no active credential for an
     // abandoned device survives this request.
-    await ctx.deviceExporterStore.revokeDevice(deviceId, now.toISOString());
+    await ctx.deviceExporterStore.revokeDeviceByCredential(deviceId, now.toISOString());
     ctx.pdppError(res, 409, "invalid_request", "Enrollment code was consumed by another device", "enrollment_code");
     return;
   }
@@ -2309,16 +2310,14 @@ export function mountRefDeviceExporterRevoke(app: AppLike, ctx: MountRefDeviceEx
   const revoke = (onlyUnused: boolean) => async (req: RouteRequest, res: RouteResponse) => {
     try {
       const deviceId = decodeURIComponent(req.params.deviceId as string);
-      const device = await ctx.deviceExporterStore.getDeviceForOwner(
-        personScopeFromCheckedSubject(ctx.getOwnerSubjectId(req), "owner_session"),
-        deviceId
-      );
+      const scope = personScopeFromCheckedSubject(ctx.getOwnerSubjectId(req), "owner_session");
+      const device = await ctx.deviceExporterStore.getDeviceForOwner(scope, deviceId);
       if (!device) {
         ctx.pdppError(res, 404, "not_found", "Device exporter not found");
         return;
       }
       const revokedAt = new Date().toISOString();
-      if (!(await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt, onlyUnused))) {
+      if (!(await ctx.deviceExporterStore.revokeDevice(scope, deviceId, revokedAt, onlyUnused))) {
         ctx.pdppError(res, 409, "invalid_request", "This collector is no longer an unused set-up.");
         return;
       }
@@ -2359,7 +2358,7 @@ export function mountRefDeviceExporterSelfRevoke(app: AppLike, ctx: MountRefDevi
           return;
         }
         const revokedAt = new Date().toISOString();
-        await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt);
+        await ctx.deviceExporterStore.revokeDeviceByCredential(deviceId, revokedAt);
         res.json({ device_id: deviceId, object: "device_exporter_revocation", revoked_at: revokedAt });
       } catch (err) {
         ctx.handleError(res, err);

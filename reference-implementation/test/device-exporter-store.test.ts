@@ -311,10 +311,10 @@ async function runConformance(
   assert.equal(byOtherInstance.length, 0);
 
   // A collector can authenticate or ingest after the console listed it for cleanup.
-  assert.equal(await driver.call("revokeDevice", "dev_1", LATER, true), false);
+  assert.equal(await driver.call("revokeDeviceByCredential", "dev_1", LATER, true), false);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "active");
 
-  await driver.call("revokeDevice", "dev_1", LATER);
+  await driver.call("revokeDeviceByCredential", "dev_1", LATER);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "revoked");
   assert.equal(asRecord(await driver.call("findCredentialByTokenHash", "sha256:device-token")).status, "revoked");
 }
@@ -421,7 +421,7 @@ async function runRevokeCascade({
     updatedAt: now,
   });
 
-  await deviceStore.revokeDevice("dev_revoke", LATER);
+  await deviceStore.revokeDeviceByCredential("dev_revoke", LATER);
 
   assert.equal(mustExist(await deviceStore.getDevice("dev_revoke"), "dev_revoke exists").status, "revoked");
   const revokedSource = mustExist(await deviceStore.getSourceInstance("dev_revoke", "src_revoke"), "src_revoke exists");
@@ -512,7 +512,7 @@ async function runRevokeCascadeShared({
   // Revoking the old device must revoke its own source instance but MUST NOT
   // revoke the shared connector_instance — the new device's source instance
   // is still active and references it.
-  await deviceStore.revokeDevice("dev_old", LATER);
+  await deviceStore.revokeDeviceByCredential("dev_old", LATER);
 
   const oldSource = mustExist(await deviceStore.getSourceInstance("dev_old", "src_old"), "src_old exists");
   assert.equal(oldSource.status, "revoked");
@@ -534,7 +534,7 @@ async function runRevokeCascadeShared({
   // instances referencing it, the shared connector_instance must flip to
   // revoked.
   const EVEN_LATER = "2026-04-30T12:02:00.000Z";
-  await deviceStore.revokeDevice("dev_new", EVEN_LATER);
+  await deviceStore.revokeDeviceByCredential("dev_new", EVEN_LATER);
 
   const sharedAfterSecond = mustExist(await instanceStore.get("cin_shared"), "cin_shared exists");
   assert.equal(sharedAfterSecond.status, "revoked");
