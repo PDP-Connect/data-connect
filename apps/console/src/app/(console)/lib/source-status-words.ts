@@ -14,7 +14,7 @@ import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction, Re
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
-import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
@@ -145,20 +145,43 @@ function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
 
 /**
  * The server refused a manual start (`manual_start.admitted === false`: a provider-pressure cooldown, a run already
- * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it, and a
- * missing answer is unknown, not refused. Every surface reads this one definition to show or hide "Sync now".
+ * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it.
  */
 export function manualStartRefused(source: Pick<RefConnectorSummary, "manual_start">): boolean {
   return source.manual_start?.admitted === false;
 }
 
 /**
+ * The server gave no answer (`manual_start: null`): a connection it did not ask (a device that pushes its own data, a
+ * paused or inactive one), an install whose check was left for later because a page holds more than one page checks,
+ * or a read that failed. That is a state of its own, neither "admitted" nor "refused": nothing says a start would work,
+ * so nothing offers one. An answer field that is absent (sample data, an older server) is not this: nothing asked.
+ */
+export function manualStartUnknown(source: Pick<RefConnectorSummary, "manual_start">): boolean {
+  return source.manual_start === null;
+}
+
+/**
+ * Nothing may promise a manual start: the server refused one, or could not say. Every surface that starts an ordinary
+ * sync reads this one definition. The server still checks again when the person presses.
+ */
+export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_start">): boolean {
+  return manualStartRefused(source) || manualStartUnknown(source);
+}
+
+/** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
+export function manualStartWithheldWords(source: RefConnectorSummary, now: Date): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now);
+  return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
+}
+
+/**
  * The one rule for "this source can be started by hand now": the kind of source and its lifecycle (structure), and the
- * server's own admission answer. The server decides admission; nothing here infers it from a stop, a hint or a schedule,
- * and an absent answer is unknown, which refuses nothing.
+ * server's own admission answer. Only an answer that admits (or sample data with no answer field) offers a start;
+ * a refusal and a missing answer both withhold it. Nothing here infers admission from a stop, a hint or a schedule.
  */
 export function canStartSync(source: RefConnectorSummary): boolean {
-  return canActOnSource(source) && !manualStartRefused(source);
+  return canActOnSource(source) && !manualStartWithheld(source);
 }
 
 /**
@@ -955,7 +978,7 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
-  const action = manualStartRefused(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
+  const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
   const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
@@ -1002,6 +1025,8 @@ export function sourceStateSentence(source: RefConnectorSummary, options: Source
 
 /** Copy for the verdict and next action after adding a data source. */
 export const firstSyncWords = {
+  /** Said where a retry is not offered because the server could not say whether a start would work. */
+  startUnknown: "DataConnect can’t tell yet whether a sync can start.",
   ready: (name: string | null) => name ? `${name} records were copied.` : "Records were copied.",
   partial: (name: string | null) => name ? `Some ${name} records were copied.` : "Some records were copied.",
   nothingCopied: (name: string | null) => name ? `Nothing was copied from ${name}.` : "Nothing was copied.",

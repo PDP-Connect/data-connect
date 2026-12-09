@@ -66,11 +66,12 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
 
 /**
  * The server's answer to "would a manual start be admitted now?" for this connection, from the same summary the source
- * page and the list read. `undefined` when it could not be read (unknown, not refused); `null` when the server gave none.
+ * page and the list read. `null` when it could not be read or the server gave none: unknown, and no retry is offered
+ * on it. The caller passes `undefined` (not this) for an outcome that offers no retry.
  */
-async function readManualStart(connectionId: string): Promise<RefManualStartAdmission | null | undefined> {
+async function readManualStart(connectionId: string): Promise<RefManualStartAdmission | null> {
   const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId }));
-  if (!read.available) return undefined;
+  if (!read.available) return null;
   return read.data.data.find((record) => record.connection_id === connectionId)?.manual_start ?? null;
 }
 

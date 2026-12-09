@@ -10,6 +10,7 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
+import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
@@ -162,9 +163,25 @@ function repairLabel(status: ConnectionSetupStatus): string | null {
   return status.credential.credential_kind === "username_password" ? words.signInAgain : words.enterKeyAgain;
 }
 
-/** The server's answer refused a manual start: the one fact that removes a retry. Unknown (not read, or the read failed) removes none. */
-function manualStartRefusedOn(facts: Pick<FirstSyncFacts, "manualStart">): boolean {
-  return facts.manualStart?.admitted === false;
+/**
+ * The server refused a manual start, or could not say (`null`: not read, the read failed, or it left the check for
+ * later). Either way no retry is offered, because nothing says it would start. `undefined` means nothing asked (an
+ * outcome that offers no retry, or sample data) and withholds nothing.
+ */
+function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): boolean {
+  return facts.manualStart === null || facts.manualStart?.admitted === false;
+}
+
+/** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now">): string | null {
+  if (facts.manualStart === null) return words.startUnknown;
+  return manualStartRefusalSentence(facts.manualStart, facts.now ?? new Date());
+}
+
+/** A note with the current word on a start that is not offered, after what the outcome says. */
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now">): string | null {
+  const next = withheldWords(facts);
+  return next ? [note, next].filter(Boolean).join(" ") : note;
 }
 
 /** A failed copy uses the existing connection run action when its setup method can run again. */
@@ -344,8 +361,8 @@ function failurePresentation(
     return {
       title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.
-      note: wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null,
-      primary: retryAction(status, view, words.startAgain, manualStartRefusedOn(facts)),
+      note: withNextStep(wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null, facts),
+      primary: retryAction(status, view, words.startAgain, manualStartWithheldOn(facts)),
     };
   }
 
@@ -377,7 +394,7 @@ function failurePresentation(
   // The same fact the source page and the list read: the retry is shown unless the server refused a manual start, and
   // then the person goes to the source's page instead. A stop's recovery hint and an armed retry never decide it; a stop
   // with no button of its own keeps its preferred recovery on the source's page, one link away.
-  const refused = manualStartRefusedOn(facts);
+  const refused = manualStartWithheldOn(facts);
   let primary: PrimaryAction = view;
   let secondary: OutcomeLink | undefined;
   if (repair) {
@@ -389,7 +406,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : note };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : repair ? note : withNextStep(note, facts) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
@@ -575,8 +592,8 @@ export function firstSyncOutcome(
     return {
       kind: "empty",
       title: words.nothingCopied(name),
-      note: words.empty(name),
-      primary: retryAction(status, view, RETRY_AFTER_FAILURE_LABEL, manualStartRefusedOn(facts)),
+      note: withNextStep(words.empty(name), facts),
+      primary: retryAction(status, view, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)),
       secondary: ADD_ANOTHER,
       technical,
     };
@@ -587,8 +604,8 @@ export function firstSyncOutcome(
   return {
     kind: "unverified",
     title: words.noneConfirmed(name),
-    note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
-    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartRefusedOn(facts)) : { href: checkHref, label: words.checkResult },
+    note: withNextStep(reportedZero ? words.unverifiedZero : words.unverifiedNoCount, facts),
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
   };

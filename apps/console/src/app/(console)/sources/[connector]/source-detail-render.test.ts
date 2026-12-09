@@ -426,6 +426,23 @@ test("a stop that needs an update shows the one Update control, and the generic 
   }
 });
 
+test("a source the server could not answer for offers no Sync now, with or without an update ready, and the refusal's time is on the page in words", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const error = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "update_selector" } };
+  for (const armed of [true, false]) for (const updateReady of [false, true]) {
+    const unknown = await renderStopPage(error, { armed, updateReady, manual_start: null });
+    assert.deepEqual(unknown.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `unknown, ${armed ? "armed" : "no schedule"}, update ${updateReady ? "ready" : "not ready"}: nothing promises a start`);
+    assert.equal(canStartSync(coolingModel(null).source), false);
+  }
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const model = coolingModel(refusal);
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+  const detail = dom.window.document.querySelector('[data-testid="cooldown-detail"]');
+  assert.equal(detail?.textContent, "DataConnect can sync it again in 20 minutes.");
+  assert.doesNotMatch(dom.window.document.body.innerHTML, new RegExp(refusal.until.slice(0, 16)), "no raw timestamp anywhere");
+});
+
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));

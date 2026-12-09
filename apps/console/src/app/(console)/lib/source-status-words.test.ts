@@ -799,11 +799,14 @@ test("a failure back-off never takes the manual start away; only the server's re
   assert.match(finished.words, /will try again on its own/);
   assert.equal(canStartSync(outage(partialRun(gap))), true);
   // A run that failed in the same cooling-off schedule keeps it open too: the server admits the run (or has said nothing).
-  for (const manual_start of [undefined, null, { admitted: true as const }]) {
+  for (const manual_start of [undefined, { admitted: true as const }]) {
     const failedRunOutage = sourceStatusWords(outage(failedOutage, { manual_start }), { now: NOW });
     assert.match(failedRunOutage.words, /on its own/);
     assert.equal(canStartSync(outage(failedOutage, { manual_start })), true, JSON.stringify(manual_start));
   }
+  // No answer from the server (null) is not an admission: the words about the schedule stand, and no start is offered.
+  assert.match(sourceStatusWords(outage(failedOutage, { manual_start: null }), { now: NOW }).words, /on its own/);
+  assert.equal(canStartSync(outage(failedOutage, { manual_start: null })), false);
   // What the server refuses takes it away, for a failed or a finished run, and drops the row's own button.
   const refusal = { manual_start: { admitted: false as const, reason: "provider_pressure_cooldown", until: next } };
   assert.equal(canStartSync(outage(failedOutage, refusal)), false);
@@ -818,8 +821,8 @@ test("a failure back-off never takes the manual start away; only the server's re
 // The state table of "what the server says about a manual start" by "what the newest stop suggests": the stop's words and its
 // preferred button are the stop's; whether any "Sync now" exists is the server's answer alone.
 const ADMISSION_STATES: ReadonlyArray<[string, RefConnectorSummary["manual_start"], boolean]> = [
-  ["unknown (no answer)", undefined, false],
-  ["unknown (null: device-backed, inactive or the check failed)", null, false],
+  ["nothing asked (sample data: the field is absent)", undefined, false],
+  ["unknown (null: not asked, left for later, or the read failed)", null, true],
   ["admitted (idle, an elapsed cooldown, a retry armed, no schedule)", { admitted: true }, false],
   ["provider pressure", { admitted: false, reason: "provider_pressure_cooldown", until: "2026-12-01T13:00:00.000Z" }, true],
   ["a run already active", { admitted: false, reason: "run_already_active", until: null }, true],
@@ -832,16 +835,16 @@ const SUGGESTING_STOPS: ReadonlyArray<[string, Record<string, unknown>, string |
   ["update_selector", { recovery_hint: { action: "update_selector" } }, null],
 ];
 
-test("a stop's preferred button is a suggestion: only the server's answer shows or hides Sync now, in every state", () => {
-  for (const [stateLabel, manual_start, refused] of ADMISSION_STATES) for (const [stopLabel, hint, preferred] of SUGGESTING_STOPS) for (const schedule of [undefined, ARMED]) {
+test("a stop's preferred button is a suggestion: only the server's answer shows or hides Sync now, in every state, and no answer hides it", () => {
+  for (const [stateLabel, manual_start, withheld] of ADMISSION_STATES) for (const [stopLabel, hint, preferred] of SUGGESTING_STOPS) for (const schedule of [undefined, ARMED]) {
     const label = `${stateLabel} / ${stopLabel} / ${schedule ? "armed" : "no schedule"}`;
     const error = { code: "some_new_source_code", retryable: false, ...hint };
     const base = failedAfterSource(error);
     const summary = { ...base, last_run: { ...(base.last_run as object), trigger_kind: "manual" } as never, ...(schedule ? { schedule } : {}), manual_start };
     const answer = sourceAnswer(summary, HINT_OPTIONS);
-    assert.equal(canStartSync(summary), !refused, label);
+    assert.equal(canStartSync(summary), !withheld, label);
     assert.equal(answer.genericStart, true, label);
-    if (refused) {
+    if (withheld) {
       assert.notEqual(answer.action?.kind, "sync_now", label);
     } else if (preferred && !schedule) {
       assert.equal(answer.action?.label, preferred, label);
