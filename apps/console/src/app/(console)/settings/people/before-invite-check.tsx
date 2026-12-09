@@ -74,6 +74,9 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
   // another page changed the names: nothing can be assigned until this page has checked them again.
   const [typed, setTyped] = useState<Names>({ displayName: state.displayName ?? "", signInName: state.signInName ?? "" });
   const [checked, setChecked] = useState<Names>();
+  // The admin's own name as the server last said it holds it, kept apart from `checked`: a refused claim empties
+  // `checked` but still tells the page the stored name. Empty means the admin has none yet.
+  const [heldName, setHeldName] = useState(state.displayName ?? "");
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const { openWindow } = usePasswordWindow(requestOwnerPasswordWindowAction, () => router.refresh(), PASSWORD_SET_FRAGMENT);
@@ -88,6 +91,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
   function adopt(names: Names) {
     setTyped(names);
     setChecked(names);
+    setHeldName(names.displayName);
   }
 
   async function setPassword() {
@@ -112,8 +116,9 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
     const displayName = String(form.get("display-name") ?? "");
     setMessage("");
     startTransition(async () => {
-      // With no saved name, a name chosen in another tab since stays; the answer carries it and the fields show it.
-      const outcome = await checkFirstInvite(name, displayName, saved.displayName === "").catch(() => ({
+      // While the server holds no name of the admin's, a name chosen in another tab since stays; the answer carries
+      // it and the fields show it. Once the page has shown a stored name, what is typed here is the person's choice.
+      const outcome = await checkFirstInvite(name, displayName, heldName === "").catch(() => ({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));
@@ -149,6 +154,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
         // Another page changed the names: show what the server holds, and check again before anything is assigned.
         setTyped(outcome.changed);
         setChecked(undefined);
+        setHeldName(outcome.changed.displayName);
         setMessage(outcome.message);
       } else {
         setMessage(outcome.message);

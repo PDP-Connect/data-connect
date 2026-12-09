@@ -285,6 +285,28 @@ test("a page that opened with no name keeps one saved in another tab since, and 
   }
 });
 
+test("a name the page was shown after a refused claim is the stored one: an edit made after it replaces it", async () => {
+  reset();
+  const page = await openCheck("");
+  try {
+    await page.type("Your name", "Ada");
+    await page.press("Check");
+    assert.deepEqual(calls, ["check sam / Ada / only if unnamed"]);
+    // Another tab changes the name; the claim is refused and the page shows the stored name.
+    server.displayName = "Ada Lovelace";
+    await page.press("Make them mine");
+    assert.equal(page.field("Your name").value, "Ada Lovelace");
+    // The person edits it on purpose: the check saves the edit.
+    await page.type("Your name", "Ada L");
+    await page.press("Check again");
+    assert.deepEqual(calls.slice(2), ["check sam / Ada L"]);
+    assert.equal(server.displayName, "Ada L");
+    assert.equal(page.field("Your name").value, "Ada L");
+  } finally {
+    await close(page);
+  }
+});
+
 test("Enter in a field checks: the form's default button is Check again, never Make them mine", async () => {
   reset();
   const page = await openCheck();
