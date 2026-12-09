@@ -19,11 +19,11 @@
  */
 
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
 import type {
 	FenceTransaction,
 	PeopleStore,
-	PersonRecord,
 } from "./stores/people-store.ts";
 
 /**
@@ -318,19 +318,20 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
  */
 export async function runFirstInviteCheck(
 	people: PeopleStore,
-	admin: Pick<PersonRecord, "subjectId">,
+	scope: PersonScope,
 	signInName: string,
 	options: FirstInviteOptions = {},
 ): Promise<FirstInviteOutcome> {
+	const { personId: adminSubjectId } = requirePersonScope(scope);
 	const checkpoint = options.checkpoint ?? (() => undefined);
 	if (!isPostgresStorageBackend()) {
 		// Checkpoints may yield; no transaction can remain open on the shared connection.
 		await checkpoint("name_saved");
-		await checkOwnership({ query: sqlAll, exec: async () => { throw new Error("read only"); } }, admin.subjectId);
+		await checkOwnership({ query: sqlAll, exec: async () => { throw new Error("read only"); } }, adminSubjectId);
 		await checkpoint("checked");
 		return await withSqlitePeopleFence((tx): FirstInviteOutcome => {
 			const actor = tx.query<{ sign_in_name: string | null }>(
-				"SELECT sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL", [admin.subjectId],
+				"SELECT sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL", [adminSubjectId],
 			)[0];
 			if (!actor) throw new Error("person_inactive");
 			const marked = tx.query<{ inviting_allowed_at: number | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1")[0]?.inviting_allowed_at;
@@ -339,10 +340,10 @@ export async function runFirstInviteCheck(
 				return { invitingAllowed: true, kind: "ok", ownership: null, signInName };
 			}
 			if (actor.sign_in_name !== signInName) {
-				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
-				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
+				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, adminSubjectId]).length) return { kind: "name_taken" };
+				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, adminSubjectId]);
 			}
-			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			const ownership = checkOwnershipSqlite(tx, adminSubjectId);
 			if (ownership.passed) {
 				const now = nowSeconds();
 				tx.exec(`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
@@ -360,7 +361,7 @@ export async function runFirstInviteCheck(
 		const current = (
 			await tx.query<{ sign_in_name: string | null }>(
 				"SELECT sign_in_name FROM people WHERE subject_id = ?",
-				[admin.subjectId],
+				[adminSubjectId],
 			)
 		)[0]?.sign_in_name ?? null;
 		if (marked !== null && marked !== undefined) {
@@ -371,16 +372,16 @@ export async function runFirstInviteCheck(
 		if (current !== signInName) {
 			const taken = await tx.query(
 				"SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?",
-				[signInName, admin.subjectId],
+				[signInName, adminSubjectId],
 			);
 			if (taken.length > 0) return { kind: "name_taken" } as const;
 			await tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [
 				signInName,
-				admin.subjectId,
+				adminSubjectId,
 			]);
 		}
 		await checkpoint("name_saved");
-		const ownership = await checkOwnership(tx, admin.subjectId);
+		const ownership = await checkOwnership(tx, adminSubjectId);
 		await checkpoint("checked");
 		if (ownership.passed) {
 			await tx.exec(

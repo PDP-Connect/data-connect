@@ -36,7 +36,7 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { systemScope } from "./person-scope.ts";
+import { systemScope, personScopeFromCheckedSubject } from "./person-scope.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -560,7 +560,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		const outcome = await runFirstInviteCheck(deps.people, personScopeFromCheckedSubject(adminSubject(req), "owner_session"), signInName);
 		if (outcome.kind === "name_taken") {
 			error(
 				res,

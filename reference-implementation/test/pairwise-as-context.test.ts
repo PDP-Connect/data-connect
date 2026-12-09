@@ -383,7 +383,7 @@ test("AS context slot rejects identity use before initialization and registers c
 			slot.registerOAuthClient("new-client"),
 			PairwiseIdentityContextError,
 		);
-		await slot.initializeFromStorage(ISSUER);
+		await slot.initializeFromStorage(SETUP_SCOPE, ISSUER);
 		assert.equal(slot.issuer, ISSUER);
 		assert.equal(slot.resolveClientSector("@owner"), "owner-account:v1");
 		assert.throws(
@@ -430,7 +430,7 @@ async function listening() {
 	return { close, server };
 }
 
-const readyContext = { initializeFromStorage: async () => undefined };
+const readyContext = { initializeFromStorage: async (_system: unknown, _issuer: unknown) => undefined };
 
 // Everything the AS does after it binds and before startup completes (read the recorded issuer, initialise the
 // identity context, backfill the bindings) is one block: a failure in any step closes the listener.
@@ -451,7 +451,7 @@ for (const [label, steps, failure] of [
 		{
 			backfill: async () => undefined,
 			context: {
-				initializeFromStorage: async () => {
+				initializeFromStorage: async (_system: unknown, _issuer: unknown) => {
 					throw new Error("PairwiseIdentityDeploymentError fixture");
 				},
 			},
@@ -473,7 +473,7 @@ for (const [label, steps, failure] of [
 ] as const) {
 	test(`AS listener closes when ${label} after listen`, async () => {
 		const { close, server } = await listening();
-		await assert.rejects(startPairwiseAfterListen({ ...steps, closeListener: close }), failure);
+		await assert.rejects(startPairwiseAfterListen({ ...steps, system: SETUP_SCOPE, closeListener: close }), failure);
 		assert.equal(server.listening, false);
 	});
 }
@@ -483,9 +483,10 @@ test("a pairwise start-up that completes returns the issuer and leaves the liste
 	try {
 		const calls: string[] = [];
 		const issuer = await startPairwiseAfterListen({
+			system: SETUP_SCOPE,
 			backfill: async () => void calls.push("backfill"),
 			closeListener: close,
-			context: { initializeFromStorage: async (value: string) => void calls.push(`init:${value}`) },
+			context: { initializeFromStorage: async (_system: unknown, value: string) => void calls.push(`init:${value}`) },
 			resolveIssuer: async () => ISSUER,
 		});
 		assert.equal(issuer, ISSUER);
