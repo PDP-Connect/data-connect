@@ -169,15 +169,16 @@ export function recordEventTimeForStorage(data: unknown, field: string | null | 
     return SEMANTIC_TIME_UNKNOWN;
   }
   const value = coerceSemanticTimeValue((data as Record<string, unknown>)[field]);
-  if (!value || !ISO_PLACEMENT.test(value) || !parseTimestampValue(value, "calendar-date")) {
+  if (!value || !ISO_PLACEMENT.test(value) || !parseTimestampValue(value.slice(0, 10), "calendar-date")) {
     return SEMANTIC_TIME_UNKNOWN;
   }
-  const parsed = parseTimestampValue(value.replace(" ", "T"));
-  if (!parsed) {
-    return SEMANTIC_TIME_UNKNOWN;
-  }
-  if (parsed.kind === "calendar-date") {
-    return parsed.dateTime;
-  }
-  return EXPLICIT_OFFSET.test(value) ? parsed.dateTime : parsed.dateTime.slice(0, -1);
+  if (value.length === 10) return value;
+
+  const hasOffset = EXPLICIT_OFFSET.test(value);
+  const dateTime = value.replace(" ", "T");
+  // Use UTC only as a calculation frame for a written clock, including ISO end-of-day 24:00.
+  const date = new Date(hasOffset ? dateTime : `${dateTime}Z`);
+  if (!Number.isFinite(date.getTime())) return SEMANTIC_TIME_UNKNOWN;
+  const normalized = date.toISOString();
+  return hasOffset ? normalized : normalized.slice(0, -1);
 }
