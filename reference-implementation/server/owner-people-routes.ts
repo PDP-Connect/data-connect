@@ -78,6 +78,7 @@ import {
 	changePersonAccess,
 	createPeopleInvite,
 	INVALID_PERSON_NAME_MESSAGE,
+	canSignInWithPassword,
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
@@ -593,7 +594,7 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, totals, serverStorageBytes, invites, activeProvider, canBeHelped] = await Promise.all([
+		const [people, totals, serverStorageBytes, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
@@ -605,7 +606,10 @@ ${elsewhere}
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
 			rosterScope.kind === "system" ? listPeopleWhoCanBeHelped() : new Set<string>(),
+			// Whether the password page can find someone depends on how many people the server has, everyone counted.
+			deps.people.count(),
 		]);
+		const installOwner = deps.passwordBackedInstallOwner();
 		// Rule joins are shown on the signed-in roster only; the open roster reads the administrator's own row.
 		const [providerContacts, joinedByRule] = activeProvider
 			? await Promise.all([
@@ -637,7 +641,9 @@ ${elsewhere}
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			// The same two facts, for People to say in its own words: a password of their own, and the service link.
 			signInWays: {
-				password: !["disabled", "provider"].includes(deps.credentialSourceFor(person)),
+				// A password the person can sign in with now: the rule the password page and the turn-off check both use.
+				// The install owner's own password (environment, desktop or app) counts as the turn-off check counts it.
+				password: person.subjectId === installOwner || canSignInWithPassword(person, peopleCount),
 				service: linkState(providerContacts.get(person.subjectId)),
 			},
 			isAdmin: person.isAdmin,

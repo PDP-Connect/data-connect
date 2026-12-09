@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
 import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
@@ -110,6 +111,19 @@ test("on a server with a sign-in service every row says how its person signs in,
   // The size is its own item, never inside the sentence.
   assert.ok(!method("Jordan Okafor")?.includes("GB"));
   assert.ok(lines("Jordan Okafor").includes("Space used: 1.20 GB"), "the size is a line of its own");
+});
+
+test("on a server with a sign-in service a person left with no way in is told so, not left blank", async () => {
+  // Taken out after signing in only through an earlier setup of the service: no password and no link to the one on now.
+  const document = await renderRoster({
+    now: 1,
+    activeSignInService: "Pocket ID",
+    people: [{ ...base, id: "out", name: "Maya Rivera", state: "being removed", signInName: null, signInMethod: "Pocket ID", signInWays: { password: false, service: null }, storageBytes: 0 }],
+    invites: [],
+  });
+  const row = [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("Maya Rivera"));
+  const said = [...(row?.querySelectorAll("p") ?? [])].map((p) => p.textContent ?? "").filter((line) => line === NO_WAY_IN || line.startsWith("Signs in"));
+  assert.deepEqual(said, [NO_WAY_IN]);
 });
 
 test("a sign-in service with no name yet is called your sign-in service", async () => {
