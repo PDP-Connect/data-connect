@@ -312,7 +312,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -4942,6 +4942,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
               "owner auth is off and the install does not have exactly one active person: reads are refused"
             );
           }),
+    // A server page with owner auth off asks the same open-server role answer as the account view and the People
+    // reads: the install's only active person, and only when they are an administrator.
+    ...(ownerAuth.enabled ? {} : {
+      recheckOpenAdministrator: async () => {
+        const { person, isAdmin } = await readOpenPersonRole(readAuthorityPeople);
+        return person && isAdmin ? { sub: person.subjectId } : null;
+      },
+    }),
   };
   // Legacy owner resolvers are synchronous. Resolve the same open-instance
   // session before those routes run, without treating it as a signed-in session.

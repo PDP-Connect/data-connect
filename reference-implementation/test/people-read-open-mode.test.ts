@@ -473,4 +473,39 @@ peopleTest("with-sign-in-off-only-the-one-active-person-sets-their-name", async 
 	}
 });
 
+test("with sign-in off, the sign-in page shows how to turn sign-in on, and People does not say Just you when others exist", async () => {
+	const server = await startWithSignInOff();
+	const base = `http://localhost:${server.asPort}`;
+	const html = async (path: string) => {
+		const response = await fetch(`${base}${path}`, { headers: { Accept: "text/html" }, redirect: "manual" });
+		assert.equal(response.status, 200, path);
+		return response.text();
+	};
+	try {
+		// The console's Settings and How people sign in link to this anchor; the instruction there is not folded.
+		const login = await html("/owner/login");
+		const anchor = login.match(/<p id="turn-on-sign-in">([\s\S]*?)<\/p>/);
+		assert.ok(anchor, "the page has the instruction at the anchor the console links to");
+		assert.match(anchor[1] ?? "", /PDPP_OWNER_PASSWORD=&lt;password&gt;/);
+		assert.ok(login.indexOf('id="turn-on-sign-in"') < login.indexOf("<details"), "the instruction is outside Details");
+
+		// FIRST is the only active person, and an administrator, so the open People page answers.
+		await sqlAll("UPDATE people SET is_admin = 1 WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+		if (!(await createPeopleStore().findBySubject(SECOND))) {
+			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+		}
+		for (const state of ["paused_at", "removed_at"] as const) {
+			await sqlAll("UPDATE people SET paused_at = ?, removed_at = ? WHERE subject_id = ? RETURNING subject_id",
+				state === "paused_at" ? [1, null, SECOND] : [null, 1, SECOND]);
+			const people = await html("/owner/people");
+			assert.match(people, /<h1[^>]*>People<\/h1>/, "control: the open People page answers for the administrator");
+			assert.doesNotMatch(people, /Just you so far/, `a ${state === "paused_at" ? "paused" : "removed"} person still exists`);
+			assert.doesNotMatch(people, /Second/, "the other person stays hidden");
+		}
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET paused_at = NULL, removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	}
+});
+
 registerCompletenessCheck("people-read-open-mode.test.ts");

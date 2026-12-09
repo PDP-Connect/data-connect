@@ -538,7 +538,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				</form>
 			</section>`,
 		);
-		page(req, res, 200, "People", entries.length === 1 && invites.length === 0 ? "Just you so far." : "",
+		// With sign-in off the list holds only the administrator, even when paused or removed people exist, so it
+		// cannot say that nobody else is here.
+		const justYou = !deps.readOpenAdministrator && entries.length === 1 && invites.length === 0;
+		page(req, res, 200, "People", justYou ? "Just you so far." : "",
 			["<p><a href=\"/settings\">Back to Settings</a></p>", ...rows, ...pending].join("\n"), "Server");
 	});
 

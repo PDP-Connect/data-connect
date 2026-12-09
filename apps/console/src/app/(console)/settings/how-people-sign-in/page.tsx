@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import Link from "next/link";
 import type { Metadata } from "next";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
@@ -9,6 +8,7 @@ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-wi
 import { loadOwnerPasswordState } from "../owner-password-data.ts";
 import { settingsTrail } from "../settings-trail.ts";
 import { ProviderSettings } from "./provider-settings.tsx";
+import { TurnOnSignInLink } from "../turn-on-server-sign-in.tsx";
 
 const title = "How people sign in";
 export const metadata: Metadata = { title };
@@ -27,7 +27,7 @@ export default async function ProviderSettingsPage({
       <TaskPage intro="Use a sign-in service your people already use." title={title} trail={settingsTrail(title)}>
         {enabled
           ? <ProviderSettings hasPassword={password?.source != null} testResult={typeof test === "string" ? test : undefined} />
-          : <p>Turn on sign-in before setting up a sign-in service. See <Link href="/owner/login">how to turn on sign-in on this server</Link>.</p>}
+          : <p>Turn on sign-in before setting up a sign-in service. See <TurnOnSignInLink>how to turn on sign-in on this server</TurnOnSignInLink>.</p>}
       </TaskPage>
     </RecordroomShellWithPalette>
   );

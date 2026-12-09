@@ -39,11 +39,14 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory()
+  // The reveal proof is a cookie check: it starts with the session read instead of after it.
+  const [ownerSessions, revealProof] = practice
+    ? [practice.inventory, practice.revealProof] as const
+    : await Promise.all([loadOwnerSessionInventory(), hasValidLocalOwnerCredentialRevealProofCookie()])
   const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+    ? [revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      ? [revealProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState?.source

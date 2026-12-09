@@ -290,15 +290,32 @@ test("each person changes only their own name, and every reader shows it", async
   assert.equal((await rename(admin, { name: "x".repeat(100) })).status, 204, "100 characters is allowed");
   assert.equal((await rename(admin, { name: "Sam Rivera" })).status, 204);
 
-  // A paused person is refused, and so is one who was taken off; their name stays as it was.
+  // A form loaded while the person could still use it, then sent after they were paused or taken off, is refused,
+  // and their name stays as it was. The form carries its own CSRF pair, as the settings page does.
+  const loadForm = async (session: string) => {
+    const view = await request("/owner/sessions?view=account", undefined, session);
+    assert.equal(view.status, 200);
+    const { csrfToken } = await view.json() as { csrfToken: string };
+    const csrfCookie = view.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
+    assert.ok(csrfToken && csrfCookie);
+    return (name: string) => fetch(new URL("/owner/me/name", world.asUrl), {
+      body: new URLSearchParams({ _csrf: csrfToken, name }),
+      headers: { Accept: "application/json", Cookie: `${session}; ${csrfCookie}` },
+      method: "POST",
+      redirect: "manual",
+    });
+  };
   const jordanAgain = await signInAs(world.asUrl, "jordan-own", password);
+  assert.equal((await (await loadForm(jordanAgain))("Taken over")).status, 204, "control: a current form saves");
+  const pausedForm = await loadForm(jordanAgain);
   assert.equal((await access(jordan.personId, "pause")).status, 204);
-  assert.notEqual((await rename(jordanAgain, { name: "While paused" })).status, 204);
+  assert.equal((await pausedForm("While paused")).status, 401, "a form sent after the pause is refused");
   assert.equal(await people.setOwnName(jordan.subjectId, "While paused"), false, "the store refuses a paused person, for a request already on its way");
   assert.equal((await access(jordan.personId, "restore")).status, 204);
   const jordanRestored = await signInAs(world.asUrl, "jordan-own", password);
+  const removedForm = await loadForm(jordanRestored);
   assert.equal((await access(jordan.personId, "remove")).status, 204);
-  assert.notEqual((await rename(jordanRestored, { name: "While gone" })).status, 204);
+  assert.equal((await removedForm("While gone")).status, 401, "a form sent after the person was taken off is refused");
   assert.equal(await people.setOwnName(jordan.subjectId, "While gone"), false, "the store refuses a person who was taken off");
   assert.deepEqual(await stored(jordan.subjectId), { name: "Taken over", name_source: "typed" });
 });
