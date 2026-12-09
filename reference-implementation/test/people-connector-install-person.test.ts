@@ -317,9 +317,11 @@ test("a hold and a skipped release the server stored are read by the console's s
 	const AT = "2026-12-05T09:00:00.000Z";
 	const withState = recorder as { autoUpdateState?: ConnectorInstallService["autoUpdateState"] };
 	withState.autoUpdateState = real.autoUpdateState;
+	const before = await real.autoUpdateState?.connector(CONNECTOR);
 	try {
 		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
 			...state,
+			blocked: undefined,
 			held: { at: AT, digest: CURRENT_DIGEST, fromDigest: OLD_DIGEST, kinds: [], reason: "sign_in", version: "2.0.0" },
 			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
 		}));
@@ -346,7 +348,7 @@ test("a hold and a skipped release the server stored are read by the console's s
 		assert.equal(contract.isSkippedRelease(auto, OLD_DIGEST), true);
 		assert.equal(contract.isSkippedRelease(auto, newer), false);
 	} finally {
-		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, held: undefined, skipped: undefined }));
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, blocked: before?.blocked, held: before?.held, skipped: before?.skipped }));
 		delete withState.autoUpdateState;
 	}
 });

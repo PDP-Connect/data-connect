@@ -181,7 +181,9 @@ test("a run queued before an interrupted update is settled does not start, and t
   assert.deepEqual(launched, [], "no child started while the update record is unsettled");
   const terminal = await getRunTerminalEvent("run_before_settlement", "owner_local");
   assert.equal(terminal?.status, "failed");
-  assert.equal(terminal?.data?.reason, "launch_failed");
+  assert.equal(terminal?.data?.reason, "refused_before_launch", "stored as a refusal, not as a launch that failed");
+  const stored = getDb().prepare("SELECT status, terminal_reason FROM run_history WHERE run_id = 'run_before_settlement'").get() as { status: string; terminal_reason: string | null } | undefined;
+  assert.deepEqual(stored && { status: stored.status, terminal_reason: stored.terminal_reason }, { status: "failed", terminal_reason: "refused_before_launch" }, "the run history keeps the reason the verifier skips");
 
   pending = false;
   const second = controllerWithSetupWindow(installed, () => Promise.resolve(pending));
