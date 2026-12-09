@@ -4,13 +4,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import * as installClient from "../../lib/connector-install-client.ts";
-import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 
 export type DefinitionRemovalResult = { ok: true } | { ok: false; reason: "in_use" | "unavailable" };
 
 // Bound to one connector and used as a form action; the form's previous state and data are not needed.
+// The Remove button lives in connect-parts, which many client pages import. Loading the
+// server-side install client and access check here, not at module top, keeps them out of
+// every importer's module graph (in tests they would load the server-only owner token).
 export async function removeConnectorDefinitionAction(connectorId: string): Promise<DefinitionRemovalResult> {
+  const { requireDashboardAccess } = await import("../../lib/dashboard-access.ts");
+  const installClient = await import("../../lib/connector-install-client.ts");
   await requireDashboardAccess();
   try {
     await installClient.removeConnectorDefinition(connectorId);
