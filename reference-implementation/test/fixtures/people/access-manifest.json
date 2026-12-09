@@ -826,6 +826,22 @@
 			"result": "not_applicable",
 			"reason": "Public form: the recovery page holds nothing of anyone's."
 		},
+		"AS GET /owner/sign-in-help": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the world seeds no help choice, notice or link. people-sign-in-help.test.ts reads it as each of two people and shows B's notice and choice never reach A",
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /owner/sign-in-help/activity": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the world seeds no help choice, notice or link. people-sign-in-help.test.ts shows a link between two people appears for exactly those two",
+			"readAuthority": "pending:S2"
+		},
 		"AS GET /owner/session": {
 			"class": "public",
 			"evidence": "replayed",
@@ -1693,6 +1709,13 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS POST /owner/people/:personId/sign-in-help": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -1735,6 +1758,34 @@
 			"code": "needs_app_managed_password",
 			"reason": "the world signs people in with the install's environment password; changing or rotating a password needs the app-managed password store",
 			"readAuthority": "pending:S2"
+		},
+		"AS POST /owner/sign-in-help": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "needs_app_managed_password",
+			"reason": "the world signs people in with the install's environment password; changing or rotating a password needs the app-managed password store. Turning help on takes the caller's own app password; people-sign-in-help.test.ts turns that store on and shows only the caller's own choice changes, and only with the caller's own password",
+			"readAuthority": "pending:S2"
+		},
+		"AS POST /owner/sign-in-help/notice/dismiss": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 204 with none of A's things.",
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own notice and takes no id; A's rows hash the same after it"
+		},
+		"AS POST /owner/sign-in-help/preview": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Public: the caller proves itself with a one-use help link's token, refused while anyone is signed in; it answers only that link's sign-in name and helper's name (people-sign-in-help.test.ts)."
+		},
+		"AS POST /owner/sign-in-help/use": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Public: the caller proves itself with a one-use help link's token, refused while anyone is signed in; it changes only that link's person's password and sessions, and makes no session (people-sign-in-help.test.ts)."
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
