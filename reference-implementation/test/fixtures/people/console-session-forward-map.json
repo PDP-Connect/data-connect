@@ -294,6 +294,10 @@
 			"AS GET /owner/session",
 			"AS POST /owner/people/first-invite"
 		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
+			"AS GET /owner/session",
+			"AS POST /owner/people/claim-unowned"
+		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
 			"AS GET /owner/login",
 			"AS GET /owner/people/invites",
@@ -1211,6 +1215,14 @@
 			"AS POST /owner/people/invites/:inviteId/cancel",
 			"RS GET /v1/owner/reachability/state"
 		],
+		"console page /settings/people/before-invite": [
+			"AS GET /owner/people/first-invite",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout",
+			"AS POST /owner/people/claim-unowned",
+			"AS POST /owner/people/first-invite"
+		],
 		"console page /settings/remote-access": [
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
@@ -1563,6 +1575,9 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
@@ -2011,7 +2026,10 @@
 		],
 		"console page /settings/people": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /settings/people/before-invite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/remote-access": [
@@ -2341,6 +2359,10 @@
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
@@ -2890,6 +2912,11 @@
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+		],
+		"console page /settings/people/before-invite": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
 		"console page /settings/remote-access": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

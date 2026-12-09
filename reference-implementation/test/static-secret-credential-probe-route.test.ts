@@ -1041,10 +1041,12 @@ async function seedPausedHistoricalArchiveConnection({
   connectorId,
   connectorInstanceId,
   displayName,
+  recoveryReason = "connector_instances row missing; restored from record evidence",
 }: {
   connectorId: string;
   connectorInstanceId: string;
   displayName: string;
+  recoveryReason?: string;
 }) {
   const instanceStore = createSqliteConnectorInstanceStore();
   await instanceStore.upsert({
@@ -1056,7 +1058,7 @@ async function seedPausedHistoricalArchiveConnection({
     sourceBinding: {
       kind: "historical_archive",
       original_connector_instance_id: connectorInstanceId,
-      recovery_reason: "connector_instances row missing; restored from record evidence",
+      recovery_reason: recoveryReason,
     },
     sourceBindingKey: `historical_archive_${connectorInstanceId}`,
     sourceKind: "account",
@@ -1121,6 +1123,32 @@ test("a paused historical-archive connection is resumed and its first sync start
       assert.ok(archiveReconnect, "expected an archive_reconnect summary in the response");
       assert.equal(archiveReconnect?.status, "resumed");
       assert.match(archiveReconnect?.run_id ?? "", RUN_ID_PATTERN);
+    }, FIRST_SYNC_SERVER_OPTIONS);
+  });
+});
+
+test("a recovered fragment refuses a credential capture: nothing is stored, it stays paused, no run starts", async () => {
+  await withCredentialKey(TEST_KEY, async () => {
+    await withServer(async ({ asUrl }) => {
+      const manifest = syntheticNoProbeStaticSecretManifest();
+      await registerManifest(asUrl, manifest);
+      const cookie = await login(asUrl);
+      const connectionId = "cin_removed_source_fragment";
+      const instanceStore = await seedPausedHistoricalArchiveConnection({
+        connectorId: manifest.connector_key,
+        connectorInstanceId: connectionId,
+        displayName: "YNAB",
+        recoveryReason: "connection_metadata_missing",
+      });
+
+      const { status, body } = await capture(asUrl, cookie, connectionId, GOOD_SECRET, "personal_access_token");
+
+      assert.equal(status, 409);
+      assert.equal((body.error as { code?: string } | undefined)?.code, "connector_instance_archived");
+      assert.equal(await createSqliteConnectorInstanceCredentialStore().getMetadata(connectionId), null, "no credential is written");
+      assert.equal((await instanceStore.get(connectionId))?.status, "paused");
+      const runs = getDb().prepare("SELECT COUNT(*) AS n FROM run_history WHERE connector_instance_id = ?").get(connectionId) as { n: number };
+      assert.equal(runs.n, 0, "no run starts");
     }, FIRST_SYNC_SERVER_OPTIONS);
   });
 });

@@ -12,6 +12,7 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
+import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
@@ -1153,8 +1154,10 @@ export interface ConnectorSummary {
    * active/promoted connection — is `"active"`.
    *
    * `"archived"` means PRESERVED BUT NOT COLLECTING: the records are real
-   * and readable, and no collection will ever resume for this row. It is
-   * NOT a hidden state. The Sources list renders these under their own
+   * and readable, and no collection will ever resume for this row: the
+   * connection store refuses every status write that would make it collect
+   * (`server/recovered-fragment.ts` decides what a fragment is, for both). It
+   * is NOT a hidden state. The Sources list renders these under their own
    * "Archived" group (`sources-view-model.ts`), because a record that
    * exists and is shown nowhere violates the standing principle that no
    * data known to the system may be invisible in the UI.
@@ -1267,6 +1270,8 @@ export interface ConnectorRetainedCountSummary {
   readonly connector_instance_id: string;
   readonly display_name: string;
   readonly revoked_at: string | null;
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is no connected account. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly status: string;
   readonly total_records: number;
   readonly total_records_state: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
@@ -2740,18 +2745,13 @@ export async function listOwnerVisibleConnectorInstancePage(
 }
 
 /**
- * Sources-page-only sibling of {@link listOwnerVisibleConnectorInstancePage}:
- * excludes a pure recovered historical fragment (a `historical_archive`
- * `source_binding` stamped `recovery_reason: "connection_metadata_missing"`
- * with no UAT-transfer marker) BEFORE `LIMIT`, so `hasMore`/the next cursor
- * are computed only over rows the Sources list will actually render — never
- * a post-LIMIT filter that would silently shrink a page or misreport
- * `hasMore`. A `historical_archive` row carrying a UAT-transfer marker (e.g.
- * a UAT-imported Google Maps/WhatsApp source) is NOT excluded. Every other
- * caller (Explore's connection-facet listing, Add Source, manual upload)
- * keeps using {@link listOwnerVisibleConnectorInstancePage} unchanged, so a
- * hidden fragment's connection facet and already-ingested records stay
- * reachable everywhere except this one list.
+ * The Sources page's identity page. It lists every connection the owner can
+ * see, recovered fragments included: `deriveSourceVisibility` classifies a
+ * fragment `"archived"` (server/recovered-fragment.ts decides what one is) and
+ * the Sources list shows it in its own group, never hidden. Account
+ * unification and spent setup shells are folded by the store
+ * (`listSourcesVisibleIdentityPage`), before `LIMIT`, so `hasMore` and the
+ * next cursor cover exactly the rows the page renders.
  */
 export async function listSourcesVisibleConnectorInstancePage(
   ownerSubjectId: string,
@@ -7683,25 +7683,6 @@ function recordedAutoEnrollSkipReason(instance: ConnectorInstanceRow): string | 
   return typeof reason === "string" && reason.trim().length > 0 ? reason : null;
 }
 
-// A `historical_archive` binding recovered purely from record evidence (no
-// surviving connector_instances row) stamps this exact `recovery_reason`.
-// Kept as a named constant, not inlined, so the one production string this
-// predicate matches against is grep-able and can't silently drift from the
-// value the recovery path writes.
-const PURE_FRAGMENT_RECOVERY_REASON = "connection_metadata_missing";
-
-// Any of these on `source_binding` marks the row as a UAT-transferred/manual
-// import that happens to also carry a `historical_archive` binding — it must
-// stay visible on Sources even though its binding kind matches a pure
-// recovered fragment. Deliberately provider-neutral: this checks for the
-// PRESENCE of a transfer marker, never a specific connector/provider id.
-function hasUatTransferMarker(binding: Record<string, unknown>): boolean {
-  if (typeof binding.latest_uat_source_instance_id === "string" && binding.latest_uat_source_instance_id) {
-    return true;
-  }
-  return binding.recovery_reason === "uat_record_transfer";
-}
-
 /**
  * Provider-neutral Sources-list visibility predicate. Marks as `"archived"`
  * ONLY a pure recovered historical fragment:
@@ -7904,16 +7885,8 @@ function deriveSourceVisibility(instance: ConnectorInstanceRow): "active" | "arc
   ) {
     return "setup_failed";
   }
-  if (record.kind !== "historical_archive") {
-    return "active";
-  }
-  if (record.recovery_reason !== PURE_FRAGMENT_RECOVERY_REASON) {
-    return "active";
-  }
-  if (hasUatTransferMarker(record)) {
-    return "active";
-  }
-  return "archived";
+  // One predicate decides what a recovered fragment is, here and in the store's status writers.
+  return isRecoveredFragmentBinding(record) ? "archived" : "active";
 }
 
 function connectionIsBrowserSessionBound(instance: ConnectorInstanceRow): boolean {
@@ -9408,6 +9381,7 @@ async function projectConnectorRetainedCountSummaryPage(
           storedDisplayName: instance.displayName,
         }),
         revoked_at: instance.revokedAt ?? null,
+        source_visibility: deriveSourceVisibility(instance),
         status: instance.status,
         total_records: totalRecords,
         total_records_state: totalRecordsState,

@@ -82,9 +82,17 @@ async function freePort() {
 
 async function withTmpHome(fn) {
   const home = await mkdtemp(join(tmpdir(), "pdpp-owner-agent-reference-"));
+  // The reference server writes its identity key file to its data directory on first start; keep it in this folder.
+  const previousDataDir = process.env.PDPP_DATA_DIR;
+  process.env.PDPP_DATA_DIR = join(home, "server-data");
   try {
     return await fn(home);
   } finally {
+    if (previousDataDir === undefined) {
+      delete process.env.PDPP_DATA_DIR;
+    } else {
+      process.env.PDPP_DATA_DIR = previousDataDir;
+    }
     await rm(home, { recursive: true, force: true });
   }
 }

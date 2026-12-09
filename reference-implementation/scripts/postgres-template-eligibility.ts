@@ -206,6 +206,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
+  // EXPLAIN-plan index use of the removed-source probe, and the store refusing to activate a recovered fragment.
+  "test/people-first-invite-removed-source-probe.test.ts",
+  "test/recovered-fragment-never-collects.test.ts",
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
@@ -364,6 +367,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Boots a server on a from-scratch database and checks the identity pin it records there.
+  "test/instance-identity-pin.test.ts",
   "test/people-retained-size-total.test.ts",
   // Drops the name_source column and re-runs the bootstrap migration over legacy names.
   "test/people-oidc-profile.test.ts",

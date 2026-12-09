@@ -209,6 +209,18 @@ function visibleOutsideDetails(dom: JSDOM): string {
   return (document.body.textContent ?? "").replace(/\s+/gu, " ").trim();
 }
 
+test("an archived entry's page names it, says where it came from, and offers no sync, schedule, new account or app", async () => {
+  const dom = await renderDemo("archive-leftover");
+  const heading = dom.window.document.querySelector("header.rr-g-page__head h1")?.textContent ?? "";
+  assert.ok(heading.length > 0 && !heading.includes("cin_"), `the heading is a name, never an id: ${heading}`);
+  const text = visibleOutsideDetails(dom);
+  assert.match(text, /Saved from a data source that was removed\./);
+  // No "Connect an app": the approval chooser does not offer an archived entry, so the page never offers what the server refuses.
+  assert.doesNotMatch(text, /Sync now|\bConnect\b|Needs your action|Add another|Schedule|Set up again|Pause/);
+  assert.equal(dom.window.document.querySelector('a[href="/connect-an-app"]'), null);
+  assert.match(text, /Apps that can read this ?No app can read this\./, "it says which apps can read it: here, none");
+});
+
 test("unresolved device commands do not offer an empty steps panel", async () => {
   const dom = await renderDemo("device-no-steps");
   assert.doesNotMatch(visibleOutsideDetails(dom), /Command unavailable/);
