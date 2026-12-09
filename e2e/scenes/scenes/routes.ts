@@ -123,12 +123,13 @@ export const routeScenes = [
     title: "An app asks for Steam: the chooser also lists the records saved from a removed Steam data source",
     steps: [
       steam("a", steamRun(2)),
+      // A second Steam account that syncs for real, so its records are kept the way a sync keeps them.
+      steam("old", steamRun(2), "Old account", "76561190000000009"),
       {
-        store: "an archived entry: records of a removed Steam data source, given back by the before-invite check",
-        why: "Only the before-invite check writes this row, on a server whose data source row was lost and whose records stayed; no scene step can remove a row that way",
+        store: "that account turned into an archived entry, as the before-invite check leaves a removed data source",
+        why: "Only the before-invite check writes this shape, on a server whose data source row was lost and whose records stayed; no scene step can remove a row and run the check in one world",
         sql: [
-          `INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at) SELECT 'cin_scene_archived', owner_subject_id, 'steam', 'Steam', 'paused', 'account', 'removed:cin_scene_archived', '{"kind":"historical_archive","recovery_reason":"connection_metadata_missing"}', created_at, updated_at FROM connector_instances WHERE connector_instance_id = '{conn:a}'`,
-          "INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('steam', 'cin_scene_archived', 'owned_games', 'archived_game_1', '{\"name\":\"Kept game\"}', '2026-01-01T00:00:00Z')",
+          `UPDATE connector_instances SET status = 'paused', source_binding_key = 'removed:{conn:old}', source_binding_json = '{"kind":"historical_archive","recovery_reason":"connection_metadata_missing"}' WHERE connector_instance_id = '{conn:old}'`,
         ],
       },
       { picker: { as: "p", client: "Scene Assistant" } },
