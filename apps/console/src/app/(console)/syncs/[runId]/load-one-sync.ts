@@ -59,6 +59,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {}),...knownGaps.flatMap(gap => gap.stream ? [gap.stream] : [])]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
+    permanentlyRejected: status?.record_outcomes?.permanently_rejected ?? null,
     knownGaps, retryArmed: currentSource?.lastRunId === id && currentSource.retryArmed === true,
     // Old saved rows do not prove that a retry is armed. Prefer the richer evidence for the same raw stream.
     missing: (persisted?.missing ?? []).map(gap => ({ stream: gap.stream, name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })), setAside, assistance,

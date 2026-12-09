@@ -15,6 +15,10 @@
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
+  // Name the runner plugin. Stryker's default `@stryker-mutator/*` glob only
+  // looks beside `@stryker-mutator/core`, and under pnpm's strict layout the
+  // Vitest runner is not there, so the glob loads no test runner.
+  plugins: ["@stryker-mutator/vitest-runner"],
   testRunner: "vitest",
   // The client suite is a Vitest project, so the native runner applies: it
   // reports per-test identities, which is what lets `perTest` coverage analysis

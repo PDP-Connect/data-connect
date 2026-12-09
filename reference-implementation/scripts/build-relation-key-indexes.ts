@@ -20,8 +20,8 @@
  * report that changes nothing; `--apply` builds.
  *
  * Usage (from the repository root):
- *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation
- *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation -- \
+ *   PDPP_DATABASE_URL=postgres://... pnpm --dir reference-implementation run build:relation-key-indexes
+ *   PDPP_DATABASE_URL=postgres://... pnpm --dir reference-implementation run build:relation-key-indexes \
  *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] \
  *     [--deadline-minutes=N]
  *

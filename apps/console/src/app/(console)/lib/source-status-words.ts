@@ -23,6 +23,13 @@ import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
+
+/**
+ * Why an archived source is on the list. Archived is only ever a recovered fragment: a data source that was removed
+ * while its records were kept (server/recovered-fragment.ts). It never syncs and offers no action.
+ */
+export const ARCHIVED_SENTENCE = "Saved from a data source that was removed.";
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
@@ -220,7 +227,8 @@ export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got ever
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
 function refreshRow(source: RefConnectorSummary, name: string, when: string | null, options: SourceStatusOptions): MatchedStatus {
   const now = options.now;
-  const syncedClause = when ? `Last synced ${when}.` : "";
+  const lastSynced = when ? `${LAST_SYNCED_LABEL} ${when}` : null;
+  const syncedClause = lastSynced ? `${lastSynced}.` : "";
   if (!isScheduled(source.schedule ?? null)) {
     const text = `${when ? `${syncedClause} ` : ""}DataConnect checks ${name} only when you ask.`;
     return { row: 17, words: text, tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
@@ -233,7 +241,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   }
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
-  return { row: 17, words: when ? `Last synced ${when}` : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
+  return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
 }
 
 export const REINSTALL_SOURCE = "Reinstall";
@@ -285,7 +293,7 @@ function lifecycleRow(
   const {signInRepairAvailable} = options;
   const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
-  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: `Archived. It no longer syncs. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
+  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};

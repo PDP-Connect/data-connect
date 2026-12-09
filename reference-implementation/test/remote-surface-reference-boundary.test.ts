@@ -63,11 +63,11 @@ test("run-target registry and connector handoff remain reference-owned host orch
   // import/reference patterns these assertions check survive compilation
   // unchanged (verified: same matches/doesNotMatch results either way).
   const handoff = readFileSync(
-    new URL("../../node_modules/@pdpp/polyfill-connectors/src/browser-handoff.js", import.meta.url),
+    new URL("../node_modules/@pdpp/polyfill-connectors/src/browser-handoff.js", import.meta.url),
     "utf8"
   );
   const registration = readFileSync(
-    new URL("../../node_modules/@pdpp/polyfill-connectors/src/streaming-target-registration.js", import.meta.url),
+    new URL("../node_modules/@pdpp/polyfill-connectors/src/streaming-target-registration.js", import.meta.url),
     "utf8"
   );
 

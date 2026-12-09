@@ -76,8 +76,8 @@ function repositoryChanging(changedPath: string, carriesConfig: boolean): string
   // Read, never written: the packet names their digests and versions.
   execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
   writeFileSync(
-    join(directory, "package-lock.json"),
-    readFileSync(join(REPOSITORY_ROOT, "package-lock.json"))
+    join(directory, "pnpm-lock.yaml"),
+    readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml"))
   )
 
   return directory
