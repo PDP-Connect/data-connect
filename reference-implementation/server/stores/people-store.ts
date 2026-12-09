@@ -767,6 +767,12 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	| { readonly provider: ProviderInviteIdentity }
 )): Promise<RedeemInviteResult> {
 	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
+	if (!(await installHasSeveralPeople()) && (await previewPeopleInvite(input.token))) {
+		// Before a second person can exist, the one person gets what is provably theirs (server/people-upgrade.ts).
+		// Loaded here, not at the top: people-upgrade.ts reads this module.
+		const { settleBeforeFirstMember } = await import("../people-upgrade.ts");
+		await settleBeforeFirstMember(createPeopleStore());
+	}
 	const personId = newPersonId();
 	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
 	const tokenHash = hashInviteToken(input.token);

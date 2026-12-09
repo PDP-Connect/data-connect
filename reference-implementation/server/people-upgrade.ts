@@ -686,6 +686,27 @@ async function adoptRemovedSources(tx: FenceTransaction, adminSubject: string): 
 }
 
 /**
+ * Before the first invitation is accepted: on a server that has only ever had one person, give that person what the
+ * before-invite check gives them on its own (rows with no owner, data sources removed with their records kept),
+ * under the same fence and by the same statements. The check may have passed long before (an invitation can wait
+ * days), and a data source row lost since then leaves records only the one-person reading rule shows. That rule ends
+ * when a second person exists, so this runs first, while the records are still provably the one person's. With two
+ * or more people rows it writes nothing: never assign an owner once ownership is uncertain. Running it again changes
+ * nothing. Called by redeemPeopleInvite for every way to join.
+ */
+export async function settleBeforeFirstMember(people: PeopleStore): Promise<number> {
+	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
+		const everyone = await tx.query<{ subject_id: string; is_admin: number | boolean }>("SELECT subject_id, is_admin FROM people");
+		const only = everyone.length === 1 ? everyone[0] : undefined;
+		if (!(only && Number(only.is_admin) === 1)) return 0;
+		let claimed = 0;
+		for (const root of ROOTS) claimed += await tx.exec(claimStatement(root, "no owner"), [only.subject_id]);
+		claimed += await adoptRemovedSources(tx, only.subject_id);
+		return claimed;
+	});
+}
+
+/**
  * "Make them mine": on a server that has only ever had one person, what the check finds that is not theirs can
  * only be theirs: rows under an owner id that names no person (saved before their sign-in was set up). Rows with
  * no owner at all, and data sources removed with their records kept, the check has already taken. One transaction

@@ -154,5 +154,16 @@ export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
 		return names;
 	}
 
-	return { found, ingestMarker, person };
+	/** The connections an app is offered for its streams by schema discovery (`GET /v1/schema`, granted_connections). */
+	async function offered(id: PersonId): Promise<string[]> {
+		const response = await fetch(`${world.rsUrl}/v1/schema`, { headers: { Authorization: `Bearer ${person(id).app.accessToken}` } });
+		assert.equal(response.status, 200, "schema discovery answers");
+		const body = (await response.json()) as { connectors?: { streams?: { granted_connections?: { connection_id: string }[] }[] }[] };
+		const ids = (body.connectors ?? []).flatMap((connector) =>
+			(connector.streams ?? []).flatMap((stream) => (stream.granted_connections ?? []).map((connection) => connection.connection_id)),
+		);
+		return [...new Set(ids)].sort();
+	}
+
+	return { found, ingestMarker, offered, person };
 }
