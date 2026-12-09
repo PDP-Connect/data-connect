@@ -127,11 +127,6 @@ export function coerceSemanticTimeValue(value: unknown): string | null {
   return null;
 }
 
-/** A publication may repair a malformed legacy value, but preserves dates and deliberate absence. */
-export function invalidStoredSemanticTime(value: string | null | undefined): boolean {
-  return !!value && coerceSemanticTimeValue(value) === null;
-}
-
 /** Select the same field after PostgreSQL JSONB or SQLite JSON has stored the manifest. */
 export function declaredRecordEventTimeField(stream: { schema?: { properties?: Record<string, unknown> } } | null | undefined): string | null {
   const properties = stream?.schema?.properties ?? {};
@@ -163,6 +158,23 @@ export function recordEventTimeForStorage(data: unknown, field: string | null | 
   if (!Number.isFinite(date.getTime())) return SEMANTIC_TIME_UNKNOWN;
   const normalized = date.toISOString();
   return hasOffset ? normalized : normalized.slice(0, -1);
+}
+
+/** The manifest facts a record's stored date is read from. */
+export interface SemanticTimeFields {
+  readonly consentTimeField?: string | null | undefined;
+  readonly cursorField?: string | null | undefined;
+  readonly eventTimeField?: string | null | undefined;
+}
+
+/**
+ * The one rule for a record's stored date, used at ingest, registration and repair: the declared event-time field
+ * when the stream declares one; otherwise the consent time field, then the cursor field; otherwise absent.
+ */
+export function semanticTimeForStorage(data: unknown, fields: SemanticTimeFields): string {
+  if (fields.eventTimeField) return recordEventTimeForStorage(data, fields.eventTimeField);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return SEMANTIC_TIME_UNKNOWN;
+  return firstSemanticTimeValue(data as Record<string, unknown>, [fields.consentTimeField, fields.cursorField]) ?? SEMANTIC_TIME_UNKNOWN;
 }
 
 /**

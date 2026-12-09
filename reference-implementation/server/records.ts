@@ -159,7 +159,7 @@ import {
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
-import { declaredRecordEventTimeField, firstSemanticTimeValue, invalidStoredSemanticTime, recordEventTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -9216,7 +9216,7 @@ function computeIngestSemanticTime(
     return SEMANTIC_TIME_UNKNOWN;
   }
   if (attemptStreamFacts) {
-    return recordEventTimeForStorage(data, attemptStreamFacts.eventTimeField);
+    return semanticTimeForStorage(data, attemptStreamFacts);
   }
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
@@ -9231,7 +9231,11 @@ function computeIngestSemanticTime(
   const stream = Array.isArray(manifest?.streams)
     ? manifest.streams.find((candidate) => candidate?.name === streamName)
     : null;
-  return recordEventTimeForStorage(data, declaredRecordEventTimeField(stream));
+  return semanticTimeForStorage(data, {
+    consentTimeField: stream?.consent_time_field,
+    cursorField: stream?.cursor_field,
+    eventTimeField: declaredRecordEventTimeField(stream),
+  });
 }
 
 /**
@@ -9240,8 +9244,6 @@ function computeIngestSemanticTime(
  *
  *   - `"drift"` (default) preserves the historical registration behaviour:
  *     rewrite whenever the recomputed value differs from the stored one.
- *   - `"invalid"` repairs malformed stored values without overriding an event
- *     date or an intentional absence during ordinary manifest publication.
  *   - `"ingest-stamped"` is the conservative repair mode. It rewrites ONLY
  *     rows whose stored `semantic_time` is demonstrably not a semantic date:
  *     empty (already absence, so rewriting is a no-op or a genuine discovery)
@@ -9254,7 +9256,7 @@ function computeIngestSemanticTime(
  * discard those. `"ingest-stamped"` cannot: a value equal to `emitted_at` to
  * the millisecond carries no information a recompute could destroy.
  */
-export type SemanticTimeBackfillMode = "drift" | "ingest-stamped" | "invalid";
+export type SemanticTimeBackfillMode = "drift" | "ingest-stamped";
 
 /**
  * Per-stream tally of one backfill pass, so a repair caller can PRINT what it
@@ -9298,7 +9300,7 @@ function isRepairableSemanticTime(stored: string | null, emittedAt: string | nul
  * by the same code rather than by an estimator that can drift from the writer.
  */
 function planSemanticTimeRepairs(
-  facts: AttemptStreamFacts & { stream: string },
+  facts: SemanticTimeStreamFacts,
   rows: readonly unknown[],
   mode: SemanticTimeBackfillMode
 ): { repairable: number; toAbsence: number; toSemanticDate: number; updates: SemanticTimeRepairUpdate[] } {
@@ -9309,14 +9311,12 @@ function planSemanticTimeRepairs(
   for (const row of rows) {
     const currentSemanticTime = (row as { semantic_time: string | null }).semantic_time;
     const emittedAt = (row as { emitted_at: string | null }).emitted_at;
-    if (mode === "invalid" && !invalidStoredSemanticTime(currentSemanticTime)) continue;
     if (mode === "ingest-stamped" && !isRepairableSemanticTime(currentSemanticTime, emittedAt)) {
       continue;
     }
     repairable += 1;
     const data = JSON.parse((row as { record_json: string }).record_json);
-    const semanticTime =
-      firstSemanticTimeValue(data, [facts.consentTimeField, facts.cursorField]) ?? SEMANTIC_TIME_UNKNOWN;
+    const semanticTime = semanticTimeForStorage(data, facts);
     if (semanticTime === (currentSemanticTime ?? SEMANTIC_TIME_UNKNOWN)) {
       continue;
     }
@@ -9335,6 +9335,7 @@ function planSemanticTimeRepairs(
 export interface SemanticTimeStreamFacts {
   readonly consentTimeField: string | null;
   readonly cursorField: string | null;
+  readonly eventTimeField?: string | null | undefined;
   readonly stream: string;
 }
 
@@ -9347,6 +9348,7 @@ export function semanticTimeStreamFacts(stream: unknown): SemanticTimeStreamFact
   return {
     consentTimeField: typeof declared.consent_time_field === "string" ? declared.consent_time_field : null,
     cursorField: typeof declared.cursor_field === "string" ? declared.cursor_field : null,
+    eventTimeField: declaredRecordEventTimeField(declared as Parameters<typeof declaredRecordEventTimeField>[0]),
     stream: declared.name,
   };
 }
@@ -9428,7 +9430,7 @@ export function sqliteRepairSemanticTimesPage(
       input.afterRecordKey,
       input.pageRows
     );
-    const plan = planSemanticTimeRepairs(facts, rows, "invalid");
+    const plan = planSemanticTimeRepairs(facts, rows, "drift");
     writeSemanticTimes(connectorInstanceId, facts.stream, plan.updates);
     const lastRecordKey = (rows.at(-1) as { record_key: string } | undefined)?.record_key ?? null;
     if (lastRecordKey !== null) {
