@@ -28,7 +28,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const [status,timeline,history,sources] = await Promise.all([
     getRunStatus(id), getRunTimeline(id),
     listSyncHistory({ ...historyRange(offset), run_id: id, ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
-    loadHistorySources(true,offset),
+    loadHistorySources(true,offset,language),
   ]);
   const persisted = history.mode === "syncs" ? history.data[0] : null;
   if (!((status || timeline ) || persisted)) { return { model: null, offset, language }; }
