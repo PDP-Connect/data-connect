@@ -288,18 +288,24 @@ test("the approval page shows one manifest outage notice and keeps its review ac
 });
 
 
-for (const [state, name, heading, guidance, refusedByOwner] of [
+// The name is stated only when DataConnect verified the app's address (the outcome's `address`); otherwise these sentences
+// say "this app", as the headline does.
+for (const [state, name, heading, guidance, refusedByOwner, address = "notebook.example"] of [
   ["expired", "Practice Notebook", "This request has run out.", "Ask Practice Notebook to try again."],
+  ["expired", "Practice Notebook", "This request has run out.", "Ask the app to try again.", false, null],
   ["expired", null, "This request has run out.", "Ask the app to try again."],
   ["approved", "Practice Notebook", "You allowed Practice Notebook to read your data.", null],
+  ["approved", "Practice Notebook", "You allowed this app to read your data.", null, false, null],
   ["refused", "Practice Notebook", "Practice Notebook was not given access.", null],
+  ["refused", "Practice Notebook", "This app was not given access.", null, false, null],
   ["refused", "Practice Notebook", "You didn&#x27;t allow Practice Notebook.", null, true],
+  ["refused", "Practice Notebook", "You didn&#x27;t allow this app.", null, true, null],
   ["refused", longAppName, `You didn&#x27;t allow ${clippedAppName}.`, null, true],
   ["approved", longAppName, `You allowed ${clippedAppName} to read your data.`, null],
   ["expired", longAppName, "This request has run out.", `Ask ${clippedAppName} to try again.`],
   [null, null, null, null],
 ] as const) {
-  test(`a missing live review shows the ${state ?? "unknown request"} outcome (name length ${name?.length ?? 0}, owner refusal ${Boolean(refusedByOwner)})`, async (t) => {
+  test(`a missing live review shows the ${state ?? "unknown request"} outcome (name length ${name?.length ?? 0}, owner refusal ${Boolean(refusedByOwner)}, address ${address ? "verified" : "not verified"})`, async (t) => {
     t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
       switch (new URL(String(input)).pathname) {
         case "/owner/session":
@@ -311,7 +317,7 @@ for (const [state, name, heading, guidance, refusedByOwner] of [
         case `/_ref/approvals/${approvalId}`:
           return new Response(null, { status: 404 });
         case `/_ref/approvals/${approvalId}/outcome`:
-          return state ? Response.json({ state, name, address: null, clientId: null, refusedByOwner }) : new Response(null, { status: 404 });
+          return state ? Response.json({ state, name, address: address ?? null, clientId: null, refusedByOwner }) : new Response(null, { status: 404 });
         default:
           assert.fail(`Unexpected request: ${String(input)}`);
       }
