@@ -7,7 +7,7 @@ import { notFound } from "next/navigation";
 import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
-import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
@@ -26,7 +26,7 @@ export async function requestPeople(
   deadlineMs: number = PEOPLE_REQUEST_DEADLINE_MS
 ): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",

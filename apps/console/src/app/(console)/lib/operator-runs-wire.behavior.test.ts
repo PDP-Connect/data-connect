@@ -14,6 +14,7 @@ class ReferenceServerUnreachableError extends Error {
 const api = (async () => {
   mock.module("./owner-token.ts", {
     exports: {
+      referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
       getAsInternalUrl: () => "http://reference.invalid",
       ReferenceServerUnreachableError,
       withOwnerSessionCookie: async (init: RequestInit) => init,

@@ -17,6 +17,7 @@ import { approveConsentRequest, denyConsentRequest } from "./operator-approvals.
 import {
   getAsInternalUrl,
   getReferencePublicOrigin,
+  referenceFetch,
   ReferenceServerUnreachableError,
   withOwnerSessionCookie,
 } from "./owner-token.ts";
@@ -340,7 +341,7 @@ function summarizeStagedRequest(value: unknown): Record<string, unknown> {
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",

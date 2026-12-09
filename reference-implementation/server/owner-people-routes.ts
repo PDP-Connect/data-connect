@@ -40,7 +40,7 @@ import {
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPeopleRetainedBytes, listPersonRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -113,6 +113,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
+	/** With no password: the owner gate's own decision, which refuses a request not proven to come from this computer. */
+	readonly requireOpenServerRequest?: (req: R, res: S, next: () => void) => Promise<void>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -395,6 +397,21 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	const requirePageAdmin = deps.readOpenAdministrator
 		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
 		: requireAdmin;
+	// With no password, the owner gate's own decision runs first, so a refused request gets the same words as on
+	// every other owner route. The wrapper still resolves the read authority, so it keeps that route marker.
+	const requireOpenServerRequest = deps.requireOpenServerRequest;
+	const pageAdmin = requireOpenServerRequest
+		? Object.assign(
+				async (req: R, res: S, next: () => void) => {
+					let admitted = false;
+					await requireOpenServerRequest(req, res, () => {
+						admitted = true;
+					});
+					if (admitted) await requirePageAdmin(req, res, next);
+				},
+				{ [READS_THROUGH_READ_AUTHORITY]: true as const },
+			)
+		: requirePageAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -402,7 +419,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requirePageAdmin, async (req, res) => {
+	get("/owner/people", pageAdmin, async (req, res) => {
 		const subjectId = adminSubject(req);
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
@@ -597,7 +614,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
