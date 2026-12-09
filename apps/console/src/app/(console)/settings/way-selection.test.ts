@@ -802,7 +802,7 @@ test("for an assistant on the internet the page selects a ready way that keeps i
     assert.ok(other, "an Other ways fold");
     const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.match(rows.at(-1) ?? "", /Temporary address/);
-    assert.match(rows.at(-1) ?? "", /This address is temporary\. It can stop or change at any time, and your assistant will then need the new one\. Good for trying DataConnect, not for staying connected\./);
+    assert.match(rows.at(-1) ?? "", /This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
@@ -829,7 +829,7 @@ test("with no lasting way able to run, the page says what a lasting address need
     assert.ok(sentence!.compareDocumentPosition(list) & 4, "the sentence comes before the ways");
     const temporary = [...list.querySelectorAll("label")].find((node) => /Temporary address/.test(node.textContent ?? ""));
     assert.ok(temporary, "the temporary address is still offered");
-    assert.match(temporary.textContent ?? "", /This address is temporary\. It can stop or change at any time, and your assistant will then need the new one\. Good for trying DataConnect, not for staying connected\./);
+    assert.match(temporary.textContent ?? "", /This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
     assert.equal(checkedWay(container), null, "it is offered, never recommended");
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
@@ -886,7 +886,7 @@ test("an inventory without new facts renders the integration way list", async ()
       ["Your own address", "Needs a web address you already use.", true, false],
       ["Cloudflare", "Needs a domain you own.", false, false],
       ["ngrok", "Free. Needs an ngrok account.", false, false],
-      ["Temporary address", "Free. No account. This address is temporary. It can stop or change at any time, and your assistant will then need the new one. Good for trying DataConnect, not for staying connected.", false, false],
+      ["Temporary address", "Free. No account. This address is temporary. In our tests it stopped within about ten minutes. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
     assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");
@@ -909,7 +909,7 @@ test("in Settings, with no assistant, the temporary address keeps its place with
     assert.match(checkedWay(container) ?? "", /Cloudflare/);
     const temporary = [...container.querySelectorAll("label")].find((node) => /Temporary address/.test(node.textContent ?? ""));
     assert.ok(temporary, "the temporary address is still listed");
-    assert.match(temporary.textContent ?? "", /Free\. No account\. This address is temporary\. It can stop or change at any time, and your assistant will then need the new one\. Good for trying DataConnect, not for staying connected\./);
+    assert.match(temporary.textContent ?? "", /Free\. No account\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
     assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|turns off by itself/i);
   });
 });

@@ -98,7 +98,7 @@ test("the console skips a session lifetime the server cannot run", () => {
   assert.equal(pickUsage(provider, { "runtime.session": { known: true, value: false } }), "attached");
 });
 
-const LABEL = "This address is temporary. It can stop or change at any time, and your assistant will then need the new one. Good for trying DataConnect, not for staying connected.";
+const LABEL = "This address is temporary. In our tests it stopped within about ten minutes. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.";
 
 test("with a way that keeps its address ready, it is recommended; with none ready, the temporary address is, with its label", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "own-address");
