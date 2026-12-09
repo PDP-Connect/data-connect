@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { OidcIdentity } from "../people-oidc.ts";
+import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 import { type PeopleStore, sqlAll } from "./people-store.ts";
@@ -127,13 +128,15 @@ export async function recordOidcTest(input: {
 }
 
 /** The people who sign in through the active service, each with the contact the service gave for them. */
-export async function listActiveOidcSubjects(revision: string, subjectId?: string): Promise<Map<string, string | null>> {
+export async function listActiveOidcSubjects(revision: string, scope: StorageScope): Promise<Map<string, string | null>> {
+	const rosterScope = requireStorageScope(scope);
+	const personOnly = rosterScope.kind === "person";
 	const rows = await sqlAll<{ subject_id: string; contact: string | null }>(
 		`SELECT DISTINCT p.subject_id, i.contact FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer
 		JOIN people p ON p.person_id = i.person_id
-		WHERE c.slot = 'active' AND c.revision = ?${subjectId === undefined ? "" : " AND p.subject_id = ?"}`,
-		subjectId === undefined ? [revision] : [revision, subjectId],
+		WHERE c.slot = 'active' AND c.revision = ?${personOnly ? " AND p.subject_id = ?" : ""}`,
+		personOnly ? [revision, rosterScope.personId] : [revision],
 	);
 	return new Map(rows.map(({ subject_id, contact }) => [subject_id, contact]));
 }

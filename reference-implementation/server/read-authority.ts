@@ -169,6 +169,8 @@ export type ReadAuthorityInput =
 
 export interface ReadAuthorityDeps {
 	readonly people: Pick<PeopleStore, "findBySubject">;
+	/** For open server pages, recheck the sole live administrator at the authority boundary. */
+	readonly recheckOpenAdministrator?: () => Promise<{ readonly sub: string } | null>;
 	/** The soft session reader: the live session of the request's cookie, or null. */
 	readonly readSession: (
 		req: ReadAuthorityRequest,
@@ -235,7 +237,14 @@ async function readersOf(
 async function activePerson(
 	subjectId: string,
 	deps: ReadAuthorityDeps,
+	recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
 ): Promise<{ isAdmin: boolean } | ReadAuthorityAnswer> {
+	if (recheckOpenAdministrator) {
+		const administrator = await recheckOpenAdministrator();
+		return administrator?.sub === subjectId
+			? { isAdmin: true }
+			: refuse("no_credential", 401, "Sign in to read this.");
+	}
 	const person = await deps.people.findBySubject(subjectId);
 	if (!person)
 		return refuse(
@@ -295,7 +304,11 @@ export async function resolveReadAuthority(
 			401,
 			"The credentials on this request name different people.",
 		);
-	const person = await activePerson(first.subjectId, deps);
+	const person = await activePerson(
+		first.subjectId,
+		deps,
+		input.purpose === "server_page" ? deps.recheckOpenAdministrator : undefined,
+	);
 	if (isRefusal(person)) return person;
 
 	if (input.purpose === "person_data")

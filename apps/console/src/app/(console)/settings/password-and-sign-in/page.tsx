@@ -12,6 +12,7 @@ import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
+import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
 import { saveYourName } from "../your-name-actions.ts"
 import { loadYourName } from "../your-name-data.ts"
 import { YourNameSetting } from "../your-name-setting.tsx"
@@ -51,7 +52,9 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           <RowGroup label="Where you’re signed in">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
-        ) : <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>}
+        ) : ownerSessions.isAdmin ? (
+          <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>
+        ) : <TurnOnServerSignIn />}
       </ThingPage>
     </RecordroomShellWithPalette>
   )
