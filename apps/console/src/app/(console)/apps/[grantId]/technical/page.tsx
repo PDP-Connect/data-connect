@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
+import { Row } from "../../../components/row.tsx";
 import { TimelineDetailView } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
@@ -43,7 +44,7 @@ export default async function AppTechnicalPage({
       <TechnicalPage intro="Ids, records and logs for whoever is helping you with a problem." title={`Technical details for ${app.name}`} trail={navTrail("/apps", { href: `/apps/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
       {registrationIds.length > 0 ? <section aria-labelledby="app-registration-ids">
         <h2 id="app-registration-ids">Registration IDs</h2>
-        <ul>{registrationIds.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
+        <ul>{registrationIds.map((id) => <li key={id}><Row name={<code>{id}</code>} /></li>)}</ul>
       </section> : null}
             <ul className="mb-6 flex flex-wrap gap-3">
         {app.grantIds.map((id) => (
