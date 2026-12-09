@@ -1287,6 +1287,10 @@ async function loadMergedTimelineFeed(
         // Only page 1 carries the Upcoming head; give it the larger upcoming limit so
         // the bounded future set is revealed on first expand (the others discard it).
         ...(stepIndex === 0 ? { upcomingLimit: UPCOMING_PAGE_LIMIT } : {}),
+        // The head is shown with the Upcoming trail's later pages: bind it to the trail's ordering, so a change of
+        // order between these requests is refused (and the page restarts) instead of mixing two orders. Needed most
+        // when there is no feed trail, because page 1 is then a fresh read with no cursor of its own.
+        ...(stepIndex === 0 && upcomingTrail[0] ? { upcomingTrailHead: upcomingTrail[0] } : {}),
         ...(step.rewindToFirstPage ? { rewindToFirstPage: true } : {}),
         excludeConnectionIds,
         excludeStreams,
