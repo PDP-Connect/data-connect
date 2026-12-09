@@ -18,7 +18,9 @@ import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, oneSyncHeading, oneSyncSections, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, language, now = Date.now(), practice = false }: { model: OneSyncModel; offset: number; language: string; now?: number; practice?: boolean }) {
+/** The page's clock when its caller gives none; kept outside the component so a render stays pure. */
+function clockNow(): Date { return new Date(); }
+export function OneSyncView({ model, offset, language, now, practice = false }: { model: OneSyncModel; offset: number; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, offset, language);
   // The one sentence and tone the source page uses for this state, from the shared status words.
@@ -35,7 +37,7 @@ export function OneSyncView({ model, offset, language, now = Date.now(), practic
   const ownerHeadline = ownerGap ? (waiting ?? `${NEEDS_YOU}.`) : null;
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? ownerHeadline ? ownerHeadline : sections.incomplete ? "Finished. Some records weren't copied." : `Finished.${took ? ` It took ${took}.` : ""}`
-    : m.outcome === "syncing" ? syncingSentence(m.started, { now: new Date(now), offset, language }, answer?.sentence.text === WAITING_FOR_SAVE)
+    : m.outcome === "syncing" ? syncingSentence(m.started, { now: now === undefined ? clockNow() : new Date(now), offset, language }, answer?.sentence.text === WAITING_FOR_SAVE)
     : m.outcome === "needs_you" ? (waiting ?? `${NEEDS_YOU} to finish signing in.`)
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)
