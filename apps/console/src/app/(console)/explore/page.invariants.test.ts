@@ -365,7 +365,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   assert.ok(src.includes("return <RecordRow account={exploreRowAccount(entry)} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{endsInName ? <SourceName value={second} /> : second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -493,7 +493,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   assert.ok(src.includes("return <RecordRow account={exploreRowAccount(entry)} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{endsInName ? <SourceName value={second} /> : second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

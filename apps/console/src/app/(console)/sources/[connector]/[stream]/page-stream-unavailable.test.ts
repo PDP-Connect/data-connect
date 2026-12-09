@@ -277,7 +277,7 @@ test("the kind page names its source as the source page does: the service when c
   // Saved under the connector key: the service's presentation name, not the key.
   assert.equal(sourceDisplayName({ ...room, display_name: "spotify" }, []), "Spotify");
   assert.equal(sourceDisplayName(room, [kid]), "Spotify · Family");
-  assert.equal(sourceDisplayName(kid, [room, row("cin_third", "Third")]), "Spotify - Kid");
+  assert.equal(sourceDisplayName(kid, [room, row("cin_third", "Third")]), "Spotify · Kid");
   // The person's other connections could not be read: the name keeps the account it was saved with.
   assert.equal(sourceDisplayName(room, undefined), "Spotify · Family");
   const src = await readFile(PAGE_FILE, "utf8");
