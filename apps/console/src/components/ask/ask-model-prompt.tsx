@@ -111,13 +111,13 @@ export function AskModelPrompt({
 				</p>
 				{status.kind === "error" ? <p role="alert">{status.message}</p> : null}
 				<div className="flex gap-2">
-					<Button tone="filled"
+					<button
 						className={primary}
 						onClick={() => void provider.download(entry.id)}
 						type="button"
 					>
 						{status.kind === "paused" ? "Resume download" : "Download"}
-					</Button>
+					</button>
 					<Button tone="outlined" className={button} onClick={onNotNow} type="button">
 						Not now
 					</Button>

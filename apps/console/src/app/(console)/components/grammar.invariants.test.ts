@@ -280,7 +280,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "invite/page.tsx": [0, 0, 0, 0, 1],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
-  "(console)/chat/page.tsx": [94, 35, 0, 5, 3],
+  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
   // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
   "(console)/connect-an-app/page.tsx": [117, 23, 0, 2, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.

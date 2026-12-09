@@ -452,13 +452,13 @@ function ExchangeView({
 			{exchange.status === "error" &&
 			exchange.message === DOWNLOAD_DECLINED_MESSAGE &&
 			onDownload ? (
-				<Button tone="filled"
+				<button
 					className="rr-g-text-body min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground"
 					onClick={onDownload}
 					type="button"
 				>
 					Download
-				</Button>
+				</button>
 			) : null}
 			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} runsOn={runsOn} />}
 		</>
@@ -517,13 +517,13 @@ function Composer({
 				rows={1}
 			/>
 			{awaiting ? (
-				<Button tone="filled"
+				<button
 					className={`${SEND_BUTTON} disabled:opacity-50`}
 					disabled
 					type="button"
 				>
 					Send
-				</Button>
+				</button>
 			) : (
 				<>
 					<AuiIf condition={(s) => s.thread.isRunning}>
