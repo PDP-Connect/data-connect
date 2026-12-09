@@ -320,9 +320,13 @@ jobs:
       # A restore that errors (for example a tar failure on Windows links) must
       # not fail the job: it leaves cache-hit unset, the verify step is skipped
       # and the full `pnpm install` path runs, which starts from a clean tree.
+      # Not on Windows: the cache tar does not keep pnpm's linked node_modules
+      # there, so a restored tree passes the file-list check yet misses linked
+      # packages (undici-types for @types/node, sigstore for the installer),
+      # and prepare then fails. Windows installs from the pnpm store instead.
       - name: Restore installed dependencies
         id: installed-dependencies
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
+        if: runner.os != 'Windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -435,7 +439,7 @@ jobs:
       - name: List installed files
         id: installed-files
         # Pull requests never build Intel macOS, so nothing would restore its tree.
-        if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        if: runner.os != 'Windows' && github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
         continue-on-error: true
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs --write-installed-files

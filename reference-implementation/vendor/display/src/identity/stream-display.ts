@@ -23,8 +23,23 @@ export interface StreamManifestEntry {
   [k: string]: unknown;
 }
 
-export function streamDisplayLabel(streamName: string, streamDecl: StreamManifestEntry | undefined): string {
-  return streamDecl?.display?.label ?? streamName;
+export function streamDisplayLabel(streamName: string, streamDecl: StreamManifestEntry | undefined): string;
+export function streamDisplayLabel(
+  streamName: string,
+  streamDecl: StreamManifestEntry | undefined,
+  voice: "person",
+): string | undefined;
+export function streamDisplayLabel(
+  streamName: string,
+  streamDecl: StreamManifestEntry | undefined,
+  voice?: "person",
+): string | undefined {
+  const label = streamDecl?.display?.label;
+  if (voice === "person") {
+    const prefix = "Your ";
+    return label?.startsWith(prefix) && label.length > prefix.length ? label.slice(prefix.length) : undefined;
+  }
+  return label ?? streamName;
 }
 
 export function streamDisplayDetail(streamDecl: StreamManifestEntry | undefined): string | undefined {
