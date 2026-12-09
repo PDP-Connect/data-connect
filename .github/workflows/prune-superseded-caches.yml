@@ -1,6 +1,7 @@
 name: prune superseded caches
 
-# Delete integration's Actions cache entries that a newer entry of the same family replaced
+# Delete integration's Actions cache entries that a newer entry of the same family replaced,
+# and pull request copies of entries integration already holds
 # (scripts/ci/prune-superseded-caches.sh says which). The repository has a 10 GB cache limit;
 # without this, every integration merge adds a Console build cache copy that no build reads,
 # and once the limit is passed GitHub evicts the caches builds do read, such as the Rust
