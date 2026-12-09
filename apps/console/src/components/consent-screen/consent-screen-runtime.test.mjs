@@ -1247,8 +1247,8 @@ test("typing a date-only account label with a plain space still finds the accoun
   const search = view.getByRole("searchbox");
   for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
     fireEvent.change(search, { target: { value: typed } });
-    assert.ok(view.getByText(/^added Mar\s3$/u), `typing "${typed}" finds the account added on March 3`);
-    assert.equal(view.queryByText(/^added Mar\s4$/u), null);
+    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s3/u }).length > 0, true, `typing "${typed}" finds the account added on March 3`);
+    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s4/u }).length, 0, `typing "${typed}" hides the account added on March 4`);
   }
 });
 

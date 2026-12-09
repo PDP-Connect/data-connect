@@ -144,7 +144,7 @@ test("a service with one connection has no added date; two of them keep the date
     { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
   ]);
-  assert.deepEqual([...two.values()], ["added Dec 9", "added Dec 8"]);
+  assert.deepEqual([...two.values()], ["added Dec\u00a09", "added Dec\u00a08"]);
   const other = connectionAccountLabels([
     { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "g", service: "github", addedAt: "2026-12-09T10:00:00Z", displayName: null },
@@ -162,7 +162,7 @@ test("a service with one connection has no added date; two of them keep the date
     { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
     { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
   ]);
-  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["added Dec 9", "added Dec 8"]);
+  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["added Dec\u00a09", "added Dec\u00a08"]);
 });
 
 test("same-name accounts get stable numbers from the complete account inventory", async () => {
