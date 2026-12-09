@@ -27,7 +27,6 @@ import { after, before, test } from "node:test";
 
 import {
 	type ConnectorInstallOptions,
-	type ConnectorInstallRecord,
 	type ConnectorInstallService,
 	createConnectorInstallService,
 	createFileConnectorInstallStore,
@@ -40,7 +39,6 @@ import { B_PASSWORD, type PeopleWorld, type PersonId, SIGN_IN_NAMES, signInAs, s
 /** An older signed version the catalog still lists, and the current approved one. */
 const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
 const CURRENT_DIGEST = `sha256:${"d".repeat(64)}`;
-const DIGEST = CURRENT_DIGEST;
 const CONNECTOR = "people-install-fixture";
 /** Published, but only as an experimental release: the catalog does not offer it to add. */
 const EXPERIMENTAL = "people-install-experimental";
