@@ -43,6 +43,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
@@ -2439,6 +2440,12 @@ async function resolveEligibleInstanceIdsForApproval(
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
     explicitIds.map(async (connectorInstanceId) => {
+      // An archived entry the person chose by its own id: their recovered fragment of this service. It is paused for
+      // good, so the active-only resolver below would refuse it; nothing else paused is admitted.
+      const entry = await connectorInstanceStore.get(connectorInstanceId);
+      if (entry?.ownerSubjectId === subjectId && isGrantableArchivedEntry(entry, storageBinding.connector_id)) {
+        return [connectorInstanceId, connectorInstanceId] as const;
+      }
       try {
         const binding = await resolveOwnerConnectorInstanceNamespace({
           allowDefaultAccount: false,

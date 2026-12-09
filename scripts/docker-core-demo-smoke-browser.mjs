@@ -62,7 +62,7 @@ try {
   const setup = await page.goto(`${origin}/setup`, { waitUntil: "domcontentloaded" });
   assert.equal(setup?.status(), 200, "first boot must show the owner setup form");
   await page.getByLabel("Setup code").fill(setupToken);
-  await page.getByLabel(/^Password \(15 characters minimum\)/).fill(ownerPassword);
+  await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
   const claim = await waitForResponse(page, "/setup", "POST", () =>
     page.getByRole("button", { name: "Set up DataConnect" }).click()
   );

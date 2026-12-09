@@ -56,10 +56,12 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # local compatibility dependency. Connector implementations are not copied
 # into this image; production installs resolve them from the signed catalog.
 COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference-implementation/vendor/
+# The reference implementation depends on @opendatalabs/data-connectors-tools
+# through a vendored tarball (see vendor/data-connectors-tools.md).
+COPY vendor/data-connectors-tools-*.tgz vendor/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records. --prod leaves
-# devDependencies (including the git-sourced @opendatalabs/data-connectors-tools)
-# out. --ignore-scripts here for the same reason as the Patchright env vars:
+# devDependencies out. --ignore-scripts here for the same reason as the Patchright env vars:
 # native rebuilds happen explicitly below, not against a manifest-only skeleton.
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
   && pnpm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs

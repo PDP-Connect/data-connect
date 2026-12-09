@@ -73,6 +73,14 @@ const manifest = {
   manifest_uri: "https://example.test/startup-retry",
 };
 
+function lexicalOnlyStreams() {
+  return manifest.streams.map((stream) => {
+    const copy: Omit<typeof stream, "query"> & { query?: typeof stream.query } = { ...stream };
+    delete copy.query;
+    return { ...copy, query: { search: {} } };
+  });
+}
+
 test("actual startup timeout queues retained work and maintenance converges without ingest", async () => {
   const dir = mkdtempSync(join(tmpdir(), "startup-retry-"));
   const dbPath = join(dir, "db.sqlite");
@@ -649,7 +657,7 @@ test("no ticket is queued when no semantic backend is configured or the connecto
     ...manifest,
     connector_id: "startup-retry-lexical-only",
     manifest_uri: "https://example.test/startup-retry-lexical-only",
-    streams: manifest.streams.map(({ query: _query, ...stream }) => ({ ...stream, query: { search: {} } })),
+    streams: lexicalOnlyStreams(),
   };
   const noFields = await startOverRetainedRecord({
     backend: { ...makeStubBackend(), available: () => false },
@@ -767,7 +775,7 @@ test("retained semantic state owes a ticket even after the manifest drops its se
     ...manifest,
     connector_id: "startup-retry-lexical-only",
     manifest_uri: "https://example.test/startup-retry-lexical-only",
-    streams: manifest.streams.map(({ query: _query, ...stream }) => ({ ...stream, query: { search: {} } })),
+    streams: lexicalOnlyStreams(),
   };
   const run = await startOverRetainedRecord({
     backend: { ...makeStubBackend(), available: () => false },

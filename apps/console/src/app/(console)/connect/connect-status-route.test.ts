@@ -109,7 +109,7 @@ test("same-label requests keep their own names and show no address they have not
     const apps = connectionApps(await response.json());
     assert.equal(apps.length, 2);
     assert.deepEqual(apps.map(app => [app.pendingId, app.name, app.place, app.verified]), [
-      ["ours", "ChatGPT", "", false], ["other", "ChatGPT", "", false],
+      ["ours", "ChatGPT", "no address given", false], ["other", "ChatGPT", "no address given", false],
     ]);
   } finally {
     sameLabel = false;
@@ -119,7 +119,9 @@ test("same-label requests keep their own names and show no address they have not
 test("a client id's own host is never shown as the request's address", async () => {
   const { GET } = await route;
   const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
-  assert.deepEqual(status.approvalClients.ours, { place: "", verified: false });
+  const { connectionApps } = await import("./connect-status.ts");
+  const ours = connectionApps(status).find((app) => app.pendingId === "ours");
+  assert.deepEqual([ours?.place, ours?.verified, ours?.verifiedHost], ["no address given", false, null]);
 });
 
 test("the address this server verified is the one shown", async () => {
@@ -127,7 +129,9 @@ test("the address this server verified is the one shown", async () => {
   verifiedDomain = true;
   try {
     const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
-    assert.deepEqual(status.approvalClients.ours, { place: "real.example", verified: true });
+    const { connectionApps } = await import("./connect-status.ts");
+    const ours = connectionApps(status).find((app) => app.pendingId === "ours");
+    assert.deepEqual([ours?.verified, ours?.verifiedHost], [true, "real.example"]);
   } finally { verifiedDomain = false; }
 });
 
@@ -138,7 +142,6 @@ test("only twelve requests are returned with the remaining count", async () => {
     const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
     assert.equal(status.approvals.length, 12);
     assert.equal(status.moreApprovals, 3);
-    assert.equal(Object.keys(status.approvalClients).length, 12);
     assert.equal(Object.keys(status.approvalNames).length, 12);
   } finally { extraRequests = 0; }
 });

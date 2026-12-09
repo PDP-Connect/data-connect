@@ -8,7 +8,7 @@ import { holdAppliesTo } from "../../../../../../reference-implementation/server
 export type HeldUpdateReason = "sign_in" | "permissions" | "new_streams" | "removed_streams" | "unknown";
 
 export interface HeldUpdateView {
-  readonly at: string;
+  readonly at: string | null;
   readonly digest: string;
   /** The person-facing labels of the streams that are added or removed (server: `display.label`). */
   readonly kinds: readonly string[];
@@ -18,7 +18,7 @@ export interface HeldUpdateView {
 
 export interface SourceAutoUpdateView {
   readonly held: HeldUpdateView | null;
-  readonly blocked?: { readonly at: string } | null;
+  readonly blocked?: { readonly at: string | null } | null;
   /** The automatic install of this release failed. The server clears it when that version or a newer one installs. */
   readonly installFailed: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
   /** When a failed first sync could not be undone: that update may be the cause. */
@@ -66,10 +66,11 @@ function dateText(value: unknown): string | null {
 
 function readHeld(value: unknown): HeldUpdateView | null {
   const held = record(value);
-  const at = text(held?.at);
+  const at = dateText(held?.at);
   const digest = text(held?.digest);
   const reason = REASONS.find((candidate) => candidate === held?.reason);
-  if (!held || !at || !digest) return null;
+  // A bad date is not a reason to tell the person that the held release will install on its own.
+  if (!held || !digest) return null;
   const kinds = Array.isArray(held.kinds) ? held.kinds.filter((kind): kind is string => typeof kind === "string") : [];
   // A reason this app does not know still holds the update: it reads as the "unknown" case.
   return { at, digest, kinds, reason: reason ?? "unknown", version: text(held.version) };
@@ -92,10 +93,10 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
     const failedDigest = text(failed?.digest);
     const causeRow = record(row.may_be_cause);
     const cause = dateText(causeRow?.at);
-    const blockedAt = text(record(row.blocked)?.at);
+    const blocked = record(row.blocked);
     connectors.set(autoUpdateKey(connectorId), {
       held: readHeld(row.held),
-      ...(blockedAt ? { blocked: { at: blockedAt } } : {}),
+      ...(blocked && Object.hasOwn(blocked, "at") ? { blocked: { at: dateText(blocked.at) } } : {}),
       installFailed: failedAt && failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
       mayBeCause: cause ? { affectsYou: causeRow?.affects_you === true, at: cause } : null,
       skipped: skippedAt && skippedDigest ? { affectsYou: skipped?.affects_you === true, at: skippedAt, cause: skipped?.cause === "two_tries" ? "two_tries" : "stopped_sync", digest: skippedDigest, version: text(skipped?.version) } : null,

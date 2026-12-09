@@ -11,10 +11,9 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -36,15 +35,15 @@ test("the first base that resolves the specifier wins", () => {
       },
       (specifier) => {
         seen.push(`cwd:${specifier}`);
-        return { readPolyfillManifests: "cwd" };
+        return { resolveEnforcedOptionKind: "cwd" };
       },
     ],
-    "@pdpp/polyfill-connectors/manifests"
+    "@pdpp/polyfill-connectors/connector-config-option-kind-registry"
   );
-  assert.deepEqual(found, { readPolyfillManifests: "cwd" });
+  assert.deepEqual(found, { resolveEnforcedOptionKind: "cwd" });
   assert.deepEqual(seen, [
-    "build:@pdpp/polyfill-connectors/manifests",
-    "cwd:@pdpp/polyfill-connectors/manifests",
+    "build:@pdpp/polyfill-connectors/connector-config-option-kind-registry",
+    "cwd:@pdpp/polyfill-connectors/connector-config-option-kind-registry",
   ]);
 });
 
@@ -84,7 +83,7 @@ test("a failure other than module-not-found propagates", () => {
 // Loads the real module in a child whose resolve hook refuses the package
 // when the parent is polyfill-connectors-runtime.ts itself, which is what a
 // bundle's stale build-machine `import.meta.url` amounts to.
-function manifestFilesFromChild(cwd: string): string[] {
+function optionKindFromChild(cwd: string): string {
   const hook = `
 import { registerHooks } from "node:module";
 registerHooks({
@@ -98,7 +97,7 @@ registerHooks({
 `;
   const probe = `
 const runtime = await import(${JSON.stringify(pathToFileURL(RUNTIME_MODULE).href)});
-process.stdout.write(JSON.stringify(runtime.readPolyfillManifests().map((entry) => entry.file)));
+process.stdout.write(runtime.resolveEnforcedOptionKind("fixture-connector", "fixture-option"));
 `;
   const child = spawnSync(
     process.execPath,
@@ -119,33 +118,42 @@ process.stdout.write(JSON.stringify(runtime.readPolyfillManifests().map((entry) 
       env: {
         ...process.env,
         NODE_PATH: "",
-        PDPP_POLYFILL_MANIFESTS_DIR: "",
         ...(process.env.TSX_TSCONFIG_PATH ? { TSX_TSCONFIG_PATH: resolve(process.env.TSX_TSCONFIG_PATH) } : {}),
       },
     }
   );
   assert.equal(child.status, 0, child.stderr);
-  return JSON.parse(child.stdout) as string[];
+  return child.stdout;
 }
 
 test("the module falls back to the package staged under the process cwd", () => {
   const directory = mkdtempSync(join(tmpdir(), "pdpp-polyfill-runtime-cwd-"));
   try {
-    const installedPackage = dirname(
-      createRequire(RUNTIME_MODULE).resolve("@pdpp/polyfill-connectors/manifests")
-    );
-    const packageRoot = dirname(installedPackage);
     const stagedPackage = join(directory, "staged", "node_modules", "@pdpp", "polyfill-connectors");
     mkdirSync(join(stagedPackage, "src"), { recursive: true });
-    mkdirSync(join(stagedPackage, "manifests"));
-    cpSync(join(packageRoot, "package.json"), join(stagedPackage, "package.json"));
-    cpSync(join(packageRoot, "src", "manifest-registry.js"), join(stagedPackage, "src", "manifest-registry.js"));
-    writeFileSync(join(stagedPackage, "manifests", "staged-example.json"), "{}\n");
+    // Keep the real retained export path with an inert implementation. No
+    // installed package, manifest registry or pre-existing asset is needed.
+    writeFileSync(join(stagedPackage, "package.json"), JSON.stringify({
+      name: "@pdpp/polyfill-connectors",
+      type: "module",
+      exports: {
+        // Keep the other optional entries resolvable to absent files so
+        // the runtime sees MODULE_NOT_FOUND, as with a staged subset.
+        "./*": "./src/*.js",
+        "./connector-config-option-kind-registry": {
+          default: "./src/connector-config-option-kind-registry.js",
+        },
+      },
+    }));
+    writeFileSync(
+      join(stagedPackage, "src", "connector-config-option-kind-registry.js"),
+      'export function resolveEnforcedOptionKind() { return "transport"; }\n',
+    );
     mkdirSync(join(directory, "empty"));
     writeFileSync(join(directory, "empty", "package.json"), "{}\n");
 
-    assert.deepEqual(manifestFilesFromChild(join(directory, "staged")), ["staged-example.json"]);
-    assert.deepEqual(manifestFilesFromChild(join(directory, "empty")), []);
+    assert.equal(optionKindFromChild(join(directory, "staged")), "transport");
+    assert.equal(optionKindFromChild(join(directory, "empty")), "collection_scope");
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }

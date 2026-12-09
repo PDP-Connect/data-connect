@@ -18,7 +18,8 @@
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
   connectionAccountLabels,
   isApprovalOfferedKind,
@@ -56,7 +57,11 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
+  archivedEntryLine,
+  archivedEntryName,
+  type ArchivedEntryFacts,
 } from "@pdpp/display";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
 import {
@@ -127,6 +132,11 @@ export interface ConsentPickerCapabilities {
     ownerSubjectId: string;
     connectorId: string;
   }) => Promise<ConsentPickerBinding[]>;
+  /**
+   * Every one of the owner's connections of the connector, archived entries included (records saved from a data
+   * source that was removed). It names accounts, and it is where the picker finds the archived entries it offers
+   * (see `isGrantableArchivedEntry`). Absent: no archived entry is offered.
+   */
   listBindingsForLabels?: (opts: {
     ownerSubjectId: string;
     connectorId: string;
@@ -142,6 +152,8 @@ export interface ConsentPickerCapabilities {
    * an owner can still pre-authorize a stream with no data yet).
    */
   listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  /** What survives of these archived entries (see `readArchivedEntryFacts`). Absent: nothing is known of them. */
+  readArchivedEntryFacts?: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, ArchivedEntryFacts>>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -210,6 +222,8 @@ export class ActiveBindingLookupError extends Error {
 // Picker row shape.
 
 export interface HostedMcpPickerRow {
+  /** An archived entry: records saved from a data source that was removed. Both choosers show its sentence. */
+  archived?: true;
   connectionId: string | null;
   connectionName: string | null;
   connectorId: string;
@@ -956,6 +970,7 @@ export async function buildHostedMcpConsentChallengeModel(
     afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
     sources: rows.map((row) => ({
+      ...(row.archived ? { archived: true } : {}),
       // `meta` is the count of streams that currently have records, not an
       // account label. The console already shows the grantable stream count
       // separately, so using it as a fallback would display two conflicting
@@ -1050,14 +1065,20 @@ async function buildConnectorPickerRows(
     scope: resolveStreamScopeCapability(stream),
   }));
   let connections: ConsentPickerBinding[];
+  let inventory: readonly ConsentPickerBinding[] | undefined;
   try {
-    connections = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    [connections, inventory] = await Promise.all([
+      caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId }),
+      caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }),
+    ]);
   } catch {
     // Do not render an empty picker as though a failed storage lookup proved
     // that the owner has no active connection.
     throw new ActiveBindingLookupError();
   }
-  if (connections.length === 0) {
+  // The owner's own archived entries: an app may be given one only by choosing it (see `isGrantableArchivedEntry`).
+  const archived = (inventory ?? []).filter((row) => row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId));
+  if (connections.length === 0 && archived.length === 0) {
     // No active connection for this connector at all: the owner has never
     // held any of its data, and the AS has no eligible instance to satisfy a
     // grant against it. Rendering a row here (and letting it into
@@ -1069,13 +1090,19 @@ async function buildConnectorPickerRows(
     // holdings.
     return [];
   }
-  const accountInventory = await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }) ?? connections;
+  const accountInventory = inventory ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
-  return await Promise.all(
-    connections.map(async (conn) => {
+  const archivedWords = await archivedEntryWords(manifest, archived, labels, caps);
+  const offered = [
+    ...connections.map((conn) => ({ conn, isArchived: false })),
+    ...archived.map((conn) => ({ conn, isArchived: true })),
+  ];
+  const rows = await Promise.all(
+    offered.map(async ({ conn, isArchived }) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
-      const connectionName = connectionId ? labels.get(connectionId) || null : null;
+      const words = isArchived ? archivedWords.get(conn.connectorInstanceId ?? "") : undefined;
+      const connectionName = words ? words.line : connectionId ? labels.get(connectionId) || null : null;
       // Real holdings for THIS connection: count manifest-declared streams
       // that actually have at least one record, never the manifest's full
       // offering. A read failure degrades to "0 held" (honest: we don't know
@@ -1088,11 +1115,16 @@ async function buildConnectorPickerRows(
         (count, stream) => (heldStreamNames.has(stream.name) ? count + 1 : count),
         0
       );
-      return {
+      if (isArchived && heldStreamCount === 0) {
+        // An archived entry is offered only while it holds records: with none it has nothing to give an app.
+        return null;
+      }
+      const row: HostedMcpPickerRow = {
+        ...(isArchived ? { archived: true as const } : {}),
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: connectorLabel,
+        connectorTypeLabel: words ? words.name : connectorLabel,
         icon: manifest.icon?.svg ? {
           backgroundColor: hexColorOrNull(manifest.brand?.background_color),
           color: manifest.icon.color ?? null,
@@ -1105,8 +1137,76 @@ async function buildConnectorPickerRows(
         sourceKind,
         streams: streamSummaries,
       };
+      return { isArchived, row };
     })
   );
+  const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  // Both choosers show an archived entry's name and its line: what it saved and over which days. Two entries that
+  // still read exactly alike are not offered: the person could give an app the wrong one of their own removed data
+  // sources. No account name, date or number is made up to tell them apart.
+  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify(archivedRowFacts(row));
+  const archivedLooks = new Map<string, number>();
+  for (const entry of offeredRows) {
+    if (entry.isArchived) archivedLooks.set(looks(entry), (archivedLooks.get(looks(entry)) ?? 0) + 1);
+  }
+  return offeredRows.filter((entry) => !(entry.isArchived && (archivedLooks.get(looks(entry)) ?? 0) > 1)).map(({ row }) => row);
+}
+
+/**
+ * What both choosers (the hosted page and the Console) show of an archived row, and so all a person can tell two
+ * apart by: its name (service and account) and its line (the sentence, its record count and the days it saved them).
+ * The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these. A fact joins
+ * this list only when both choosers render it.
+ */
+function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
+  return [row.connectorTypeLabel, row.connectionName ?? ""];
+}
+
+/** An archived entry as every approval step shows it: its name, then its line under it. */
+export interface ArchivedEntryWords {
+  /** The service and the account it had, e.g. "GitHub · scene-account". */
+  readonly name: string;
+  /** What it saved and when, e.g. "Saved from a data source that was removed. 1,204 records, saved Jun 9, 2025." */
+  readonly line: string;
+}
+
+/**
+ * The words for each of these archived entries of one service, by connector instance id. `labels` are the account
+ * labels over the person's whole list of that service. Dates are written in UTC and US English, as the account labels
+ * beside them are, so the hosted chooser, the Console and the final confirmation all show the same words.
+ */
+async function archivedEntryWords(
+  manifest: ConsentPickerManifest,
+  archived: readonly ConsentPickerBinding[],
+  labels: ReadonlyMap<string, string>,
+  caps: Pick<ConsentPickerCapabilities, "projectBindingForWire" | "readArchivedEntryFacts">,
+): Promise<Map<string, ArchivedEntryWords>> {
+  const service = archivedSourceName(manifest);
+  const now = Date.now();
+  const facts = await archivesForConnectionBindings(service, archived, labels, caps.readArchivedEntryFacts ?? (async () => new Map()), now)
+    .catch(() => new Map<string, ArchivedEntryFacts>());
+  return new Map(archived.map((binding) => {
+    const id = binding.connectorInstanceId ?? "";
+    const connectionId = caps.projectBindingForWire(binding)?.connection_id || id;
+    const words = {
+      line: archivedEntryLine(facts.get(id), { language: "en-US", now, zone: "UTC" }),
+      name: archivedEntryName(service, labels.get(connectionId)),
+    };
+    return [id, words] as const;
+  }));
+}
+
+/** The words the final confirmation shows for one chosen archived entry: the same as its row on the chooser. */
+export async function archivedChoiceWords(
+  connectorId: string,
+  manifest: ConsentPickerManifest,
+  inventory: readonly ConsentPickerBinding[],
+  choice: ConsentPickerBinding,
+  caps: ConsentPickerCapabilities,
+): Promise<ArchivedEntryWords | null> {
+  const label = ownerFacingConnectorLabel(manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
+  const labels = labelsForConnectionBindings(connectorId, label, inventory, caps.projectBindingForWire);
+  return (await archivedEntryWords(manifest, [choice], labels, caps)).get(choice.connectorInstanceId ?? "") ?? null;
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {
@@ -1466,6 +1566,8 @@ function renderConsentBreadth(display: ConsentDeclarationDisplay | undefined, ui
 interface ConsentSummarySource {
   name: string;
   service?: string | null | undefined;
+  /** Shown under the whole name in place of an account (an archived entry's line). */
+  line?: string | undefined;
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
@@ -1480,10 +1582,10 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg, line }) => {
     const servicePrefix = service ? `${service} · ` : "";
-    const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
-    const source = account ? service || name : name;
+    const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
+    const source = account && !line ? service || name : name;
     const mark = renderConsentSourceMark(service || source, iconSvg, ui);
     const types = streams.map(stream => {
       const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
@@ -2429,7 +2531,7 @@ ${streamRows}</details>`;
 }
 
 const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
-  continuous_all_streams: "a source requests continuous access to all of its streams",
+  continuous_all_streams: "a source requests continuous access to all types of data",
   sensitive_no_time_bound: "a sensitive source has no time bound",
   three_or_more_sensitive_sources: "three or more sources are sensitive",
 };

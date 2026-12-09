@@ -55,7 +55,7 @@ const RECORD_DETAIL_IMPORTS_HELPER_RE =
 const RECORD_DETAIL_NO_STREAM_HREF_APPEND_RE =
   /const streamHref = buildStreamRecordsHref\(recordsBasePath, entry\);\s*return \[streamHref, encodeURIComponent\(entry\.recordId\)\]\.join\("\/"\);/;
 const INSPECTOR_STREAM_HREF_RE =
-  /streamRecordsHref=\{!feedStateOnly && data\.peek \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
+  /streamRecordsHref=\{!feedStateOnly && data\.peek\?\.readUrl \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
 const INSPECTOR_STREAM_LINK_RE =
   /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\)\)\}<\/a>/;
 const CANVAS_PASSES_RECORDS_BASE_RE =

@@ -238,3 +238,15 @@ test("a search status that could not be read says so and is never ok", () => {
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
 })
+
+test("Home excludes the browser probe even when a server check follows it", () => {
+  const model = buildServerPractice("fine")!
+  const rows = plainServerChecks(model.inputs, model.address, { state: "loading" })
+  const probe = rows.find(row => row.name === "Apps staying connected")!
+  const otherRows = rows.filter(row => row !== probe)
+  const reordered = [probe, ...otherRows]
+  assert.equal(checksHeadline(reordered), "Checking DataConnect…")
+  assert.equal(checksHeadline(reordered, undefined, { includeBrowserProbe: false }), "Everything is working.")
+  const failingServer = [...reordered, { name: "Storage", sentence: "Storage is blocked.", status: "error" as const }]
+  assert.match(checksHeadline(failingServer, undefined, { includeBrowserProbe: false }), /can’t work/)
+})
