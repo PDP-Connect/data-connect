@@ -10,6 +10,7 @@
  * production; tests call `tick()` directly so they don't race with timers.
  */
 
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { lookup as dnsLookup } from "node:dns/promises";
 import {
   type DeliveryDependencies,
@@ -63,10 +64,9 @@ export interface HttpTransportDeps {
 // SSRF vector and MUST stay reachable (the e2e delivery tests post to a real
 // loopback receiver). The SSRF vector is exclusively a public-looking callback
 // whose host resolves/rebinds to a forbidden address; that is what we guard.
-const ALLOWED_LOCAL_CALLBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 function isSanctionedLocalDevCallback(u: URL): boolean {
-  return u.protocol === "http:" && ALLOWED_LOCAL_CALLBACK_HOSTS.has(u.hostname.toLowerCase());
+  return u.protocol === "http:" && isThisDeviceHost(u.hostname);
 }
 
 type SsrfGuardResult =

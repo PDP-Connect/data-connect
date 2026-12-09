@@ -192,6 +192,14 @@ export interface OwnerAuthPlaceholderOptions {
    */
   allowUnauthenticatedWhenDisabled?: boolean;
   /**
+   * Whether a request is proven to come from the device the server runs on.
+   * With owner auth off, only such a request is admitted as the owner: a
+   * request through a tunnel, or from a page that points its own host name at
+   * this machine, is refused. Defaults to "every request is", for fixtures that
+   * build the placeholder without a request pipeline.
+   */
+  isFromThisDevice?: (req: AuthRequest) => boolean;
+  /**
    * Optional explicit CSRF HMAC secret. Defaults to a fresh random
    * 32-byte buffer minted per process. The default is the right
    * answer for almost everyone — explicit override exists only for
@@ -1419,10 +1427,27 @@ function handleDisabledOwnerSession(
   req: AuthRequest,
   res: AuthResponse,
   next: AuthNextFunction,
-  allowUnauthenticatedWhenDisabled: boolean
+  allowUnauthenticatedWhenDisabled: boolean,
+  isFromThisDevice: (req: AuthRequest) => boolean
 ): void {
   if (allowUnauthenticatedWhenDisabled) {
-    next();
+    if (isFromThisDevice(req)) {
+      next();
+      return;
+    }
+    // No password exists to ask for, so the machine itself is the owner. A request that does not
+    // come from it is not the owner, and no sign-in page can fix that: say what does.
+    res
+      .status(403)
+      .setHeader("Content-Type", "application/json")
+      .json({
+        error: {
+          code: "local_requests_only",
+          message:
+            "This server has no owner password, so it answers owner requests only from the device it runs on. Set an owner password to reach it from anywhere else.",
+          type: "permission_error",
+        },
+      });
     return;
   }
   denyOwnerAccess(req, res);
@@ -1457,6 +1482,7 @@ export function createOwnerAuthPlaceholder({
   sameSite = "lax",
   forceSecureCookies = false,
   allowUnauthenticatedWhenDisabled = true,
+  isFromThisDevice = () => true,
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   householdProviderOrigin,
@@ -2155,7 +2181,7 @@ export function createOwnerAuthPlaceholder({
       // Security audit S-1: an unset password must never silently open the
       // owner control plane on a hosted surface. The host's boot guard makes
       // hosted-without-password unreachable; this is defense in depth.
-      handleDisabledOwnerSession(req, res, next, allowUnauthenticatedWhenDisabled);
+      handleDisabledOwnerSession(req, res, next, allowUnauthenticatedWhenDisabled, isFromThisDevice);
       return;
     }
 

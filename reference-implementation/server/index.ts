@@ -1,3 +1,4 @@
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
 // Copyright The PDP-Connect Contributors
@@ -335,6 +336,7 @@ import {
   type ReachabilityContract,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
   parseReachabilityContract,
@@ -4828,6 +4830,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // The one question every gate asks: did this request come from the device the server runs on.
+  const requestIsFromThisDevice = (req: unknown): boolean =>
+    getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4845,6 +4850,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    // With owner auth off the machine itself is the owner: only a request proven to come from it is admitted.
+    isFromThisDevice: requestIsFromThisDevice,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
@@ -4859,7 +4866,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         configuredAsUrl
       ),
     ...(outsideAddress && (outsideAddress.protocol === "https:" ||
-      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      (outsideAddress.protocol === "http:" && isThisDeviceHost(outsideAddress.hostname)))
       ? { householdProviderOrigin: {
           configured: outsideAddress.origin,
           request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
@@ -7237,7 +7244,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
         return;
       }
       void readAuthorityPeople.count().then(
-        (people) => (people > 1 ? adminOnly() : next()),
+        // Registering is an owner act: a request that did not come from this device needs the owner's session
+        // (with no password set, that session is the device itself, so it is refused).
+        (people) => (people > 1 || !requestIsFromThisDevice(req) ? adminOnly() : next()),
         (err: unknown) => handleError(res, err as ApiError),
       );
     };
@@ -9414,9 +9423,7 @@ async function startServerOwned(
     } catch {
       return;
     }
-    const normalizedHost = parsed.hostname.toLowerCase();
-    const isLoopback = normalizedHost === "localhost" || normalizedHost === "127.0.0.1" || normalizedHost === "::1";
-    if (!isLoopback) {
+    if (!isThisDeviceHost(parsed.hostname)) {
       return;
     }
     const defaultPortForScheme = parsed.protocol === "https:" ? 443 : 80;

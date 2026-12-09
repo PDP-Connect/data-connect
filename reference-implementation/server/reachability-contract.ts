@@ -10,6 +10,7 @@
  */
 
 import { BlockList, isIP } from "node:net"
+import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
 
@@ -67,6 +68,13 @@ export interface ReachabilityRequestContext {
    * arrived for it and no reference origin is configured. Null otherwise.
    */
   readonly publishedOrigin: string | null
+  /**
+   * Whether the request is proven to come from this device (see
+   * `isProvenLocalRequest`), judged on the headers as they arrived, before
+   * untrusted forwarding headers are dropped. Absent on a request that never
+   * passed through `evaluateReachabilityRequest`.
+   */
+  readonly provenLocal?: boolean
 }
 
 export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
@@ -127,16 +135,13 @@ function stripBrackets(value: string): string {
     : value
 }
 
+export { isThisDeviceHost }
+
 export function isLoopbackBindHost(host: string | null | undefined): boolean {
   if (typeof host !== "string") {
     return true
   }
-  const normalized = normalizeHostname(stripBrackets(host))
-  return (
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.")
-  )
+  return isThisDeviceHost(host)
 }
 
 export function selfCallUrlHostForBindHost(bindHost: string): string {
@@ -156,22 +161,12 @@ export function defaultAsPublicUrl(bindHost: string, port: number): string {
 }
 
 function isLoopbackRemoteAddress(address: string | undefined): boolean {
-  if (!address) {
-    return false
-  }
-  const normalized = address.toLowerCase().replace(/^::ffff:/, "")
-  return normalized === "::1" || normalized.startsWith("127.")
+  return address !== undefined && isThisDeviceHost(address)
 }
 
+/** The origin host names this device. A `.local` or `0.0.0.0` host is reachable from the network, so it is not this device. */
 export function isLoopbackOriginHost(hostname: string): boolean {
-  const normalized = normalizeHostname(stripBrackets(hostname))
-  return (
-    normalized === "localhost" ||
-    normalized === "0.0.0.0" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.") ||
-    normalized.endsWith(".local")
-  )
+  return isThisDeviceHost(hostname)
 }
 
 export function isNonLoopbackBindHost(host: string): boolean {
@@ -723,6 +718,79 @@ export function getReachabilityRequestContext(
   )
 }
 
+const CLIENT_ADDRESS_HEADERS = [
+  "x-forwarded-for",
+  "x-real-ip",
+  "cf-connecting-ip",
+  "true-client-ip",
+] as const
+
+function isThisDeviceAddress(value: string): boolean {
+  const unquoted = value.trim().replace(/^"|"$/g, "")
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(unquoted)
+  const withoutPort = bracketed?.[1] ?? (/^[^:]+:\d+$/.test(unquoted) ? (unquoted.split(":")[0] ?? "") : unquoted)
+  return isLoopbackRemoteAddress(withoutPort)
+}
+
+/**
+ * Whether this request is proven to come from the device the server runs on.
+ * The server uses it where it has no password to ask for: with owner auth off,
+ * only such a request may act as the owner.
+ *
+ * Proven means all of: the connection comes from a loopback address; the Host
+ * header and any forwarded host name this device; and no client address a proxy
+ * or tunnel reports (X-Forwarded-For, Forwarded, X-Real-IP, CF-Connecting-IP,
+ * True-Client-IP) is anything but loopback. A tunnel to localhost (localhost.run,
+ * ngrok, cloudflared) arrives from a loopback peer but carries its public host,
+ * a client address, or both; a DNS-rebinding page carries the attacker's host.
+ *
+ * It cannot prove a request that a tunnel rewrites to `Host: localhost` and
+ * strips of every client address. Only an owner password closes that.
+ *
+ * Reads the headers as they arrived, so call it before
+ * `discardUntrustedForwardedHeaders`.
+ */
+export function isProvenLocalRequest(req: ReachabilityRequest): boolean {
+  if (!isLoopbackRemoteAddress(peerAddress(req) ?? undefined)) {
+    return false
+  }
+  const host = headerValue(req, "host")
+  if (host === undefined) {
+    return false
+  }
+  for (const raw of [host, headerValue(req, "x-forwarded-host")]) {
+    if (raw === undefined) {
+      continue
+    }
+    for (const entry of raw.split(",")) {
+      const parsed = parseRequestHost(entry)
+      if (!(parsed && isThisDeviceHost(parsed.hostname))) {
+        return false
+      }
+    }
+  }
+  for (const name of CLIENT_ADDRESS_HEADERS) {
+    const raw = headerValue(req, name)
+    if (raw !== undefined && !raw.split(",").every(isThisDeviceAddress)) {
+      return false
+    }
+  }
+  const forwarded = headerValue(req, "forwarded")
+  if (forwarded !== undefined) {
+    const clients = [...forwarded.matchAll(/for=([^;,]+)/gi)].map((match) => match[1] ?? "")
+    if (clients.length === 0 || !clients.every(isThisDeviceAddress)) {
+      return false
+    }
+    for (const match of forwarded.matchAll(/host=([^;,]+)/gi)) {
+      const parsed = parseRequestHost((match[1] ?? "").trim().replace(/^"|"$/g, ""))
+      if (!(parsed && isThisDeviceHost(parsed.hostname))) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 export function evaluateReachabilityRequest(
   req: ReachabilityRequestWithContext,
   contract: ReachabilityContract,
@@ -737,11 +805,13 @@ export function evaluateReachabilityRequest(
     readonly publishedOrigins?: () => readonly string[]
   }
 ): ReachabilityResponseDecision | null {
+  const provenLocal = isProvenLocalRequest(req)
   discardUntrustedForwardedHeaders(req, contract)
   const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
     hosted,
     referenceOrigin: contract.referenceOrigin,
+    provenLocal,
     publishedOrigin,
   })
   if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {

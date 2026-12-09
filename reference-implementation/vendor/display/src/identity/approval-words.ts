@@ -3,6 +3,7 @@
 
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -199,6 +200,28 @@ export function approvalRefused(app: string, byOwner = true): string {
   return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
+/**
+ * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
+ * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
+ * may be a host ("127.0.0.1:18702", "[::1]", "example.com:8443") or an origin ("https://example.com").
+ * Without a scheme, 80 and 443 are the usual ports.
+ */
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } {
+  const text = address.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
+  const url = URL.parse(hasScheme ? text : `http://${text}`);
+  if (!url || !url.hostname) return { thisComputer: false, host: text };
+  if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
+  const usualPort = !url.port || (!hasScheme && (url.port === "443" || url.port === "80"));
+  return { thisComputer: false, host: usualPort ? url.hostname : `${url.hostname}:${url.port}` };
+}
+
+/** Where this DataConnect is, beside its name at the top of an approval page. */
+export function approvalServerPlace(address: string): string {
+  const place = approvalPlace(address);
+  return place.thisComputer ? "on this computer" : place.host;
+}
+
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
 /** What a request says when its own app details could not be read just now. */
@@ -211,11 +234,6 @@ function identityWords(title: string, address = "", warning = "") {
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
 }
 
-/** Whether a return host is this computer: the browser comes back to the machine the person is using. */
-function returnsHere(host: string | null | undefined): boolean {
-  return host === "this computer" || host === "localhost" || host === "localhost." ||
-    host === "::1" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(host ?? "");
-}
 
 /**
  * Who is asking, from the facts one pending request carries. Every field says where it came from:
@@ -234,9 +252,10 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   const label = approvalAppName(name, unknownAppName);
   if (!checked) return identityWords(couldNotCheckWhoIsAsking, "", unverifiedAppWarning);
   if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const address = returnsHere(returnHost)
-    ? "After you approve, you come back to this computer."
-    : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
+  const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
+  const address = !place ? noAppAddressSentence
+    : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
