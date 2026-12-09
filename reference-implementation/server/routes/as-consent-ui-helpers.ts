@@ -36,6 +36,7 @@ import {
   approvalEndDateLabelUtc,
   approvalBrowserZone,
   approvalEndDayBounds,
+  approvalEndDayPrefill,
   approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
@@ -4222,6 +4223,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   ${approvalEnd.toString()}
   ${approvalEndOfDay.toString()}
   ${approvalEndDayBounds.toString()}
+  ${approvalEndDayPrefill.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const checkDates = ${JSON.stringify(approvalCheckDates)};
   const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
@@ -4499,8 +4501,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   form.addEventListener("change", (event) => {
     // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
     if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
-      // The day the "90d" length would end on, in the person's zone: the first day of a window that starts then.
-      endDate.value = approvalEndDayBounds(Date.now() + 90 * 86_400_000, personZone() || "UTC", 0).min;
+      endDate.value = approvalEndDayPrefill(Date.now(), personZone());
     }
     // The decision moved, so the one-shot submit retry is owed again.
     delete form.dataset.decisionRetried;
