@@ -35,7 +35,8 @@ test("the chooser renders each named assistant's owned SVG and keeps the generic
   assert.equal(new Set(owned.map((assistant) => assistant.icon?.svg)).size, 3);
   for (const assistant of owned) {
     const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
-    assert.ok(row?.includes("<svg"));
+    assert.ok(row);
+    assert.ok(row.includes("<svg"));
     const color = assistant.icon?.backgroundColor;
     assert.ok(color && row.toLowerCase().includes(color.toLowerCase()));
   }
@@ -480,14 +481,14 @@ test("an assistant with a relative or schemeless address still renders", () => {
   const originalUrl = assistant.url;
   try {
     for (const url of ["/apps/claude", "claude.ai"]) {
-      assistant.url = url;
+      (assistant as { url: string | null }).url = url;
       const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
       assert.match(html, /Connect Claude/);
       assert.ok(html.includes(`href="${url}"`));
       assert.doesNotMatch(html, /verified at/);
     }
   } finally {
-    assistant.url = originalUrl;
+    (assistant as { url: string | null }).url = originalUrl;
   }
 });
 

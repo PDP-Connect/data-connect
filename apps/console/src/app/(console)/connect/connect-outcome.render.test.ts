@@ -58,7 +58,7 @@ test("Connect writes its first read's count and source list in the person's lang
     serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" },
     apps: [app],
     appId: "claude-code",
-    latestRead: { count: 1234, sourceNames: ["Notes", "Photos"], records: [], now: Date.now() },
+    latestRead: { count: 1234, sourceNames: ["Notes", "Photos"], records: [], recordsFailed: false, now: Date.now() },
     outcome: { state: "approved", name: "Example", address: null, clientId: "client-example" },
   });
   const html = renderToStaticMarkup(React.createElement(

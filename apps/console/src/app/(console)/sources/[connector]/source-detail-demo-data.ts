@@ -695,9 +695,11 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
 
 export function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
   return {
+    confirmed: true,
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
+    targetDigest: `sha256:${"b".repeat(64)}`,
     targetVersion: "1.5.0",
   };
 }

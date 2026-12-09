@@ -44,7 +44,8 @@ export function AppPage({
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
   const { language } = usePersonDate();
-  const now = recent?.now ?? Date.now();
+  const [shownAt] = useState(() => Date.now());
+  const now = recent?.now ?? shownAt;
   const relativeOptions = { language, now, zone };
   // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
   const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);

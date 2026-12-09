@@ -128,8 +128,10 @@ export function ConnectView({
   const accessSummary = (app: AppAccess) => {
     const names = app.sources.slice(0, 2);
     const remaining = app.sources.length - names.length;
-    if (remaining > 0) names.push(`${formatCount(remaining, language)} more data sources`);
-    return joinList(names, language);
+    // "Steam, Gmail and 3 more data sources": the shown names read as one phrase, then one "and".
+    return remaining > 0
+      ? joinList([names.join(", "), `${formatCount(remaining, language)} more data sources`], language)
+      : joinList(names, language);
   };
   const accessRow = (app: AppAccess) => {
     const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
