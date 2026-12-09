@@ -357,8 +357,7 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
   } as TimelineEnvelope;
   runStatus = scenario.status;
   const { default: RunDetailPage } = await import("./technical-page.tsx");
-  const realNow = Date.now;
-  Date.now = () => NOW;
+  mock.timers.enable({ apis: ["Date"], now: NOW });
   try {
     const element = await RunDetailPage({
       params: Promise.resolve({ runId: RUN_ID }),
@@ -375,7 +374,7 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
     );
     return { details: detailsText, visible: [document.body.textContent ?? "", ...attributes].join("\n") };
   } finally {
-    Date.now = realNow;
+    mock.timers.reset();
   }
 }
 
