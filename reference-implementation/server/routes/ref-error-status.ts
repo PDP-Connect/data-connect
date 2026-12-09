@@ -141,6 +141,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   // `interaction_id_mismatch`, `static_secret_identity_conflict`). The caller
   // must rebase against the returned current revision and retry — the store
   // never merges and never last-write-wins.
+  // A recovered fragment (server/recovered-fragment.ts) never collects again: resume, reactivate and run refuse it.
+  connector_instance_archived: 409,
   connector_instance_config_stale_write: 409,
   connector_instance_connector_mismatch: 400,
   connector_instance_inactive: 400,

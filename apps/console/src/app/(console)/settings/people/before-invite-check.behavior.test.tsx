@@ -15,21 +15,31 @@ const pushed: string[] = [];
  * either passes or names what is left.
  */
 const server: { displayName: string; signInName: string; passed: boolean } = { displayName: "", signInName: "", passed: false };
-let left: { summary: string; unowned: Record<string, number> } | null = null;
-/** The server has only ever had this admin, so it offers "Make them mine" for what is left. */
+/** What the check leaves that is not the admin's (`ownership`), and what "Make them mine" would move of it (`plan`). */
+type Left = { summary: string; unowned: Record<string, number>; plan: { counts: Record<string, number> } | null };
+let left: Left | null = null;
+/** The server has only ever had this admin. */
 let onlyEverOne = false;
-/** What "Make them mine" cannot make the admin's (a source whose connector is gone): left after the press. */
-let stuck: { summary: string; unowned: Record<string, number> } | null = null;
+/** What "Make them mine" cannot make the admin's (records of a data source whose connector is gone): left after the press. */
+let stuck: Left | null = null;
 let checkRefusal: unknown;
 mock.module("next/navigation", { exports: { usePathname: () => "/settings/people/before-invite", useRouter: () => ({ push: (href: string) => pushed.push(href), refresh: () => undefined }) } });
-const answer = () => ({
-  ok: true,
-  claimOffered: !server.passed && onlyEverOne,
-  displayName: server.displayName,
-  invitingAllowed: server.passed,
-  signInName: server.signInName,
-  ownership: server.passed ? null : left,
-});
+/**
+ * As runFirstInviteCheck answers (reference-implementation/server/people-upgrade.ts): "Make them mine" is offered when
+ * the check did not pass, the server has only ever had this admin, and the press would move something.
+ */
+const answer = () => {
+  const offered = !server.passed && onlyEverOne && left?.plan != null;
+  return {
+    ok: true,
+    claimOffered: offered,
+    claimPlan: offered ? left?.plan : null,
+    displayName: server.displayName,
+    invitingAllowed: server.passed,
+    signInName: server.signInName,
+    ownership: server.passed || !left ? null : { summary: left.summary, unowned: left.unowned },
+  };
+};
 mock.module("./people-actions.ts", {
   exports: {
     checkFirstInvite: async (signInName: string, displayName: string) => {
@@ -58,13 +68,13 @@ mock.module("./people-actions.ts", {
       // (claimUnassigned in reference-implementation/server/people-upgrade.ts).
       left = stuck;
       server.passed = stuck === null;
-      return { ...answer(), claimOffered: false };
+      return { ...answer(), claimOffered: false, claimPlan: null };
     },
   },
 });
 mock.module("../owner-password-first-setup-actions.ts", { exports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } });
 
-function reset(options: { left?: { summary: string; unowned: Record<string, number> }; onlyEverOne?: boolean } = {}) {
+function reset(options: { left?: Left; onlyEverOne?: boolean } = {}) {
   calls.length = 0;
   pushed.length = 0;
   Object.assign(server, { displayName: "", passed: false, signInName: "" });
@@ -141,6 +151,7 @@ test("the sign-in name is its own step, and a pass opens the invite form with no
 test("what cannot be the admin's is one sentence in a person's words, no panel; the server's list is under Technical details", async () => {
   reset({
     left: {
+      plan: { counts: { app: 2, other: 1 } },
       summary: "Some things here have no owner: 2 client metadata documents, 1 webhooks. Inviting stays off until they are sorted out.",
       unowned: { "client metadata documents": 2, webhooks: 1 },
     },
@@ -151,7 +162,7 @@ test("what cannot be the admin's is one sentence in a person's words, no panel; 
     assert.deepEqual(pushed, [], "inviting is still off");
     assert.equal(Boolean(page.panel()), false, "no panel");
     const status = page.container.querySelector("[role='status']");
-    assert.equal(status?.textContent, "Some things here are not yours: 2 apps and 1 other item. Inviting is off until they are.");
+    assert.equal(status?.textContent, "Some things here are not yours: apps and other items. Inviting is off until they are.");
     assert.deepEqual([...page.container.querySelectorAll("form button")].map((b) => b.textContent), ["Continue"], "one act");
     const details = page.container.querySelector("details");
     assert.equal(details?.querySelector("summary")?.textContent, "Technical details");
@@ -163,9 +174,14 @@ test("what cannot be the admin's is one sentence in a person's words, no panel; 
   }
 });
 
-const SAVED_BEFORE = {
-  summary: "Some things here have no owner: 1 sources, 2 apps.",
-  unowned: { sources: 1, apps: 2 },
+/**
+ * Saved under an owner id that names no person: a data source (its records move with it) and apps. The server's row
+ * counts are not the panel's numbers: the panel says the distinct things the press moves.
+ */
+const SAVED_BEFORE: Left = {
+  plan: { counts: { app: 2, "data source": 1 } },
+  summary: "Some things here have no owner: 1 sources, 3 apps, records from 1 sources that are not yours.",
+  unowned: { apps: 3, records: 1, sources: 1 },
 };
 
 test("on a server that has only ever had this admin, a panel says what was saved before their sign-in, and Make them mine opens the invite form", async () => {
@@ -175,7 +191,7 @@ test("on a server that has only ever had this admin, a panel says what was saved
     await page.press("Continue");
     const panel = page.panel();
     assert.equal(Boolean(panel), true, "the panel opens");
-    assert.equal(panel?.querySelector("h2")?.textContent, "Before you invite someone");
+    assert.equal(panel?.querySelector("h2")?.textContent, "Already on this server");
     assert.equal(
       panel?.querySelector("p")?.textContent,
       "This server holds some things saved before your sign-in was set up: 1 data source and 2 apps. Only you have ever had an account here, so they are yours."
@@ -194,17 +210,36 @@ test("on a server that has only ever had this admin, a panel says what was saved
 
 test("what a press could not make the admin's is said on the page, and the panel does not open again", async () => {
   reset({ left: SAVED_BEFORE, onlyEverOne: true });
-  stuck = { summary: "Some things here have no owner: 1 records.", unowned: { records: 1 } };
+  stuck = { plan: null, summary: "Some things here have no owner: records from 1 sources that are not yours.", unowned: { records: 1 } };
   const page = await openCheck();
   try {
     await page.press("Continue");
     await page.press("Make them mine");
     assert.equal(Boolean(page.panel()), false, "no panel loop");
     assert.deepEqual(pushed, []);
+    const said = "Some things here are not yours: records. Inviting is off until they are.";
+    assert.equal(page.container.querySelector("[role='status']")?.textContent, said);
+    await page.press("Continue");
+    assert.equal(Boolean(page.panel()), false, "a second Continue checks again: nothing left can be moved, so no panel");
+    assert.equal(page.container.querySelector("[role='status']")?.textContent, said);
+    assert.deepEqual(calls, ["check sam / Sam Rivera", "claim sam / Sam Rivera", "check sam / Sam Rivera"]);
+  } finally {
+    await close(page);
+  }
+});
+
+test("on a server that has only ever had this admin, nothing the press could move shows no panel: the page says what is left", async () => {
+  reset({ left: { plan: null, summary: "Some things here have no owner: 1 source settings.", unowned: { "source settings": 1 } }, onlyEverOne: true });
+  const page = await openCheck();
+  try {
+    await page.press("Continue");
+    assert.equal(Boolean(page.panel()), false, "no panel and no Make them mine");
+    assert.equal(page.button("Make them mine"), undefined);
     assert.equal(
       page.container.querySelector("[role='status']")?.textContent,
-      "Some things here are not yours: 1 data source. Inviting is off until they are."
+      "Some things here are not yours: data sources. Inviting is off until they are."
     );
+    assert.deepEqual(pushed, []);
   } finally {
     await close(page);
   }
@@ -243,7 +278,7 @@ test("names changed on another page between the check and the press: nothing is 
 });
 
 test("every sentence on the step is set at one size: plain paragraphs, nothing smaller or larger", async () => {
-  reset({ left: { summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } } });
+  reset({ left: { plan: null, summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } } });
   const page = await openCheck();
   try {
     await page.press("Continue");

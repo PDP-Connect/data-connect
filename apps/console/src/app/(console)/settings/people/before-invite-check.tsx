@@ -105,12 +105,13 @@ export function BeforeInviteCheck({
       router.push(INVITE_DIALOG_PATH);
       return;
     }
-    const unowned = outcome.ownership?.unowned ?? {};
-    // After a press the server no longer offers it: what is left is said on the page, not in the same panel again.
-    const mine = outcome.claimOffered;
+    // The panel says exactly what the press would move, and only when the server offers it: never after a press,
+    // never when nothing can be made the admin's. Otherwise what is left is said on the page.
+    const plan = outcome.claimOffered ? outcome.claimPlan : null;
+    const mine = plan !== null;
     setLeft({
       mine,
-      sentence: mine ? savedBeforeSignInSentence(unowned) : notYoursSentence(unowned),
+      sentence: plan ? savedBeforeSignInSentence(plan) : notYoursSentence(outcome.ownership?.unowned ?? {}),
       details: outcome.ownership?.summary ?? "",
     });
     setPanelOpen(mine);
@@ -225,7 +226,7 @@ export function BeforeInviteCheck({
         <IcDialogPortal>
           <IcDialogBackdrop forceRender />
           <IcDialogPopup className={styles.panel}>
-            <IcDialogTitle>Before you invite someone</IcDialogTitle>
+            <IcDialogTitle>Already on this server</IcDialogTitle>
             <IcDialogDescription>{left?.sentence}</IcDialogDescription>
             <div className="rr-g-form__submit">
               <IcDialogClose disabled={pending} render={<Button tone="outlined" />}>

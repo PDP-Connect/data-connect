@@ -93,58 +93,74 @@ export const firstInviteOutcome = z.object({
   invitingAllowed: z.boolean(),
   /**
    * "Make them mine" is offered: the server has only ever had this admin, so what is left can only be theirs
-   * (things saved before their sign-in was set up).
+   * (things saved before their sign-in was set up), and the press would make something theirs.
    */
   claimOffered: z.boolean().default(false),
+  /** Exactly what the press would make the admin's, as the server counted it; null when it is not offered. */
+  claimPlan: z
+    .object({
+      /** Distinct things by the kind a person knows ("data source", "app", ...), each counted by the server. */
+      counts: z.record(z.string(), z.number()).default({}),
+    })
+    .nullable()
+    .default(null),
   signInName: z.string().nullable(),
   ownership: z
     .object({
       /** The server's own sentence, naming every kind it checked: the page shows it under Technical details. */
       summary: z.string(),
-      /** What is not the admin's, by the server's kind. `records` counts data sources, not rows. */
+      /** What is not the admin's, by the server's kind: which kinds, for the page; the numbers stay in `summary`. */
       unowned: z.record(z.string(), z.number()).default({}),
     })
     .nullable(),
 });
 
-/** The kinds a person knows, and the server's kinds each one covers. Anything else is an "other item". */
-const PERSON_KINDS: ReadonlyArray<readonly [forms: { one: string; other: string }, nouns: readonly string[]]> = [
-  // `records` counts the data sources the records came from, not the records.
-  [{ one: "data source", other: "data sources" }, ["sources", "source settings", "source credentials", "records"]],
-  [{ one: "app", other: "apps" }, ["apps", "app registrations", "app packages", "client metadata documents", "refresh tokens"]],
-  [{ one: "script or tool", other: "scripts or tools" }, ["tokens"]],
-  [{ one: "device", other: "devices" }, ["device approvals", "collectors", "collector enrollments", "sign-ins", "alerts"]],
-  [{ one: "schedule", other: "schedules" }, ["schedules"]],
+export type ClaimPlan = NonNullable<z.infer<typeof firstInviteOutcome>["claimPlan"]>;
+
+/** The kinds a person knows, in the order the panel names them, and the server's kinds each one covers. */
+const PERSON_KINDS: ReadonlyArray<readonly [kind: string, forms: { one: string; other: string }, nouns: readonly string[]]> = [
+  ["data source", { one: "data source", other: "data sources" }, ["sources", "source settings", "source credentials"]],
+  ["app", { one: "app", other: "apps" }, ["apps", "app registrations", "app packages", "client metadata documents", "refresh tokens"]],
+  ["script or tool", { one: "script or tool", other: "scripts or tools" }, ["tokens"]],
+  ["device", { one: "device", other: "devices" }, ["device approvals", "collectors", "collector enrollments", "sign-ins", "alerts"]],
+  ["schedule", { one: "schedule", other: "schedules" }, ["schedules"]],
+  ["other", { one: "other item", other: "other items" }, []],
 ];
 
 /**
- * What the check found that is not the admin's, counted in kinds a person knows: "2 apps and 1 other item".
- * One thing can be several of the server's kinds (a data source and its settings), so a kind counts its
- * largest part, not their sum. The server's exact kinds go under Technical details.
+ * What "Make them mine" would make the admin's, in kinds a person knows: "1 data source and 2 apps". Every number is
+ * the server's count of distinct things the press moves (a data source and its settings are one data source). Records
+ * are never counted: they move with their data source. The server's exact kinds go under Technical details.
  */
-export function countedList(unowned: Readonly<Record<string, number>>): string {
-  const known = new Set(PERSON_KINDS.flatMap(([, nouns]) => nouns));
-  const parts = PERSON_KINDS.flatMap(([forms, nouns]) => {
-    const n = Math.max(0, ...nouns.map((noun) => unowned[noun] ?? 0));
+export function countedList({ counts }: ClaimPlan): string {
+  const parts = PERSON_KINDS.flatMap(([kind, forms]) => {
+    const n = counts[kind] ?? 0;
     return n > 0 ? [countWords(n, forms, COUNT_LANGUAGE)] : [];
   });
-  const others = Object.entries(unowned)
-    .filter(([noun]) => !known.has(noun))
-    .reduce((sum, [, n]) => sum + Math.max(0, n), 0);
-  if (others > 0) {
-    parts.push(countWords(others, { one: "other item", other: "other items" }, COUNT_LANGUAGE));
-  }
   return joinList(parts, COUNT_LANGUAGE);
 }
 
-/** Over "Make them mine": on a server that has only ever had this admin, what is left can only be theirs. */
-export function savedBeforeSignInSentence(unowned: Readonly<Record<string, number>>): string {
-  return `This server holds some things saved before your sign-in was set up: ${countedList(unowned)}. Only you have ever had an account here, so they are yours.`;
+/** Under "Already on this server": on a server that has only ever had this admin, what is left can only be theirs. */
+export function savedBeforeSignInSentence(plan: ClaimPlan): string {
+  return `This server holds some things saved before your sign-in was set up: ${countedList(plan)}. Only you have ever had an account here, so they are yours.`;
 }
 
-/** When nothing here can make what is left the admin's. */
+/**
+ * When nothing here can make what is left the admin's: the kinds, with no numbers (the check counts rows of the
+ * server's kinds, not things a person knows, so any number here would be a guess). The numbers are under Technical
+ * details.
+ */
 export function notYoursSentence(unowned: Readonly<Record<string, number>>): string {
-  const list = countedList(unowned);
+  const present = Object.entries(unowned).filter(([, n]) => n > 0).map(([noun]) => noun);
+  const kinds = PERSON_KINDS.filter(([kind, , nouns]) =>
+    kind === "other"
+      ? present.some((noun) => noun !== "records" && !PERSON_KINDS.some(([, , known]) => known.includes(noun)))
+      : present.some((noun) => nouns.includes(noun))
+  ).map(([, forms]) => forms.other);
+  if (present.includes("records")) {
+    kinds.push("records");
+  }
+  const list = joinList(kinds, COUNT_LANGUAGE);
   return list ? `Some things here are not yours: ${list}. Inviting is off until they are.` : "Inviting is off until everything here is yours.";
 }
 

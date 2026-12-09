@@ -19,6 +19,7 @@
  */
 
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { RECOVERED_FRAGMENT_BINDING } from "./recovered-fragment.ts";
 import { sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
 import type {
 	FenceTransaction,
@@ -32,9 +33,21 @@ import type {
  * subject column must be listed here or named in IGNORED_SUBJECT_TABLES;
  * test/people-first-invite-roots.test.ts compares this list with both schemas.
  */
+/** The kinds a person knows, in the order the before-invite panel names them. */
+export const PERSON_KINDS = ["data source", "app", "script or tool", "device", "schedule", "other"] as const;
+export type PersonKind = (typeof PERSON_KINDS)[number];
+
 export interface Root {
 	/** What the admin reads in the summary. */
 	readonly noun: string;
+	/** The kind a person knows this row as, on the before-invite panel. */
+	readonly kind: Exclude<PersonKind, "schedule">;
+	/**
+	 * What one thing is, when rows of several roots can be the same thing (a data source and its credentials are
+	 * one data source; an app's approval and its registration are one app). Rows with the same value, across the
+	 * roots of one kind, are counted once. Without it, each row is its own thing.
+	 */
+	readonly thing?: string;
 	readonly table: string;
 	/** SQL expression holding the owner subject (may be NULL). */
 	readonly subject: string | { pg: string; sqlite: string };
@@ -72,13 +85,16 @@ function registrationUnused(pendingConsentClient: string): string {
 }
 
 export const ROOTS: readonly Root[] = [
-	{ noun: "sources", subject: "owner_subject_id", table: "connector_instances" },
-	{ noun: "source settings", subject: "owner_subject_id", table: "connector_instance_groups" },
-	{ noun: "source credentials", subject: "owner_subject_id", table: "connector_instance_credentials" },
-	{ distinct: "client_id", noun: "apps", subject: "subject_id", table: "grants" },
-	{ noun: "client metadata documents", subject: "owner_subject_id", table: "cimd_client_documents" },
-	{ noun: "app packages", subject: "subject_id", table: "grant_packages" },
+	{ kind: "data source", noun: "sources", subject: "owner_subject_id", table: "connector_instances", thing: "connector_instance_id" },
+	{ kind: "data source", noun: "source settings", subject: "owner_subject_id", table: "connector_instance_groups", thing: "connector_instance_id" },
+	{ kind: "data source", noun: "source credentials", subject: "owner_subject_id", table: "connector_instance_credentials", thing: "connector_instance_id" },
+	{ distinct: "client_id", kind: "app", noun: "apps", subject: "subject_id", table: "grants", thing: "client_id" },
+	// A hosted description of an app the person wrote: its own thing, not an app's registration.
+	{ kind: "app", noun: "client metadata documents", subject: "owner_subject_id", table: "cimd_client_documents", thing: "'document:' || document_id" },
+	{ kind: "app", noun: "app packages", subject: "subject_id", table: "grant_packages", thing: "client_id" },
 	{
+		kind: "app",
+		thing: "client_id",
 		noun: "app registrations",
 		subject: {
 			pg: "(metadata_json::jsonb)->>'issuer_subject_id'",
@@ -102,19 +118,19 @@ export const ROOTS: readonly Root[] = [
 		},
 		table: "oauth_clients",
 	},
-	{ live: "revoked = FALSE", noun: "tokens", subject: "subject_id", table: "tokens" },
-	{ live: "status = 'active'", noun: "refresh tokens", subject: "subject_id", table: "oauth_refresh_tokens" },
-	{ live: "revoked_at IS NULL", noun: "sign-ins", subject: "subject_id", table: "owner_sessions" },
-	{ noun: "device approvals", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "owner_device_auth" },
-	{ live: "status = 'pending'", noun: "consent requests", subject: "owner_subject_id", table: "consent_challenges" },
-	{ live: "status = 'pending'", noun: "pending consents", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "pending_consents" },
-	{ live: "revoked_at IS NULL", noun: "collectors", subject: "owner_subject_id", table: "device_exporters" },
-	{ live: "status = 'pending'", noun: "collector enrollments", subject: "owner_subject_id", table: "device_enrollment_codes" },
-	{ noun: "webhooks", subject: "subject_id", table: "client_event_subscriptions" },
-	{ live: "revoked_at IS NULL", noun: "alerts", subject: "owner_subject_id", table: "web_push_subscriptions" },
+	{ kind: "script or tool", live: "revoked = FALSE", noun: "tokens", subject: "subject_id", table: "tokens" },
+	{ kind: "app", live: "status = 'active'", noun: "refresh tokens", subject: "subject_id", table: "oauth_refresh_tokens", thing: "client_id" },
+	{ kind: "device", live: "revoked_at IS NULL", noun: "sign-ins", subject: "subject_id", table: "owner_sessions" },
+	{ kind: "device", noun: "device approvals", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "owner_device_auth" },
+	{ kind: "other", live: "status = 'pending'", noun: "consent requests", subject: "owner_subject_id", table: "consent_challenges" },
+	{ kind: "other", live: "status = 'pending'", noun: "pending consents", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "pending_consents" },
+	{ kind: "device", live: "revoked_at IS NULL", noun: "collectors", subject: "owner_subject_id", table: "device_exporters" },
+	{ kind: "device", live: "status = 'pending'", noun: "collector enrollments", subject: "owner_subject_id", table: "device_enrollment_codes" },
+	{ kind: "other", noun: "webhooks", subject: "subject_id", table: "client_event_subscriptions" },
+	{ kind: "device", live: "revoked_at IS NULL", noun: "alerts", subject: "owner_subject_id", table: "web_push_subscriptions" },
 	// A person's imports and their own Home choices are theirs; an admin gets no view of either.
-	{ noun: "imports", subject: "owner_subject_id", table: "manual_import_sets" },
-	{ noun: "Home choices", subject: "owner_subject_id", table: "owner_show_on_today_preferences" },
+	{ kind: "other", noun: "imports", subject: "owner_subject_id", table: "manual_import_sets" },
+	{ kind: "other", noun: "Home choices", subject: "owner_subject_id", table: "owner_show_on_today_preferences" },
 ] as const;
 
 /** Subject-bearing tables that are not authority roots, each with the reason. */
@@ -170,15 +186,24 @@ const SCHEDULE_ROOT = {
   (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = s.connector_instance_id AND c.owner_subject_id = ?)`,
 };
 
-/** Connection ids that have records, found with one index probe each instead of reading every record. */
-const DISTINCT_RECORD_SOURCES = `
+/**
+ * Connection ids that have records, and the connector of one record under each, found with index probes per id
+ * instead of reading every record.
+ */
+export const DISTINCT_RECORD_SOURCES = `
   WITH RECURSIVE ids(id) AS (
     SELECT min(connector_instance_id) FROM records
     UNION ALL
     SELECT (SELECT min(connector_instance_id) FROM records WHERE connector_instance_id > ids.id)
       FROM ids WHERE ids.id IS NOT NULL
   )
-  SELECT id FROM ids WHERE id IS NOT NULL`;
+  SELECT id, (SELECT connector_id FROM records WHERE records.connector_instance_id = ids.id LIMIT 1) AS connector_id
+    FROM ids WHERE id IS NOT NULL`;
+
+interface RecordSource {
+	readonly id: string;
+	readonly connector_id: string | null;
+}
 
 async function countRow(
 	tx: FenceTransaction,
@@ -267,17 +292,9 @@ export async function checkOwnership(
 	}
 	counts[SCHEDULE_ROOT.noun] = await countRow(tx, SCHEDULE_ROOT.owned, [adminSubject]);
 	unowned[SCHEDULE_ROOT.noun] = await countRow(tx, SCHEDULE_ROOT.unowned, [adminSubject]);
-	const ownedSources = new Set(
-		(
-			await tx.query<{ connector_instance_id: string }>(
-				"SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?",
-				[adminSubject],
-			)
-		).map((row) => row.connector_instance_id),
-	);
-	const withRecords = await tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
-	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
-	return ownershipResult(counts, unowned, strayRecordSources, claimable);
+	const sources = await tx.query<SourceOwner>(SOURCE_OWNERS);
+	const withRecords = await tx.query<RecordSource>(DISTINCT_RECORD_SOURCES);
+	return ownershipResult(counts, unowned, recordSources(sources, withRecords, adminSubject), claimable);
 }
 
 function countRowSqlite(tx: SqliteFenceTransaction, sql: string, params: readonly unknown[]): number {
@@ -298,20 +315,35 @@ function checkOwnershipSqlite(
 	for (const root of ROOTS) claimable += countRowSqlite(tx, rootCount(root, "unassigned"), []);
 	counts[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.owned, [adminSubject]);
 	unowned[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.unowned, [adminSubject]);
-	const ownedSources = new Set(
-		(
-			tx.query<{ connector_instance_id: string }>(
-				"SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?",
-				[adminSubject],
-			)
-		).map((row) => row.connector_instance_id),
-	);
-	const withRecords = tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
-	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
-	return ownershipResult(counts, unowned, strayRecordSources, claimable);
+	const sources = tx.query<SourceOwner>(SOURCE_OWNERS);
+	const withRecords = tx.query<RecordSource>(DISTINCT_RECORD_SOURCES);
+	return ownershipResult(counts, unowned, recordSources(sources, withRecords, adminSubject), claimable);
 }
 
-function ownershipResult(counts: Record<string, number>, unowned: Record<string, number>, strayRecordSources: number, claimable: number): OwnershipCheck {
+interface SourceOwner {
+	readonly connector_instance_id: string;
+	readonly owner_subject_id: string;
+}
+
+/** Every connection and its owner: the check needs which ones are the admin's and which ones exist at all. */
+const SOURCE_OWNERS = "SELECT connector_instance_id, owner_subject_id FROM connector_instances";
+
+/** How many of the connection ids records name are not the admin's. */
+function recordSources(
+	sources: readonly SourceOwner[],
+	withRecords: readonly RecordSource[],
+	adminSubject: string,
+): number {
+	const owners = new Map(sources.map((row) => [row.connector_instance_id, row.owner_subject_id]));
+	return withRecords.filter((row) => owners.get(row.id) !== adminSubject).length;
+}
+
+function ownershipResult(
+	counts: Record<string, number>,
+	unowned: Record<string, number>,
+	strayRecordSources: number,
+	claimable: number,
+): OwnershipCheck {
 	const found = [
 		...Object.entries(unowned)
 			.filter(([, n]) => n > 0)
@@ -349,13 +381,19 @@ export interface FirstInviteResult {
 	readonly displayName: string;
 	readonly invitingAllowed: boolean;
 	readonly ownership: OwnershipCheck | null;
-	/** Rows with no owner the check made the admin's before it answered (see FIRST_OWNER_ONLY). */
+	/**
+	 * What the check made the admin's before it answered, on a server that has only ever had them (FIRST_OWNER_ONLY):
+	 * rows with no owner, and a recovered fragment for each removed data source whose records remain.
+	 */
 	readonly claimed: number;
 	/**
-	 * "Make them mine" can be offered: the check did not pass and the server has only ever had this person, read in
-	 * the same locked step as the check (FIRST_OWNER_ONLY), as claimUnassigned reads it.
+	 * "Make them mine" is offered: the check did not pass, the server has only ever had this person (FIRST_OWNER_ONLY,
+	 * as claimUnassigned reads it), and the claim would move something (`claimPlan` is not empty). All read in the
+	 * same locked step as the check.
 	 */
 	readonly claimOffered: boolean;
+	/** What the button would move, for the panel; null when it is not offered. */
+	readonly claimPlan: ClaimPlan | null;
 	readonly signInName: string;
 }
 
@@ -412,7 +450,7 @@ export async function runFirstInviteCheck(
 			if (marked != null) {
 				if (actor.sign_in_name !== signInName) return { kind: "name_locked" };
 				// Already passed: nothing is written, so the stored name is the answer, not the one typed.
-				return { claimOffered: false, claimed: 0, displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
+				return { claimOffered: false, claimPlan: null, claimed: 0, displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
 			}
 			if (actor.sign_in_name !== signInName) {
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
@@ -422,15 +460,21 @@ export async function runFirstInviteCheck(
 			let ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			let claimed = 0;
 			const firstOwnerOnly = Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1;
-			if (!ownership.passed && ownership.claimable > 0 && firstOwnerOnly) {
-				for (const root of ROOTS) claimed += tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
-				ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			if (!ownership.passed && firstOwnerOnly) {
+				if (ownership.claimable > 0) for (const root of ROOTS) claimed += tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
+				const at = new Date().toISOString();
+				for (const source of removedSourcesFrom((sql, params = []) => tx.query<Record<string, unknown>>(sql, [...params]))) {
+					claimed += tx.exec(ADOPT_REMOVED_SOURCE, adoptParams(source, admin.subjectId, at));
+				}
+				if (claimed > 0) ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			}
 			if (ownership.passed) {
 				const now = nowSeconds();
 				tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 			}
-			return { claimOffered: !ownership.passed && firstOwnerOnly, claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			const plan = !ownership.passed && firstOwnerOnly ? planFrom((sql, params = []) => tx.query<Record<string, unknown>>(sql, [...params]), admin.subjectId) : null;
+			const offered = plan !== null && !planIsEmpty(plan);
+			return { claimOffered: offered, claimPlan: offered ? plan : null, claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -449,7 +493,7 @@ export async function runFirstInviteCheck(
 		if (marked !== null && marked !== undefined) {
 			// Already passed. The name was fixed when it did.
 			if (current !== signInName) return { kind: "name_locked" } as const;
-			return { claimOffered: false, claimed: 0, displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
+			return { claimOffered: false, claimPlan: null, claimed: 0, displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
 		}
 		if (current !== signInName) {
 			const taken = await tx.query(
@@ -469,17 +513,21 @@ export async function runFirstInviteCheck(
 		let ownership = await checkOwnership(tx, admin.subjectId);
 		let claimed = 0;
 		const firstOwnerOnly = (await countRow(tx, FIRST_OWNER_ONLY, [])) === 1;
-		if (!ownership.passed && ownership.claimable > 0 && firstOwnerOnly) {
-			for (const root of ROOTS) claimed += await tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
-			ownership = await checkOwnership(tx, admin.subjectId);
+		if (!ownership.passed && firstOwnerOnly) {
+			if (ownership.claimable > 0) for (const root of ROOTS) claimed += await tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
+			claimed += await adoptRemovedSources(tx, admin.subjectId);
+			if (claimed > 0) ownership = await checkOwnership(tx, admin.subjectId);
 		}
 		await checkpoint("checked");
 		if (ownership.passed) {
 			const now = nowSeconds();
 			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
+		const plan = !ownership.passed && firstOwnerOnly ? await readPlan(tx, admin.subjectId) : null;
+		const offered = plan !== null && !planIsEmpty(plan);
 		return {
-			claimOffered: !ownership.passed && firstOwnerOnly,
+			claimOffered: offered,
+			claimPlan: offered ? plan : null,
 			claimed,
 			displayName: options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
@@ -513,11 +561,15 @@ export type ClaimOutcome =
  * own. "no person": also rows whose owner id names no person here, not even a removed or purged one ("Make them
  * mine", after the admin asked). Never touches a row a person owns.
  */
-function claimStatement(root: Root, reach: "no owner" | "no person"): string {
+function claimWhere(root: Root, reach: "no owner" | "no person"): string {
 	const subject = subjectExpression(root);
 	const empty = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})`;
 	const nobody = reach === "no person" ? ` OR (${subject} IS NOT NULL AND ${subject} NOT IN (SELECT subject_id FROM people))` : "";
-	const where = `((${empty})${nobody})${claimableShape(root)}${root.live ? ` AND ${root.live}` : ""}`;
+	return `((${empty})${nobody})${claimableShape(root)}${root.live ? ` AND ${root.live}` : ""}`;
+}
+
+function claimStatement(root: Root, reach: "no owner" | "no person"): string {
+	const where = claimWhere(root, reach);
 	if (typeof root.subject === "string") {
 		return `UPDATE ${root.table} SET ${root.subject} = ? WHERE ${where}`;
 	}
@@ -532,40 +584,111 @@ function claimStatement(root: Root, reach: "no owner" | "no person"): string {
 }
 
 /**
- * Records whose data source row is gone (removed before this server had people) belong to no one, and the check
- * counts them. Give each such source back a row under its old id, owned by the admin and already removed
- * (revoked), as a removed connection whose records are kept: it never syncs and reads as not connected. The
- * records themselves are not touched. A source whose connector is no longer installed is left, and still counted.
+ * What "Make them mine" would move, read under the fence it runs in: exactly the rows its statements write
+ * (claimWhere, "no person"). The panel says this and nothing else, and the button is offered only when it is not
+ * empty.
  */
-async function adoptRecordsWithoutSource(tx: FenceTransaction, adminSubject: string): Promise<number> {
+export interface ClaimPlan {
+	/** Distinct things by the kind a person knows (see Root.thing): what the panel counts. */
+	readonly counts: Readonly<Record<PersonKind, number>>;
+}
+
+const INSTALLED_CONNECTORS = "SELECT connector_id FROM connectors";
+/** Connections their owner deleted: the id stays in a tombstone so nothing gives the connection back. */
+const DELETED_SOURCES = "SELECT connector_instance_id, owner_subject_id FROM connector_instance_tombstones";
+/** Each schedule whose data source is not the admin's: it moves with its data source. */
+const PLAN_SCHEDULES_NOT_MINE = `SELECT s.connector_instance_id FROM connector_schedules s WHERE NOT EXISTS
+  (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = s.connector_instance_id AND c.owner_subject_id = ?)`;
+
+function planStatement(root: Root): string {
+	const where = claimWhere(root, "no person");
+	return root.thing
+		? `SELECT DISTINCT ${root.thing} AS thing FROM ${root.table} WHERE ${where}`
+		: `SELECT COUNT(*) AS n FROM ${root.table} WHERE ${where}`;
+}
+
+export type PlanRead = (sql: string, params?: readonly unknown[]) => readonly Record<string, unknown>[];
+
+/** The plan from what one store read; the reads are the same on both stores. */
+function planFrom(read: PlanRead, adminSubject: string): ClaimPlan {
+	const things = new Map<PersonKind, Set<string>>(PERSON_KINDS.map((kind) => [kind, new Set<string>()]));
+	const rows: Record<PersonKind, number> = { app: 0, "data source": 0, device: 0, other: 0, schedule: 0, "script or tool": 0 };
+	for (const root of ROOTS) {
+		const answer = read(planStatement(root));
+		if (root.thing) for (const row of answer) things.get(root.kind)?.add(String(row.thing));
+		else rows[root.kind] += Number(answer[0]?.n ?? 0);
+	}
+	const moving = things.get("data source") ?? new Set<string>();
+	rows.schedule = read(PLAN_SCHEDULES_NOT_MINE, [adminSubject]).filter((row) => moving.has(String(row.connector_instance_id))).length;
+	const counts = Object.fromEntries(PERSON_KINDS.map((kind) => [kind, (things.get(kind)?.size ?? 0) + rows[kind]])) as Record<PersonKind, number>;
+	return { counts };
+}
+
+export function planIsEmpty(plan: ClaimPlan): boolean {
+	return PERSON_KINDS.every((kind) => plan.counts[kind] === 0);
+}
+
+/** The plan inside an asynchronous fence: the same reads, gathered first, then combined. */
+async function readPlan(tx: FenceTransaction, adminSubject: string): Promise<ClaimPlan> {
+	const answers = new Map<string, readonly Record<string, unknown>[]>();
+	const statements: [string, readonly unknown[]][] = [
+		...ROOTS.map((root): [string, readonly unknown[]] => [planStatement(root), []]),
+		[PLAN_SCHEDULES_NOT_MINE, [adminSubject]],
+	];
+	for (const [sql, params] of statements) answers.set(sql, await tx.query<Record<string, unknown>>(sql, [...params]));
+	return planFrom((sql) => answers.get(sql) ?? [], adminSubject);
+}
+
+/** A data source whose row is gone while its records remain, under a connector that is still installed. */
+interface RemovedSource {
+	readonly id: string;
+	readonly connectorId: string;
+}
+
+/**
+ * The data sources records name that have no row, found with one index probe per id (DISTINCT_RECORD_SOURCES),
+ * never by reading the records. Left out: a source whose connector is not installed (a connection's connector must
+ * exist), and one its owner deleted (a tombstone holds its id: giving it a row back would undo the deletion). The
+ * check still names the records of both.
+ */
+export function removedSourcesFrom(read: PlanRead): RemovedSource[] {
+	const rows = new Set(read(SOURCE_OWNERS).map((row) => String(row.connector_instance_id)));
+	const deleted = new Set(read(DELETED_SOURCES).map((row) => String(row.connector_instance_id)));
+	const installed = new Set(read(INSTALLED_CONNECTORS).map((row) => String(row.connector_id)));
+	return read(DISTINCT_RECORD_SOURCES)
+		.map((row) => ({ connectorId: row.connector_id == null ? "" : String(row.connector_id), id: String(row.id) }))
+		.filter((source) => !rows.has(source.id) && !deleted.has(source.id) && installed.has(source.connectorId));
+}
+
+/**
+ * Give a removed data source back a row under its old id, owned by the admin: a recovered fragment
+ * (server/recovered-fragment.ts), paused, which Sources shows as saved from a data source that was removed and which
+ * no path can make collect again. It writes the fragment's shape and its owner and nothing else: no record is read
+ * or changed (soft-deleted ones included), and a row that exists already is left as it is, so running it again
+ * changes nothing.
+ */
+const ADOPT_REMOVED_SOURCE = `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status,
+    source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+  VALUES(?, ?, ?, ?, 'paused', 'account', ?, ?, ?, ?) ON CONFLICT DO NOTHING`;
+
+function adoptParams(source: RemovedSource, adminSubject: string, at: string): unknown[] {
+	return [source.id, adminSubject, source.connectorId, source.connectorId, `removed:${source.id}`, JSON.stringify(RECOVERED_FRAGMENT_BINDING), at, at];
+}
+
+/** The automatic claim's second half, inside the asynchronous fence. */
+async function adoptRemovedSources(tx: FenceTransaction, adminSubject: string): Promise<number> {
+	const answers = new Map<string, readonly Record<string, unknown>[]>();
+	for (const sql of [SOURCE_OWNERS, DELETED_SOURCES, INSTALLED_CONNECTORS, DISTINCT_RECORD_SOURCES]) answers.set(sql, await tx.query<Record<string, unknown>>(sql));
 	const at = new Date().toISOString();
-	// One statement: the connection ids records name, found one index probe at a time (as DISTINCT_RECORD_SOURCES),
-	// keep those with no connection row and an installed connector, and write each one row, owned by the admin.
-	return await tx.exec(
-		`WITH RECURSIVE ids(id) AS (
-		   SELECT min(connector_instance_id) FROM records
-		   UNION ALL
-		   SELECT (SELECT min(connector_instance_id) FROM records WHERE connector_instance_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
-		 ),
-		 gone(id, connector_id) AS (
-		   SELECT ids.id, (SELECT r.connector_id FROM records r JOIN connectors k ON k.connector_id = r.connector_id
-		                    WHERE r.connector_instance_id = ids.id LIMIT 1)
-		     FROM ids
-		    WHERE ids.id IS NOT NULL
-		      AND NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = ids.id)
-		 )
-		 INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
-		   source_binding_key, source_binding_json, created_at, updated_at, revoked_at)
-		 SELECT gone.id, ?, gone.connector_id, gone.connector_id, 'revoked', 'account', 'removed:' || gone.id, '{}', ?, ?, ?
-		   FROM gone WHERE gone.connector_id IS NOT NULL`,
-		[adminSubject, at, at, at],
-	);
+	let adopted = 0;
+	for (const source of removedSourcesFrom((sql) => answers.get(sql) ?? [])) adopted += await tx.exec(ADOPT_REMOVED_SOURCE, adoptParams(source, adminSubject, at));
+	return adopted;
 }
 
 /**
  * "Make them mine": on a server that has only ever had one person, what the check finds that is not theirs can
- * only be theirs: rows under an owner id that names no person (saved before their sign-in was set up), and
- * records whose data source row is gone. Rows with no owner at all the check has already taken. One transaction
+ * only be theirs: rows under an owner id that names no person (saved before their sign-in was set up). Rows with
+ * no owner at all, and data sources removed with their records kept, the check has already taken. One transaction
  * that excludes every other writer of the tables the check reads. It re-checks inside the transaction that the
  * caller is an active admin and the server has only ever had them, sets the owner only on those rows, and
  * deletes nothing and changes no record. Running it again changes nothing. It refuses on a server that has ever
@@ -596,11 +719,11 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 		if (storedName !== checked.displayName || storedSignIn !== checked.signInName) {
 			return { displayName: storedName, kind: "names_changed", signInName: storedSignIn };
 		}
+		// The statements the check's plan was read with (claimWhere, "no person"): they write exactly what it counted.
 		let claimed = 0;
 		for (const root of ROOTS) {
 			claimed += await tx.exec(claimStatement(root, "no person"), [adminSubject]);
 		}
-		claimed += await adoptRecordsWithoutSource(tx, adminSubject);
 		// The check runs again inside the same locked step, under the names just compared: no other page can
 		// change them, or pass the check, between the claim and its result. Nothing here writes a name.
 		const ownership = await checkOwnership(tx, adminSubject);
@@ -611,6 +734,7 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 		return {
 			// What is still left could not be made theirs by this press, so it is not offered again.
 			claimOffered: false,
+			claimPlan: null,
 			claimed,
 			displayName: storedName,
 			invitingAllowed: ownership.passed,

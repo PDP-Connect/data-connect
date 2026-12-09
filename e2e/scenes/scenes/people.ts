@@ -82,7 +82,7 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "before-invite-unowned",
-    title: "Before you invite someone: things saved before the admin's sign-in, made theirs with one button",
+    title: "Before you invite someone: a data source and apps saved before the admin's sign-in, made theirs with one button; records of a removed data source kept on Data sources",
     steps: [
       steam("a", steamRun(2)),
       {
@@ -93,13 +93,27 @@ export const peopleScenes = [
           "INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('doc_scene_unowned_2', 'owner_before_sign_in', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
         ],
       },
+      {
+        store: "a paused data source under an owner id that matches no person",
+        why: "The same server kept a data source under that owner id; paused, so nothing runs it while the scene looks",
+        sql: [
+          "INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at) VALUES ('cin_scene_before_sign_in', 'owner_before_sign_in', 'steam', 'Steam', 'paused', 'account', 'scene-before-sign-in', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        ],
+      },
+      {
+        store: "records whose data source row is gone",
+        why: "Records keep their data source's id and have no foreign key to it; a data source removed before the server had people leaves its records behind, which no runtime path does now",
+        sql: [
+          "INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('steam', 'cin_scene_removed', 'owned_games', 'removed_game_1', '{\"name\":\"Kept game\"}', '2026-01-01T00:00:00Z')",
+        ],
+      },
     ],
     pages: [
       {
         actions: [...fillCheck, { name: "Continue", role: "button" }],
-        also: ["Choose your sign-in name", "Make them mine"],
+        also: ["Already on this server", "Make them mine"],
         changesWorld: true,
-        expect: "This server holds some things saved before your sign-in was set up: 2 apps. Only you have ever had an account here, so they are yours.",
+        expect: "This server holds some things saved before your sign-in was set up: 1 data source and 2 apps. Only you have ever had an account here, so they are yours.",
         heading: "Before you invite someone",
         name: "before-invite-unowned",
         path: "/settings/people/before-invite",
@@ -111,6 +125,14 @@ export const peopleScenes = [
         heading: "Invite someone",
         name: "before-invite-unowned-assigned",
         path: "/settings/people/before-invite",
+      },
+      {
+        // The check gave the removed data source back on its own: listed with its records, never offered a sync.
+        absent: ["Sync now", "Connect"],
+        expect: "Saved from a data source that was removed.",
+        heading: "Data sources",
+        name: "before-invite-unowned-removed-source",
+        path: "/data-sources",
       },
     ],
   }),

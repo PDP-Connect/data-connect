@@ -658,7 +658,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimOffered: outcome.claimOffered,
-				// Rows with no owner the check made the admin's on its own (a server that has only ever had them).
+				// What "Make them mine" would move, counted by kind; null when it is not offered.
+				claimPlan: outcome.claimPlan,
+				// What the check made the admin's on its own (a server that has only ever had them): rows with no
+				// owner, and a recovered fragment for each removed data source whose records remain.
 				claimed: outcome.claimed,
 				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
@@ -714,6 +717,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.json({
 				claimed: claim.claimed,
 				claimOffered: claim.claimOffered,
+				claimPlan: claim.claimPlan,
 				displayName: claim.displayName,
 				invitingAllowed: claim.invitingAllowed,
 				object: "first_invite_check",

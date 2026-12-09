@@ -5,28 +5,33 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { countedList, firstInviteOutcome, notYoursSentence, savedBeforeSignInSentence } from "./people-model.ts";
 
-test("what is left is counted in kinds a person knows, with singular and plural from one counting function", () => {
-  assert.equal(countedList({ "client metadata documents": 2 }), "2 apps");
-  assert.equal(countedList({ sources: 1, "source settings": 1, "source credentials": 1 }), "1 data source", "one source, not its three parts");
+const plan = (counts: Record<string, number>) => ({ counts });
+
+test("what the press moves is said in kinds a person knows, each number the server's count, singular and plural from one function", () => {
+  assert.equal(countedList(plan({ app: 2 })), "2 apps");
+  assert.equal(countedList(plan({ "data source": 1 })), "1 data source");
   assert.equal(
-    countedList({ apps: 1, tokens: 2, "device approvals": 1, schedules: 3, webhooks: 1, imports: 2 }),
+    countedList(plan({ app: 1, device: 1, other: 3, schedule: 3, "script or tool": 2 })),
     "1 app, 2 scripts or tools, 1 device, 3 schedules, and 3 other items"
   );
-  assert.equal(countedList({ records: 2 }), "2 data sources", "records count the sources they came from");
-  assert.equal(countedList({ "Home choices": 1 }), "1 other item");
-  assert.equal(countedList({}), "");
+  assert.equal(countedList(plan({ other: 1 })), "1 other item");
+  assert.equal(countedList(plan({})), "");
 });
 
-test("the case 1 sentence and the not-yours sentence read as ruled", () => {
+test("the case 1 sentence reads as ruled; the not-yours sentence names kinds with no numbers", () => {
   assert.equal(
-    savedBeforeSignInSentence({ sources: 1, apps: 2 }),
+    savedBeforeSignInSentence(plan({ app: 2, "data source": 1 })),
     "This server holds some things saved before your sign-in was set up: 1 data source and 2 apps. Only you have ever had an account here, so they are yours."
   );
-  assert.equal(notYoursSentence({ apps: 1 }), "Some things here are not yours: 1 app. Inviting is off until they are.");
+  assert.equal(notYoursSentence({ apps: 1 }), "Some things here are not yours: apps. Inviting is off until they are.");
+  assert.equal(
+    notYoursSentence({ "client metadata documents": 2, records: 1, "source settings": 1, webhooks: 1 }),
+    "Some things here are not yours: data sources, apps, other items, and records. Inviting is off until they are."
+  );
   assert.equal(notYoursSentence({}), "Inviting is off until everything here is yours.");
 });
 
-test("the server's check answer keeps what is not the admin's, and an already-passed check has none", () => {
+test("the server's check answer keeps what is not the admin's and what the press would move; an already-passed check has none", () => {
   const failed = firstInviteOutcome.parse({
     displayName: "Sam Rivera",
     invitingAllowed: false,
@@ -35,6 +40,16 @@ test("the server's check answer keeps what is not the admin's, and an already-pa
   });
   assert.deepEqual(failed.ownership?.unowned, { apps: 2 });
   assert.equal(failed.claimOffered, false, "Make them mine is offered only when the server says so");
+  assert.equal(failed.claimPlan, null, "and with it, what it moves");
+  const offered = firstInviteOutcome.parse({
+    claimOffered: true,
+    claimPlan: { counts: { app: 2 } },
+    displayName: "Sam Rivera",
+    invitingAllowed: false,
+    ownership: { summary: "", unowned: { apps: 2 } },
+    signInName: "sam",
+  });
+  assert.deepEqual(offered.claimPlan, { counts: { app: 2 } });
   const again = firstInviteOutcome.parse({ displayName: "Sam Rivera", invitingAllowed: true, signInName: "sam", ownership: null });
   assert.equal(again.ownership, null);
 });
