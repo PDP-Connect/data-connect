@@ -797,8 +797,10 @@ export class ReachabilityService {
   publishedOrigins(now = Date.now()): string[] {
     const origins: string[] = [];
     for (const route of this.routes.values()) {
+      // An owner-kept address ("Your own address") counts under the same proof rule as a library
+      // route: a request is matched to it only when it arrived for exactly that address.
       const proven = this.provenRoute(route.handle, now);
-      if (proven?.ownership !== "gozar-owned") continue;
+      if (!proven) continue;
       const origin = proven.published ? URL.parse(proven.published) : null;
       if (origin?.protocol === "https:") origins.push(origin.origin);
     }

@@ -362,11 +362,9 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
   }
 }
 
-const HYBRID_FAULT = "hybrid search answers an app 500 when its lexical half finds anything: lexical search envelope data must be a search-result object";
-
 test("each read sends an app only the fields it was approved for, and the owner every field, on SQLite", async (t) => {
   const { hybridForAppStatus } = await runScenario({ name: "sqlite" });
-  await t.test("hybrid search answers an app that finds granted text", { skip: HYBRID_FAULT }, () => {
+  await t.test("hybrid search answers an app that finds granted text", () => {
     assert.equal(hybridForAppStatus, 200);
   });
 });
@@ -376,7 +374,7 @@ test("each read sends an app only the fields it was approved for, and the owner 
 }, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   const { hybridForAppStatus } = await runScenario({ databaseUrl: configuredPostgresTestUrl, name: "postgres" });
-  await t.test("hybrid search answers an app that finds granted text", { skip: HYBRID_FAULT }, () => {
+  await t.test("hybrid search answers an app that finds granted text", () => {
     assert.equal(hybridForAppStatus, 200);
   });
 });

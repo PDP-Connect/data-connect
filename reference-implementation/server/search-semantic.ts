@@ -60,6 +60,7 @@ import {
   parseSearchSemanticParams,
   SearchSemanticRequestError,
 } from "../operations/rs-search-semantic/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -5086,7 +5087,8 @@ export async function runSemanticSearch({
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as SemanticSearchManifest;
-      const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
+      // The grant's connector, by the same rule each binding is planned with.
+      const connectorId = resolveClientBindingConnectorId({ manifest: baseManifest });
       const ownerSubjectIdForGrant =
         (tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
@@ -5099,7 +5101,7 @@ export async function runSemanticSearch({
       ];
       const resolveSemanticFanInBindings = resolveFanInBindings as unknown as (args: {
         authorizedInstanceIds: string[];
-        connectorId: string;
+        connectorId: string | null;
         connectorInstanceIdHint: string | null;
         ownerSubjectId: string;
         requestConnectionId: string | null;
@@ -5117,7 +5119,7 @@ export async function runSemanticSearch({
           ...baseManifest,
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
-            connector_id: b.connectorId || connectorId,
+            connector_id: b.connectorId || connectorId || undefined,
             connector_instance_id: b.connectorInstanceId,
           },
         },
