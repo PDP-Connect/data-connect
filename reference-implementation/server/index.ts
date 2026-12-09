@@ -7916,6 +7916,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     getDefaultClientEventSubscriptionStore,
     getDefaultDeliveryWorker,
     getAcquisitionBatchForIngest,
+    getGrantSubjectId,
     getOwnerTokenSubjectId,
     getSyncState,
     handleError,
