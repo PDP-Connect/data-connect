@@ -136,8 +136,8 @@ async function twoPeopleOneProvider() {
 		// Cy joined through the provider and has no password: turning it off would lock Cy out, so it is refused and
 		// the page can name Cy.
 		const cy = await people.createPerson({ isAdmin: false, name: "Cy", signInName: "cy", subjectId: "turn-off-cy", verifier: null });
-		await people.withPeopleWriteFence(["peopleListoidc_identities"], (tx) =>
-			tx.exec("INSERT INTO peopleListoidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-cy", cy.personId, "dataconnect"]),
+		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
+			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-cy", cy.personId, "dataconnect"]),
 		);
 		const named = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
 		assert.deepEqual(named.providerOnlyPeople, ["Cy"]);
@@ -145,8 +145,8 @@ async function twoPeopleOneProvider() {
 		assert.equal(blocked.status, 409);
 		assert.deepEqual(await blocked.json(), { error: { code: "provider_only_people" } });
 		assert.equal(await activeRevision(), revision, "the provider is still on while Cy depends on it");
-		await people.withPeopleWriteFence(["peopleListoidc_identities"], (tx) =>
-			tx.exec("DELETE FROM peopleListoidc_identities WHERE person_id = ?", [cy.personId]),
+		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
+			tx.exec("DELETE FROM people_oidc_identities WHERE person_id = ?", [cy.personId]),
 		);
 
 		// Dee has a password of their own but no sign-in name. With several people, the password page finds a person
@@ -159,8 +159,8 @@ async function twoPeopleOneProvider() {
 			verifier: await createOwnerPasswordVerifier("turn-off-dee-password"),
 		});
 		assert.equal(dee.signInName, null);
-		await people.withPeopleWriteFence(["peopleListoidc_identities"], (tx) =>
-			tx.exec("INSERT INTO peopleListoidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-dee", dee.personId, "dataconnect"]),
+		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
+			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-dee", dee.personId, "dataconnect"]),
 		);
 		const namedDee = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
 		assert.deepEqual(namedDee.providerOnlyPeople, ["Dee"]);
