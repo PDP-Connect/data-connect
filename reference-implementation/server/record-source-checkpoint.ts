@@ -30,6 +30,7 @@
  */
 
 import { allowUnboundedReadAcknowledged, getOne, referenceQueries } from "../lib/db.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 
 export interface RecordSourceCheckpointStream {
@@ -127,11 +128,16 @@ function resetGenerationFromRow(row: Row | null | undefined): string {
   return String(row?.reset_generation ?? "0");
 }
 
-function readSqliteCheckpoint(connectorInstanceId: string): RecordSourceCheckpoint {
-  const generationRow = getOne<Row>(referenceQueries.recordsDeleteGetRecordResetGeneration, [connectorInstanceId]);
+function readSqliteCheckpoint(scope: PersonScope, connectorInstanceId: string): RecordSourceCheckpoint {
+  const { personId } = requirePersonScope(scope);
+  const generationRow = getOne<Row>(referenceQueries.recordsSnapshotsGetPersonResetGeneration, [
+    connectorInstanceId,
+    personId,
+  ]);
   const resetGeneration = resetGenerationFromRow(generationRow);
   const streamRows = allowUnboundedReadAcknowledged<Row>(referenceQueries.recordsIngestListVersionCountersByInstance, [
     connectorInstanceId,
+    personId,
   ]);
   return normalizeRecordSourceCheckpoint({
     resetGeneration,
@@ -143,17 +149,19 @@ function readSqliteCheckpoint(connectorInstanceId: string): RecordSourceCheckpoi
 }
 
 export async function readPostgresCheckpoint(
+  scope: PersonScope,
   connectorInstanceId: string,
   query: (sql: string, params: string[]) => Promise<{ readonly rows: readonly Row[] }> = postgresQuery
 ): Promise<RecordSourceCheckpoint> {
+  const filter = postgresPersonConnectionFilter(scope, 2, "counters.connector_instance_id");
   // One statement gives both halves the same MVCC snapshot. The scalar
   // generation subquery preserves a row even when no stream counters exist.
   const { rows } = await query(
     `SELECT generation.reset_generation, counters.stream, counters.max_version::text AS max_version
        FROM (SELECT (SELECT record_reset_generation::text FROM connector_instances
-                      WHERE connector_instance_id = $1) AS reset_generation) AS generation
-       LEFT JOIN version_counter AS counters ON counters.connector_instance_id = $1`,
-    [connectorInstanceId]
+                      WHERE connector_instance_id = $1 AND owner_subject_id = $2) AS reset_generation) AS generation
+       LEFT JOIN version_counter AS counters ON counters.connector_instance_id = $1 AND ${filter.sql}`,
+    [connectorInstanceId, filter.param]
   );
   return normalizeRecordSourceCheckpoint({
     resetGeneration: resetGenerationFromRow(rows[0]),
@@ -170,14 +178,20 @@ export async function readPostgresCheckpoint(
  * JS `Number`.
  */
 // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-export async function readRecordSourceCheckpoint(connectorInstanceId: string): Promise<RecordSourceCheckpoint> {
+export async function readRecordSourceCheckpoint(
+  scope: PersonScope,
+  connectorInstanceId: string
+): Promise<RecordSourceCheckpoint> {
   if (isPostgresStorageBackend()) {
-    return readPostgresCheckpoint(connectorInstanceId);
+    return readPostgresCheckpoint(scope, connectorInstanceId);
   }
-  return readSqliteCheckpoint(connectorInstanceId);
+  return readSqliteCheckpoint(scope, connectorInstanceId);
 }
 
 /** Synchronous SQLite read for callers already inside one better-sqlite3 transaction. */
-export function readRecordSourceCheckpointSqliteSync(connectorInstanceId: string): RecordSourceCheckpoint {
-  return readSqliteCheckpoint(connectorInstanceId);
+export function readRecordSourceCheckpointSqliteSync(
+  scope: PersonScope,
+  connectorInstanceId: string
+): RecordSourceCheckpoint {
+  return readSqliteCheckpoint(scope, connectorInstanceId);
 }

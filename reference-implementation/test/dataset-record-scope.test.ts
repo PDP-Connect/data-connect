@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { readRecordSourceCheckpoint } from "../server/record-source-checkpoint.ts";
 import {
   getDatasetBlobBytes,
   getDatasetRecordChangesBytes,
@@ -150,4 +151,21 @@ eachBackend("record details and field windows require the checked connection own
     getRecordFieldWindow(PERSON_B, target, "events", "key", "id", grant, manifest),
     { code: "not_found" }
   );
+});
+
+eachBackend("record checkpoints bind generation and counters to the checked connection owner", async () => {
+  await seedConnector();
+  await seedConnection("a", PERSON_A);
+  await seedConnection("b", PERSON_B);
+  await execute("UPDATE connector_instances SET record_reset_generation = 7 WHERE connector_instance_id = $1", ["a"]);
+  await execute(
+    "INSERT INTO version_counter(connector_instance_id, connector_id, stream, max_version) VALUES ($1, $2, 'events', 11)",
+    ["a", CONNECTOR]
+  );
+
+  assert.deepEqual(await readRecordSourceCheckpoint(PERSON_A, "a"), {
+    reset_generation: "7",
+    streams: [{ max_version: "11", stream: "events" }],
+  });
+  assert.deepEqual(await readRecordSourceCheckpoint(PERSON_B, "a"), { reset_generation: "0", streams: [] });
 });

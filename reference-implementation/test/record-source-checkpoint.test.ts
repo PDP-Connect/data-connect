@@ -34,6 +34,7 @@ import {
   readPostgresCheckpoint,
 } from "../server/record-source-checkpoint.ts";
 import { deleteAllRecords, ingestRecord } from "../server/records.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -206,7 +207,7 @@ test("a reset advances the read checkpoint even though the bare version vector c
       key: "rec_1",
       stream: SPOTIFY_STREAM,
     });
-    const before = await readRecordSourceCheckpoint(instanceId);
+    const before = await readRecordSourceCheckpoint(scopeFor(OWNER_SUBJECT_ID), instanceId);
 
     await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
     await ingestRecord(storageTargetFor(instanceId), {
@@ -215,7 +216,7 @@ test("a reset advances the read checkpoint even though the bare version vector c
       key: "rec_1_reinserted",
       stream: SPOTIFY_STREAM,
     });
-    const after = await readRecordSourceCheckpoint(instanceId);
+    const after = await readRecordSourceCheckpoint(scopeFor(OWNER_SUBJECT_ID), instanceId);
 
     assert.equal(
       recordSourceCheckpointsEqual(before, after),
@@ -230,9 +231,9 @@ test("a reset advances the read checkpoint even though the bare version vector c
 
 test("Postgres checkpoint keeps generation and counters in one query snapshot", async () => {
   const calls: string[] = [];
-  const result = await readPostgresCheckpoint("fixture", async (sql, params) => {
+  const result = await readPostgresCheckpoint(scopeFor(OWNER_SUBJECT_ID), "fixture", async (sql, params) => {
     calls.push(sql);
-    assert.deepEqual(params, ["fixture"]);
+    assert.deepEqual(params, ["fixture", OWNER_SUBJECT_ID]);
     if (calls.length === 1) {
       assert.match(sql, /record_reset_generation::text/);
       assert.match(sql, /max_version::text/);
@@ -249,7 +250,7 @@ test("Postgres checkpoint keeps generation and counters in one query snapshot", 
 });
 
 test("Postgres checkpoint preserves reset generation with no version counters", async () => {
-  const result = await readPostgresCheckpoint("fixture", async () => ({
+  const result = await readPostgresCheckpoint(scopeFor(OWNER_SUBJECT_ID), "fixture", async () => ({
     rows: [{ reset_generation: "17", stream: null, max_version: null }],
   }));
   assert.deepEqual(result, { reset_generation: "17", streams: [] });

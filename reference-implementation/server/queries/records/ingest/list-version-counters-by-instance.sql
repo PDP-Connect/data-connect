@@ -10,3 +10,6 @@
 SELECT stream, CAST(max_version AS TEXT) AS max_version
 FROM version_counter
 WHERE connector_instance_id = ?
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )
