@@ -11,8 +11,9 @@
  * the existing owner-session + CSRF gate; the dashboard never sees those
  * bearer-equivalent values.
  */
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import { describeError } from "./describe-error.ts";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
 function asForm(body: Record<string, string>): string {
@@ -68,7 +69,7 @@ function readConsentReview(
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -133,11 +134,6 @@ export async function denyConsentRequest(requestUri: string) {
   return readStagedConsentBody(response, "Consent denial");
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || host.startsWith("127.");
-}
-
 /**
  * The address the authorization server sent an approved app request to, as
  * the browser may open it. The server only issues an authorization response
@@ -153,7 +149,7 @@ export function appAuthorizationResponse(location: string | null): string {
   } catch {
     throw new Error("consent approval redirected without an absolute address");
   }
-  const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+  const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isThisDeviceHost(url.hostname));
   if (!(allowedScheme && url.searchParams.get("code"))) {
     throw new Error("consent approval redirected somewhere other than the app's authorization response");
   }
