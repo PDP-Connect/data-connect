@@ -421,7 +421,13 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/apps" }],
+    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    pages: [{
+      actions: [{ name: "1 app no longer has access", role: "button" }],
+      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      expect: "Scene Assistant",
+      path: "/apps",
+    }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",
