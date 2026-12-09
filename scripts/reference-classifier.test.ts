@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { runInNewContext } from "node:vm"
@@ -44,8 +44,18 @@ type Job = {
   steps?: Array<{ id?: string; run?: string }>
 }
 
+type Workflow = {
+  on: Record<string, unknown>
+  concurrency?: { group: string; "cancel-in-progress": boolean | string }
+  jobs: Record<string, Job>
+}
+
+function readWorkflow(workflowPath: string) {
+  return load(readFileSync(join(root, workflowPath), "utf8")) as Workflow
+}
+
 function jobsFor(workflowPath: string) {
-  return (load(readFileSync(join(root, workflowPath), "utf8")) as { jobs: Record<string, Job> }).jobs
+  return readWorkflow(workflowPath).jobs
 }
 
 function decide(workflowPath: string, job: string, id: string, paths: readonly string[], env = {}) {
@@ -53,7 +63,15 @@ function decide(workflowPath: string, job: string, id: string, paths: readonly s
   const dir = mkdtempSync(join(tmpdir(), "reference-classify-"))
   try {
     writeFileSync(join(dir, "changed"), paths.map((path) => `${path}\0`).join(""))
-    writeFileSync(join(dir, "git"), '#!/bin/sh\n[ "$DIFF_FAIL" != true ] || exit 1\ncat "$DIFF_FIXTURE"\n')
+    writeFileSync(join(dir, "git"), `#!/bin/sh
+if [ "$1" = ls-remote ]; then
+  [ -n "$REMOTE_HEAD" ] || exit 1
+  printf '%s\t%s\n' "$REMOTE_HEAD" "$3"
+else
+  [ "$DIFF_FAIL" != true ] || exit 1
+  cat "$DIFF_FIXTURE"
+fi
+`)
     chmodSync(join(dir, "git"), 0o755)
     const output = join(dir, "output")
     writeFileSync(output, "")
@@ -142,4 +160,105 @@ describe("reference workflow classifier", () => {
     expect(skippedPostgres).toEqual(postgresSkips)
     console.log(`${name} skipped jobs — memory: ${skippedMemory.join(", ")} | PostgreSQL: ${skippedPostgres.join(", ")}`)
   })
+})
+
+
+it("stops stale first attempts before either reference lane schedules shards", () => {
+  const stale = { GITHUB_RUN_ATTEMPT: "1", PR_NUMBER: "41", PR_HEAD: "a".repeat(40), REMOTE_HEAD: "b".repeat(40) }
+  expect(() => decide(memoryPath, "classify", "changes", [memoryPath], stale)).toThrow()
+  expect(() => decide(postgresPath, "gate", "decide", [memoryPath], stale)).toThrow()
+  for (const env of [
+    { ...stale, REMOTE_HEAD: stale.PR_HEAD },
+    { ...stale, REMOTE_HEAD: "" },
+    { ...stale, GITHUB_RUN_ATTEMPT: "2" },
+    { ...stale, BASE_REF: "main" },
+  ]) {
+    expect(decide(memoryPath, "classify", "changes", [memoryPath], env).scope).toBe("full")
+    expect(decide(postgresPath, "gate", "decide", [memoryPath], env).run).toBe("true")
+  }
+})
+
+const pullRequestWorkflows = readdirSync(join(root, ".github/workflows"))
+  .filter((file) => file.endsWith(".yml"))
+  .map((file) => [file, readWorkflow(`.github/workflows/${file}`)] as const)
+  .filter(([, workflow]) => "pull_request" in workflow.on)
+
+it.each(pullRequestWorkflows)("%s isolates old heads, reruns, retargets and non-PR runs", (_file, workflow) => {
+  const concurrency = workflow.concurrency
+  if (!concurrency) throw new Error("Missing pull request concurrency")
+  const event = {
+    event_name: "pull_request", ref: "refs/pull/41/merge", base_ref: "integration",
+    sha: "checkout-b", run_attempt: 1, run_id: 101,
+  }
+  function evaluate(template: string, github = event) {
+    return template.replace(/\$\{\{(.*?)\}\}/g, (_, expression: string) => String(runInNewContext(expression, {
+      github, inputs: { publish_tag: "" },
+      format: (pattern: string, ...values: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
+    }, { timeout: 100 })))
+  }
+  const current = evaluate(concurrency.group)
+  for (const separate of [
+    { ...event, sha: "checkout-a", run_id: 98 },
+    { ...event, sha: "checkout-a", run_id: 98, run_attempt: 2 },
+    { ...event, run_attempt: 2 },
+    { ...event, base_ref: "main", run_id: 102 },
+    { ...event, base_ref: "stack", run_id: 103 },
+    { ...event, event_name: "workflow_dispatch", run_id: 104 },
+    { ...event, event_name: "merge_group", run_id: 105 },
+    { ...event, event_name: "push", run_id: 106 },
+  ]) {
+    expect(evaluate(concurrency.group, separate)).not.toBe(current)
+  }
+  for (const isolated of [
+    { ...event, run_attempt: 2 },
+    { ...event, base_ref: "main", run_id: 102 },
+    { ...event, event_name: "workflow_dispatch", run_id: 104 },
+    { ...event, event_name: "merge_group", run_id: 105 },
+    { ...event, event_name: "push", run_id: 106 },
+  ]) {
+    expect(evaluate(String(concurrency["cancel-in-progress"]), isolated)).toBe("false")
+  }
+})
+
+it("runs the full memory suite on a main-targeted docs-only change", () => {
+  expect(decide(memoryPath, "classify", "changes", ["docs/unrelated.md"], { BASE_REF: "main" })).toEqual({
+    scope: "full", reference_impacting: "true",
+  })
+})
+
+it.each([
+  ["main", "current", "success", 0],
+  ["main", "previous", "success", 1],
+  ["integration", "current", "success", 1],
+  ["main", "current", "skipped", 1],
+] as const)("main proof with %s checkout %s and coverage %s returns %s", (base, checkout, conclusion, expected) => {
+  const step = jobsFor(".github/workflows/reference-main-full-run.yml")["full-run"].steps?.[0].run
+  if (!step) throw new Error("Missing main reference guard")
+  const dir = mkdtempSync(join(tmpdir(), "reference-main-proof-"))
+  try {
+    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: [
+      { name: "reference-implementation gate", conclusion: "success" },
+      { name: "test reference implementation", conclusion: "success", steps: [
+        { name: `Verify complete file and skip coverage for ${base} at ${checkout}`, conclusion },
+      ] },
+    ] }))
+    writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash
+if [[ "$2" == --paginate ]]; then
+  printf '%s\n' '2026-12-08T23:00:00Z 111 completed'
+else
+  jq "\${@: -1}" "$RUNNER_TEMP/jobs.json"
+fi
+`)
+    chmodSync(join(dir, "gh"), 0o755)
+    const result = spawnSync("bash", ["-c", `SECONDS=301\n${step}`], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, GH_REPO: "example/repo", HEAD_SHA: "head", MERGE_SHA: "current",
+        RUNNER_TEMP: dir, PATH: `${dir}:${process.env.PATH ?? ""}` },
+    })
+    expect(result.status, result.stderr).toBe(expected)
+    expect(result.stdout).toContain(expected === 0 ? "verified all shards" : "No successful full reference run")
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
 })

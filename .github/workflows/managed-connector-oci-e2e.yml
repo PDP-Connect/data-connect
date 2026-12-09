@@ -91,8 +91,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: managed-connector-oci-e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('managed-connector-oci-e2e-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('managed-connector-oci-e2e-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read

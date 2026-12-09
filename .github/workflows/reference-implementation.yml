@@ -38,8 +38,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: reference-implementation-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('reference-implementation-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('reference-implementation-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 jobs:
   classify:
@@ -103,12 +103,18 @@ jobs:
       - name: Classify reference-impacting changes
         id: changes
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT_NAME: ${{ github.event_name }}
           FULL_CI: ${{ steps.full-ci.outputs.full }}
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          scope=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts) || scope=full
+          scope=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts --require-full-on-main) || scope=full
+          if [[ "$scope" == stale ]]; then
+            echo "::notice::A newer pull request revision exists. This checkout will not run the suite."
+            exit 1
+          fi
           reference_impacting=true
           if [[ "$scope" == console-only || "$scope" == other ]]; then
             reference_impacting=false
@@ -358,7 +364,7 @@ jobs:
           merge-multiple: true
           path: shard-receipts
 
-      - name: Verify complete file and skip coverage
+      - name: Verify complete file and skip coverage for ${{ github.base_ref }} at ${{ github.sha }}
         if: needs.test-reference-shard.result == 'success'
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
 

@@ -61,17 +61,35 @@ export function referencesConsoleBuild(source: string): boolean {
     || /["']apps["']\s*,\s*["']console["']/.test(source);
 }
 
+function isSupersededPrHead(): boolean {
+  const { GITHUB_RUN_ATTEMPT, PR_NUMBER, PR_HEAD } = process.env;
+  if (GITHUB_RUN_ATTEMPT !== "1" || !/^\d+$/.test(PR_NUMBER ?? "") || !/^[a-f0-9]{40}$/.test(PR_HEAD ?? "")) return false;
+  try {
+    // The public pull ref reflects the current source head, unlike GITHUB_SHA,
+    // which identifies the synthetic merge checkout captured by this event.
+    const live = execFileSync("git", ["ls-remote", "origin", `refs/pull/${PR_NUMBER}/head`], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8_000,
+    }).split("\t")[0];
+    return /^[a-f0-9]{40}$/.test(live) && live !== PR_HEAD;
+  } catch {
+    // An unavailable remote supplies no evidence that a run can stop.
+    return false;
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Compare the exact checkout tested by the jobs to its base parent. Disabling
   // rename detection makes both paths count. NUL keeps unusual names intact.
   const { EVENT_NAME, BASE_REF, FULL_CI } = process.env;
-  if (EVENT_NAME !== "pull_request" || FULL_CI === "true") {
+  if (EVENT_NAME === "pull_request" && BASE_REF !== "main" && isSupersededPrHead()) {
+    process.stdout.write("stale\n");
+  } else if (EVENT_NAME !== "pull_request" || FULL_CI === "true" || (BASE_REF === "main" && process.argv.includes("--require-full-on-main"))) {
     process.stdout.write("full\n");
-    process.exit(0);
+  } else {
+    const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], {
+      encoding: "utf8",
+    }).split("\0").filter(Boolean);
+    const scope = classifyPrPaths(changed);
+    process.stdout.write((scope === "console-only" && BASE_REF === "main" ? "full" : scope) + "\n");
   }
-  const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], {
-    encoding: "utf8",
-  }).split("\0").filter(Boolean);
-  const scope = classifyPrPaths(changed);
-  process.stdout.write((scope === "console-only" && BASE_REF === "main" ? "full" : scope) + "\n");
 }

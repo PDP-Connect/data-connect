@@ -44,9 +44,8 @@ on:
         default: "light,dark"
 
 concurrency:
-  # Every push and manual run has its own group.
-  group: scene-checks-${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('scene-checks-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('scene-checks-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read

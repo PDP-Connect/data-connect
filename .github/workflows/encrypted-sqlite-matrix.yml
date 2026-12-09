@@ -28,8 +28,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: encrypted-sqlite-matrix-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('encrypted-sqlite-matrix-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('encrypted-sqlite-matrix-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
