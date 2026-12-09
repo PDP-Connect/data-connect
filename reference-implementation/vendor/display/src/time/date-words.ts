@@ -100,6 +100,80 @@ export function fixedOffsetOrUtc(offset: number): number {
   return isValidPersonZone(offset) ? offset : 0;
 }
 
+export const DAY_COOKIE = "dc-day-offset";
+export const TIME_ZONE_COOKIE = "dc-time-zone";
+
+export type PersonClock = { offset: number; timeZone?: string };
+
+/** A zone name's shape only: no runtime is asked, so a name this browser's tables lack still counts as written. */
+export function isTimeZoneName(value: string | undefined): value is string {
+  return Boolean(value) && /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value!) && value!.length <= 128;
+}
+
+export function personTimeZone(value: string | undefined): string | undefined {
+  if (!isTimeZoneName(value)) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
+}
+
+function offsetFromCookie(value: string | undefined): number {
+  return value === undefined || value.trim() === "" ? NaN : Number(value);
+}
+export function reportedPersonOffset(value: string | undefined): number | null {
+  const offset = offsetFromCookie(value);
+  return isValidPersonZone(offset) ? offset : null;
+}
+export function reportedPersonClock(offsetValue?: string, zoneValue?: string): PersonClock | null {
+  const offset = reportedPersonOffset(offsetValue);
+  const timeZone = personTimeZone(zoneValue);
+  if (offset === null && !timeZone) return null;
+  return timeZone ? { offset: offset ?? 0, timeZone } : { offset: offset ?? 0 };
+}
+
+export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+  const offset = offsetFromCookie(value);
+  return fixedOffsetOrUtc(Number.isNaN(offset) ? serverOffset : offset);
+}
+
+/** The zone to hand to `personDay`: the named zone when the browser reported one, else its offset. */
+export function zoneOfClock(clock: PersonClock): PersonZone {
+  return clock.timeZone ?? clock.offset;
+}
+// Both People rosters and the other date readers use the person's language and zone, so a page never mixes
+// date styles. The language is the browser's own (Accept-Language on the server, handed to client components by
+// the layout, never read again from the browser), so the server and the client write the same text.
+
+export const DEFAULT_LANGUAGE = "en-US";
+
+/** The first language in an Accept-Language value that this runtime can write dates in; en-US when none is. */
+export function personLanguage(header: string | null | undefined): string {
+  if (!header || header.length > 400) { return DEFAULT_LANGUAGE; }
+  const ranked = header.split(",").map((part, index) => {
+    const [tag = "", ...params] = part.trim().split(";");
+    const weight = params.map(param => /^\s*q=([0-9.]+)\s*$/.exec(param)?.[1]).find(value => value !== undefined);
+    return { index, tag: tag.trim(), weight: weight === undefined ? 1 : Number(weight) };
+  }).filter(entry => entry.tag !== "" && entry.tag !== "*" && entry.weight > 0).sort((a, b) => b.weight - a.weight || a.index - b.index);
+  for (const { tag } of ranked) {
+    try {
+      const [canonical] = Intl.getCanonicalLocales(tag);
+      if (canonical && Intl.DateTimeFormat.supportedLocalesOf(canonical).length > 0) { return canonical; }
+    } catch (error) {
+      if (!(error instanceof RangeError)) { throw error; }
+    }
+  }
+  return DEFAULT_LANGUAGE;
+}
+
+/** The language and zone one request writes every date in: Accept-Language, and the same two cookies the day cut reads. */
+export function personDateSettings(acceptLanguage: string | null | undefined, offsetCookie: string | undefined, zoneCookie: string | undefined): { language: string; zone: PersonZone } {
+  const clock = reportedPersonClock(offsetCookie, zoneCookie) ?? { offset: personOffset(offsetCookie) };
+  return { language: personLanguage(acceptLanguage), zone: zoneOfClock(clock) };
+}
+
 function instantFrame(ms: number, zone: PersonZone): { ms: number; timeZone: string } | null {
   if (typeof zone === "string" && !isValidPersonZone(zone)) return null;
   const date = new Date(typeof zone === "number" ? ms + fixedOffsetOrUtc(zone) * MINUTE_MS : ms).getTime();

@@ -128,6 +128,8 @@ export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
     "query_digest digests the authority key (the actor and the connections searched) with the query; a snapshot loads only for the same key (search.ts loadSnapshot)",
   oauth_authorization_codes: "grant_id -> grants.subject_id",
   people_oidc_identities: "person_id -> people.person_id; the provider identity linked to that person",
+  people_oidc_last_groups: "person_id -> people.person_id; the groups the sign-in service sent at that person's last sign-in",
+  people_oidc_rule_joins: "person_id -> people.person_id; that person joined through the rule for who can join",
   presentation_screen_states: "lease_id -> browser_surface_leases.surface_subject_id",
   rs_opaque_cursors:
     "token_digest and scope_digest bind a cursor to the reader's token and query scope (rs-opaque-cursors.ts)",
@@ -175,7 +177,12 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   people_install_state: "whether the install has been claimed and by whom",
   people_oidc_config:
     "the install's one sign-in provider setting, draft and active; read by the sign-in page for its button label, admin-only to change",
+  people_oidc_admission: "who can join through the sign-in service without an invitation; admin-only to read and change",
+  people_oidc_not_let_back: "sign-in service identities of removed people that the rule for who can join keeps out; admin-only",
+  people_oidc_turned_away: "recent sign-ins through the service that were not let in (name sent, when, why); admin-only",
   people_invites: "invitations an admin issued to join the install",
+  people_sign_in_help_links:
+    "one-use links an admin made for a person who turned on admin help; read only by the two people named on the row (people-sign-in-help.ts), admin-only to make",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
   pairwise_identity_legacy_backfills: "pairwise identifier backfill state",

@@ -15,7 +15,7 @@ export default function InvitePage() {
   return (
     <main className={styles.page}>
       <header className={styles.brand}>
-        <Image alt="" height={20} src="/brand/dataconnect-mark.svg" width={20} />
+        <Image alt="" height={28} src="/brand/dataconnect-mark.svg" width={28} />
         DataConnect
       </header>
       <InviteFlow />

@@ -21,13 +21,17 @@ import {
   timeoutOriginOf,
 } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
-import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import {
+  getPostgresPool,
+  isPostgresStorageBackend,
+  postgresQuery,
+  withPostgresTransaction,
+} from "./postgres-storage.ts";
 import {
   type PersonScope,
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
-  requireSystemScope,
   sqlitePersonConnectionFilter,
   type StorageScope,
   type SystemScope,
@@ -36,6 +40,15 @@ import { jsonPathForTopLevelField } from "./record-filters.ts";
 
 import { sqlAll } from "./stores/people-store.ts";
 import type { ArchivedEntryFacts } from "@pdpp/display";
+import { EMPTY_UNMEASURED_CONNECTION_SQL } from "./stores/retained-size-predicates.ts";
+
+export {
+  listPeopleRetainedBytes,
+  listPersonRetainedBytes,
+  readPeopleStorageSnapshot,
+  readServerStorageFigures,
+  readServerStoredBytes,
+} from "./stores/people-store.ts";
 
 type SqlValue = string | number | boolean | bigint | null | undefined;
 type RetainedSizeScope = "connection" | "stream" | "record" | "blob";
@@ -550,17 +563,6 @@ function getRetainedSizeStore() {
 const CONNECTION_NEEDS_PASS_SQL =
   "(dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))";
 
-/**
- * An owned connection that holds nothing and has no size row yet. Its size is a known 0 without any pass: the People
- * size counts it so, and `measureEmptyConnections` writes that zero when a pass runs. Over `connector_instances ci`.
- */
-const EMPTY_UNMEASURED_CONNECTION_SQL = `ci.owner_subject_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM retained_size_connection r WHERE r.connector_instance_id = ci.connector_instance_id)
-        AND NOT EXISTS (SELECT 1 FROM records WHERE connector_instance_id = ci.connector_instance_id)
-        AND NOT EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
-        AND NOT EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
-        AND NOT EXISTS (SELECT 1 FROM record_rejections WHERE connector_instance_id = ci.connector_instance_id)`;
-
 /** Bump the install's rebuild epoch; a rebuild runs this first, in its own transaction. */
 const BUMP_EPOCH_SQL =
   "INSERT INTO retained_size_epoch(id, epoch) VALUES(1, 1) ON CONFLICT (id) DO UPDATE SET epoch = retained_size_epoch.epoch + 1";
@@ -664,45 +666,6 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
     return value as unknown as Metadata;
   }
   return parseJson<Metadata | null>(String(value), null);
-}
-
-/**
- * A person's size is the sum of their connections' last full measurements, and only once every one of their
- * connections has one: a sum over just the measured ones would be a misleading partial number. The mutable
- * read-model columns can move independently (or hold only a first delta), so they are not used here. A connection
- * that holds nothing and a person with no connection store nothing: a known 0, not "never measured", so adding an
- * empty source keeps the person's size without a pass.
- */
-function peopleRetainedBytesSql(personOnly: boolean): string {
-  return `SELECT ci.owner_subject_id AS subject_id,
-            CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
-                 THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
-       FROM connector_instances ci
-       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
-       WHERE ci.owner_subject_id IS NOT NULL${personOnly ? " AND ci.owner_subject_id = ?" : ""}
-       GROUP BY ci.owner_subject_id
-     UNION ALL
-     SELECT p.subject_id AS subject_id, 0 AS measured_bytes
-       FROM people p
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`;
-}
-
-type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null };
-
-function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<string, number | null> {
-  return new Map(rows.map((row) => [
-    row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),
-  ]));
-}
-
-export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
-  requireSystemScope(scope);
-  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
-}
-
-export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
-  const { personId } = requirePersonScope(scope);
-  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
 }
 
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {
@@ -1090,21 +1053,26 @@ export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: Re
   await markDeltaRowsDirtyWithin(client, delta);
 }
 
-/** Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction. */
+/**
+ * Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction.
+ * A delta with no stream (a stored-by change, such as a reclaimed file's debit) marks only its connection.
+ */
 async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
   const { connector_id: connectorId, connector_instance_id: id, stream } = normalizedDelta(delta);
-  if (!(id && connectorId && stream)) {
+  if (!(id && connectorId)) {
     return;
   }
   const computedAt = nowIso();
-  await client.query(
-    `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
-     SELECT $1, $2, $3, 1, 1, $4
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
-     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
-       dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
-    [id, connectorId, stream, computedAt]
-  );
+  if (stream) {
+    await client.query(
+      `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
+       SELECT $1, $2, $3, 1, 1, $4
+        WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
+       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
+         dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
+      [id, connectorId, stream, computedAt]
+    );
+  }
   await client.query(
     `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
      SELECT $1, $2, 1, $3

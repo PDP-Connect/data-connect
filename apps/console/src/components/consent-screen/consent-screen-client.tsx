@@ -31,6 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { ApprovingAsLine, NotYouForm, useNotYou } from "./approving-as.tsx";
 import { SourceName } from "../source-name.tsx";
 import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
@@ -757,6 +758,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
     ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")),
   })).filter(source => source.streams.length > 0) }, [inputModel, review]);
+  const notYouToken = useNotYou(Boolean(model.approver));
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -1366,8 +1368,10 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
+        intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
         title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
+        {model.approver ? <NotYouForm challenge={model.challenge} csrfToken={notYouToken} /> : null}
         {failure ? (
           <p role="alert" ref={failureRef}>
             <StateMark tone="attention">{failure}</StateMark>

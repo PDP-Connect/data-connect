@@ -286,6 +286,7 @@ export const coverage = {
     env: ["settings-sections"],
     desktop: ["settings-password-desktop", "desktop-password-unset", "desktop-password-chosen"],
     app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
+    provider: notYet("a person who joined through the household's sign-in service and has no password; the photograph world has no provider"),
   } satisfies Record<OwnerPasswordSource, Entry>,
   // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome).
   CopyOutcome: {
@@ -307,4 +308,5 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
   "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
+  "/sign-in-help": notYet("a person turns on admin help with her password and an admin makes her a link; no world has a second person with her own password, and the scene format has no step for either"),
 }

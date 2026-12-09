@@ -156,7 +156,7 @@ export function PeopleInvite({
       <IcDialogTrigger render={<Button />}>Invite someone</IcDialogTrigger>
       <IcDialogPortal>
         <IcDialogBackdrop forceRender />
-        <IcDialogPopup>
+        <IcDialogPopup presentation="sheet">
           <IcDialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</IcDialogTitle>
           <InvitePanel
             attemptName={latest?.name ?? ""}

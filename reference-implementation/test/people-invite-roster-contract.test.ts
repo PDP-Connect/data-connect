@@ -10,7 +10,7 @@ test("the management roster returns invitation expiry and cancel target without 
   const world = await startPeopleWorld({ soloOwner: true });
   try {
     const { A } = world.people;
-    const firstInvite = await requestPeople(world.asUrl, `${peoplePath}/first-invite`, A.sessionCookie, { signInName: "owner" });
+    const firstInvite = await requestPeople(world.asUrl, `${peoplePath}/first-invite`, A.sessionCookie, { name: "Owner", signInName: "owner" });
     assert.equal(firstInvite.status, 200);
     assert.equal(((await firstInvite.json()) as { invitingAllowed: boolean }).invitingAllowed, true);
     const created = await requestPeople(world.asUrl, `${peoplePath}/invites`, A.sessionCookie, { name: "Invited member" });

@@ -235,6 +235,22 @@ test("a member's Add never replaces the package everyone uses; first and same-ve
 	assert.deepEqual((await real.autoUpdateState?.connector(CONNECTOR))?.blocked, blocked, "and it leaves the admin's hold on automatic updates alone");
 });
 
+// The add route takes the same restriction as install: a member's Add over an installed older version would replace
+// the package everyone uses, which is an admin's.
+test("a member's Add through install-for-add never replaces the installed version either", async () => {
+	const active = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
+	assert.equal((await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST })).status, 201, "control: an admin puts in the older version");
+	assert.equal(await active(), OLD_DIGEST);
+	installOptions.length = 0;
+	const refused = await post("B", "install-for-add", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST });
+	assert.equal(refused.status, 403, `B's add over the older version answered ${refused.status}: ${refused.text}`);
+	assert.match(refused.text, /connector_replace_needs_admin/);
+	assert.equal(await active(), OLD_DIGEST, "the installed version stayed");
+	assert.deepEqual(installOptions, [{ currentVersionOnly: true, keepActiveVersion: true }], "the add route told the service this caller is not an admin");
+	assert.equal((await post("A", "install")).status, 201, "control: an admin puts the current version back");
+	assert.equal(await active(), CURRENT_DIGEST);
+});
+
 test("an admin's update carries no version restriction, and a member's never reaches the service", async () => {
 	updateOptions.length = 0;
 	assert.equal((await post("B", "update")).status, 403);

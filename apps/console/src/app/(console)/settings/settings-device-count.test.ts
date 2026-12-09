@@ -8,7 +8,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { OwnerSessionInventory } from "./owner-sessions-data.ts";
 
-// Settings' "Password and sign-in" row counts active sign-ins (one per session), in the words the page behind it uses.
+// Settings' "My sign-in" row counts signed-in devices (one per signed-in browser or app), in the words the page behind it uses.
 const inventory: OwnerSessionInventory = { enabled: true, isAdmin: false, bearers: [], sessions: [] };
 const session = (id: string, current: boolean, label = "Chrome on Linux") => ({ id, label, current, createdAt: 1, lastSeenAt: 2, ipAddress: null });
 const unused = async () => { throw Error("not used on this page"); };
@@ -37,19 +37,19 @@ async function settingsRow(sessions: OwnerSessionInventory["sessions"]): Promise
     const { default: SettingsPage } = await import("./page.tsx");
     await act(async () => root.render(await SettingsPage({})));
     const row = container.querySelector('a[href="/settings/password-and-sign-in"]');
-    assert.ok(row, "Settings links to Password and sign-in");
+    assert.ok(row, "Settings links to My sign-in");
     return row.textContent ?? "";
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 }
 
-test("Settings says how many sign-ins are active: one, many, none", async () => {
-  assert.match(await settingsRow([session("a", true)]), /Password set · 1 sign-in active$/);
-  assert.match(await settingsRow([session("a", true), session("b", false), session("c", false)]), /Password set · 3 sign-ins active$/);
-  assert.match(await settingsRow([]), /Password set · No sign-ins active$/);
+test("Settings says how many devices are signed in: one, many, none", async () => {
+  assert.match(await settingsRow([session("a", true)]), /Password set · 1 signed-in device$/);
+  assert.match(await settingsRow([session("a", true), session("b", false), session("c", false)]), /Password set · 3 signed-in devices$/);
+  assert.match(await settingsRow([]), /Password set · No signed-in devices$/);
 });
 
-test("two browsers on one computer are two sign-ins, never called devices", async () => {
+test("two browsers on one computer are two signed-in devices: each browser or app counts as one", async () => {
   const row = await settingsRow([session("a", true, "Chrome on Linux"), session("b", false, "Firefox on Linux")]);
-  assert.match(row, /Password set · 2 sign-ins active$/);
-  assert.doesNotMatch(row, /device/);
+  assert.match(row, /Password set · 2 signed-in devices$/);
+  assert.doesNotMatch(row, /sign-ins? active/);
 });

@@ -42,13 +42,15 @@ const answer = () => {
 };
 mock.module("./people-actions.ts", {
   exports: {
-    checkFirstInvite: async (signInName: string, displayName: string) => {
-      calls.push(`check ${signInName} / ${displayName}`);
+    checkFirstInvite: async (signInName: string, displayName: string, onlyIfUnnamed?: boolean) => {
+      calls.push(`check ${signInName} / ${displayName}${onlyIfUnnamed ? " / only if unnamed" : ""}`);
       if (checkRefusal) {
         return checkRefusal;
       }
       if (!server.passed) {
-        server.displayName = displayName.trim();
+        // `onlyIfUnnamed` keeps a name the admin already saved, as the route does
+        // (reference-implementation/test/people-first-invite-kept-name.test.ts).
+        if (!onlyIfUnnamed || server.displayName === "") server.displayName = displayName.trim();
         server.signInName = signInName.trim().toLowerCase();
         server.passed = left === null;
       }
@@ -84,7 +86,7 @@ function reset(options: { left?: Left; onlyEverOne?: boolean } = {}) {
   checkRefusal = undefined;
 }
 
-async function openCheck() {
+async function openCheck(savedName = "Sam Rivera") {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: "http://localhost/settings/people/before-invite" });
   Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   // The panel is a dialog drawn outside the page; it needs what a browser gives it to open and close.
@@ -100,7 +102,7 @@ async function openCheck() {
     root.render(
       <BeforeInviteCheck
         passwordSet
-        state={{ displayName: "Sam Rivera", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+        state={{ displayName: savedName, hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
         title="Before you invite someone"
       />
     )
@@ -140,7 +142,7 @@ test("the sign-in name is its own step, and a pass opens the invite form with no
     assert.deepEqual([...page.container.querySelectorAll("button")].map((b) => b.textContent), ["Continue"], "one act");
     await page.type("Your sign-in name", "  SAM ");
     await page.press("Continue");
-    assert.deepEqual(calls, ["check   SAM  / Sam Rivera"]);
+    assert.deepEqual(calls, ["check   SAM  / Sam Rivera / only if unnamed"]);
     assert.deepEqual(pushed, ["/settings/people?invite=1"], "the invite form opens");
     assert.doesNotMatch(page.text(), /Everything here is yours|must belong to you/, "no panel and no list of what is theirs");
   } finally {
@@ -201,7 +203,7 @@ test("on a server that has only ever had this admin, a panel says what was saved
     const words = [...(panel?.querySelectorAll("h2, p, small, [class*='help'], [class*='hint']") ?? [])].map((el) => el.tagName);
     assert.deepEqual(words, ["H2", "P"], "one heading and one sentence, set at one size by the panel (before-invite-check.module.css)");
     await page.press("Make them mine");
-    assert.deepEqual(calls, ["check sam / Sam Rivera", "claim sam / Sam Rivera"], "the names the server checked");
+    assert.deepEqual(calls, ["check sam / Sam Rivera / only if unnamed", "claim sam / Sam Rivera"], "the names the server checked");
     assert.deepEqual(pushed, ["/settings/people?invite=1"], "the same check ran again and passed, so the invite form opens");
   } finally {
     await close(page);
@@ -222,7 +224,7 @@ test("what a press could not make the admin's is said on the page, and the panel
     await page.press("Continue");
     assert.equal(Boolean(page.panel()), false, "a second Continue checks again: nothing left can be moved, so no panel");
     assert.equal(page.container.querySelector("[role='status']")?.textContent, said);
-    assert.deepEqual(calls, ["check sam / Sam Rivera", "claim sam / Sam Rivera", "check sam / Sam Rivera"]);
+    assert.deepEqual(calls, ["check sam / Sam Rivera / only if unnamed", "claim sam / Sam Rivera", "check sam / Sam Rivera / only if unnamed"]);
   } finally {
     await close(page);
   }
@@ -252,7 +254,7 @@ test("closing the panel cancels: nothing is made the admin's and inviting stays 
     await page.press("Continue");
     await page.press("Cancel");
     assert.equal(Boolean(page.panel()), false, "the panel is closed");
-    assert.deepEqual(calls, ["check sam / Sam Rivera"], "no claim");
+    assert.deepEqual(calls, ["check sam / Sam Rivera / only if unnamed"], "no claim");
     assert.deepEqual(pushed, []);
     assert.equal(page.button("Continue")?.disabled, false, "Continue opens it again");
   } finally {
@@ -265,12 +267,12 @@ test("names changed on another page between the check and the press: nothing is 
   const page = await openCheck();
   try {
     await page.press("Continue");
-    server.displayName = "Sam B";
+    server.signInName = "samb";
     await page.press("Make them mine");
     assert.equal(Boolean(page.panel()), false);
     assert.deepEqual(pushed, []);
     assert.equal(left, SAVED_BEFORE, "nothing was claimed");
-    assert.equal(page.field("Your name").value, "Sam B");
+    assert.equal(page.field("Your sign-in name").value, "samb");
     assert.match(page.text(), /Your names changed on another page/);
   } finally {
     await close(page);
@@ -283,8 +285,26 @@ test("every sentence on the step is set at one size: plain paragraphs, nothing s
   try {
     await page.press("Continue");
     const form = page.container.querySelector("form")!;
-    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")];
+    // A field's own help keeps the console's one field-help style (Field); every other sentence is a plain paragraph.
+    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")].filter((el) => !el.closest(".pdpp-field"));
     assert.ok(sentences.length >= 2, "the step's sentence and the verdict");
+    for (const sentence of sentences) {
+      assert.equal(sentence.tagName, "P", `"${sentence.textContent}" is a paragraph`);
+      assert.equal(sentence.getAttribute("class"), null, `"${sentence.textContent}" carries no size of its own`);
+    }
+  } finally {
+    await close(page);
+  }
+});
+
+test("with no name yet, the name field's help is the one sentence in the field style; the rest are plain paragraphs", async () => {
+  reset();
+  const page = await openCheck("");
+  try {
+    const form = page.container.querySelector("form")!;
+    assert.equal(form.querySelector(".pdpp-field .pdpp-field__hint")?.textContent, "The invitation shows it.", "the field's own help is there");
+    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")].filter((el) => !el.closest(".pdpp-field"));
+    assert.ok(sentences.length >= 1, "the step's sentence");
     for (const sentence of sentences) {
       assert.equal(sentence.tagName, "P", `"${sentence.textContent}" is a paragraph`);
       assert.equal(sentence.getAttribute("class"), null, `"${sentence.textContent}" carries no size of its own`);
@@ -299,9 +319,9 @@ test("a page that is out of date after the pass is shown the stored name and sti
   Object.assign(server, { displayName: "Sam B", passed: true, signInName: "sam" });
   const page = await openCheck();
   try {
-    await page.type("Your name", "Sam C");
+    await page.type("Your sign-in name", "sam-c");
     await page.press("Continue");
-    assert.equal(page.field("Your name").value, "Sam B");
+    assert.equal(page.field("Your sign-in name").value, "sam");
     assert.deepEqual(pushed, ["/settings/people?invite=1"]);
   } finally {
     await close(page);
@@ -311,16 +331,51 @@ test("a page that is out of date after the pass is shown the stored name and sti
 test("a check the server could not finish says so and keeps the names typed, ready to send again", async () => {
   reset();
   checkRefusal = { ok: false, message: "Couldn't turn on invitations. Try again." };
-  const page = await openCheck();
+  const page = await openCheck("");
   try {
     await page.type("Your name", "Ada Lovelace");
     await page.type("Your sign-in name", "ada");
     await page.press("Continue");
-    assert.deepEqual(calls, ["check ada / Ada Lovelace"]);
+    assert.deepEqual(calls, ["check ada / Ada Lovelace / only if unnamed"]);
     assert.match(page.text(), /Couldn't turn on invitations\. Try again\./);
     assert.equal(page.field("Your name").value, "Ada Lovelace");
     assert.equal(page.field("Your sign-in name").value, "ada");
     assert.equal(page.button("Continue")?.disabled, false, "the person can send it again");
+  } finally {
+    await close(page);
+  }
+});
+
+test("an admin with no name yet gives it in the same step, and can then invite", async () => {
+  reset();
+  const page = await openCheck("");
+  try {
+    assert.ok(page.container.querySelector("input[name='display-name']"), "the step asks for a name");
+    const hint = page.container.querySelector("#invite-display-name")?.closest(".pdpp-field")?.querySelector(".pdpp-field__hint");
+    assert.equal(hint?.textContent, "The invitation shows it.", "the field says why the name is asked, as field help");
+    assert.doesNotMatch(page.text(), /Add your name in Settings/, "the step asks here; it does not also send the admin to Settings");
+    await page.type("Your name", "Ada");
+    await page.type("Your sign-in name", "ada");
+    await page.press("Continue");
+    assert.deepEqual(calls, ["check ada / Ada / only if unnamed"]);
+    assert.equal(server.displayName, "Ada", "the name is saved");
+    assert.deepEqual(pushed, ["/settings/people?invite=1"], "the invite form opens");
+    assert.equal(page.container.querySelector("input[name='display-name']"), null, "named now, so not asked again");
+  } finally {
+    await close(page);
+  }
+});
+
+test("an admin who has a name is asked only for the sign-in name; another tab's name is kept", async () => {
+  reset();
+  server.displayName = "Sam B";
+  const page = await openCheck();
+  try {
+    assert.equal(page.container.querySelector("input[name='display-name']"), null, "no name field");
+    assert.ok(page.field("Your sign-in name"), "the sign-in name field");
+    await page.press("Continue");
+    assert.deepEqual(calls, ["check sam / Sam Rivera / only if unnamed"]);
+    assert.equal(server.displayName, "Sam B", "this step never renames the admin");
   } finally {
     await close(page);
   }

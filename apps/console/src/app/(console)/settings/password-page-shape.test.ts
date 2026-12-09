@@ -7,7 +7,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 
-// Password and sign-in: a "Password" group only when there is something to press, and the current
+// My sign-in: a "Password" group only when there is something to press, and the current
 // device's line reads as one phrase.
 const live = async () => { throw Error("Practice called a live loader or action"); };
 mock.module("server-only", { namedExports: {} });

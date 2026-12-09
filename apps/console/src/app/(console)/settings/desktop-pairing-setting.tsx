@@ -150,7 +150,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
           ) : null}
           <p className="rr-g-second">
             A code works once and expires in 10 minutes. Paired computers appear
-            under Where you’re signed in and can be signed out there.
+            under Signed-in devices and can be signed out there.
           </p>
         </div>
       ) : null}

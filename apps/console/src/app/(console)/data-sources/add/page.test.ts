@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 
 const PAGE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url));
 
-test("only an admin is offered sources set up on the computer that runs DataConnect", async () => {
+// Which sources a member is offered is proven against a real server in settings/member-page-access.test.ts.
+test("the page reads one install snapshot whatever the caller's role", async () => {
   const page = await readFile(PAGE_FILE, "utf8");
-  assert.match(page, /invited\s*\?\s*\{ \.\.\.read, catalog: read\.catalog\.filter\(\(entry\) => setupGroup\(entry\) !== "computer"\) \}\s*:\s*read/);
   assert.doesNotMatch(page, /ownerAccess\.isAdmin \? getConnectorInstallSnapshot/);
 });
 

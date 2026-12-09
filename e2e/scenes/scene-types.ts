@@ -153,9 +153,9 @@ export type SceneStep =
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
    * The admin chooses their own sign-in name: the check before a first invitation
-   * (`POST /owner/people/first-invite`). Needed before any `invite` step.
+   * (`POST /owner/people/first-invite`). Supply a display name if the fixture admin has none.
    */
-  | { readonly adminSignInName: string }
+  | { readonly adminSignInName: string; readonly adminDisplayName?: string }
   /** The admin makes an invitation (`POST /owner/people/invites`). `{invite:<as>}` in a page path is its token. */
   | { readonly invite: { readonly as: string; readonly name: string } }
   /**
@@ -219,6 +219,13 @@ export interface ScenePage {
   readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /**
+   * From the invite intro the page opens on, press Continue, choose a password, fill the form and
+   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
+   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
+   * and theme starts with a fresh world.
+   */
+  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
   /** The page's actions change what the server holds (they make an invitation, pass a check), so each size and theme starts with a fresh world. */
   readonly changesWorld?: true
   /**

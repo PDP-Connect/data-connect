@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -10,6 +10,7 @@ import { createBrowserProfilePurger } from "../server/browser-profile-purge.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { startServer, sweepExpiredPeople } from "../server/index.ts";
+import { manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
 import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { B_PASSWORD, SIGN_IN_NAMES, type PeopleWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
@@ -64,6 +65,15 @@ test("the maintenance sweep purges expired people and keeps the other person's m
        VALUES(?, ?, ?, ?, 'upload.json', ?, ?, 'staged', '2000-01-01', '2000-01-01') RETURNING artifact_id`,
       [`artifact-${person.id}`, person.subject, person.connectorId, person.connectionId, `${file}.moved`, file],
     );
+    // A finished upload set the connection still owns, with its files under the import folder.
+    const setDirectory = manualImportSetDirectory(importBaseDir, `set-${person.id}`);
+    await mkdir(setDirectory, { recursive: true });
+    await writeFile(join(setDirectory, "upload.json"), person.recordKey);
+    await sqlAll(
+      `INSERT INTO manual_import_sets(set_id, owner_subject_id, connector_id, set_hash, connection_id, expires_at, released)
+       VALUES(?, ?, ?, ?, ?, '2999-01-01', 1) RETURNING set_id`,
+      [`set-${person.id}`, person.subject, person.connectorId, `hash-${person.id}`, person.connectionId],
+    );
   }
   const sweep = () => sweepExpiredPeople({ importBaseDir, now, purgeBrowserProfile });
   async function hasRecord(person: typeof A) {
@@ -90,6 +100,12 @@ test("the maintenance sweep purges expired people and keeps the other person's m
   assert.equal(await hasRecord(A), true);
   await assert.rejects(readFile(join(importBaseDir, "upload-B.json")), { code: "ENOENT" });
   assert.equal(await readFile(join(importBaseDir, "upload-A.json"), "utf8"), A.recordKey);
+  await assert.rejects(
+    readFile(join(manualImportSetDirectory(importBaseDir, "set-B"), "upload.json")),
+    { code: "ENOENT" },
+    "the removed person's upload set leaves the disk with their connection",
+  );
+  assert.equal(await readFile(join(manualImportSetDirectory(importBaseDir, "set-A"), "upload.json"), "utf8"), A.recordKey);
   const bConnection = await sqlAll("SELECT connector_instance_id FROM connector_instances WHERE connector_instance_id = ?", [B.connectionId]);
   assert.deepEqual(bConnection, []);
   assert.deepEqual(await sqlAll("SELECT device_id FROM device_exporters WHERE device_id = ?", [B.collector.deviceId]), []);
@@ -100,6 +116,7 @@ test("the maintenance sweep purges expired people and keeps the other person's m
   assert.equal(response.status, 200);
   assert.doesNotMatch(await response.text(), new RegExp(bPerson.personId, "u"));
   await sqlAll("DELETE FROM manual_upload_artifacts WHERE artifact_id = ? RETURNING artifact_id", ["artifact-A"]);
+  await sqlAll("DELETE FROM manual_import_sets WHERE set_id = ? RETURNING set_id", ["set-A"]);
 });
 
 test("the server restarts with the second admin after the original account is purged", async () => {

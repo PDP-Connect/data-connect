@@ -188,6 +188,7 @@ import {
   requireResolvedPersistedGrantState,
   resolveOAuthClient,
   endAppAccess,
+  getGrantSubjectId,
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
@@ -320,7 +321,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -727,6 +728,7 @@ import {
   ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
+  foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
   resolveOwnerConnectorInstanceNamespace,
@@ -1039,6 +1041,8 @@ interface ServerOpts {
   connectorPathResolver?: ((connectorId: string, manifest?: ConnectorManifest) => string | null) | null;
   controller?: Controller | null;
   onOwnerAuthReady?: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => void;
+  /** Tests only: replaces the read of the active provider's button label. */
+  readProviderLabel?: () => Promise<string | undefined>;
   recoveryOwnerAuth?: ReturnType<typeof createOwnerAuthPlaceholder> | null;
   databaseUrl?: string;
   dbPath?: string;
@@ -2790,7 +2794,8 @@ export async function sweepExpiredPeople({
       // Only the exact connection's profile can be attributed to this person.
       const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
       if (profile.status === "failed") throw new Error(profile.error_code);
-      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+      // The import folder too, so the upload sets this connection owns leave the disk with it.
+      await deleteOwnedConnection(connectorInstanceId, { importBaseDir, ownerSubjectId });
     },
   });
 }
@@ -3417,7 +3422,9 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   };
 }
 
-// biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+// Every route that takes a connection id resolves it here, so this is the one place where another
+// person's connection answers exactly as an id nobody has (connector_instance_not_found): a caller
+// cannot learn which ids exist or whose they are.
 async function resolveOwnerConnectorNamespace(
   req: ReqLike,
   connectorId: string | null,
@@ -3442,22 +3449,26 @@ async function resolveOwnerConnectorNamespace(
   // supply either form, so normalise here before the instance-store lookup to
   // prevent FK mismatches on ensureDefaultAccountConnection.
   const canonicalId = (connectorId && canonicalConnectorKey(connectorId)) ?? connectorId;
-  return resolveOwnerConnectorInstanceNamespace({
-    allowDefaultAccount: options.allowDefaultAccount ?? true,
-    connectorId: canonicalId,
-    connectorInstanceId: explicitConnectorInstanceId,
-    connectorInstanceStore: authority ? {
-      ...store,
-      get: (id) => store.getForOwner(id, ownerSubjectId),
-    } : store,
-    ownerSubjectId,
-    // Only the owner-session capture path and the owner-authenticated
-    // first-ingest path pass `['active','draft']` to reach a static-secret
-    // draft. Every other caller inherits the active-only default.
-    ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
-    displayName: options.displayName ?? connectorId,
-    ...(options.now === undefined ? {} : { now: options.now }),
-  });
+  try {
+    return await resolveOwnerConnectorInstanceNamespace({
+      allowDefaultAccount: options.allowDefaultAccount ?? true,
+      connectorId: canonicalId,
+      connectorInstanceId: explicitConnectorInstanceId,
+      connectorInstanceStore: authority ? {
+        ...store,
+        get: (id) => store.getForOwner(id, ownerSubjectId),
+      } : store,
+      ownerSubjectId,
+      // Only the owner-session capture path and the owner-authenticated
+      // first-ingest path pass `['active','draft']` to reach a static-secret
+      // draft. Every other caller inherits the active-only default.
+      ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
+      displayName: options.displayName ?? connectorId,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+  } catch (err) {
+    throw explicitConnectorInstanceId ? foreignConnectionAsUnknown(err, explicitConnectorInstanceId) : err;
+  }
 }
 
 function storageTargetForConnectorNamespace(namespace: {
@@ -5007,6 +5018,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
+    ...(opts.readProviderLabel ? { readProviderLabel: opts.readProviderLabel } : {}),
+    // "Not you?" on an approval: the request that person was approving, to start again as someone else.
+    resumeApproval: async (challengeId, person) => {
+      // The person the switch route resolved from their checked session: only their own approval is found.
+      const challenge = await createConsentChallengeStore().readPending(personScopeFromCheckedSubject(person.subjectId, "owner_session"), challengeId);
+      if (!challenge) return null;
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(challenge.authorizeParams)) if (value !== null) params.set(name, value);
+      return `/oauth/authorize?${params}`;
+    },
     instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
@@ -5083,6 +5104,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
               "owner auth is off and the install does not have exactly one active person: reads are refused"
             );
           }),
+    // A server page with owner auth off asks the same open-server role answer as the account view and the People
+    // reads: the install's only active person, and only when they are an administrator.
+    ...(ownerAuth.enabled ? {} : {
+      recheckOpenAdministrator: async (req: ReadAuthorityRequest) => {
+        const { person, isAdmin } = await readOpenPersonRole(readAuthorityPeople, requestIsFromThisDevice(req));
+        return person && isAdmin ? { sub: person.subjectId } : null;
+      },
+    }),
   };
   // Legacy owner resolvers are synchronous. Resolve the same open-instance
   // session before those routes run, without treating it as a signed-in session.
@@ -7496,6 +7525,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getStore: getDefaultClientEventSubscriptionStore,
     }),
     ensureRequestId,
+    getGrantSubjectId,
     handleError,
     introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
     logger: opts.logger,
@@ -7882,6 +7912,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     getDefaultClientEventSubscriptionStore,
     getDefaultDeliveryWorker,
     getAcquisitionBatchForIngest,
+    getGrantSubjectId,
     getOwnerTokenSubjectId,
     getSyncState,
     handleError,

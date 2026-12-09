@@ -298,7 +298,8 @@
 		"console action (console)/settings/people/people-actions.ts#changePerson": [
 			"AS GET /owner/session",
 			"AS POST /owner/people/:personId/access",
-			"AS POST /owner/people/:personId/role"
+			"AS POST /owner/people/:personId/role",
+			"AS POST /owner/people/:personId/sign-in-help"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
 			"AS GET /owner/people/first-invite",
@@ -318,6 +319,14 @@
 			"AS POST /owner/people/invites",
 			"RS GET /v1/owner/reachability/state"
 		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"AS POST /owner/people/:personId/sign-in-help",
+			"RS GET /v1/owner/reachability/state"
+		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
@@ -329,6 +338,14 @@
 			"AS GET /owner/session",
 			"AS POST /owner/login",
 			"RS POST /v1/owner/recovery-kit/export"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#dismissSignInHelpNoticeAction": [
+			"AS GET /owner/session",
+			"AS POST /owner/sign-in-help/notice/dismiss"
+		],
+		"console action (console)/settings/your-name-actions.ts#saveYourName": [
+			"AS GET /owner/session",
+			"AS POST /owner/me/name"
 		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"AS GET /owner/session",
@@ -577,6 +594,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -588,6 +606,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -599,6 +618,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -610,6 +630,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -621,6 +642,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -638,9 +660,12 @@
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/sign-in-help",
+			"AS POST /owner/sign-in-help/notice/dismiss",
 			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
@@ -656,6 +681,7 @@
 			"AS GET /_ref/connectors",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help/activity",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/logout",
 			"RS GET /v1/owner/connector-install/definitions/activity"
@@ -736,6 +762,7 @@
 			"AS GET /_ref/approvals/:approvalId",
 			"AS GET /_ref/approvals/:approvalId/outcome",
 			"AS GET /_ref/connector-manifests",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /consent/approve",
@@ -801,6 +828,7 @@
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /consent/review",
@@ -1007,6 +1035,7 @@
 			"AS GET /oauth/authorize/consent-challenges/:challenge",
 			"AS GET /oauth/authorize/mcp-package",
 			"AS GET /oauth/consent-client-logos/:key",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
 			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
@@ -1298,11 +1327,14 @@
 		"console page /invite": [
 			"AS GET /owner/login",
 			"AS GET /owner/provider",
+			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /owner/invite/accept",
 			"AS POST /owner/invite/preview",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
-			"AS POST /owner/provider/invite"
+			"AS POST /owner/provider/invite",
+			"AS POST /owner/sign-in-help"
 		],
 		"console page /notifications": [
 			"AS DELETE /_ref/web-push/subscriptions",
@@ -1449,27 +1481,37 @@
 			"AS POST /owner/logout"
 		],
 		"console page /settings/how-people-sign-in": [
-			"AS GET /owner/login",
 			"AS GET /owner/password",
+			"AS GET /owner/provider/admission",
 			"AS GET /owner/provider/config",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
-			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/provider/admission",
+			"AS POST /owner/provider/admission/allow-again",
+			"AS POST /owner/provider/admission/preview",
 			"AS POST /owner/provider/config",
+			"AS POST /owner/provider/disable",
 			"AS POST /owner/provider/enable"
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",
 			"AS GET /owner/password",
+			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/me/name",
 			"AS POST /owner/password/change",
+			"AS POST /owner/provider/link",
+			"AS POST /owner/provider/password",
+			"AS POST /owner/provider/unlink",
 			"AS POST /owner/sessions/:publicId/revoke",
 			"AS POST /owner/sessions/revoke-all",
-			"AS POST /owner/sessions/revoke-others"
+			"AS POST /owner/sessions/revoke-others",
+			"AS POST /owner/sign-in-help"
 		],
 		"console page /settings/people": [
 			"AS GET /owner/login",
@@ -1483,6 +1525,7 @@
 			"AS POST /owner/logout",
 			"AS POST /owner/people/:personId/access",
 			"AS POST /owner/people/:personId/role",
+			"AS POST /owner/people/:personId/sign-in-help",
 			"AS POST /owner/people/first-invite",
 			"AS POST /owner/people/invites",
 			"AS POST /owner/people/invites/:inviteId/cancel",
@@ -1504,12 +1547,26 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
+		"console page /settings/storage": [
+			"AS GET /owner/people",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout"
+		],
 		"console page /settings/technical": [
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
+		],
+		"console page /sign-in-help": [
+			"AS GET /owner/login",
+			"AS GET /owner/recover",
+			"AS POST /owner/login",
+			"AS POST /owner/recover",
+			"AS POST /owner/sign-in-help/preview",
+			"AS POST /owner/sign-in-help/use"
 		],
 		"console page /stream-playground": [
 			"AS GET /owner/login",
@@ -1907,6 +1964,10 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
@@ -2138,8 +2199,7 @@
 		],
 		"console page /apps/approvals/:approvalId": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/apps/approvals/[approvalId]/approval-review.tsx#ApprovalReview)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /apps/grant-packages": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2379,6 +2439,9 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
+		],
+		"console page /settings/storage": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console page /settings/technical": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
@@ -2714,6 +2777,14 @@
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
@@ -2722,6 +2793,14 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#dismissSignInHelpNoticeAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
+		],
+		"console action (console)/settings/your-name-actions.ts#saveYourName": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
 		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2972,12 +3051,15 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/(console)/lib/show-on-today.ts#request@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1"
 		],
 		"console page /activity": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1"
 		],
 		"console page /activity/:traceId": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3272,7 +3354,10 @@
 			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
 			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
-			"app/(console)/settings/reachability-client.ts#requestReachability@1"
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1",
+			"app/(console)/settings/your-name-data.ts#loadYourName@1"
 		],
 		"console page /settings/people": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3294,11 +3379,17 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
+		"console page /settings/storage": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+		],
 		"console page /settings/technical": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
+		"console page /sign-in-help": [],
 		"console page /stream-playground": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",

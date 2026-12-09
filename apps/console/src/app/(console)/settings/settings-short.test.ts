@@ -16,7 +16,7 @@ test("Settings composes none of the moved blocks", () => {
 
 test("Settings has one row for each moved block, with its own page", () => {
   assert.match(source, /<RemoteAccessRow\b/)
-  assert.match(source, /href="\/settings\/password-and-sign-in"[^>]*name="Password and sign-in"|name="Password and sign-in"[^>]*href="\/settings\/password-and-sign-in"/)
+  assert.match(source, /href="\/settings\/password-and-sign-in"[^>]*name="My sign-in"|name="My sign-in"[^>]*href="\/settings\/password-and-sign-in"/)
   assert.doesNotMatch(source, /id="remote-access"/)
   assert.doesNotMatch(source, /id="owner-password"/)
 })

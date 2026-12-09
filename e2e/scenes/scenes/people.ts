@@ -24,7 +24,7 @@ const SERVICE = { issuer: "https://sign-in.hearth.example", label: "Hearth Sign-
 const NO_SERVICE_STAND_IN =
   "the scene world has no sign-in service stand-in (no OpenID provider answers a sign-in; e2e/household-provider-fixture.mjs exists but is not wired into scenes)"
 
-const admin: SceneStep = { adminSignInName: "sam" }
+const admin: SceneStep = { adminDisplayName: "Sam Rivera", adminSignInName: "sam" }
 const invite = (as: string, name: string): SceneStep => ({ invite: { as, name } })
 const join = (as: string, signInName: string, password: string): SceneStep => ({ accept: { invite: as, password, signInName } })
 
@@ -89,7 +89,7 @@ export const peopleScenes = [
     steps: [{ firstInvite: { name: "Sam Rivera", signInName: "sam" } }],
     pages: [{
       ...roster,
-      also: ["Sam Rivera", "You", "No data yet", "Invite someone"],
+      also: ["Sam Rivera", "You", "Nothing stored yet", "Invite someone"],
       absent: ["Invitations", "—", "How they sign in", "Password"],
       expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
     }],
@@ -181,7 +181,8 @@ export const peopleScenes = [
         path: "/settings/people/before-invite",
       },
       {
-        actions: [...fillCheck, { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
+        // The first page's Continue saved the admin's name, so the step now asks only for the sign-in name.
+        actions: [fillCheck[1], { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
         changesWorld: true,
         expect: "Invite someone",
         heading: "Invite someone",
@@ -288,7 +289,7 @@ export const peopleScenes = [
       name: "method", path: inviteLink("maya"),
       signedOut: true,
       actions: [{ role: "button", name: "Continue" }],
-      expect: "Choose how you’ll sign in",
+      expect: "How do you want to sign in?",
       also: [`Continue with ${SERVICE.label}`],
     }],
   }),
@@ -299,8 +300,9 @@ export const peopleScenes = [
     pages: [{
       name: "password", path: inviteLink("maya"),
       signedOut: true,
-      actions: [{ role: "button", name: "Continue" }, { role: "button", name: "Set a password" }],
-      expect: "Your name and password",
+      // No sign-in service is set up in this world, so Continue goes straight to the password step.
+      actions: [{ role: "button", name: "Continue" }],
+      expect: "Set a password",
     }],
   }),
   defineScene({
@@ -311,8 +313,8 @@ export const peopleScenes = [
       name: "recovery", path: inviteLink("maya"),
       signedOut: true,
       actions: [
+        // No sign-in service is set up in this world, so Continue goes straight to the password step.
         { role: "button", name: "Continue" },
-        { role: "button", name: "Set a password" },
         { fill: "Sign-in name", text: "maya" },
         { fill: "Password", text: MAYA_PASSWORD },
       ],

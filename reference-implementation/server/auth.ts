@@ -14307,6 +14307,14 @@ export async function introspect(
   return result;
 }
 
+/** The person a grant belongs to, or null when there is no such grant. */
+export async function getGrantSubjectId(grantId: string): Promise<string | null> {
+  const row = isPostgresStorageBackend()
+    ? await pgOne<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId])
+    : getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+  return isNonEmptyString(row?.subject_id) ? row.subject_id : null;
+}
+
 /**
  * Revoke a grant
  */

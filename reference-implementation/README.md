@@ -167,7 +167,12 @@ sessions and console or owner tokens; app approvals are not ended). A password
 set in `PDPP_OWNER_PASSWORD` stays the first admin's and has no recovery code.
 The way back in for an admin who lost both is a server command, not the
 sign-in page: `reset-owner-password <sign-in-name>` resets that admin's sign-in
-and refuses a person who is not an admin. The server records which person
+and refuses a person who is not an admin. An admin who joined through the
+provider has no sign-in name and no password: `reset-owner-password --person
+<person-id> --new-sign-in-name <name>` finds them by the id People shows, and
+gives them the name with their first password. While `PDPP_OWNER_PASSWORD`
+is set, the command refuses the first admin (change the variable instead) and
+resets any other admin as usual. The server records which person
 adopted the install and refuses to start if `PDPP_OWNER_SUBJECT_ID` names a
 different subject; the error names that command. The server never reveals a
 password: there is no reveal route, and a person chooses their own. Creating

@@ -667,7 +667,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   for (const step of scene.steps) {
     if (isPeopleStep(step)) await runPeopleStep(step, request, stack)
     else if ("adminSignInName" in step) {
-      await adminPost("/owner/people/first-invite", { signInName: step.adminSignInName }, "The check before a first invitation", "Every data source and record must belong to the admin")
+      await adminPost("/owner/people/first-invite", { name: step.adminDisplayName, signInName: step.adminSignInName }, "The check before a first invitation", "Every data source and record must belong to the admin")
       adminSignInName = step.adminSignInName
       // Signed out by the change? Sign in again with the new name, as the admin would.
       await signIn(adminContext, stack, adminSignInName)

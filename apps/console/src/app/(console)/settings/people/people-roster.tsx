@@ -3,8 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Menu } from "@base-ui/react/menu";
+import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
+import { NO_WAY_IN, removedPersonDateLine } from "pdpp-reference-implementation/sign-in-service-words";
 import { PERSON_REMOVAL_RETENTION_DAYS } from "@pdpp/display/person-removal";
+import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -17,13 +19,19 @@ import {
   DialogTitle,
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
+import { CopyField } from "../../components/copy-field.tsx";
+import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
+import { spaceWords } from "../space-used-words.ts";
+import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay } from "./people-model.ts";
 import styles from "./people-roster.module.css";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 
 interface Props {
   cancelInvite: (id: string) => Promise<PeopleActionResult>;
   changePerson: (id: string, change: PeopleChange) => Promise<PeopleActionResult>;
+  helpSignIn: (id: string) => Promise<HelpSignInResult>;
   inviteAction: ReactNode;
   /** Whether the admin can invite here: with sign-in off, `inviteAction` says how to turn it on instead. */
   inviteOffered: boolean;
@@ -52,6 +60,51 @@ function initials(name: string) {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("");
+}
+
+/** The line under a name: how the person is known at sign-in, the service's email then the sign-in name, each once. */
+function SignInLine({ person }: { person: PeopleRosterModel["people"][number] }) {
+  const name = person.signInName && person.signInName !== person.signInContact ? person.signInName : null;
+  if (!person.signInContact && !name) return null;
+  return (
+    <p className={styles.signInName}>
+      {person.signInContact ? <span className={styles.contact}>{person.signInContact}</span> : null}
+      {person.signInContact && name ? " · " : null}
+      {name}
+    </p>
+  );
+}
+
+/**
+ * The method line and the space used: two items, never one string. The waiting words for a link no sign-in has
+ * proven are inside the method sentence and nowhere else. On a phone the size sits beside the method when it fits and
+ * drops whole to its own line when it does not; on a wider screen it is in its own column.
+ */
+function WaysAndSpace({ person, service, removalDate }: { person: RosterPerson; service: string | null | undefined; removalDate: string | null }) {
+  const way = person.cantRestoreReason === "no_way_in"
+    ? { words: NO_WAY_IN, waiting: null }
+    : signInWay(person.signInWays, service);
+  const removalLine = person.state === "being removed" ? removedPersonDateLine(removalDate, person) : "";
+  return (
+    <div className={styles.ways}>
+      {way || removalLine ? (
+        <div className={styles.method}>
+          {way ? <p>{way.words}{way.waiting ? <> <span className={styles.waiting}>{way.waiting}</span></> : null}</p> : null}
+          {removalLine ? <p>{removalLine}</p> : null}
+        </div>
+      ) : null}
+      {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
+      <p className={styles.space}>
+        {person.storageBytes === null ? null : (
+          <>
+            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. Nothing stored reads alone. */}
+            {person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
+            {spaceWords(person.storageBytes)}
+          </>
+        )}
+      </p>
+    </div>
+  );
 }
 
 function expiryLabel(expiresAt: number, now: number) {
@@ -96,10 +149,12 @@ function PersonActions({
   person,
   pending,
   onChange,
+  onHelp,
 }: {
   person: RosterPerson;
   pending: boolean;
   onChange: (change: PeopleChange) => void;
+  onHelp: () => void;
 }) {
   if (person.current) {
     return null;
@@ -113,6 +168,8 @@ function PersonActions({
             label: person.role === "admin" ? "Remove admin" : "Make admin",
             onChoose: () => onChange(person.role === "admin" ? "remove-admin" : "make-admin"),
           },
+          // Only for a person who turned on admin help (DESIGN-DRAFT3 §B).
+          ...(person.canHelpSignIn ? [{ label: helpActionLabel(person.name), onChoose: onHelp }] : []),
           { label: "Pause", onChoose: () => onChange("pause") },
           { label: "Remove", onChoose: () => onChange("remove") },
         ]}
@@ -121,13 +178,13 @@ function PersonActions({
       />
     );
   }
-  const restore = person.canRestore ? (
+  const restore = person.canRestore && person.restoreDeadlinePassed !== true ? (
     <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
       {person.state === "paused" ? "Let back in" : "Bring back"}
     </Button>
   ) : null;
   if (person.state === "being removed") {
-    return restore;
+    return person.cantRestoreReason === "no_way_in" ? null : restore;
   }
   return (
     <>
@@ -137,9 +194,13 @@ function PersonActions({
   );
 }
 
-export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite }: Props) {
+export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite, helpSignIn }: Props) {
   const router = useRouter();
+  const { language, zone } = usePersonDate();
+  // An instant from the server, in the page's language and zone: "Dec 8", with the year when it is not this one.
+  const shortDate = (at: string | number) => personDate(at, zone, language, roster.now * 1000);
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
 
@@ -153,7 +214,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
     try {
       result = await action();
     } catch {
-      result = { ok: false, message: "That change couldn’t be saved. Try again." };
+      result = { ok: false, message: CHANGE_NOT_SAVED };
     }
     setPending(false);
     if (result.ok) {
@@ -161,6 +222,26 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       router.refresh();
     } else {
       setFailure(result.message);
+    }
+  }
+
+  async function makeHelpLink(person: PeopleRosterModel["people"][number]) {
+    if (pending) {
+      return;
+    }
+    setPending(true);
+    setFailure(undefined);
+    try {
+      const result = await helpSignIn(person.id);
+      if (result.ok) {
+        setHelpLink({ name: person.name, link: result.link });
+      } else {
+        setFailure("addressGone" in result ? helpLinkAddressGone(person.name) : result.message);
+      }
+    } catch {
+      setFailure(HELP_LINK_FAILED);
+    } finally {
+      setPending(false);
     }
   }
 
@@ -174,7 +255,11 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
   }
 
   const confirm = confirmation;
-  const confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  let confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  if (confirm && confirm.change !== "pause") {
+    const service = roster.people.find((person) => person.id === confirm.id)?.signInService;
+    if (service) confirmCopy = `${confirmCopy} ${removeKeepsOut(service)}`;
+  }
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
   return (
@@ -196,27 +281,33 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                   <p className={styles.name}>
                     {person.name}
                     {person.current ? <span className={styles.badge}>You</span> : null}
-                    {person.role === "admin" && person.name !== "Admin" ? (
+                    {person.role === "admin" ? (
                       <span className={styles.badge}>Admin</span>
                     ) : null}
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
+                  <SignInLine person={person} />
+                  {person.joinedThroughService ? (
+                    <p className={styles.signInName}>{joinedThrough(person.joinedThroughService.service, shortDate(person.joinedThroughService.at))}</p>
+                  ) : null}
+                  {person.noLongerIn ? (
+                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>
+                  ) : null}
                 </div>
               </div>
-              {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
-              <p className={styles.space}>
-                {person.storageBytes === null ? null : (
-                  <>
-                    {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
-                    <span className="sr-only max-sm:not-sr-only">Space used: </span>
-                    {spaceWords(person.storageBytes)}
-                  </>
-                )}
-              </p>
+              <WaysAndSpace
+                person={person}
+                removalDate={person.deletesAt === undefined ? null : shortDate(person.deletesAt * 1000)}
+                service={roster.activeSignInService}
+              />
               <div className={styles.actions}>
-                <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
+                <PersonActions
+                  onChange={(change) => choose(person, change)}
+                  onHelp={() => void makeHelpLink(person)}
+                  pending={pending}
+                  person={person}
+                />
               </div>
             </li>
           ))}
@@ -257,6 +348,28 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       ) : null}
       <Dialog
         onOpenChange={(open) => {
+          if (!open) {
+            setHelpLink(undefined);
+          }
+        }}
+        open={helpLink !== undefined}
+      >
+        <DialogPortal>
+          <DialogBackdrop forceRender />
+          <DialogPopup presentation="sheet">
+            <DialogTitle>{helpLink ? helpActionLabel(helpLink.name) : "Help sign in again"}</DialogTitle>
+            <DialogDescription>{helpLink ? linkMadeSentence(helpLink.name) : ""}</DialogDescription>
+            {helpLink ? <CopyField label="Link" value={helpLink.link} /> : null}
+            <div className={styles.dialogActions}>
+              <Button onClick={() => setHelpLink(undefined)} tone="filled" type="button">
+                Done
+              </Button>
+            </div>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
+      <Dialog
+        onOpenChange={(open) => {
           if (!(open || pending)) {
             setConfirmation(undefined);
           }
@@ -265,7 +378,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       >
         <DialogPortal>
           <DialogBackdrop forceRender />
-          <DialogPopup>
+          <DialogPopup presentation="sheet">
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}
             </DialogTitle>
@@ -299,9 +412,4 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       </Dialog>
     </ListPage>
   );
-}
-
-/** What a person signs in with, as they know it: the service's contact, the sign-in name, or both once. Nothing when neither exists. */
-function signInLine(person: { signInContact: string | null; signInName: string | null }): string {
-  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
 }

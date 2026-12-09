@@ -7,7 +7,7 @@ import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
-import { cancelInvite, changePerson } from "./people-actions.ts";
+import { cancelInvite, changePerson, helpSignIn } from "./people-actions.ts";
 import { loadPeople, peopleInviteTarget } from "./people-data.ts";
 import { PeopleInvite } from "./people-invite.tsx";
 import { PEOPLE_PATH } from "./people-model.ts";
@@ -36,6 +36,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       <PeopleRoster
         cancelInvite={cancelInvite}
         changePerson={changePerson}
+        helpSignIn={helpSignIn}
         inviteAction={inviteTarget
           ? <PeopleInvite
               canInvite={inviteTarget.kind !== "unavailable"}

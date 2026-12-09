@@ -142,10 +142,10 @@ test("no password set says to choose one and links to sign-in settings", async (
   })
 })
 
-test("a desktop password adds the pointer to Password and sign-in", async () => {
+test("a desktop password adds the pointer to My sign-in", async () => {
   await mountSetting({ passwordSource: "desktop" }, async ({ container, press }) => {
     await press("Show recovery code")
-    assert.match(container.textContent ?? "", /You can change your password under Password and sign-in\./)
+    assert.match(container.textContent ?? "", /You can change your password under My sign-in\./)
     assert.ok(container.querySelector('a[href="/settings/password-and-sign-in"]'))
   })
   await mountSetting({ passwordSource: "app" }, async ({ container, press }) => {

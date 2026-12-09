@@ -36,7 +36,8 @@ import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
 import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
-export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
+/** `narrow` is the smallest phone the console supports; every size but `desktop` is drawn as a phone. */
+export const SIZES = { desktop: { height: 900, width: 1440 }, narrow: { height: 740, width: 360 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
 export type Theme = "light" | "dark"
 
@@ -62,7 +63,7 @@ export interface ShootOptions {
 }
 
 export function shotScale(sizeName: SizeName, asked: number | undefined): number {
-  return asked ?? (sizeName === "phone" ? 2 : 1)
+  return asked ?? (sizeName === "desktop" ? 1 : 2)
 }
 
 export interface ShotRecord {
@@ -537,7 +538,7 @@ async function capture(
   const storageState = await owner.storageState()
   const captureViewport = async (sizeName: SizeName, theme: Theme) => {
     const viewport = SIZES[sizeName]
-    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: shotScale(sizeName, options.deviceScaleFactor), hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: shotScale(sizeName, options.deviceScaleFactor), hasTouch: sizeName !== "desktop", storageState: state, timezoneId: scene.timezoneId, viewport })
     const adminContext = await openContext(storageState)
     // A person who joined looks in a context of their own; each has its own public-origin forwarding report.
     const viewerContexts = new Map<string, { context: BrowserContext; forwarding: PublicOriginForwarding }>()
@@ -705,6 +706,22 @@ async function capture(
               const { name, mimeType, text } = scenePage.file
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
+            if (scenePage.acceptInvite) {
+              const { landOnHome, password, signInName } = scenePage.acceptInvite
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              // With no sign-in service set up the method step is skipped and the form comes straight up.
+              await page.getByLabel("Sign-in name").or(page.getByRole("button", { exact: true, name: "Set a password" })).first().waitFor()
+              if (await page.getByLabel("Sign-in name").count() === 0) await page.getByRole("button", { exact: true, name: "Set a password" }).click()
+              await page.getByLabel("Sign-in name").fill(signInName)
+              await page.getByLabel("Password", { exact: true }).fill(password)
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              if (landOnHome) {
+                await page.getByRole("heading", { name: "Save your recovery code" }).waitFor()
+                await page.getByLabel("I saved it").check()
+                await page.getByRole("link", { exact: true, name: "Continue" }).click()
+                await page.waitForURL(url => url.pathname === "/", { timeout: 30_000 })
+              }
+            }
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
@@ -729,7 +746,7 @@ async function capture(
           if (!loading && scenePage.expect && scenePage.approvalOrder) {
             const { mode, requireAllowEnabled } = scenePage.approvalOrder
             if (requireAllowEnabled) await showApprovalStart(page)
-            if (sizeName === "phone") {
+            if (sizeName !== "desktop") {
               const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
               if (problems.length) failures.push({
                 code: "approval_order",
@@ -738,7 +755,7 @@ async function capture(
                 scene: scene.id,
               })
             }
-            if (mode !== "review" && (sizeName === "phone" || requireAllowEnabled)) {
+            if (mode !== "review" && (sizeName !== "desktop" || requireAllowEnabled)) {
               const hidden = await decisionVisibleProblems(page, { requireAllowEnabled })
               if (hidden.length) failures.push({
                 code: "approval_decision_visible",
@@ -748,7 +765,7 @@ async function capture(
               })
             }
           }
-          const facts = await checksOf(page, sizeName === "phone")
+          const facts = await checksOf(page, sizeName !== "desktop")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           if (loading) for (const proxy of backendProxies) {
             proxy.delayMs = 0
@@ -802,7 +819,8 @@ async function capture(
           if (!loading && !scenePage.captureFault) try {
             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
             record.see = `shots/${base}.see.txt`
-            if (options.reveal !== undefined) {
+            // Accepting an invite spends it, so a page that does is photographed once and not opened again.
+            if (options.reveal !== undefined && !scenePage.acceptInvite) {
               await page.evaluate(NAME_SHIM)
               const chosen = chooseReveals(await page.evaluate(findReveals), { firstPage: index === 0, max: options.reveal })
               const opened: string[] = []
@@ -831,7 +849,7 @@ async function capture(
                 }
                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
                 await maskCapabilitiesInPage(child)
-                const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
+                const childFacts = await child.evaluate(pageChecks, sizeName !== "desktop")
                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
                 await maskCapabilitiesInPage(child)
                 const childText = maskCapabilities(await child.innerText("body").catch(() => ""))
@@ -876,14 +894,14 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && !scenePage.acceptInvite && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
             // The fresh navigation compares the same state as the loading shot.
             if (asProxy) asProxy.failRead = initialReadFault
             const page = await context.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
-            const result = await checksOf(page, sizeName === "phone")
+            const result = await checksOf(page, sizeName !== "desktop")
             await page.close()
             return result
           })()
@@ -930,7 +948,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector || page.acceptInvite)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },

@@ -1870,6 +1870,7 @@ test("owner-auth: env-managed password change is rejected and source remains env
       object: "owner_password",
       source: "env",
       is_admin: true,
+      sign_in_name: null,
       minimumLength: 15,
       several_people: false,
     });

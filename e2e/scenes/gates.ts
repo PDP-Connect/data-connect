@@ -43,7 +43,7 @@ export function consoleRoutes(codeRoot: string): string[] {
 
 /** Does a scene page path (with `{…}` placeholders and a query) land on this route? */
 export function pathMatchesRoute(path: string, route: string): boolean {
-  const concrete = path.split("?")[0]!.replace(/\{[^}]+\}/g, "x")
+  const concrete = path.split(/[?#]/)[0]!.replace(/\{[^}]+\}/g, "x")
   const pattern = new RegExp(`^${route.replace(/\[[^\]]+\]/g, "[^/]+")}$`)
   return pattern.test(concrete)
 }

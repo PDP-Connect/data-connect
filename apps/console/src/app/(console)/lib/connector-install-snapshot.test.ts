@@ -67,6 +67,10 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   if (failing) {
     return new Response(failureBody, { status: failing[1] });
   }
+  // The server's sessions answer always names the caller's role; the admin's, here.
+  if (path.endsWith("/owner/sessions")) {
+    return Response.json({ object: "owner_sessions", sessions: [], bearers: [], isAdmin: true });
+  }
   const fixture = Object.entries(responseFixtures).find(([suffix]) => path.split("?", 1)[0]?.endsWith(suffix))?.[1];
   if (fixture !== undefined) return Response.json(fixture);
   const body = path.endsWith("/status")

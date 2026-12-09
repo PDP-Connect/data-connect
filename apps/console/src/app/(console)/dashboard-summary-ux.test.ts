@@ -90,6 +90,10 @@ test("first run uses bundled marks and copy that does not guess the installation
   // The logo row shows exactly the services this install's catalog offers.
   const marks = [...document.querySelectorAll(".rr-g-buttons > *")];
   assert.equal(marks.length, data.offeredSources.length);
+  // The only setup button opens source setup.
+  const links = [...document.querySelectorAll("a")].filter((link) => link.textContent === "Add a data source");
+  assert.equal(links.length, 1);
+  assert.equal(links[0]?.getAttribute("href"), data.addSourceHref);
 });
 
 test("the page keeps the seeded demos and route-level loading skeleton", async () => {

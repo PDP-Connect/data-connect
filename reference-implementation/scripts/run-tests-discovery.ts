@@ -39,7 +39,20 @@ export const COLOCATED_TEST_DIRS = [
  * (the "Test the files that need a private network" step in reference-implementation.yml), with
  * `run-tests.ts --private-network-files`; `npm run test:private-network` runs the same files.
  */
-export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = ["test/people-provider-sign-in.test.ts"];
+export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = [
+  "test/people-provider-sign-in.test.ts",
+  "test/people-provider-contract.test.ts",
+  // Sign-in service joins and a member's first password through the service, against the loopback service (helpers/people/provider-world.ts).
+  "test/people-first-invite-already-unlocked-service.test.ts",
+  "test/people-provider-password-owner-cache.test.ts",
+  // Per-route person-isolation proofs that run against the loopback sign-in service (helpers/people/provider-world.ts).
+  "test/people-provider-policy-isolation-a.test.ts",
+  "test/people-provider-policy-isolation-b.test.ts",
+  "test/people-provider-policy-isolation-c.test.ts",
+  "test/people-provider-policy-isolation-d.test.ts",
+  // Runs the proofs above and checks that each registered route has its passed, unskipped leaf (the shards cannot run them).
+  "test/people-private-focused-proofs-guard.test.ts",
+];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */
 export async function discoverTestFiles(repoRoot: string, testDir: string): Promise<string[]> {

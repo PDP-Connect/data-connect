@@ -682,6 +682,22 @@
   transform: none;
 }
 
+/* Phone sheet (`presentation="sheet"`): on a narrow screen the popup rises from
+   the bottom edge, full width over the shared backdrop. Wider screens keep the
+   centered dialog, so this mode has no desktop effect. */
+@media (max-width: 40rem) {
+  .pdpp-dialog--sheet {
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 86dvh;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    border-width: 1px 0 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+    transform: none;
+  }
+}
+
 /* Plain sans title for the modal heading. */
 .pdpp-dialog__title {
   margin: 0;

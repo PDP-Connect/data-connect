@@ -41,7 +41,7 @@ export function OwnerPasswordSetting({
   severalPeople?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
-  source: OwnerPasswordSource
+  source: Exclude<OwnerPasswordSource, "provider">
 }) {
   const router = useRouter()
   const [currentPassword, setCurrentPassword] = useState("")
@@ -168,7 +168,6 @@ export function OwnerPasswordSetting({
 
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
-      {severalPeople ? <p className="rr-g-second">{PER_PERSON_SIGN_IN}</p> : null}
       <p className="rr-g-second">
         This browser stays signed in. Your other devices are signed out.
       </p>

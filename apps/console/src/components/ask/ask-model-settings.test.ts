@@ -72,7 +72,7 @@ test("before a download it shows the size and a button, and starts nothing", () 
 		download: async () => void started++,
 	};
 	const html = render(p);
-	assert.match(html, /Download \(\d\.\d\d GB\)/);
+	assert.match(html, /Download \(1 GB\)/);
 	assert.match(html, /Nothing downloads until you tap/);
 	assert.equal(started, 0);
 });
@@ -81,7 +81,7 @@ test("a download shows percent, bytes and a cancel button", () => {
 	const html = render(
 		provider({ kind: "downloading", loaded: 500, total: 1000 }),
 	);
-	assert.match(html, /Downloading: 50%/);
+	assert.match(html, /Downloading: 50% \(0\.00 GB of 1 GB\)/);
 	assert.match(html, /Cancel/);
 });
 
@@ -123,7 +123,7 @@ test("one model shows its name and size, not a list; the address box says which 
 	const html = render(provider({ kind: "absent" }));
 	assert.doesNotMatch(html, /type="radio" [^>]*name="ask-model"/);
 	assert.match(html, /Liquid LFM3 1\.7B/);
-	assert.match(html, /1\.05 GB/);
+	assert.match(html, /1 GB/);
 	assert.match(html, /LFM2, LFM3 and Qwen 3\.5 family files/);
 	assert.match(html, /tokenizer\s+files in the same folder/);
 });

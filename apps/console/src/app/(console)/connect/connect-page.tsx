@@ -32,6 +32,7 @@ import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
@@ -388,6 +389,7 @@ export function ConnectView({
       <>
         <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
         <p className="rr-g-second">This page updates when {inlineName} asks.</p>
+        <ProviderSignInHint />
       </>
     );
   }

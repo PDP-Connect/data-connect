@@ -8,7 +8,8 @@ import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
-export type OwnerPasswordSource = "app" | "env" | "desktop"
+/** "provider": a person with no password of their own, who signs in only through the install's sign-in service. */
+export type OwnerPasswordSource = "app" | "env" | "desktop" | "provider"
 
 /**
  * The RI decides who manages the owner password (`credentialSource` in
@@ -21,6 +22,8 @@ export interface OwnerPasswordState {
   isAdmin: boolean
   /** The RI's `several_people` on GET /owner/password: true once the install has two or more people, each with their own password. */
   severalPeople: boolean
+  /** Their own sign-in name; null for someone who joined through the sign-in service and has not chosen one. */
+  signInName: string | null
 }
 
 /** One read of GET /owner/password: who manages the password, and whether several people share the install. */
@@ -35,11 +38,13 @@ export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   )
   if (response.status === 401) await redirectToOwnerLogin("/settings")
   if (!response.ok) throw new Error(`Could not load owner password settings (${response.status}).`)
-  const body = (await response.json()) as { source?: unknown; is_admin?: unknown; several_people?: unknown }
+  const body = (await response.json()) as { source?: unknown; is_admin?: unknown; several_people?: unknown; sign_in_name?: unknown }
   return {
-    source: body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null,
+    source:
+      body.source === "app" || body.source === "env" || body.source === "desktop" || body.source === "provider" ? body.source : null,
     isAdmin: body.is_admin === true,
     severalPeople: body.several_people === true,
+    signInName: typeof body.sign_in_name === "string" ? body.sign_in_name : null,
   }
 }
 
