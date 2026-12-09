@@ -70,7 +70,7 @@ import {
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
-import { listPeopleRetainedBytes, listPersonRetainedBytes, readServerStorageFigures } from "./retained-size-read-model.ts";
+import { listPersonRetainedBytes, readPeopleStorageSnapshot } from "./retained-size-read-model.ts";
 import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
@@ -642,14 +642,14 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, totals, serverStorage, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
+		const [people, { totals, serverStorage }, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
-			rosterScope.kind === "system" ? listPeopleRetainedBytes(rosterScope) : listPersonRetainedBytes(rosterScope),
-			// The server's total covers everyone's data, so only the signed-in administrator's install-wide roster
-			// carries it. With sign-in off the read is the open administrator's own, and the total is not sent.
-			rosterScope.kind === "system" ? readServerStorageFigures(rosterScope) : undefined,
+			// Only the signed-in roster gets the install-wide total, on the same snapshot as its people figures.
+			rosterScope.kind === "system"
+				? readPeopleStorageSnapshot(rosterScope)
+				: listPersonRetainedBytes(rosterScope).then((totals) => ({ totals, serverStorage: undefined })),
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
