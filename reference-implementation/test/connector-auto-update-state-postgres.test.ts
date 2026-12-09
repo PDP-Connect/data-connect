@@ -76,7 +76,7 @@ test("real PostgreSQL: versioned writes, the retry gate and the write-ahead inte
     assert.equal(read.intent?.toDigest, NEW);
 
     // Read-modify-write sees the freshest row; clearing the intent keeps the retry gate.
-    const mutated = await reopened.mutate(CONNECTOR, ({ intent: _intent, ...rest }) => rest);
+    const mutated = await reopened.mutate(CONNECTOR, (state) => ({ attempts: state.attempts }));
     assert.equal(mutated.intent, undefined);
     assert.equal(mutated.attempts?.[NEW]?.restoredDigest, OLD);
     assert.equal((await store.read(CONNECTOR)).version, 2);

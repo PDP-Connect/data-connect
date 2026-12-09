@@ -13,7 +13,6 @@ export const AUTO_UPDATE_SWITCH_FAILED = "Couldn't change this setting. Try agai
 
 /** The button under a held update. */
 export const HELD_UPDATE_BUTTON = "Update";
-export const UPDATE_RELEASE_CHANGED = "A newer update arrived. Review it before updating.";
 export const UPDATE_NEEDS_REVIEW = "This update couldn’t finish automatically. Review it before updating.";
 
 /** "Updated 7 Dec": Settings and the source's technical details, for any update that installed. */

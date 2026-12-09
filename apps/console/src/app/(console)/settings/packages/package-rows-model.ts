@@ -5,7 +5,7 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
-import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW, UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
+import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
