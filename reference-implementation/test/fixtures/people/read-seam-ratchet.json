@@ -172,10 +172,6 @@
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefProviderAuthInitiate > app.post(\"/_ref/connectors/:connectorId/provider-auth-initiate\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
-		"server/routes/ref-record-rejections.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn resolveOwnedConnection | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
 		"server/routes/ref-static-secret-draft-connection.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefStaticSecretDraftConnection > app.post(\"/_ref/connectors/:connectorId/draft-connection\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
@@ -185,8 +181,7 @@
 		},
 		"server/routes/rs-mutation.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
-			"fn insertHostedRejectionReceipt | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1,
-			"fn mountRsRecordsIngest > app.post(\"/v1/ingest/:stream\") > fn <arg 3 of app.post> > fn markAcceptedRecordRejectionsStale | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1
+			"fn ingestOwnerScope | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1
 		},
 		"server/routes/rs-read.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
