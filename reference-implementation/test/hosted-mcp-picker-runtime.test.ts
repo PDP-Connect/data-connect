@@ -625,7 +625,6 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
   let refreshClock: (() => void) | undefined;
   const p = await openPickerDom(1, true, undefined, { now: () => now, onInterval: (callback) => { refreshClock = callback; } });
   try {
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -642,6 +641,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
       const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="' + choice + '"]'), choice + " radio");
       radio.checked = true;
       p.fire(radio, "change");
+      tickConfirmation(p); // A new length unticks the box; the person ticks it again. This test is about the length.
       const expectedSentence = durationMs
         ? `If you allow now, access ends ${approvalEnd(now + durationMs, { now, timeZone }).slice("until ".length)}.`
         : fallback;
@@ -663,7 +663,6 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
 test("the hosted picker falls back to the chosen length when the browser has no time zone", async () => {
   const p = await openPickerDom(1, true, undefined, { now: () => Date.parse("2026-12-03T12:34:00.000Z"), timeZone: null });
   try {
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the length.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -671,6 +670,7 @@ test("the hosted picker falls back to the chosen length when the browser has no 
     const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="90d"]'), "90-day radio");
     radio.checked = true;
     p.fire(radio, "change");
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the length.
     assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, "For 90 days.");
     assert.ok(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent?.endsWith("for 90 days"));
   } finally {
@@ -825,7 +825,6 @@ test("picker runtime: nothing is selected on load (no phantom all-streams-select
 test("picker runtime: a single stream can be selected without selecting the whole source", async () => {
   const p = await openPickerDom();
   try {
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "at least one source must render");
     const streams = p.streamsIn(source);
     assert.ok(streams.length >= 2, "need a multi-stream source for this assertion");
@@ -834,6 +833,7 @@ test("picker runtime: a single stream can be selected without selecting the whol
     const firstStream = mustExist(streams[0], "at least one stream must render");
     firstStream.checked = true;
     p.fire(firstStream, "change");
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
 
     const checkedInSource = p.streamsIn(source).filter((s) => s.checked).length;
     assert.equal(checkedInSource, 1, "selecting one stream must NOT cascade to its siblings");
@@ -897,13 +897,13 @@ test("picker runtime: an empty submit is blocked in-browser with an inline error
 test("picker runtime: a valid single-stream selection submits (not prevented)", async () => {
   const p = await openPickerDom();
   try {
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const stream = mustExist(
       mustExist(p.sources()[0], "at least one source must render").querySelector("[data-hosted-mcp-stream-checkbox]"),
       "the source must render a stream checkbox"
     );
     stream.checked = true;
     p.fire(stream, "change");
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     await p.awaitDecisionDigest();
 
     // jsdom exposes no SubtleCrypto, which is the same situation as a browser
@@ -1003,7 +1003,6 @@ function savedTracks(p: Awaited<ReturnType<typeof openPickerDom>>) {
 test("picker runtime: a start date after the end date greys Allow with its reason and holds the submit", async () => {
   const p = await openPickerDom();
   try {
-    tickConfirmation(p);
     const { scope, since, stream, until } = savedTracks(p);
     stream.checked = true;
     p.fire(stream, "change");
@@ -1019,8 +1018,40 @@ test("picker runtime: a start date after the end date greys Allow with its reaso
 
     until.value = "2025-02-28";
     p.fire(scope, "change");
+    tickConfirmation(p);
     assert.equal(allow.disabled, false, "Allow comes back once the range is real");
     assert.notEqual(summary.textContent, "Check the dates you limited.");
+  } finally {
+    await p.close();
+  }
+});
+
+test("picker runtime: a change after the tick unticks it, so the tick never confirms choices the person has not seen", async () => {
+  const p = await openPickerDom();
+  try {
+    const { scope, since, stream } = savedTracks(p);
+    const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+    const box = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
+    const note = () => p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent;
+    stream.checked = true;
+    p.fire(stream, "change");
+    const changes: [string, () => void][] = [
+      ["a type", () => { const other = mustExist(p.streamBoxes().find((candidate) => candidate !== stream), "another type"); other.checked = true; p.fire(other, "change"); }],
+      ["a date", () => { since.value = "2025-01-01"; p.fire(scope, "change"); }],
+      ["a field", () => { const field = mustExist(scope.querySelector('input[name^="narrow_fields_"][value="artist_names"]'), "an optional field"); field.checked = false; p.fire(field, "change"); }],
+      ["the length", () => { const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="1y"]'), "1 year"); radio.checked = true; p.fire(radio, "change"); }],
+    ];
+    for (const [what, change] of changes) {
+      tickConfirmation(p);
+      assert.equal(allow.disabled, false, `${what}: control, the tick enables Allow`);
+      change();
+      assert.equal(box.checked, false, `${what}: changing the choice unticks the box`);
+      assert.equal(allow.disabled, true, `${what}: Allow is greyed again`);
+      assert.equal(note(), approvalConfirmFirst, `${what}: the line above the buttons asks for the tick again`);
+    }
+    tickConfirmation(p);
+    p.fire(scope, "change");
+    assert.equal(box.checked, true, "an event that changes nothing leaves the tick alone");
   } finally {
     await p.close();
   }
@@ -1029,7 +1060,6 @@ test("picker runtime: a start date after the end date greys Allow with its reaso
 test("picker runtime: a choice changed while its digest is computed never sends the earlier choice's digest", async () => {
   const p = await openPickerDom();
   try {
-    tickConfirmation(p);
     const { scope, stream } = savedTracks(p);
     stream.checked = true;
     p.fire(stream, "change");
@@ -1153,7 +1183,6 @@ test("picker runtime: Enter in a field never answers the request", async () => {
 test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
   const p = await openPickerDom(8);
   try {
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
     assert.equal(accounts.length, 2);
     const names: string[] = [];
@@ -1178,6 +1207,7 @@ test("server picker keeps the five visible facts after closing and filtering two
       control.checked = true;
       p.fire(control, "change");
     };
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
     assert.equal(allow.disabled, false);
     const before = (selector: string) => {
