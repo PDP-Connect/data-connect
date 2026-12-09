@@ -645,7 +645,7 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
   const stopped = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
   // With no retry coming and the sync button taken away by the server's refusal, the row ends on what the server said.
-  const refusal = retryByItself ? null : manualStartWithheldWords(source, now);
+  const refusal = retryByItself ? null : manualStartWithheldWords(source, now, name);
   const sentence = refusal ? `${stopped} ${refusal}` : stopped;
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
@@ -683,7 +683,7 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
 
 /** The server's refusal as a trailing sentence, or nothing: for a row that ends on a stop with no sync to offer. */
 function refusalTail(source: RefConnectorSummary, options: SourceStatusOptions): string {
-  const refusal = manualStartWithheldWords(source, options.now);
+  const refusal = manualStartWithheldWords(source, options.now, serviceNameOf(source, options));
   return refusal ? ` ${refusal}` : "";
 }
 
