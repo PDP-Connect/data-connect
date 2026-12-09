@@ -20,7 +20,10 @@ export async function simulatePublicPostOrigin(context: BrowserContext, baseUrl:
     if (request.method() !== "POST" || !request.headers()["next-action"]) return route.continue()
     const headers = await request.allHeaders()
     if (headers.origin !== localOrigin) return route.continue()
-    const response = await route.fetch({ headers: { ...headers, origin }, maxRedirects: 0 })
-    await route.fulfill({ response })
+    // A scene's server can stop while a post is still on its way (the scene failed or ended). Playwright reports a
+    // handler's error as an uncaught one, which would end the whole run: drop that request instead.
+    const response = await route.fetch({ headers: { ...headers, origin }, maxRedirects: 0 }).catch(() => null)
+    if (!response) return route.abort().catch(() => {})
+    await route.fulfill({ response }).catch(() => {})
   })
 }
