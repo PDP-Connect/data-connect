@@ -312,6 +312,45 @@ test("a stopped sync is reported only to the person whose sync it was, an admin 
 	}
 });
 
+/** The pages decide "waits for the person" from the stored state through the server's answer; this is that whole path. */
+test("a hold and a skipped release the server stored are read by the console's shared rules the way the pages read them", async () => {
+	const AT = "2026-12-05T09:00:00.000Z";
+	const withState = recorder as { autoUpdateState?: ConnectorInstallService["autoUpdateState"] };
+	withState.autoUpdateState = real.autoUpdateState;
+	try {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			held: { at: AT, digest: CURRENT_DIGEST, fromDigest: OLD_DIGEST, kinds: [], reason: "sign_in", version: "2.0.0" },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
+		}));
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/auto-update`, {
+			headers: { Authorization: `Bearer ${world.people.A.ownerToken}` },
+		});
+		assert.equal(response.status, 200);
+		const body = await response.json();
+		const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+		const contract: {
+			autoUpdateFor: (view: unknown, key: string) => unknown;
+			isSkippedRelease: (auto: unknown, digest: string) => boolean;
+			parseConnectorAutoUpdate: (body: unknown) => { enabled: boolean } | null;
+			updateWaitsForPerson: (view: unknown, auto: unknown, digest: string) => { held: unknown; waits: boolean };
+		} = await import(`${consoleLib}/connector-auto-update-contract.ts`);
+		const view = contract.parseConnectorAutoUpdate(body);
+		assert.equal(view?.enabled, true, "the switch is on by default");
+		const auto = contract.autoUpdateFor(view, CONNECTOR);
+		assert.ok(contract.updateWaitsForPerson(view, auto, CURRENT_DIGEST).held, "the held release waits for the person");
+		assert.equal(contract.updateWaitsForPerson(view, auto, CURRENT_DIGEST).waits, true);
+		const newer = `sha256:${"9".repeat(64)}`;
+		assert.equal(contract.updateWaitsForPerson(view, auto, newer).held, null, "a newer release is not held by the older hold");
+		assert.equal(contract.updateWaitsForPerson(view, auto, newer).waits, false, "and with the switch on it installs on its own");
+		assert.equal(contract.isSkippedRelease(auto, OLD_DIGEST), true);
+		assert.equal(contract.isSkippedRelease(auto, newer), false);
+	} finally {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, held: undefined, skipped: undefined }));
+		delete withState.autoUpdateState;
+	}
+});
+
 test("an update that names the release the admin saw passes it to the service; a member is refused; a malformed digest is refused", async () => {
 	updateOptions.length = 0;
 	const named = { connector_id: CONNECTOR, digest: CURRENT_DIGEST };

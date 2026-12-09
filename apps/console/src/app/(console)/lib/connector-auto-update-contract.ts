@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readStoredTime } from "../../../../../../reference-implementation/vendor/display/src/time/read-stored-time.ts";
 import { holdAppliesTo } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 
 /** Why an update waits for the person. Mirrors the reference server's classifier. */
@@ -54,10 +55,13 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
-/** A time a sentence will write as a date. One that is not a time reads as absent: the page then has no date line, and does not fail. */
+/**
+ * A time a sentence will write as a date, by the same strict reading the date words use. One that is not a time
+ * (a day that does not exist, hour 24) reads as absent: the page then has no date line, and does not fail.
+ */
 function dateText(value: unknown): string | null {
   const at = text(value);
-  return at !== null && Number.isFinite(Date.parse(at)) ? at : null;
+  return at !== null && readStoredTime(at).kind !== "unreadable" ? at : null;
 }
 
 function readHeld(value: unknown): HeldUpdateView | null {

@@ -137,7 +137,7 @@ test("a switch the server could not change stays where it was and says so", asyn
 test("a time the server sends that is not a time reads as no date line, never an error", () => {
   const read = (row: Record<string, unknown>) => parseConnectorAutoUpdate({ data: { connectors: { amazon: row }, enabled: true }, object: "connector_auto_update" })?.connectors.get("amazon");
   const good = "2026-12-05T09:00:00Z";
-  for (const bad of ["", "not a time", "2026-13-45"]) {
+  for (const bad of ["", "not a time", "2026-13-45", "2026-02-30T09:00:00Z", "2026-12-05T24:00:00Z"]) {
     const row = read({
       install_failed: { at: bad, digest: NEW_DIGEST, version: "1.3.0" },
       may_be_cause: { affects_you: true, at: bad },
