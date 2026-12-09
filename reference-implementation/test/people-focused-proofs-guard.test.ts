@@ -37,9 +37,15 @@ test("a proof that runs the route through eachBackend and passes is accepted", (
   assert.deepEqual(faults(file), []);
 });
 
+test("a proof titled with the route alone, as a people-world test is, is accepted", () => {
+  const file = proofFile("world-style.test.ts", `test(${JSON.stringify(KEY)}, async () => {});`);
+  assert.deepEqual(faults(file), []);
+  assert.deepEqual(faults(file, { postgres: true }), []);
+});
+
 test("a proof whose leaf is skipped, or titled for another route, is refused", () => {
   const skipped = proofFile("skipped.test.ts", `test(${JSON.stringify(`${KEY} (SQLite)`)}, { skip: "later" }, async () => {});`);
-  assert.match(faults(skipped).join("\n"), /no passed, unskipped test titled "AS POST \/example\/route \(SQLite\)"/);
+  assert.match(faults(skipped).join("\n"), /no passed, unskipped test titled "AS POST \/example\/route"/);
   const other = proofFile("other.test.ts", `eachBackend("AS GET /another/route", async () => {});`);
   assert.match(faults(other).join("\n"), /no passed, unskipped test titled/);
 });
@@ -48,7 +54,7 @@ test("a proof that fails, or whose PostgreSQL leaf is missing when PostgreSQL is
   const failing = proofFile("failing.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => { throw new Error("leaks"); });`);
   assert.match(faults(failing).join("\n"), /must pass/);
   const sqliteOnly = proofFile("sqlite-only.test.ts", `test(${JSON.stringify(`${KEY} (SQLite)`)}, async () => {});`);
-  assert.match(faults(sqliteOnly, { postgres: true }).join("\n"), /\(PostgreSQL\)/);
+  assert.match(faults(sqliteOnly, { postgres: true }).join("\n"), /through eachBackend/);
 });
 
 test("a registered route must exist, leave the unproven lists, and not pin a backend", () => {

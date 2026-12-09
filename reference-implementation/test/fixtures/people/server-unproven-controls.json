@@ -1,15 +1,11 @@
 {
   "both": {
-    "AS DELETE /_ref/connectors/:connectorId/schedule": "The catalog route returns a bodyless 204 and resolves A's default connection. The response cannot identify the affected schedule.",
     "AS GET /": "Public landing page. There is no person-owned object in the response.",
     "AS GET /.well-known/oauth-authorization-server": "Public OAuth metadata. Registration and token endpoint descriptions are install-wide.",
     "AS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": "Public static font file. There is no person-owned object in the response.",
     "AS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": "Public static font file. There is no person-owned object in the response.",
     "AS GET /__pdpp/hosted-ui.css": "Public stylesheet. There is no person-owned object in the response.",
     "AS GET /_ref/collection-profile": "Install-wide collection profile. It has no person-owned selector or fixture.",
-    "AS GET /_ref/connector-manifests": "Returns the registered connector manifests. This is install-wide registry content with no person's data.",
-    "AS GET /_ref/connectors/:connectorId/manual-upload-setup": "The seeded connector supports static secrets. A manual-upload setup requires a different connector.",
-    "AS GET /_ref/connectors/:connectorId/static-secret-setup": "Setup schema comes from the shared connector manifest. It does not return A's connection or credential.",
     "AS GET /_ref/dataset/summary/streams": "The fixture uses the same connector and stream names for both people. The response cannot identify A's stream by name.",
     "AS GET /_ref/deployment": "Install-wide deployment metadata has no person-owned object.",
     "AS GET /_ref/server-address": "The server's own address, the same for every signed-in person; the one person-specific field says whether the caller runs the server, and holds no person-owned object.",
@@ -20,7 +16,6 @@
     "AS GET /_ref/provider-auth/callback": "The static-secret fixture has no provider OAuth state, so the callback rejects both people before completing authorization.",
     "AS GET /_ref/sync-history": "The fixture request has no valid window argument. The route is known_red in the access manifest: it takes no subject.",
     "AS GET /_ref/web-push/config": "Install-wide Web Push configuration returns a public key and capability flags without subscription identity.",
-    "AS GET /connectors/:connectorId": "Shared connector catalog metadata has no person-owned target.",
     "AS GET /oauth/authorize": "Authorization requires a real client request and redirect material. The row exercises the missing-input response.",
     "AS GET /oauth/authorize/mcp-package": "No hosted-app authorization request is staged in the fixture. The route reads req.ownerAuth with a default-owner fallback and is known_red in the access manifest.",
     "AS GET /oauth/consent-client-logos/:key": "Public cache of client logos. The fixture has no logo entry and assets have no person owner.",

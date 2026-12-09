@@ -1,1 +1,7 @@
-{}
+{
+  "AS DELETE /_ref/connectors/:connectorId/schedule": "test/people-source-setup-isolation-a.test.ts",
+  "AS GET /_ref/connectors/:connectorId/manual-upload-setup": "test/people-source-setup-isolation-a.test.ts",
+  "AS GET /_ref/connectors/:connectorId/static-secret-setup": "test/people-source-setup-isolation-a.test.ts",
+  "AS GET /_ref/connector-manifests": "test/people-source-setup-isolation-a.test.ts",
+  "AS GET /connectors/:connectorId": "test/people-source-setup-isolation-a.test.ts"
+}

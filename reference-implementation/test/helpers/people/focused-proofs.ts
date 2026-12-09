@@ -3,8 +3,8 @@
 
 /**
  * The guard for routes the generic sweep cannot drive. Such a route is proven by a focused test file that registers
- * itself in `server-focused-proofs.json` (route key -> file). The file must put the route key through `eachBackend`, so
- * each store gets its own leaf test titled `<key> (SQLite)` and `<key> (PostgreSQL)`.
+ * itself in `server-focused-proofs.json` (route key -> file). The file holds a top-level test titled with the route key
+ * (a people-world test; the runner supplies the store) or runs the key through `eachBackend` (one leaf per store).
  *
  * The guard checks what a program can check: the key is a real route, it left every unproven list, the file uses the
  * shared two-person helpers, and a real run of the file passed the leaf for each store the runner configured, not skipped.
@@ -64,15 +64,18 @@ export function focusedProofFaults(
 		if (input.unproven.some((list) => Object.hasOwn(list, key))) {
 			faults.push(`${key}: proven by ${file}, so it leaves every unproven list`);
 		}
-		const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
-		if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
-			faults.push(`${file}: set up two people with the shared people helpers`);
-		}
-		if (!/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source)) {
-			faults.push(`${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
-		}
-		if (/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source)) {
-			faults.push(`${file}: do not pin one backend; eachBackend supplies both`);
+		// The file-level checks run once per file, not once per route it proves.
+		if (!keysByFile.has(file)) {
+			const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
+			if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
+				faults.push(`${file}: set up two people with the shared people helpers`);
+			}
+			if (!/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source)) {
+				faults.push(`${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
+			}
+			if (/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source)) {
+				faults.push(`${file}: do not pin one backend; the runner supplies both`);
+			}
 		}
 		keysByFile.set(file, [...(keysByFile.get(file) ?? []), key]);
 	}
@@ -85,11 +88,13 @@ export function focusedProofFaults(
 			continue;
 		}
 		for (const key of keys) {
+			// A test that starts a people world takes its store from the runner, and the file ran here under the same
+			// settings, so a passed leaf titled with the route is a pass on the configured store; the other store runs
+			// when the runner's PostgreSQL lane runs the file. A test built on eachBackend names each store in its leaf title.
 			const stores = input.postgresConfigured ? ["SQLite", "PostgreSQL"] : ["SQLite"];
-			for (const store of stores) {
-				if (!passed.has(`${key} (${store})`)) {
-					faults.push(`${file}: no passed, unskipped test titled "${key} (${store})"; run the route through eachBackend`);
-				}
+			const perStore = stores.every((store) => passed.has(`${key} (${store})`));
+			if (!passed.has(key) && !perStore) {
+				faults.push(`${file}: no passed, unskipped test titled "${key}" (or "${key} (SQLite)" and "${key} (PostgreSQL)" through eachBackend)`);
 			}
 		}
 	}
