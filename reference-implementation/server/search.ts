@@ -50,6 +50,7 @@ import {
   parseSearchLexicalParams,
   SearchLexicalRequestError,
 } from "../operations/rs-search-lexical/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -2203,7 +2204,7 @@ function createLexicalSearchNativeDependencies({
     buildSearchPlanForGrant: ({ manifest, grant, streamsFilter, filter, filteredStream, connectorId }) => {
       const typedManifest = manifest as LexicalManifest;
       const typedGrant = grant as LexicalGrant;
-      const effectiveConnectorId = connectorId || typedManifest.connector_id;
+      const effectiveConnectorId = resolveClientBindingConnectorId({ connectorId, manifest: typedManifest });
       const connectorInstanceId = effectiveConnectorId
         ? resolveLexicalConnectorInstanceId(
             effectiveConnectorId,
@@ -2914,9 +2915,7 @@ async function buildSnapshot({
     }) =>
       runFtsQueryForConnector({
         allowsSnippets,
-        // An app's plan has no connector id of its own (a source id is not a connector key); the binding
-        // manifest names it, as `storage_binding.connector_id` when the grant was approved for a source.
-        connectorId: (connectorId || manifest.storage_binding?.connector_id || manifest.connector_id) as string,
+        connectorId: (connectorId || manifest.connector_id) as string,
         ...(planEntries[0]?.connectorInstanceId ||
         manifest.storage_binding?.connector_instance_id ||
         manifest.connector_instance_id
