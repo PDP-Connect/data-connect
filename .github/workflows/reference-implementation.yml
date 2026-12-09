@@ -518,7 +518,8 @@ jobs:
             fail=1
           fi
 
-          for job_result in \            "test-file-ratchets:${{ needs.test-file-ratchets.result }}" \
+          for job_result in \
+            "test-file-ratchets:${{ needs.test-file-ratchets.result }}" \
             "test-reference-implementation:${{ needs.test-reference-implementation.result }}" \
             "check-vendor-freshness:${{ needs.check-vendor-freshness.result }}" \
             "check-patchright-version:${{ needs.check-patchright-version.result }}"
