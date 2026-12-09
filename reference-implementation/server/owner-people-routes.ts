@@ -430,7 +430,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
-			signInContact: providerContacts.get(person.subjectId)?.proven ? providerContacts.get(person.subjectId)?.contact ?? null : null,
+			// A link waiting for its next sign-in still shows it; the sign-in method line marks the wait.
+			signInContact: providerContacts.get(person.subjectId)?.contact ?? null,
 			signInMethod: [
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
