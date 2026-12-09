@@ -46,7 +46,8 @@ export {
   appIdentityDescription,
   appNameSharedLine,
   connectedAppIdentity,
-  couldNotCheckWhoIsAsking,
+  returnAddressUnreadable,
+  saysItIs,
   couldNotCheckWhy,
   localAppName,
   unknownAppName,
@@ -66,6 +67,7 @@ export {
 export {
   APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
   APPROVAL_SOURCE_SEARCH_FROM,
+  approvalNothingCopied,
   approvalSourceCount,
   approvalSourceMatches,
   approvalSourceSearchFrom,

@@ -17,6 +17,12 @@ export const APPROVAL_SOURCE_SEARCH_FROM = 8;
 /** An approval already decided shows a longer list before it needs a search box. */
 export const APPROVAL_REVIEW_SOURCE_SEARCH_FROM = 12;
 
+/**
+ * A type of data whose copied-record count was read and is zero. It stays selectable and counts in "N of M types".
+ * A count that was not read gets no note: it is not a zero.
+ */
+export const approvalNothingCopied = "Nothing copied yet";
+
 export const approvalSourceWords = {
   find: "Find a data source",
   empty: "You have no data sources yet, so there is nothing to share.",

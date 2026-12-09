@@ -140,9 +140,19 @@ test("the same-computer chooser identifies the assistant that can use the addres
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
-    assert.match(html, state === "refused" ? /You did not allow Example/ : /The request from Example ran out/);
+    assert.match(html, state === "refused" ? /You did not allow this app\./ : /The request from an app ran out\./);
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
+});
+
+test("the name an unchecked request gave appears on Connect only inside 'Says it is <name>.'", () => {
+  for (const state of ["refused", "expired", "approved"] as const) {
+    const html = render({ origin: "https://data.example", apps: [], appId: "chatgpt", outcome: { state, name: "Example", address: null } });
+    assert.match(html, /Says it is Example\./, state);
+    assert.doesNotMatch(html.replace(/Says it is Example\./g, ""), /Example/, `${state}: the title and sentences say "this app", not the name`);
+  }
+  const none = render({ origin: "https://data.example", apps: [], outcome: { state: "refused", name: null, address: null } });
+  assert.match(none, /An app that gave no name\./);
 });
 test("internet assistants wait for an address while the desktop command uses the declared resource", () => {
   for (const app of assistants) {
@@ -250,10 +260,13 @@ test("a verified pending request shows the verified address and offers setup ste
   assert.doesNotMatch(html, /data-state="done"/);
 });
 
-test("a pending request whose own details could not be read says so, and never says 'Says it is' about it", () => {
-  const html = render({ origin: "https://data.example", apps: [waiting({ name: "notes.example", nameGiven: false, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
-  assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|verified at/);
+test("a pending request whose own details could not be read says what the app says it is, and that DataConnect cannot tell where you go", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ name: "Notes", nameGiven: true, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
+  assert.match(html, /Says it is Notes\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html.replace(/Says it is Notes\./g, ""), /Notes/, "the claimed name appears only in 'Says it is'");
+  assert.doesNotMatch(html, /Could not check who is asking|verified at|notes\.example|go back to/);
   assert.match(html, /href="\/apps\/approvals\/request-1"/);
 });
 

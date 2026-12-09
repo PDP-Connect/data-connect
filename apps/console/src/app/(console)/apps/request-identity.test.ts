@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
-import { requestIdentityUnreadable } from "./request-identity.ts";
+import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 
 const CLIENT: PendingApprovalClient = { display_name: "Notes", registered_at: null, return_host: "notes.example", verified_domain: null };
 
@@ -24,4 +24,11 @@ test("when the approvals list could not be read, no consent request can be check
 
 test("an owner-device request carries no app facts by design, so it is never unreadable", () => {
   assert.equal(requestIdentityUnreadable({ client: null, client_id: "owner_cli", kind: "owner_device" }, true), false);
+});
+
+test("the Don't allow confirmation repeats the app's name only when who is asking was checked", () => {
+  assert.deepEqual(denyDialogWords("Notes", false), { label: "Don't allow Notes?", text: "Don't allow Notes? It will not get access to your data." });
+  const unchecked = denyDialogWords("Notes", true);
+  assert.equal(unchecked.label, "Don't allow this app?");
+  assert.equal(unchecked.text, "Don't allow this app? It will not get access to your data.");
 });

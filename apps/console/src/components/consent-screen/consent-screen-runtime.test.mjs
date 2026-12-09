@@ -79,7 +79,7 @@ const model = await buildHostedMcpConsentChallengeModel(
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
   },
   {},
@@ -120,7 +120,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name) }));
+  assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name, ["Spotify"]) }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
   assert.ok(view.getByText(/· verified at /));
   assert.equal(view.queryByText("Verified"), null);
@@ -485,7 +485,7 @@ function buildModelFor(connectorManifest) {
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
     },
     {},
@@ -544,7 +544,7 @@ test("two accounts with the same kind keep unique accessibility targets within e
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
   }, {}, null);
   sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
@@ -1434,7 +1434,7 @@ test("an unnamed app shows its missing-name notice beside its client ID", () => 
   m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
   const v = pickerRegressionView(m);
   // The client ID is not a name the app gave, so the headline says "An app" and does not repeat it.
-  assert.ok(v.getByRole("heading", { name: "An app wants to read your data" }));
+  assert.ok(v.getByRole("heading", { name: "An app wants to read Spotify" }));
   assert.equal(v.queryByRole("heading", { name: /unnamed-client/ }), null);
   assert.equal(v.getByText(/^An app that gave no name/).closest("details"), null);
 });

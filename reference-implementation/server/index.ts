@@ -440,6 +440,7 @@ import {
 import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
+  listKnownEmptyStreams,
   listRetainedSizeStreams,
 } from "./retained-size-read-model.ts";
 import {
@@ -5344,19 +5345,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
-    listStreamsWithRecords: async ({
+    listKnownEmptyStreams: ({
       connectorId,
       connectorInstanceId,
     }: {
       connectorId: string;
       connectorInstanceId: string | null;
-    }): Promise<string[]> => {
-      const rows = await listRetainedSizeStreams({
+    }): Promise<string[]> =>
+      listKnownEmptyStreams({
         connectorId,
         ...(connectorInstanceId ? { connectorInstanceId } : {}),
-      });
-      return rows.filter((row) => Number(row.record_count || 0) > 0).map((row) => String(row.stream));
-    },
+      }),
     projectBindingForWire,
   };
   const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);

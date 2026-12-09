@@ -776,6 +776,15 @@ export async function listRetainedSizeStreams({ connectorInstanceId, connectorId
 }
 
 /**
+ * The streams whose copied-record count was read and is zero. A stream with no row, or one whose row is still being
+ * counted, is not known to be empty: an unread count does not establish zero, so it is left out.
+ */
+export async function listKnownEmptyStreams(filter: StreamFilter = {}): Promise<string[]> {
+  const rows = await listRetainedSizeStreams(filter);
+  return rows.filter((row) => !row.dirty && Number(row.record_count) === 0).map((row) => String(row.stream));
+}
+
+/**
  * Dual-backend row fetch for the stream grain, keyed by exact instance id
  * (same shape as listRetainedSizeConnectionsByInstanceIds's fetch, one
  * column wider). Callers own id dedup, the empty guard, and grouping.

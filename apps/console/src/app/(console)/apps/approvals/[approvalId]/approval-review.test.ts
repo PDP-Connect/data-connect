@@ -137,7 +137,7 @@ test("single consent review links authority evidence and offers Allow in one ste
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /Concert Finder wants to read your data/);
+  assert.match(html, /Concert Finder wants to read Spotify/);
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -317,31 +317,33 @@ test("when who is asking cannot be read, the review page says so instead of gues
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
-  assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
-  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can(?:&#x27;|')t tell where you go/);
 });
 
-test("a single-source review whose client could not be read names no app and no address, only that it could not check", () => {
+test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
   // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
   const html = visibleMarkup(render(consent(), false, null, true));
-  assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|No address given|go back to|verified at/);
-  // Nothing else on the page presents the request's own name as if it had been checked.
-  assert.doesNotMatch(html, /Concert Finder/, "no place names the app: headline, purpose, copies, retention");
-  assert.match(html, /<h1[^>]*>An app wants to read your data<\/h1>/, "the headline names no app");
+  assert.match(html, /Says it is Concert Finder\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
+  // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
+  assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
+  assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
   const withApp = render(consent(), false, null, false);
-  assert.match(withApp, /<h1[^>]*>Concert Finder wants to read your data<\/h1>/, "a checked request names the app in the headline");
+  assert.match(withApp, /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/, "a checked request names the app in the headline");
   // The button says Allow in every state; the app's name is never on it.
   for (const markup of [withApp, render(consent(), false, null, true)]) {
     assert.doesNotMatch(markup, /aria-label="Allow /, "Allow carries no label of its own");
     assert.match(markup, />Allow</, "Allow says Allow");
   }
-  assert.doesNotMatch(html.replace(/Could not check who is asking\./g, ""), /Could not check who is asking/);
 });
 
-test("the reason who is asking was not checked goes in technical details, and only there", () => {
+test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {
   const unchecked = visibleMarkup(render(consent(), false, null, true, true));
   assert.match(unchecked, /could not be read just now, so who is asking was not checked/);
+  assert.match(unchecked, /Concert Finder/, "the claimed name is under technical details");
   assert.doesNotMatch(visibleMarkup(render(consent(), false, null, false, true)), /who is asking was not checked/);
   assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read just now/);
 });

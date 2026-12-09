@@ -11,6 +11,15 @@ import type { PendingApproval } from "../lib/ref-client.ts";
  * could not be read at all (`listFailed`), no consent request can be checked. A request that names no app is an app
  * that gave no name, and an owner-device request carries no app facts by design: neither is unreadable.
  */
+/**
+ * What the "Don't allow" confirmation says. The name is only what the app said, so where who is asking could not be
+ * checked the dialog says "this app" and does not repeat it. The button stays "Don't allow".
+ */
+export function denyDialogWords(appName: string, unchecked: boolean): { label: string; text: string } {
+  const target = unchecked ? "this app" : appName;
+  return { label: `Don't allow ${target}?`, text: `Don't allow ${target}? It will not get access to your data.` };
+}
+
 export function requestIdentityUnreadable(
   approval: Pick<PendingApproval, "client" | "client_id" | "kind">,
   listFailed = false,

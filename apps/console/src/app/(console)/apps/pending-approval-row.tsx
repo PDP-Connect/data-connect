@@ -12,7 +12,7 @@ import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { pendingClientIdentity } from "./app-access-words.ts";
-import { requestIdentityUnreadable } from "./request-identity.ts";
+import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
 /** Queue row only. It can route to review or deny; grant issuance is absent. */
@@ -37,7 +37,9 @@ export function PendingApprovalRow({
   if (approval.kind === "consent" && approval.damaged) {
     return <DamagedRequestRow approval={approval} denyAction={denyAction} />;
   }
-  const identity = pendingClientIdentity(appName, approval.client, requestIdentityUnreadable(approval));
+  const unchecked = requestIdentityUnreadable(approval);
+  const identity = pendingClientIdentity(appName, approval.client, unchecked);
+  const deny = denyDialogWords(appName, unchecked);
   return (
     <div className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
       <div className="min-w-0">
@@ -63,10 +65,10 @@ export function PendingApprovalRow({
           Review
         </Link>
         {confirming ? (
-          <div aria-label={`Don't allow ${appName}?`} role="alertdialog">
+          <div aria-label={deny.label} role="alertdialog">
             <div className="mt-2 rounded-md border border-border-strong p-3">
               <p className="pdpp-caption text-foreground">
-                Don't allow {appName}? It will not get access to your data.
+                {deny.text}
               </p>
               <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
                 <input

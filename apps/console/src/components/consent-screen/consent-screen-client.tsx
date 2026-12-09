@@ -57,6 +57,7 @@ import {
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalSourceWords,
+  approvalNothingCopied,
   approvalTypeCount,
   groupApprovalSources,
 } from "@pdpp/display";
@@ -213,14 +214,14 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 }
 
 /** The app identity and return address backed by this approval request. */
-function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
+function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenModel["client"]; purpose?: string; unchecked?: { claimedName: string | null } }) {
   const identity = approvalIdentity({
-    name: client.nameNotice ? null : client.name,
+    // When who is asking was not checked, the only name the page may show is the one the request gave.
+    name: unchecked ? unchecked.claimedName : client.nameNotice ? null : client.name,
     verifiedHost: client.trust === "domain" ? client.domain : null,
     setUpOnServer: client.trust === "verified",
     returnHost: client.returnTo,
-    // A note here means who is asking could not be read; the words then claim no name and no address.
-    checked: !note,
+    checked: !unchecked,
   });
   return (
     <RowGroup label={approvalLabels.identity}>
@@ -320,6 +321,7 @@ function StreamRow({
           <label className={styles.kindLabel} htmlFor={tickId}>
             <span id={labelId}><bdi>{stream.label}</bdi></span>
             <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi>
+            {stream.nothingCopied ? <span className={styles.kindDescription} data-nothing-copied>{approvalNothingCopied}</span> : null}
           </label>
           {descriptionClamped || descriptionExpanded ? <Button tone="link"
             aria-controls={descriptionId}
@@ -1264,7 +1266,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   // Identity stays outside the disabled form controls, including when a decision is pending.
   const [identity, ...controls] = approvalSections<ReactNode>({
-    identity: <WhoIsAsking key="identity" client={model.client} note={review?.facts.askingNote} purpose={purposeLine(model)} />,
+    identity: <WhoIsAsking key="identity" client={model.client} purpose={purposeLine(model)} unchecked={review && !review.facts.identityChecked ? { claimedName: review.facts.claimedName } : undefined} />,
     duration: model.sources.length ? <Fragment key="duration">{duration}</Fragment> : null,
     after: afterYouAllow ? <Fragment key="after">{afterYouAllow}</Fragment> : null,
     read: <Fragment key="read">{read}</Fragment>,
@@ -1280,7 +1282,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(review?.facts.askingNote || model.client.nameNotice ? null : model.client.name)}
+        title={approvalHeadline(review?.facts.identityChecked === false || model.client.nameNotice ? null : model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
         {failure ? (
           <p role="alert" ref={failureRef}>

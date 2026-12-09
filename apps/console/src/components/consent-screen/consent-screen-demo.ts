@@ -129,7 +129,8 @@ export function buildConsentDemoReviewFacts(model: ConsentScreenModel): ConsentR
   return {
     accessMode: "continuous",
     approvalId: "demo-only",
-    askingNote: "",
+    claimedName: null,
+    identityChecked: true,
     breadth: "",
     expiresAt: null,
     limits,

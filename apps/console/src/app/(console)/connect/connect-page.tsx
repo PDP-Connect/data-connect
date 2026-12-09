@@ -13,7 +13,7 @@ import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalAppName, approvalIdentity, approvalLabels, localAppName } from "@pdpp/display";
+import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -99,16 +99,20 @@ export function ConnectView({
   if (outcome?.state === "expired") {
     // Only the app can send a new request, so the page names it and sends the person there, or on to Home.
     return <TaskPage
-      title={`The request from ${approvalAppName(outcome.name, "this app")} ran out.`}
-      intro={`Nothing was shared. Go back to ${approvalAppName(outcome.name, "the app")} and ask again.`}
-      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>} />;
+      title="The request from an app ran out."
+      intro="Nothing was shared. Go back to the app and ask again."
+      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>}>
+      <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p>
+    </TaskPage>;
   }
   if (outcome?.state === "refused") {
     const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
-      title={`You did not allow ${approvalAppName(outcome.name, "this app")}.`}
-      intro={`${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.`}
-      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
+      title="You did not allow this app."
+      intro="This app can’t read your data. Nothing was shared."
+      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>}>
+      <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p>
+    </TaskPage>;
   }
   if (!assistant)
     return (
@@ -237,7 +241,8 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : approvedApp?.name || "This app";
+    // An approved outcome carries only the name the request gave, which nothing here checked.
+    const approvedName = outcome?.state === "approved" ? "This app" : approvedApp?.name || "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
@@ -245,6 +250,7 @@ export function ConnectView({
           ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
           : "Your data remains under your control."}
       >
+        {outcome?.state === "approved" ? <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p> : null}
         {connectedSteps}
         {questions.length ? (
           <RowGroup>

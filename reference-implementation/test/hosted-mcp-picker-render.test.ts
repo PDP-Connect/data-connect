@@ -138,8 +138,9 @@ const BINDINGS: Record<string, FixtureBinding[]> = {
 // every connection, so the pre-existing render assertions (written before
 // the picker distinguished "grantable" from "held") keep passing unchanged.
 // Tests that exercise the honesty fix override this per-case.
-function defaultListStreamsWithRecords({ connectorId }: { connectorId: string }): Promise<string[]> {
-  return Promise.resolve((MANIFESTS[connectorId]?.streams ?? []).map((stream) => stream.name));
+// No count is known to be zero unless a test says so: an unread count is not a zero.
+function defaultListKnownEmptyStreams(): Promise<string[]> {
+  return Promise.resolve([]);
 }
 
 function makeCaps(overrides: Partial<ConsentPickerCapabilities> = {}): ConsentPickerCapabilities {
@@ -152,7 +153,7 @@ function makeCaps(overrides: Partial<ConsentPickerCapabilities> = {}): ConsentPi
     isInternalConnectorId: (connectorId: string) => connectorId === INTERNAL_ID,
     listActiveBindingsForGrant: async ({ connectorId }: { connectorId: string }) => BINDINGS[connectorId] ?? [],
     listRegisteredConnectorIds: async () => [SPOTIFY_ID, GITHUB_ID, INTERNAL_ID],
-    listStreamsWithRecords: defaultListStreamsWithRecords,
+    listKnownEmptyStreams: defaultListKnownEmptyStreams,
     projectBindingForWire: (conn) => ({
       connection_id: conn.connectorInstanceId ?? null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: the runtime fixture intentionally maps absent display names to null.
@@ -480,11 +481,11 @@ test("a connector with zero bindings yields no picker row at all", async () => {
     listActiveBindingsForGrant: async () => [],
     listRegisteredConnectorIds: async () => [SPOTIFY_ID],
     // Must not even be consulted for a connector with zero bindings — there
-    // is no connection to ask "which of your streams have records". If this
-    // fires, buildConnectorPickerRows regressed to querying holdings for a
-    // source the owner was never asked to grant anything real from.
-    listStreamsWithRecords: () => {
-      throw new Error("listStreamsWithRecords must not be called for an unheld connector");
+    // is no connection to ask about. If this fires, buildConnectorPickerRows
+    // regressed to querying holdings for a source the owner was never asked
+    // to grant anything real from.
+    listKnownEmptyStreams: () => {
+      throw new Error("listKnownEmptyStreams must not be called for an unheld connector");
     },
   });
   const rows = await listHostedMcpPickerRows(caps, "owner_local");
@@ -523,10 +524,9 @@ test("an active-binding storage failure is not rendered as an unconnected source
   );
 });
 
-test("a connected source with no held types omits its count and retains selectable kinds", async () => {
+test("a connected source with nothing synced yet still counts and offers every type", async () => {
   const caps = makeCaps({
     listRegisteredConnectorIds: async () => [SPOTIFY_ID],
-    listStreamsWithRecords: async () => [],
   });
   const [row] = await listHostedMcpPickerRows(caps, "owner_local");
   assert.ok(row);
@@ -542,15 +542,15 @@ test("a connected source with no held types omits its count and retains selectab
 // connection has synced records for only 2 of them. All 3 stay offered, and
 // the row counts ticked of those offered, as the console's does.
 test("a held connector offers its whole catalog and counts ticked of what it offers", async () => {
-  const heldByConnection: Record<string, string[]> = {
-    cin_github_echo: ["repositories", "issues"],
+  const emptyByConnection: Record<string, string[]> = {
+    cin_github_echo: ["starred_repos"],
   };
   const caps = makeCaps({
     listActiveBindingsForGrant: async ({ connectorId }: { connectorId: string }) =>
       connectorId === GITHUB_ID ? [BINDINGS[GITHUB_ID]?.[2] as FixtureBinding] : [],
     listRegisteredConnectorIds: async () => [GITHUB_ID],
-    listStreamsWithRecords: async ({ connectorInstanceId }: { connectorInstanceId: string | null }) =>
-      Promise.resolve((connectorInstanceId && heldByConnection[connectorInstanceId]) || []),
+    listKnownEmptyStreams: async ({ connectorInstanceId }: { connectorInstanceId: string | null }) =>
+      Promise.resolve((connectorInstanceId && emptyByConnection[connectorInstanceId]) || []),
   });
   const rows = await listHostedMcpPickerRows(caps, "owner_local");
   assert.equal(rows.length, 1, "GitHub's single connected binding yields one row");
@@ -864,7 +864,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read your data<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -906,7 +906,7 @@ test("H1 falls back to the registered name for a client with no distinct origin 
   // Pre-registered/public clients have no verifiable origin distinct from
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
-  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "H1 uses the single registered name");
+  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 uses the single registered name");
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -920,7 +920,7 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read your data</h1>");
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
   const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
@@ -1243,8 +1243,6 @@ function makeWideCaps(count: number): ConsentPickerCapabilities {
     getConnectorManifest: async (connectorId: string) => manifests[connectorId] ?? null,
     listActiveBindingsForGrant: async ({ connectorId }: { connectorId: string }) => bindings[connectorId] ?? [],
     listRegisteredConnectorIds: async () => ids,
-    listStreamsWithRecords: async ({ connectorId }: { connectorId: string }) =>
-      (manifests[connectorId]?.streams ?? []).map((s) => s.name),
   });
 }
 
@@ -1366,7 +1364,7 @@ test("batch consent renders both source names and keeps unresolved sources neutr
   } as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening", null]);
   assert.match(html, /Spotify · Personal listening/);
-  assert.match(html, /<h1><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "the headline names no data source");
+  assert.match(html, /data from 2 data sources/i);
   assert.match(html, /github/i);
 });
 
@@ -1541,7 +1539,7 @@ test("N7 HTML isolates connector and account names",async()=>{
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
- assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read your data<\/h1>/);
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
 });
 
 

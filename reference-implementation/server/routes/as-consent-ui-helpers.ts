@@ -49,6 +49,7 @@ import {
 } from "@pdpp/display";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import {
+  approvalNothingCopied,
   approvalSourceCount,
   approvalSourceMatches,
   approvalSourceSearchFrom,
@@ -124,15 +125,12 @@ export interface ConsentPickerCapabilities {
   }) => Promise<readonly ConsentPickerBinding[]>;
   listRegisteredConnectorIds: () => Promise<string[]>;
   /**
-   * Names of streams that actually hold at least one record for a connector
-   * (optionally narrowed to one connection). Backs the picker's owner-facing
-   * "N streams available" claim, which must describe what the owner HOLDS,
-   * not the manifest's full catalog of grantable stream names — see
-   * `buildConnectorPickerRows`. Does not affect which streams remain
-   * grantable (`HostedMcpPickerRow.streams` stays the full manifest list, so
-   * an owner can still pre-authorize a stream with no data yet).
+   * Names of the streams whose copied-record count was read and is zero for a
+   * connector (optionally narrowed to one connection). The picker notes these
+   * as "Nothing copied yet" and leaves them selectable. A stream whose count
+   * was not read is not in this list: an unread count never reads as zero.
    */
-  listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  listKnownEmptyStreams: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -221,6 +219,8 @@ export interface HostedMcpPickerRow {
     schema?: { properties?: Record<string, unknown> | null; required?: readonly string[] | null } | null;
     /** What this stream's declaration permits the picker to offer. */
     scope: StreamScopeCapability;
+    /** True only when this connection's copied-record count for the type was read and is zero. */
+    knownEmpty?: boolean;
   }>;
 }
 
@@ -855,6 +855,8 @@ export interface HostedMcpConsentChallengeModel {
       readonly id: string;
       readonly label: string;
       readonly name: string;
+      /** Present only when this type's copied-record count was read and is zero. Never present for an unread count. */
+      readonly nothingCopied?: true;
       readonly selectionValue: string;
       /**
        * Whether this stream starts checked. Always false: the picker
@@ -994,6 +996,7 @@ export async function buildHostedMcpConsentChallengeModel(
         id: `${row.sourceKey}:${stream.name}`,
         label: approvalTypeLabel(stream.name, stream.display?.label, stream.description),
         name: stream.name,
+        ...(stream.knownEmpty ? { nothingCopied: true as const } : {}),
         selectionValue: caps.encodeHostedMcpStreamSelection({
           connectionId: row.connectionId,
           connectorId: row.connectorId,
@@ -1078,6 +1081,12 @@ async function buildConnectorPickerRows(
     connections.map(async (conn) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
+      // A failed read leaves every type unmarked: an unread count is never zero.
+      const emptyNames = new Set(
+        await caps
+          .listKnownEmptyStreams({ connectorId, connectorInstanceId: conn.connectorInstanceId ?? null })
+          .catch(() => [] as string[])
+      );
       const connectionName = connectionId ? labels.get(connectionId) || null : null;
       return {
         connectionId: connectionId ?? null,
@@ -1093,7 +1102,9 @@ async function buildConnectorPickerRows(
         formValue: caps.encodeHostedMcpSelection({ connectionId: connectionId ?? null, connectorId }),
         sourceKey: caps.hostedMcpSourceKey({ connectionId: connectionId ?? null, connectorId }),
         sourceKind,
-        streams: streamSummaries,
+        streams: streamSummaries.map((stream) =>
+          emptyNames.has(stream.name) ? { ...stream, knownEmpty: true } : stream
+        ),
       };
     })
   );
@@ -2620,7 +2631,7 @@ function renderReviewedBatchConsentHtml(
     .join("\n");
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const sources = batchSummarySources(cards, sourceNames);
-  const title = approvalHeadline(headlineName(clientDisplay));
+  const title = approvalHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
   const actions = [
     buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision, csrfToken, csrfFieldName, ui, sourceNames),
     denyForm,
@@ -2739,7 +2750,7 @@ function renderBatchConsentHtml(
     : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
 
   const sources = batchSummarySources(cards, sourceNames);
-  const title = approvalHeadline(headlineName(clientDisplay));
+  const title = approvalHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
   const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
   const copies = renderBatchCopies(clientDisplay.displayName, cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
@@ -2879,7 +2890,7 @@ export function renderHostedMcpDecisionReview(
   ui: ConsentUiRenderer
 ): string {
   const { client, duration, hidden, keep, returnTo, sources } = input;
-  const title = approvalHeadline(headlineName(client));
+  const title = approvalHeadline(headlineName(client), sources.map(source => source.service || source.name));
   // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
   const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
 ${hiddenInputs(hidden, ui)}
@@ -2969,7 +2980,7 @@ function renderReviewedSingleConsentHtml(
 ): string {
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
-  const title = approvalHeadline(headlineName(clientDisplay));
+  const title = approvalHeadline(headlineName(clientDisplay), [service]);
   const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
   const duration = approvalDuration(review.access_mode, review.expires_at);
   const actions = buildSingleConsentActions({
@@ -3080,7 +3091,7 @@ export function renderPendingGrantConsentHtml(
   const requestedStreams = pending.resolvedStreams ?? selection.streams ?? [];
   const manifestStreamNames = pending.manifestStreamNames ?? null;
   const service = pending.consentDisplay?.sourceName || (URL.canParse(sourceLabel) ? sourceLabel : humanizeStreamLabel(sourceLabel));
-  const title = approvalHeadline(headlineName(clientDisplay));
+  const title = approvalHeadline(headlineName(clientDisplay), [service]);
   const streams = requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ ...stream, name })) : [stream]);
   const groups = singleSourceGroups(streams, service, pending.consentDisplay, sourceNames, sourceLabel, ui);
 
@@ -3467,7 +3478,8 @@ export async function renderHostedMcpSourceSelection(
   // The name the owner reads, used in every sentence that talks about the
   // requester, so the page never says "this app" where it knows the name.
   const clientName = clientDisplay?.displayName ?? "This app";
-  const pickerTitle = approvalHeadline(clientDisplay ? headlineName(clientDisplay) : null);
+  const sourceServices = [...new Map(rows.map(row => [row.connectorId, row.connectorTypeLabel])).values()];
+  const pickerTitle = approvalHeadline(clientDisplay ? headlineName(clientDisplay) : null, sourceServices);
   // Stale-review-revision rejection (AS-conformance #15): bind exactly what
   // this render offered as choosable into a digest the POST must reproduce
   // fresh before minting — see `resolveHostedMcpPickerSnapshotDigest`.
@@ -3516,12 +3528,16 @@ export async function renderHostedMcpSourceSelection(
         const description = safeDescription
           ? `<span class="hosted-ui-stream-meta"><bdi>${ui.escapeHtml(safeDescription)}</bdi></span>`
           : "";
+        const nothingCopied = stream.knownEmpty
+          ? `<span class="hosted-ui-stream-meta" data-hosted-mcp-nothing-copied>${ui.escapeHtml(approvalNothingCopied)}</span>`
+          : "";
         return `
             <label class="hosted-ui-stream-option">
               <input type="checkbox" name="stream" value="${ui.escapeHtml(streamFormValue)}" data-hosted-mcp-stream-checkbox data-source-key="${ui.escapeHtml(row.sourceKey)}" data-stream-name="${ui.escapeHtml(stream.name)}" />
               <span class="hosted-ui-stream-option-body">
                 <span class="hosted-ui-stream-name"><bdi>${ui.escapeHtml(approvalTypeLabel(stream.name, stream.display?.label, stream.description))}</bdi></span>
                 ${description}
+                ${nothingCopied}
               </span>
             </label>
             ${renderStreamScopeControls(row.sourceKey, stream.name, stream.scope, ui, stream)}

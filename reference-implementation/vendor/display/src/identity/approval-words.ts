@@ -203,13 +203,18 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
 }
 
 /**
- * The headline of every approval page. The name an app gave is never stated as a fact here: the page says what
- * the app is asking for, and who it says it is goes under the headline. Pass no name when it was not given or
- * when who is asking could not be checked; the headline then says "An app".
+ * The headline of every approval page. The name an app gave is never stated as a fact here: pass no name when it
+ * was not given or when who is asking could not be checked, and the headline says "An app". Who the app says it
+ * is goes under the headline.
  */
-export function approvalHeadline(name?: string | null): string {
+export function approvalHeadline(name: string | null | undefined, sources: readonly string[]): string {
   const given = name?.trim();
-  return `${given && given !== unknownAppName ? approvalAppName(given, "") : "An app"} wants to read your data`;
+  const app = given && given !== unknownAppName ? approvalAppName(given, "") : "An app";
+  let target = sources[0] || "your data";
+  if (sources.length > 1) {
+    target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
+  }
+  return `${app} wants to read ${target}`;
 }
 
 export function approvalAllowed(app: string, source = "your data"): string {
@@ -222,12 +227,18 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
-/** What a request says when its own app details could not be read just now. */
-export const couldNotCheckWhoIsAsking = "Could not check who is asking.";
-/** The reason behind {@link couldNotCheckWhoIsAsking}, for technical details. A failed check and an impossible one read the same. */
+/** Where the person goes after approving, when this request's app details could not be read just now. */
+export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
+/** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
 export const couldNotCheckWhy = "This request's app details could not be read just now, so who is asking was not checked.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
+
+/** What the app says it is: only the name it gave, never stated as a fact. None given reads "An app that gave no name." */
+export function saysItIs(name?: string | null): string {
+  const label = approvalAppName(name, unknownAppName);
+  return label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`;
+}
 
 function identityWords(title: string, address = "", warning = "") {
   const sentence = title.endsWith(".") ? title : `${title}.`;
@@ -255,7 +266,10 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   checked?: boolean;
 }) {
   const label = approvalAppName(name, unknownAppName);
-  if (!checked) return identityWords(couldNotCheckWhoIsAsking, "", unverifiedAppWarning);
+  // Nothing was read for this request, so no address is claimed; the name is only what the request said.
+  if (!checked) {
+    return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
+  }
   if (setUpOnServer) return identityWords(`${label} · set up on this server`);
   const address = returnsHere(returnHost)
     ? "After you approve, you come back to this computer."
@@ -264,7 +278,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
+  return identityWords(saysItIs(name), address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {

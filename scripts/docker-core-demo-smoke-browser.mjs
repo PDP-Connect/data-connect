@@ -191,7 +191,7 @@ try {
     200,
     `OAuth request must reach owner consent; body=${(await page.locator("body").innerText()).slice(0, 500)}`
   );
-  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read your data", exact: true })
+  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read Claude Code", exact: true })
     .waitFor({ state: "visible" });
   // A toggle before hydration flips only the DOM checkbox; React then keeps
   // that DOM value without an onChange, so the selection stays empty and

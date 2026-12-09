@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { approvalCopies, approvalLabels, approvalSourceCount, approvalSourceSearchFrom, approvalSourceWords, approvalTypeCount } from "@pdpp/display";
+import { approvalCopies, approvalLabels, approvalNothingCopied, approvalSourceCount, approvalSourceSearchFrom, approvalSourceWords, approvalTypeCount } from "@pdpp/display";
 import { canonicalConnectorKey } from "../../../../../reference-implementation/server/connector-key.ts";
 import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey } from "../../../../../reference-implementation/server/hosted-mcp-selection.ts";
 import { escapeHtml, renderActionRow, renderKeyValueList, renderResultState } from "../../../../../reference-implementation/server/hosted-ui.ts";
@@ -41,7 +41,7 @@ const ui = {
   renderSurface: ({ children }: { children: string }) => children,
 };
 
-function capsFor(accounts: readonly string[]) {
+function capsFor(accounts: readonly string[], knownEmpty: (opts: { connectorInstanceId: string | null }) => Promise<string[]> = async () => []) {
   const bindings = accounts.map((name, index) => ({ _display: name, connectorInstanceId: `cin_steam_${index + 1}` }));
   return {
     canonicalConnectorKey,
@@ -56,7 +56,7 @@ function capsFor(accounts: readonly string[]) {
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => bindings,
     listRegisteredConnectorIds: async () => [STEAM],
-    listStreamsWithRecords: async () => ["profile", "owned_games"],
+    listKnownEmptyStreams: knownEmpty,
     projectBindingForWire: (binding: { _display: string; connectorInstanceId: string }) => ({
       connection_id: binding.connectorInstanceId,
       display_name: binding._display,
@@ -84,8 +84,8 @@ function untilTechnicalDetails(lines: string[]): string[] {
   return at < 0 ? lines : lines.slice(0, at);
 }
 
-async function bothPages(accounts: readonly string[]) {
-  const caps = capsFor(accounts);
+async function bothPages(accounts: readonly string[], knownEmpty?: (opts: { connectorInstanceId: string | null }) => Promise<string[]>) {
+  const caps = capsFor(accounts, knownEmpty);
   const hosted = await renderHostedMcpSourceSelection("owner_local", QUERY as never, "csrf", "DataConnect", caps as never, ui as never, {
     client: CLIENT as never,
     registeredRedirectUris: [QUERY.redirect_uri],
@@ -161,10 +161,48 @@ test("both approval pages keep the same sections in the same order, with the sam
 test("both approval pages say the same headline and the same Allow button, and neither puts the app's name on Allow", async () => {
   const pages = await bothPages(accountsOf(3));
   const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
-  assert.deepEqual(headline(pages.markup.hosted), ["Scene Assistant wants to read your data"]);
+  assert.deepEqual(headline(pages.markup.hosted), ["Scene Assistant wants to read Steam"]);
   assert.deepEqual(headline(pages.markup.console), headline(pages.markup.hosted));
   for (const markup of [pages.markup.hosted, pages.markup.console]) {
     assert.doesNotMatch(markup, /aria-label="Allow /);
     assert.match(markup, new RegExp(`>${approvalLabels.allow}<`));
+  }
+});
+
+// A type with no copied records is still offered and still counted: "N of M" never shrinks because a type is empty.
+// A count that was not read is not a zero, so it gets no note and no number.
+test("both approval pages note a type with nothing copied, keep it selectable and keep it in the count", async () => {
+  const pages = await bothPages(accountsOf(2), async ({ connectorInstanceId }) => (connectorInstanceId === "cin_steam_1" ? ["wishlist", "friends"] : []));
+  for (const [name, lines, markup] of [
+    ["server page", pages.hosted, pages.markup.hosted],
+    ["console page", pages.console, pages.markup.console],
+  ] as const) {
+    const text = lines.join("\n");
+    assert.equal(text.match(new RegExp(approvalNothingCopied, "g"))?.length, 2, `${name}: only the two types read as empty carry the note`);
+    assert.deepEqual(
+      rowsOf(lines).counts,
+      [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)],
+      `${name}: every offered type counts, including the ones with nothing copied`,
+    );
+    const boxes = markup.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+    assert.ok(boxes.length >= STREAMS.length * 2, `${name}: every type has a checkbox`);
+    assert.equal(boxes.some((box) => /\sdisabled/.test(box)), false, `${name}: a type with nothing copied is not disabled`);
+  }
+});
+
+test("both approval pages say nothing about types whose count could not be read", async () => {
+  const pages = await bothPages(accountsOf(2), async () => {
+    throw new Error("counts unavailable");
+  });
+  for (const [name, lines] of [
+    ["server page", pages.hosted],
+    ["console page", pages.console],
+  ] as const) {
+    assert.equal(lines.join("\n").includes(approvalNothingCopied), false, `${name}: an unread count is not "${approvalNothingCopied}"`);
+    assert.deepEqual(
+      rowsOf(lines).counts,
+      [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)],
+      `${name}: the count is unchanged when counts are unread`,
+    );
   }
 });

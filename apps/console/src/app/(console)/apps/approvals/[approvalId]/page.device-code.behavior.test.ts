@@ -126,8 +126,9 @@ const consentReview = {
 };
 const consentRow = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "consent", object: "approval", batch: false, created_at: "2026-08-11T12:00:00.000Z", ...extra });
 const couldNotCheck = (html: string) => {
-  assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|No address given|go back to|verified at/);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /<h1[^>]*>An app wants to read /);
+  assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
 };
 
 test("a consent request listed with no client read says it could not check who asks", async () => {
@@ -142,7 +143,7 @@ test("a consent request listed with no client read says it could not check who a
     listed = { data: [consentRow({ client: { display_name: "Concert Finder", registered_at: null, return_host: "concert.example", verified_domain: null } })] };
     const html = await render();
     assert.match(html, /Says it is Concert Finder\./);
-    assert.doesNotMatch(html, /Could not check who is asking/);
+    assert.doesNotMatch(html, /can(?:&#x27;|')t tell where you go/);
   } finally {
     review = saved;
   }

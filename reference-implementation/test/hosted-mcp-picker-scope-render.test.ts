@@ -105,7 +105,7 @@ function makeCaps(): ConsentPickerCapabilities {
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "cin_1" }],
     listRegisteredConnectorIds: async () => [CONNECTOR_ID],
-    listStreamsWithRecords: async () => MANIFEST.streams.map((s) => s.name),
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ connection_id: "cin_1", display_name: "Personal" }),
   } as unknown as ConsentPickerCapabilities;
 }

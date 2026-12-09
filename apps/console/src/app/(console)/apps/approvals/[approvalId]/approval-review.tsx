@@ -12,7 +12,7 @@ import { buttonClass } from "../../../components/button.tsx";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
-import { reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
+import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
@@ -337,6 +337,8 @@ export function ApprovalReview({
   const appName = pendingApprovalAppName(givenName, "This app");
   const identity = pendingClientIdentity(givenName ?? null, client, identityUnreadable);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
+  const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
+  const sourceNames = sources.map((source) => nameSource(source) || "this data source");
   // A batch request keeps its hand-off to the hosted page, where each source is chosen.
   // An owner-device request is allowed by typing the code the device shows; the server accepts the approval only
   // when that code is the one of this exact request. When the page cannot tie what it shows to this request, the
@@ -392,7 +394,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(identityUnreadable ? null : givenName) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(identityUnreadable ? null : givenName, sourceNames) : `${appName} wants control of this device`}
     >
       {error ? (
         <p role="alert">

@@ -70,7 +70,7 @@ for (const identity of [
       language: "en-US",
     });
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-    assert.ok(html.includes(`${identity.name} wants to read your data`));
+    assert.ok(html.includes(`${identity.name} is asking to read your data`));
     assert.ok(html.includes(`aria-label="Review ${identity.name}"`));
     assert.ok(html.includes(identity.shown));
   });
@@ -87,10 +87,12 @@ test("Home names no app above a request whose app could not be checked", () => {
     language: "en-US",
   });
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-  assert.ok(html.includes("Could not check who is asking."), html);
-  assert.ok(html.includes("An app wants to read your data"), "the heading claims no name");
+  assert.ok(html.includes("An app is asking to read your data"), "the heading claims no name");
   assert.ok(html.includes('aria-label="Review this request"'), "the Review link claims no name");
-  assert.doesNotMatch(html, /Field Journal|field-journal wants|aria-label="Review (?!this request)/);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(html, /Could not check who is asking|aria-label="Review (?!this request)/);
+  // The name the request gave appears only inside "Says it is <name>.", if the list knew one.
+  assert.doesNotMatch(html.replace(/Says it is [^<]*?\./g, ""), /Field Journal|field-journal/);
 });
 
 // First-answer brief Part C: name the group and show the sources an app can read.
@@ -176,7 +178,7 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
         : { kind: "ok", hasMore: read.hasMore, sources: [...read.items] },
     }, language: "en-US" });
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-    assert.match(html, /wants to read your data/);
+    assert.match(html, /is asking to read your data/);
     assert.doesNotMatch(html, />All data sources</);
     if (cause === "first page fails") {
       assert.match(html, /Couldn't check your data sources\.|Couldn&#x27;t check your data sources\./);
