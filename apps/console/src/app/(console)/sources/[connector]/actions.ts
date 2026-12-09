@@ -6,6 +6,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { readPersonLanguage } from "../../history/server-day.ts";
+import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isSetupFailedSource } from "@pdpp/display";
@@ -326,7 +327,7 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
   if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
   const failure = await revokeConfirmedConnection(formData, true);
   return failure === "summary_unavailable"
-    ? "Access could not be removed. Try again."
+    ? APP_ACCESS_REMOVAL_FAILED
     : "That access was already removed.";
 }
 
@@ -546,7 +547,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   // the server resolves for this connection, never one the browser supplies.
   const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
   if (!summaries) {
-    const message = "Access could not be removed. Try again.";
+    const message = APP_ACCESS_REMOVAL_FAILED;
     if (inPlace) return message;
     redirect(dangerZoneHref(routeId, undefined, message));
   }

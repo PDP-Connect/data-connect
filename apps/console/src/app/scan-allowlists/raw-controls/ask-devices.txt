@@ -1,13 +1,3 @@
 # Files in ask-devices that still break "raw-controls". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/chat/ask-surface.tsx
-apps/console/src/app/(console)/device-exporters/enrollment-form.tsx
-apps/console/src/app/(console)/webhooks/page.tsx
-apps/console/src/components/ask/answer-footer.tsx
-apps/console/src/components/ask/answer-markdown.tsx
-apps/console/src/components/ask/ask-model-prompt.tsx
-apps/console/src/components/ask/ask-model-settings.tsx
 apps/console/src/components/ask/ask-record-row.tsx
-apps/console/src/components/ask/ask-thread.tsx
 apps/console/src/components/ask/record-sheet.tsx
-apps/console/src/components/consent-screen/consent-screen-client.tsx
-apps/console/src/components/copy-report-button.tsx

@@ -34,7 +34,7 @@ test("pending approval queue renders Review and a confirmed Don't allow action, 
   assert.match(html, /Concert finder/);
   assert.match(html, REVIEW_LABEL_RE);
   assert.match(html, DENY_LABEL_RE);
-  assert.match(html, /Wants to read GitHub/);
+  assert.match(html, /Wants to read Github/);
   assert.doesNotMatch(html, /<details|Saved tracks/);
   const source = readFileSync(new URL("./pending-approval-row.tsx", import.meta.url), "utf8");
   for (const field of ['name="kind" type="hidden" value={approval.kind}', 'name="approval_id" type="hidden" value={approval.approval_id}', 'name="deny_confirmation" type="hidden" value="yes"']) assert.ok(source.includes(field));

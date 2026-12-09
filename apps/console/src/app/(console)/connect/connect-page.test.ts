@@ -398,7 +398,7 @@ const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/
 for (const [count, expected] of [
   [1, "Steam"],
   [2, "Steam and Gmail"],
-  [5, "Steam, Gmail and 3 more data sources"],
+  [5, "Steam, Gmail, and 3 more data sources"],
 ] as const) {
   test(`the approved access row shows "${expected}"`, () => {
     const app = {
@@ -418,7 +418,7 @@ test("listed and recently approved grants show the same capped source summary", 
     sources: ["Steam", "Gmail", "Calendar", "Photos"] };
   const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
   for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
-    assert.ok(html.includes("Steam, Gmail and 2 more data sources"));
+    assert.ok(html.includes("Steam, Gmail, and 2 more data sources"));
     assert.ok(!html.includes("Calendar, Photos"));
     assert.ok(html.includes('href="/apps/grant-summary"'));
   }

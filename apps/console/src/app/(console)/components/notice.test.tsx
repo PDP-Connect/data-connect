@@ -4,7 +4,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Callout } from "@pdpp/operator-ui/components/primitives";
+import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 test("existing warning, info and temperature callouts retain their visual classes without live announcements", () => {
   for (const [tone, background] of [["warning", "bg-callout-warning-bg"], ["info", "bg-callout-info-bg"]] as const) {
