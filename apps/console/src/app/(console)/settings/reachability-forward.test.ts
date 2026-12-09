@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 let credentialsRead = 0;
 mock.module(new URL('../lib/owner-token.ts', import.meta.url).href, { namedExports: {
+  referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
   getRsInternalUrl: () => 'http://fixture.invalid',
   getOwnerToken: async () => { credentialsRead++; return 'fixture-owner-credential'; },
 } });

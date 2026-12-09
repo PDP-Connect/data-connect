@@ -116,7 +116,7 @@ mock.module(new URL("../../components/connector-mark.tsx", import.meta.url).href
   namedExports: { ConnectorMark: () => createElement("span", { "aria-hidden": true }) },
 });
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
-  namedExports: { ReferenceServerUnreachableError },
+  namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError },
 });
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {

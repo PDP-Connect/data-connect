@@ -18,7 +18,7 @@ const setup = (async () => {
   const rs = await import("../../lib/rs-client.ts");
   const config = await import("../../lib/connection-config-client.ts");
   const route = await import("../connection-route.ts");
-  mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, { namedExports: { ...owner, getReferencePublicOrigin: async () => { if (unavailable === "origin") throw outage(); return "https://example.test"; } } });
+  mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, { namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ...owner, getReferencePublicOrigin: async () => { if (unavailable === "origin") throw outage(); return "https://example.test"; } } });
   mock.module(new URL("../../lib/rs-client.ts", import.meta.url).href, { namedExports: { ...rs, listConnectorManifests: async () => [fixture.manifest], getConnectorSchedule: async () => fixture.schedule, listDeviceExporterSourceInstances: async () => ({ data: [] }), listDeviceExporters: async () => ({ data: [] }) } });
   mock.module(new URL("../../lib/connection-config-client.ts", import.meta.url).href, { namedExports: { ...config, getConnectionConfig: async () => { if (unavailable === "config") throw outage(); return null; }, listConnectionConfigRevisions: async () => { if (unavailable === "revisions") throw outage(); return []; } } });
   mock.module(new URL("../connection-route.ts", import.meta.url).href, { namedExports: { ...route, resolveConnectionForRecordsRoute: async () => fixture.source } });
