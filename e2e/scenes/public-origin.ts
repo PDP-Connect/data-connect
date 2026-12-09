@@ -10,17 +10,58 @@ export function publicOriginHeaders(origin?: string): Record<string, string> {
   return { "x-forwarded-host": url.host, "x-forwarded-proto": url.protocol.slice(0, -1) }
 }
 
-/** Match the browser’s server-action Origin to the public host simulated by the scene. */
-export async function simulatePublicPostOrigin(context: BrowserContext, baseUrl: string, publicOrigin?: string) {
-  if (!publicOrigin) return
-  const localOrigin = new URL(baseUrl).origin
-  const origin = new URL(publicOrigin).origin
-  await context.route(url => url.origin === localOrigin, async route => {
-    const request = route.request()
-    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.continue()
-    const headers = await request.allHeaders()
-    if (headers.origin !== localOrigin) return route.continue()
-    const response = await route.fetch({ headers: { ...headers, origin }, maxRedirects: 0 })
-    await route.fulfill({ response })
-  })
+/**
+ * Scope public-origin routing to one capture. Route callbacks run outside the
+ * capture promise, so catch their failures here, including during teardown.
+ */
+export async function withSceneBrowserContext(
+  context: BrowserContext,
+  baseUrl: string,
+  publicOrigin: string | undefined,
+  capture: () => Promise<void>,
+): Promise<string | null> {
+  let closing = false
+  let captureFailed = false
+  let forwardingFailed = false
+  try {
+    if (publicOrigin) {
+      const localOrigin = new URL(baseUrl).origin
+      const origin = new URL(publicOrigin).origin
+      await context.route(url => url.origin === localOrigin, async route => {
+        try {
+          const request = route.request()
+          if (request.method() !== "POST" || !request.headers()["next-action"]) {
+            await route.continue()
+            return
+          }
+          const headers = await request.allHeaders()
+          if (headers.origin !== localOrigin) {
+            await route.continue()
+            return
+          }
+          const response = await route.fetch({ headers: { ...headers, origin }, maxRedirects: 0 })
+          await route.fulfill({ response })
+        } catch {
+          if (closing) return
+          forwardingFailed = true
+          // Reject the page's request, not the runner's independent route callback.
+          // The context may already be gone by the time the abort reaches it.
+          try { await route.abort() } catch { /* the route is already closed */ }
+        }
+      })
+    }
+    await capture()
+  } catch (error) {
+    captureFailed = true
+    throw error
+  } finally {
+    closing = true
+    try {
+      await context.close()
+    } catch (error) {
+      if (!captureFailed) throw error
+    }
+  }
+  // Browser errors can include request headers. Report the stage, not their contents.
+  return forwardingFailed ? "A public-origin scene request could not be forwarded to its practice server." : null
 }
