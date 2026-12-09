@@ -118,7 +118,6 @@ for (const sourcePresent of [true, false])
         },
         getGrantSubjectId,
         introspect: async () => ({ active: true, pdpp_token_kind: "owner", subject_id: "owner" }),
-        isLiveAdmin: async () => false,
         pdppError: (res, status, code, message) =>
           (res as { status: (status: number) => { json: (body: unknown) => void } }).status(status).json({ code, message }),
         revokeGrant,

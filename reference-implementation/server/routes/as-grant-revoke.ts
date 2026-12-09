@@ -14,8 +14,9 @@
 // move.
 //
 // Auth posture: custom `requireRevokeAuth` middleware — accepts an owner bearer
-// for a grant of its own person (a live admin's owner bearer: any grant; any
-// other grant answers 403, the same as a grant that does not exist) OR the client bearer whose grant_id matches the URL param. Token-level
+// for a grant of its own person only (any other grant, an admin's bearer
+// included, answers 403, the same as a grant that does not exist) OR the
+// client bearer whose grant_id matches the URL param. Token-level
 // expired/revoked bearers are rejected; grant-state inactive bearers whose
 // grant_id matches are accepted (so a holder can revoke their own
 // malformed/expired grant).
@@ -51,7 +52,7 @@ interface AppLike {
   post: (path: string, ...args: RouteArg<RouteHandler | MiddlewareFn>[]) => AppLike;
 }
 
-export interface IntrospectInfo {
+interface IntrospectInfo {
   readonly active?: boolean;
   readonly grant_id?: string;
   readonly inactive_reason?: string;
@@ -67,8 +68,6 @@ export interface MountAsGrantRevokeContext {
   handleError: (res: unknown, err: unknown) => void;
   /** The person a grant belongs to, or null when no such grant exists. */
   getGrantSubjectId: (grantId: string) => Promise<string | null>;
-  /** Whether the person this checked owner bearer names is an admin who can act now (not paused, not removed). */
-  isLiveAdmin: (token: IntrospectInfo) => Promise<boolean>;
   /** Introspects a bearer token for auth checks in the middleware. */
   introspect: (token: string) => Promise<IntrospectInfo>;
   logger?: { warn?: (obj: Record<string, unknown>, msg: string) => void };
@@ -96,18 +95,19 @@ const GRANT_NOT_YOURS: RevokeAuthDecision = {
   status: 403,
 };
 
-// An owner bearer acts for one person. It may revoke that person's grants; an admin may revoke any
-// person's. A person with no live admin standing and no matching subject gets GRANT_NOT_YOURS (403, the same body for a grant that does not exist).
+// An owner bearer acts for one person and may revoke that person's grants only. Admins get no
+// exception: no route lets anyone end another person's app access, and the revoke event records
+// the server, not the admin, as actor. Any other grant gets GRANT_NOT_YOURS.
 async function resolveOwnerRevokeDecision(
   info: IntrospectInfo,
   grantId: string,
-  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId" | "isLiveAdmin">
+  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId">
 ): Promise<RevokeAuthDecision> {
   const tokenSubject = typeof info.subject_id === "string" && info.subject_id.length > 0 ? info.subject_id : null;
   if (!tokenSubject) {
     return GRANT_NOT_YOURS;
   }
-  if ((await ctx.getGrantSubjectId(grantId)) === tokenSubject || (await ctx.isLiveAdmin(info))) {
+  if ((await ctx.getGrantSubjectId(grantId)) === tokenSubject) {
     return { allow: true };
   }
   return GRANT_NOT_YOURS;
@@ -116,7 +116,7 @@ async function resolveOwnerRevokeDecision(
 async function resolveRevokeAuthDecision(
   info: IntrospectInfo,
   grantId: string,
-  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId" | "isLiveAdmin">
+  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId">
 ): Promise<RevokeAuthDecision> {
   if (!info || (info.active === false && !info.inactive_reason)) {
     return { allow: false, code: "authentication_error", message: "Invalid or expired token", status: 401 };
@@ -139,7 +139,7 @@ async function resolveRevokeAuthDecision(
 function buildRequireRevokeAuth(ctx: MountAsGrantRevokeContext): MiddlewareFn {
   // Accepts:
   //   1. Owner bearer (pdpp_token_kind === 'owner') — may revoke a grant of its own
-  //      person; a live admin's owner bearer may revoke any person's grant.
+  //      person only.
   //   2. Client bearer whose grant_id matches the URL :grantId — may revoke
   //      its own grant even when the grant-state is inactive (but NOT when the
   //      token itself is revoked/expired).

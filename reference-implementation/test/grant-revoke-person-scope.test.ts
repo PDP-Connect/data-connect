@@ -3,7 +3,7 @@
 
 /**
  * `POST /grants/:grantId/revoke` takes an owner bearer, and every signed-in person holds one. The bearer
- * may end the grants of its own person only; an admin's may end anyone's. Anyone else is refused with the
+ * may end the grants of its own person only; an admin's bearer gets no exception. Anyone else is refused with the
  * same answer whether the grant belongs to someone else or does not exist, so a person cannot probe for ids.
  *
  * The route is mounted over the real stores on SQLite and, when a dedicated PostgreSQL listener is
@@ -20,7 +20,7 @@ import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "../server/routes/as-grant-revoke.ts";
 import { getDefaultClientEventSubscriptionStore } from "../server/stores/client-event-subscription-store.ts";
-import { createPeopleStore, forPostgres, isLiveAdmin, sqlAll } from "../server/stores/people-store.ts";
+import { createPeopleStore, forPostgres, sqlAll } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 
 const ADMIN = "owner_admin";
@@ -80,8 +80,6 @@ async function withRoute(body: (post: (grantId: string, bearer: string) => Promi
 			(res as Reply).status(500).json({ error: String(err) });
 		},
 		introspect: async (token) => introspectFor(token),
-		isLiveAdmin: async (token) =>
-			token.subject_id ? isLiveAdmin(await createPeopleStore().findBySubject(token.subject_id)) : false,
 		pdppError: (res, status, code, message) => (res as Reply).status(status).json({ code, message }),
 		revokeGrant,
 		setReferenceTraceId: () => {},
@@ -144,24 +142,30 @@ eachBackend("a person's owner bearer ends that person's own grant", async () => 
 	});
 });
 
-eachBackend("an admin's owner bearer ends another person's grant", async () => {
+eachBackend("an admin's owner bearer cannot end another person's grant either, and ends its own", async () => {
 	await seed();
 	await withRoute(async (post) => {
-		const response = await post(`grant_of_${ADA}`, `owner:${ADMIN}`);
-		assert.equal(response.status, 200);
-		assert.equal(await statusOf(`grant_of_${ADA}`), "revoked");
+		const other = await post(`grant_of_${ADA}`, `owner:${ADMIN}`);
+		const absent = await post("grant_that_does_not_exist", `owner:${ADMIN}`);
+		assert.equal(other.status, 403);
+		assert.deepEqual(other.body, absent.body);
+		assert.equal(await statusOf(`grant_of_${ADA}`), "active");
+		assert.equal(await appTokenRevoked(ADA), false);
+		assert.equal((await post(`grant_of_${ADMIN}`, `owner:${ADMIN}`)).status, 200);
+		assert.equal(await statusOf(`grant_of_${ADMIN}`), "revoked");
 		assert.equal(await statusOf(`grant_of_${BEA}`), "active");
 	});
 });
 
-eachBackend("a removed admin's owner bearer no longer ends other people's grants", async () => {
-	await seed();
-	await write("UPDATE people SET removed_at = 1 WHERE subject_id = ?", [ADMIN]);
-	await withRoute(async (post) => {
-		assert.equal((await post(`grant_of_${ADA}`, `owner:${ADMIN}`)).status, 403);
-		assert.equal(await statusOf(`grant_of_${ADA}`), "active");
+for (const standing of ["paused_at", "removed_at"] as const)
+	eachBackend(`a ${standing === "paused_at" ? "paused" : "removed"} admin's owner bearer is refused on another person's grant`, async () => {
+		await seed();
+		await write(`UPDATE people SET ${standing} = 1 WHERE subject_id = ?`, [ADMIN]);
+		await withRoute(async (post) => {
+			assert.equal((await post(`grant_of_${ADA}`, `owner:${ADMIN}`)).status, 403);
+			assert.equal(await statusOf(`grant_of_${ADA}`), "active");
+		});
 	});
-});
 
 eachBackend("an app's own token still ends its own grant and no other", async () => {
 	await seed();
