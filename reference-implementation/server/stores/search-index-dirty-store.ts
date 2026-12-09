@@ -22,8 +22,23 @@
  * for that scope.
  */
 
-import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import {
+  allowUnboundedReadAcknowledged,
+  exec,
+  execDynamicSqlAcknowledged,
+  getOne,
+  iterate,
+  iterateDynamicSqlAcknowledged,
+  referenceQueries,
+  writeTransaction,
+} from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { assertCurrentStorageGeneration } from "../storage-generation.ts";
@@ -73,18 +88,27 @@ export function markSearchIndexDirtySqlite(
 
 /** Call from inside the SAME `withPostgresTransaction` client as the record mutation. */
 export async function markSearchIndexDirtyPostgres(
+  scope: PersonScope,
   client: SqlClient,
   key: SearchIndexScopeKey & { readonly connectorId: string },
   nowIso: string,
   needsFullCheck = true
 ): Promise<void> {
+  const { personId } = requirePersonScope(scope);
   // revision increments ATOMICALLY in this same statement (fresh row: 1;
   // existing row: current + 1) — see mark-dirty.sql's identical SQLite
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
+  //
+  // INSERT ... SELECT ... WHERE fences both the initial insert and the
+  // DO UPDATE case by the same person connection filter ($6): a row for a
+  // connection the caller's person does not own is a no-op on both paths.
   await client.query(
     `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
-     VALUES ($1, $2, $3, 1, $4, 1, 0, $5)
+     SELECT $1, $2, $3, 1, $4, 1, 0, $5
+     WHERE NOT EXISTS (
+       SELECT 1 FROM connector_instances AS other_people WHERE other_people.connector_instance_id = $1 AND other_people.owner_subject_id <> $6
+     )
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
@@ -92,8 +116,11 @@ export async function markSearchIndexDirtyPostgres(
        marked_at = excluded.marked_at,
        attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
        next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
-       revision = search_index_dirty.revision + 1`,
-    [key.connectorInstanceId, key.connectorId, key.stream, nowIso, Number(needsFullCheck)]
+       revision = search_index_dirty.revision + 1
+     WHERE NOT EXISTS (
+       SELECT 1 FROM connector_instances AS other_people WHERE other_people.connector_instance_id = search_index_dirty.connector_instance_id AND other_people.owner_subject_id <> $6
+     )`,
+    [key.connectorInstanceId, key.connectorId, key.stream, nowIso, Number(needsFullCheck), personId]
   );
 }
 
@@ -110,6 +137,7 @@ export async function markSearchIndexDirtyPostgres(
  * discarded; `true` when the clear actually applied.
  */
 export async function clearSearchIndexDirty(
+  scope: PersonScope,
   key: SearchIndexScopeKey,
   expectedRevision: number,
   nowIso: string,
@@ -117,26 +145,30 @@ export async function clearSearchIndexDirty(
 ): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     const query = client ? client.query.bind(client) : postgresQuery;
+    const mine = postgresPersonConnectionFilter(scope, 5);
     const result = await query(
       `UPDATE search_index_dirty
        SET dirty = 0, needs_full_check = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
        WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3
-         AND dirty <> 0 AND operator_parked = 0`,
-      [key.connectorInstanceId, key.stream, expectedRevision, nowIso]
+         AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, expectedRevision, nowIso, mine.param]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  return clearSearchIndexDirtySync(key, expectedRevision, nowIso);
+  return clearSearchIndexDirtySync(scope, key, expectedRevision, nowIso);
 }
 
 /** SQLite completion gate can share its caller's manifest publication transaction. */
-export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevision: number, nowIso: string): boolean {
-  const result = exec(referenceQueries.searchIndexDirtyClear, [
-    nowIso,
-    key.connectorInstanceId,
-    key.stream,
-    expectedRevision,
-  ]);
+export function clearSearchIndexDirtySync(scope: PersonScope, key: SearchIndexScopeKey, expectedRevision: number, nowIso: string): boolean {
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  const result = execDynamicSqlAcknowledged(
+    `UPDATE search_index_dirty
+     SET dirty = 0, needs_full_check = 0, reconciled_at = ?, last_error = NULL, attempts = 0, next_attempt_at = NULL
+     WHERE connector_instance_id = ? AND stream = ? AND revision = ?
+       AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+    [nowIso, key.connectorInstanceId, key.stream, expectedRevision, ...mine.binds]
+  );
   return result.changes > 0;
 }
 
@@ -191,12 +223,14 @@ const POSTGRES_BACKOFF_CASE = (() => {
  * listDirtySearchIndexScopes).
  */
 export async function recordSearchIndexDirtyFailure(
+  scope: PersonScope,
   key: SearchIndexScopeKey,
   expectedRevision: number,
   error: string
 ): Promise<boolean> {
   const nowIso = new Date().toISOString();
   if (isPostgresStorageBackend()) {
+    const mine = postgresPersonConnectionFilter(scope, 6);
     const result = await postgresQuery(
       `UPDATE search_index_dirty
        SET last_error = $3,
@@ -206,18 +240,35 @@ export async function recordSearchIndexDirtyFailure(
              'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
            ))
        WHERE connector_instance_id = $1 AND stream = $2 AND revision = $5
-         AND dirty <> 0 AND operator_parked = 0`,
-      [key.connectorInstanceId, key.stream, error, nowIso, expectedRevision]
+         AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, error, nowIso, expectedRevision, mine.param]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  const result = exec(referenceQueries.searchIndexDirtyRecordFailure, [
-    error,
-    nowIso,
-    key.connectorInstanceId,
-    key.stream,
-    expectedRevision,
-  ]);
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  const result = execDynamicSqlAcknowledged(
+    `UPDATE search_index_dirty
+     SET last_error = ?,
+         attempts = attempts + 1,
+         next_attempt_at = MAX(COALESCE(next_attempt_at, ''), strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+' || (CASE
+           WHEN attempts + 1 <= 0 THEN 0
+           WHEN attempts + 1 = 1 THEN 5
+           WHEN attempts + 1 = 2 THEN 15
+           WHEN attempts + 1 = 3 THEN 30
+           WHEN attempts + 1 = 4 THEN 60
+           WHEN attempts + 1 = 5 THEN 120
+           WHEN attempts + 1 = 6 THEN 300
+           WHEN attempts + 1 = 7 THEN 600
+           WHEN attempts + 1 = 8 THEN 1800
+           WHEN attempts + 1 = 9 THEN 3600
+           WHEN attempts + 1 = 10 THEN 21600
+           ELSE 86400
+         END) || ' seconds'))
+     WHERE connector_instance_id = ? AND stream = ? AND revision = ?
+       AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+    [error, nowIso, key.connectorInstanceId, key.stream, expectedRevision, ...mine.binds]
+  );
   return result.changes > 0;
 }
 
@@ -228,15 +279,21 @@ export async function recordSearchIndexDirtyFailure(
  * has no revision for its mark, so it must not advance retry state. A scope
  * with nothing dirty, or one the operator parked, keeps its message.
  */
-export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, error: string): Promise<void> {
+export async function recordSearchIndexDirtyEvidence(scope: PersonScope, key: SearchIndexScopeKey, error: string): Promise<void> {
   if (isPostgresStorageBackend()) {
+    const mine = postgresPersonConnectionFilter(scope, 4);
     await postgresQuery(
-      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND operator_parked = 0",
-      [key.connectorInstanceId, key.stream, error]
+      `UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, error, mine.param]
     );
     return;
   }
-  exec(referenceQueries.searchIndexDirtyRecordEvidence, [error, key.connectorInstanceId, key.stream]);
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  execDynamicSqlAcknowledged(
+    `UPDATE search_index_dirty SET last_error = ? WHERE connector_instance_id = ? AND stream = ? AND dirty <> 0 AND operator_parked = 0 AND ${mine.sql}`,
+    [error, key.connectorInstanceId, key.stream, ...mine.binds]
+  );
 }
 
 /**
@@ -249,41 +306,58 @@ export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, e
  * `/_ref/connections/:id/search-index/:stream/{park,rearm}`; its route validates
  * ownership and the connector's declared stream first.
  */
-export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+export async function rearmSearchIndexDirtyScope(scope: PersonScope, key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
+    const mine = postgresPersonConnectionFilter(scope, 3);
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
-      [key.connectorInstanceId, key.stream]
+      `UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, mine.param]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  return exec(referenceQueries.searchIndexDirtyRearm, [key.connectorInstanceId, key.stream]).changes > 0;
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  return execDynamicSqlAcknowledged(
+    `UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = ? AND stream = ? AND dirty <> 0 AND ${mine.sql}`,
+    [key.connectorInstanceId, key.stream, ...mine.binds]
+  ).changes > 0;
 }
 
-export async function parkSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+export async function parkSearchIndexDirtyScope(scope: PersonScope, key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
+    const mine = postgresPersonConnectionFilter(scope, 3);
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
-      [key.connectorInstanceId, key.stream]
+      `UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, mine.param]
     );
     return (result.rowCount ?? 0) > 0;
   }
-  return exec(referenceQueries.searchIndexDirtyPark, [key.connectorInstanceId, key.stream]).changes > 0;
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  return execDynamicSqlAcknowledged(
+    `UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = ? AND stream = ? AND dirty <> 0 AND ${mine.sql}`,
+    [key.connectorInstanceId, key.stream, ...mine.binds]
+  ).changes > 0;
 }
 
-export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise<boolean> {
+export async function isSearchIndexScopeDirty(scope: PersonScope, key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
+    const mine = postgresPersonConnectionFilter(scope, 3);
     const result = await postgresQuery<{ dirty: number }>(
-      "SELECT dirty FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
-      [key.connectorInstanceId, key.stream]
+      `SELECT dirty FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2 AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, mine.param]
     );
     return Boolean(result.rows[0]?.dirty);
   }
-  const row = getOne<{ dirty: number }>(referenceQueries.searchIndexDirtyGetByScope, [
-    key.connectorInstanceId,
-    key.stream,
-  ]);
-  return Boolean(row?.dirty);
+  const mine = sqlitePersonConnectionFilter(scope);
+  // REVIEWED-DYNAMIC: person connection filter parameterised per scope; subquery bounded by one connector_instance_id.
+  const rows = [
+    ...iterateDynamicSqlAcknowledged<{ dirty: number }>(
+      `SELECT dirty FROM search_index_dirty WHERE connector_instance_id = ? AND stream = ? AND ${mine.sql}`,
+      [key.connectorInstanceId, key.stream, ...mine.binds]
+    ),
+  ];
+  return Boolean(rows[0]?.dirty);
 }
 
 /**
