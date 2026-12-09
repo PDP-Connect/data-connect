@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -69,4 +70,24 @@ export async function installCollectionProfiles(
     records.push(await service.install(entry.connector_id, entry.digest));
   }
   return { records, store };
+}
+
+/**
+ * Installs the manifests as verified releases in a fresh directory and points the server's install store at
+ * it (`PDPP_CONNECTOR_PRELOAD_DIR`, read whenever the server opens its store). Call before the server needs
+ * them; the returned function restores the variable and removes the directory.
+ */
+export async function installReleasesForServer(manifests: readonly Record<string, unknown>[]): Promise<() => void> {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-installed-releases-"));
+  const previous = process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+  process.env.PDPP_CONNECTOR_PRELOAD_DIR = dir;
+  await installCollectionProfiles(dir, manifests);
+  return () => {
+    if (previous === undefined) {
+      delete process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+    } else {
+      process.env.PDPP_CONNECTOR_PRELOAD_DIR = previous;
+    }
+    rmSync(dir, { force: true, recursive: true });
+  };
 }

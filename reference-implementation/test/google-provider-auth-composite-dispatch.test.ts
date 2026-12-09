@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { startServer } from "../server/index.ts";
@@ -67,6 +68,14 @@ test("both Google provider-auth adapters are simultaneously reachable through on
     GOOGLE_OAUTH_CLIENT_ID: "owner-client-id",
     GOOGLE_OAUTH_CLIENT_SECRET: "owner-client-secret",
   });
+  const dataPortabilityManifest = readShippedPolyfillManifest("google_maps_data_portability.json");
+  const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
+  const contactsManifest = readShippedPolyfillManifest("google_contacts.json");
+  // A provider sign-in reads the connector's installed release, so the three are installed, then registered as
+  // the installer does.
+  const uninstall = await installReleasesForServer(
+    [dataPortabilityManifest, calendarManifest, contactsManifest] as Record<string, unknown>[]
+  );
 
   const server = (await startServer({
     asPort: 0,
@@ -81,10 +90,6 @@ test("both Google provider-auth adapters are simultaneously reachable through on
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
-    const dataPortabilityManifest = readShippedPolyfillManifest("google_maps_data_portability.json");
-    const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
-    const contactsManifest = readShippedPolyfillManifest("google_contacts.json");
-
     for (const manifest of [dataPortabilityManifest, calendarManifest, contactsManifest]) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential registration over a fixed short list reads clearer than Promise.all here.
       await fetch(`${asUrl}/connectors`, {
@@ -131,6 +136,7 @@ test("both Google provider-auth adapters are simultaneously reachable through on
     assert.notEqual(dataPortabilityUrl.searchParams.get("client_id"), calendarUrl.searchParams.get("client_id"));
   } finally {
     await closeServer(server);
+    uninstall();
     process.env = originalEnv;
   }
 });

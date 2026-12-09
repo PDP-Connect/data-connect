@@ -20,14 +20,11 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { installCollectionProfiles } from "./helpers/installed-collection-profiles.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test verified-definition credential encryption key";
@@ -112,17 +109,10 @@ const post = (body: unknown): RequestInit => ({
 
 /** A server whose calendar connector is installed through the install service, with the owner's app settings saved. */
 async function withInstalledCalendar(run: (asUrl: string) => Promise<void>): Promise<void> {
-  const dataDir = mkdtempSync(join(tmpdir(), "provider-auth-verified-"));
-  const previous = {
-    data: process.env.PDPP_DATA_DIR,
-    preload: process.env.PDPP_CONNECTOR_PRELOAD_DIR,
-  };
-  process.env.PDPP_DATA_DIR = dataDir;
-  process.env.PDPP_CONNECTOR_PRELOAD_DIR = dataDir;
   process.env[OPERATOR_ENV_A] = OPERATOR_VALUE_A;
   process.env[OPERATOR_ENV_B] = OPERATOR_VALUE_B;
   const release = calendarRelease();
-  await installCollectionProfiles(dataDir, [release]);
+  const uninstall = await installReleasesForServer([release]);
   const server = await startServer({
     asPort: 0,
     asPublicUrl: "https://pdpp.example",
@@ -138,7 +128,7 @@ async function withInstalledCalendar(run: (asUrl: string) => Promise<void>): Pro
   try {
     // The installer registers each release it installs; do the same for this one.
     const registered = await json(`${asUrl}/connectors`, post(release));
-    assert.ok([201, 409].includes(registered.status) || registered.status === 200, registered.text);
+    assert.ok([200, 201, 409].includes(registered.status), registered.text);
     const saved = await json(
       `${asUrl}/_ref/provider-app-config`,
       post({ identity_group: "shared-google-oauth-app", values: { client_id: SAVED_CLIENT_ID, client_secret: SAVED_CLIENT_SECRET } })
@@ -148,19 +138,9 @@ async function withInstalledCalendar(run: (asUrl: string) => Promise<void>): Pro
   } finally {
     await closeTestServer(server);
     closeDb();
-    for (const [name, value] of [
-      ["PDPP_DATA_DIR", previous.data],
-      ["PDPP_CONNECTOR_PRELOAD_DIR", previous.preload],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
+    uninstall();
     delete process.env[OPERATOR_ENV_A];
     delete process.env[OPERATOR_ENV_B];
-    rmSync(dataDir, { force: true, recursive: true });
   }
 }
 

@@ -93,6 +93,7 @@ import {
   type Controller,
   createController,
   getScheduleIneligibilityReason,
+  inspectConnectorRelease,
   resolveActiveInstallFirstConnectorPath,
 } from "../runtime/controller.ts";
 import {
@@ -357,7 +358,7 @@ import {
   schedulePostgresSemanticHnswMaintenance,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
+import { createGenericProviderAuthDispatch, GenericProviderAuthDispatchError } from "./provider-auth/generic-dispatch.ts";
 import {
   getLastPostgresDerivedIndexMaintenanceReceipt,
   parsePostgresDerivedIndexMaintenanceWindow,
@@ -3173,6 +3174,31 @@ async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGr
 }
 
 /**
+ * The manifest a provider sign-in reads: the connector's release (`inspectConnectorRelease`), never the
+ * registered copy. Its sign-in addresses, adapter kind, identity group and environment aliases therefore come
+ * from a verified install or the owner's own local source. A connector that is only registered has no release,
+ * so its sign-in is refused before any address is built or any request is sent.
+ */
+async function resolveProviderAuthManifest(connectorId: string): Promise<ProviderAuthManifestLike | null> {
+  const release = await inspectConnectorRelease(
+    connectorId,
+    createFileLocalConnectorSourceStore(),
+    createConnectorInstallStore()
+  ).catch(() => ({ status: "none" }) as const);
+  if (release.status === "active") {
+    return release.manifest as unknown as ProviderAuthManifestLike;
+  }
+  if (await getConnectorManifest(connectorId)) {
+    throw new GenericProviderAuthDispatchError(
+      "provider_auth_release_required",
+      "This connector can sign in to its provider only once it is installed from the catalog. Install it, then connect it.",
+      409
+    );
+  }
+  return null;
+}
+
+/**
  * Builds the one generic, manifest-driven `ProviderAuthExchanger` every
  * OAuth connector routes through — replaces the retired per-provider
  * exchangers (google-data-portability.ts, google-oauth-account.ts). Never
@@ -3190,8 +3216,7 @@ function buildGenericProviderAuthExchanger(
   return createGenericProviderAuthDispatch({
     credentialStoreFactory,
     deploymentConfigResolver,
-    resolveManifest: async (connectorId: string) =>
-      (await getConnectorManifest(connectorId)) as unknown as ProviderAuthManifestLike | null,
+    resolveManifest: resolveProviderAuthManifest,
   });
 }
 
