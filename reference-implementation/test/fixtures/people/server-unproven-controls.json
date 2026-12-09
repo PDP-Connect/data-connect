@@ -30,6 +30,8 @@
     "AS GET /owner/provider/config": "Admin-only setup of the sign-in provider; a member gets 404. It needs an identity provider the fixture world does not run, so test/people-provider-sign-in.test.ts replays it.",
     "AS GET /owner/recover": "Public recovery form issues a CSRF token and reads no recovery object.",
     "AS GET /owner/session": "Session admission returns 204 without identifying a person-owned object.",
+    "AS GET /owner/sign-in-help": "Returns only the caller's own choice and notice, with no person or link id. A uses an environment-managed password, so help is unavailable in this world; test/people-sign-in-help.test.ts covers two people.",
+    "AS GET /owner/sign-in-help/activity": "Lists only help links the caller made or that were for them, without person ids. No link exists in this world; test/people-sign-in-help.test.ts shows each person sees only their own.",
     "AS POST /_ref/cimd-client-documents": "The control sends incomplete document metadata.",
     "AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": "Abandonment requires a pending browser-enrollment shell. A's fixture is an active static-secret connection.",
     "AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge": "Purge requires a revoked or removed connection. A's fixture is active.",
@@ -87,7 +89,11 @@
     "AS POST /owner/recover": "Recovery requires a fresh one-time code and a replacement password. Neither is seeded for this row.",
     "AS POST /owner/recovery-code": "Issuing a recovery code is unavailable for A's environment-managed credentials in this world.",
     "AS POST /owner/sessions/revoke-all": "Returns a bodyless 204 after revoking by caller. It does not identify the sessions it acted on.",
-    "AS POST /owner/sessions/revoke-others": "Returns a bodyless 204 after revoking by caller. It does not identify the sessions it acted on."
+    "AS POST /owner/sessions/revoke-others": "Returns a bodyless 204 after revoking by caller. It does not identify the sessions it acted on.",
+    "AS POST /owner/sign-in-help": "Changes only the caller's own choice and answers without identifying anyone. A uses an environment-managed password, so this world cannot turn it on; test/people-sign-in-help.test.ts covers it.",
+    "AS POST /owner/sign-in-help/notice/dismiss": "Clears only the caller's own notice and returns a bodyless 204.",
+    "AS POST /owner/sign-in-help/preview": "Previewing a help link requires its token, which this fixture does not supply.",
+    "AS POST /owner/sign-in-help/use": "Using a help link requires its token and a new password, which this fixture does not supply. It is refused while any session is in the browser."
   },
   "sqlite": {},
   "postgres": {}

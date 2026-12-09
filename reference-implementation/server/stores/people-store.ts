@@ -249,10 +249,15 @@ function personValues(
  * admin's help link in people-sign-in-help.ts): every session of the person and their tokens for scripts and
  * tools. Approvals given to apps stay.
  */
-export function passwordResetEndStatements(subjectId: string, now: number): Array<[string, readonly unknown[]]> {
+export interface PasswordReset {
+	readonly now: number;
+	/** The person whose password was just set, from the row the same write claimed. */
+	readonly subjectId: string;
+}
+export function passwordResetEndStatements(reset: PasswordReset): Array<[string, readonly unknown[]]> {
 	return [
-		["UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [now, subjectId]],
-		["UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND token_kind = 'owner' AND revoked = FALSE", [subjectId]],
+		["UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [reset.now, reset.subjectId]],
+		["UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND token_kind = 'owner' AND revoked = FALSE", [reset.subjectId]],
 	];
 }
 
@@ -498,14 +503,8 @@ export async function changePersonAccess(input: {
 	});
 }
 
-/** An admin who is no longer one cannot have made a link that still works. */
-function endHelpLinksOfDemotedAdmin(personId: string): [string, readonly unknown[]] {
-	const now = nowSeconds();
-	return [
-		`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'admin_role_removed' WHERE helper_id = ? AND ${LIVE_HELP_LINK}`,
-		[now, personId, now],
-	];
-}
+/** An admin who is no longer one cannot have made a link that still works. Takes [now, the person, now]. */
+const END_LINKS_OF_DEMOTED_ADMIN = `UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'admin_role_removed' WHERE helper_id = ? AND ${LIVE_HELP_LINK}`;
 
 type RoleChangeResult =
 	| { kind: "changed"; subjectId: string }
@@ -538,7 +537,7 @@ export async function setPersonAdmin(
 				isAdmin ? 1 : 0,
 				personId,
 			]);
-			if (!isAdmin) tx.exec(...endHelpLinksOfDemotedAdmin(personId));
+			if (!isAdmin) { const now = nowSeconds(); tx.exec(END_LINKS_OF_DEMOTED_ADMIN, [now, personId, now]); }
 			return { kind: "changed", subjectId: target.subject_id };
 	});
 	}
@@ -560,7 +559,7 @@ export async function setPersonAdmin(
 			isAdmin ? 1 : 0,
 			personId,
 		]);
-		if (!isAdmin) await tx.exec(...endHelpLinksOfDemotedAdmin(personId));
+		if (!isAdmin) { const now = nowSeconds(); await tx.exec(END_LINKS_OF_DEMOTED_ADMIN, [now, personId, now]); }
 		return { kind: "changed", subjectId: target.subject_id };
 	});
 }
@@ -936,7 +935,7 @@ export function createPeopleStore(): PeopleStore {
 					);
 					const subject = claimed.rows[0]?.subject_id;
 					if (!subject) return false;
-					for (const [sql, params] of passwordResetEndStatements(subject, now)) {
+					for (const [sql, params] of passwordResetEndStatements({ now, subjectId: subject })) {
 						await client.query(forPostgres(sql), [...params]);
 					}
 					return true;
@@ -961,7 +960,7 @@ export function createPeopleStore(): PeopleStore {
 						.prepare("SELECT subject_id FROM people WHERE person_id = ?")
 						.get<{ subject_id: string }>(input.personId)?.subject_id;
 					if (!subject) return false;
-					for (const [sql, params] of passwordResetEndStatements(subject, now)) {
+					for (const [sql, params] of passwordResetEndStatements({ now, subjectId: subject })) {
 						database.prepare(sql).run(...params);
 					}
 					return true;

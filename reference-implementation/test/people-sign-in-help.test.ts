@@ -16,7 +16,7 @@ import { issueOwnerToken } from "../server/auth.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 import { issueSignInHelpLink } from "../server/people-sign-in-help.ts";
-import { sqlAll } from "../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import {
 	B_PASSWORD,
 	OWNER_PASSWORD,
@@ -287,7 +287,10 @@ test("only an active admin makes a link, and a demoted admin's unused link dies"
 	b = await signInB();
 	assert.equal((await issueFor(b, ids.A)).status, 404, "a demoted admin cannot make a link");
 	// The write itself checks the role, not only the route in front of it: a demotion that lands between the two still wins.
-	assert.equal((await issueSignInHelpLink(world.people.B.subject, ids.A)).kind, "forbidden");
+	const store = createPeopleStore();
+	const [notAdmin, someone] = await Promise.all([store.findBySubject(world.people.B.subject), store.findBySubject(world.people.A.subject)]);
+	assert.ok(notAdmin && someone);
+	assert.equal((await issueSignInHelpLink(notAdmin, someone)).kind, "forbidden");
 	assert.equal((await call("", "/owner/sign-in-help/preview", { token })).status, 404, "and their unused link died");
 	assert.ok((await activity(a)).some((event) => event.kind === "cancelled" && event.reason === "admin_role_removed"));
 	assert.equal((await setHelp(a, false)).status, 204);

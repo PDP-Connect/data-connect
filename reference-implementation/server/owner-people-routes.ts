@@ -650,7 +650,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
 		const person = await deps.people.findBySubject(current.sub);
-		const state = person ? await readSignInHelp(current.sub) : null;
+		const state = person ? await readSignInHelp(person) : null;
 		res.setHeader("Cache-Control", "no-store").status(200).json({
 			object: "sign_in_help",
 			available: Boolean(person && state?.available && deps.credentialSourceFor(person) === "app"),
@@ -683,7 +683,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			}
 			deps.loginRateLimiter.recordSuccess(req as never);
 		}
-		if ((await setSignInHelp(person.subjectId, on)) === "unavailable") {
+		if ((await setSignInHelp(person, on)) === "unavailable") {
 			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
 			return;
 		}
@@ -694,16 +694,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		if (!deps.csrfAuthorized(req, res)) return;
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
-		await dismissSignInHelpNotice(current.sub);
+		const person = await deps.people.findBySubject(current.sub);
+		if (person) await dismissSignInHelpNotice(person);
 		res.status(204).end();
 	});
 
 	get("/owner/sign-in-help/activity", async (req, res) => {
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
 		res.setHeader("Cache-Control", "no-store").status(200).json({
 			object: "sign_in_help_activity",
-			events: (await listSignInHelpActivity(current.sub)) as unknown as Record<string, unknown>[],
+			events: (person ? await listSignInHelpActivity(person) : []) as unknown as Record<string, unknown>[],
 		} as Record<string, unknown>);
 	});
 
@@ -774,14 +776,16 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	post("/owner/people/:personId/sign-in-help", requireAdmin, async (req, res: S) => {
 		if (!deps.csrfAuthorized(req, res)) return;
 		const personId = req.params?.personId ?? "";
-		const target = (await deps.people.list()).find((person) => person.personId === personId);
+		const people = await deps.people.list();
+		const target = people.find((person) => person.personId === personId);
+		const helper = people.find((person) => person.subjectId === adminSubject(req));
 		// The same answer for "no such person" and "did not turn help on": the route exists only for those who did.
-		if (!target || deps.credentialSourceFor(target) !== "app") {
+		if (!target || !helper || deps.credentialSourceFor(target) !== "app") {
 			res.sendNotFound();
 			return;
 		}
 		// The fenced write checks again that the reader is an active admin and the person still has help on.
-		const issued = await issueSignInHelpLink(adminSubject(req), personId);
+		const issued = await issueSignInHelpLink(helper, target);
 		if (issued.kind !== "issued") {
 			res.sendNotFound();
 			return;
