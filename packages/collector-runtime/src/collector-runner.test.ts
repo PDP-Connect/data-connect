@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
@@ -1164,6 +1164,8 @@ test("runCollectorConnector refuses Collection Profile 0.2.0 without runtime OBS
   try {
     const spawnedPath = join(await createTempDir("pdpp-profile-020-refused-"), "spawned");
     const fixture = await writeEvidenceRequiringConnector(spawnedPath);
+    const queuePath = await tempQueuePath();
+    await mkdir(join(dirname(queuePath), "collector-observations"), { mode: 0o755 });
     await assert.rejects(
       runCollectorConnector({
         baseUrl: harness.url,
@@ -1179,7 +1181,7 @@ test("runCollectorConnector refuses Collection Profile 0.2.0 without runtime OBS
         deviceId: "device-1",
         deviceToken: "device-token",
         executionRoot: TEST_EXECUTION_ROOT,
-        queuePath: await tempQueuePath(),
+        queuePath,
         sourceInstanceId: "src-profile-020-refused",
       }),
       /Collection Profile 0\.2\.0 requires runtime support for OBSERVATION/u
@@ -8737,6 +8739,80 @@ test("unreadable connector output stops a connector that ignores SIGTERM", async
     assert.equal(outcome, "failed", "the run must fail once the SIGKILL escalation has stopped the connector");
     const pid = Number(await waitForFile(pidFile, 10_000));
     assert.equal(processIsAlive(pid), false, "the connector process must not outlive the failed run");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("OBSERVATION is negotiated, retained locally, and absent from generic and uploaded results", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  const queuePath = await tempQueuePath();
+  const startPath = join(dirname(queuePath), "start.json");
+  const localFactId = "inert-owner-fact";
+  const rejectedText = "inert-observation-rejected-marker";
+  const identity = {
+    baseUrl: harness.url,
+    connectorId: "fixture-observation",
+    deviceId: "device-1",
+    queuePath,
+    sourceInstanceId: "source-observation",
+  };
+  const general: unknown[] = [];
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        const { writeFile } = await import("node:fs/promises");
+        let input = "";
+        for await (const chunk of process.stdin) input += chunk;
+        await writeFile(${JSON.stringify(startPath)}, input);
+        const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+        const fact = { attrs: { awaited: "field", budget_ms: 10 }, fact: "wait_expired", id: ${JSON.stringify(localFactId)}, step: "prepare", type: "OBSERVATION" };
+        emit(fact);
+        emit({ ...fact, id: "rejected", extra: ${JSON.stringify(rejectedText)} });
+        emit({ data: { id: "ordinary-record" }, emitted_at: "2026-10-22T12:00:00.000Z", key: "ordinary-record", stream: "messages", type: "RECORD" });
+        emit({ records_emitted: 1, status: "succeeded", type: "DONE" });
+      `,
+    });
+    await runCollectorConnector({
+      baseUrl: identity.baseUrl,
+      connector: {
+        args: [fixture],
+        collectionProfileVersion: "0.2.0",
+        command: "node",
+        connector_id: identity.connectorId,
+        diagnosticDescriptors: { steps: [{ id: "prepare" }] },
+        protocol_capabilities: ["OBSERVATION"],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: identity.deviceId,
+      deviceToken: "synthetic-fixture",
+      executionRoot: TEST_EXECUTION_ROOT,
+      onMessage: (message) => general.push(message),
+      queuePath,
+      runId: "obs-fixture-run",
+      sourceInstanceId: identity.sourceInstanceId,
+    });
+    assert.deepEqual(JSON.parse(await readFile(startPath, "utf8")).protocol_capabilities, ["OBSERVATION"]);
+    assert.equal(harness.ingestedBatches.length, 1);
+    const outputs = JSON.stringify([
+      general,
+      harness.ingestedBatches,
+      harness.heartbeats,
+      harness.terminalCommits,
+      harness.stateOps,
+    ]);
+    assert.match(outputs, /ordinary-record/u);
+    assert.doesNotMatch(outputs, /inert-owner-fact|inert-observation-rejected-marker|wait_expired/u);
+    const { readLatestCollectorObservation } = await import("./index.ts");
+    const diagnostic = readLatestCollectorObservation(identity);
+    assert.equal(diagnostic?.runId, "obs-fixture-run");
+    assert.deepEqual(
+      diagnostic?.snapshot.facts.map(({ id }) => id),
+      [localFactId]
+    );
+    assert.equal(JSON.stringify(diagnostic).includes(rejectedText), false);
+    assert.equal(diagnostic?.snapshot.defects.length, 1);
   } finally {
     await harness.close();
   }

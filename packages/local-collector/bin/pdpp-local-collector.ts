@@ -3727,7 +3727,12 @@ export function bindOptionalRunCoverageToRelease(
   rawProfile: unknown
 ): CollectorConnectorSpec {
   if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) return spec;
-  const profile = rawProfile as { protocol_capabilities?: unknown; protocol_version?: unknown; streams?: unknown };
+  const profile = rawProfile as {
+    diagnostic_descriptors?: unknown;
+    protocol_capabilities?: unknown;
+    protocol_version?: unknown;
+    streams?: unknown;
+  };
   const profileVersion = profile.protocol_version === undefined ? "0.1.0" : profile.protocol_version;
   const rawCapabilities = profile.protocol_capabilities === undefined ? [] : profile.protocol_capabilities;
   const capabilities = isConnectorProtocolCapabilityArray(rawCapabilities) ? rawCapabilities : [];
@@ -3739,6 +3744,7 @@ export function bindOptionalRunCoverageToRelease(
     ...spec,
     collectionProfileVersion: profileVersion,
     declaresCoverageStores,
+    ...(profile.diagnostic_descriptors === undefined ? {} : { diagnosticDescriptors: profile.diagnostic_descriptors }),
     protocol_capabilities: rawCapabilities as readonly ConnectorProtocolCapability[],
   };
   if (!Array.isArray(profile.streams)) return baseSpec;

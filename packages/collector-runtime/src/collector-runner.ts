@@ -33,12 +33,15 @@ import {
   COLLECTION_PROFILE_VERSIONS,
   collectionProfileDeclarationError,
   JsonlLineReader,
+  OBSERVATION_CAPABILITY,
   RUN_COVERAGE_V1_CAPABILITY,
   stringifyForJsonl,
   validateHostBlobMessage,
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
+import type { CollectorObservation } from "./collector-observation.ts";
+import { createCollectorObservation } from "./collector-observation.ts";
 import { compareStrings } from "./compare-strings.ts";
 import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
 import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
@@ -68,6 +71,7 @@ import {
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
 import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary, TerminalRunAck } from "./local-device-outbox.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
+import { LocalObservationStoreError } from "./observation-store.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
 import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
 import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
@@ -93,6 +97,8 @@ const COLLECTOR_AGENT_VERSION = buildAgentVersion();
 export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
+
+const OBSERVATION_TYPE_TEXT_RE = /"type"\s*:\s*"OBSERVATION"/u;
 const MANIFEST_FINGERPRINT_RE = /^[a-f0-9]{64}$/u;
 const ARTIFACT_DIGEST_RE = /^sha256:[a-f0-9]{64}$/u;
 const KEYED_SECRET_RE =
@@ -627,6 +633,8 @@ interface CollectorConnectorSpecExtra {
   readonly coverageStoreStreams?: readonly string[];
   /** True when any manifest stream declares a `coverage_stores` member. */
   readonly declaresCoverageStores?: boolean;
+  /** Diagnostic descriptors from the same accepted manifest bytes as placement. */
+  readonly diagnosticDescriptors?: unknown;
   /**
    * Whether the connector declared it ENFORCES path roots at enumeration time.
    * Gates whether a roots boundary may be reported as `scoped` coverage; a
@@ -874,6 +882,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   // A failed state read emits the definitive terminal heartbeat for this pass.
   // Never replace it with a generic corrective status in the outer catch.
   let definitiveBlockedHeartbeatSent = false;
+  let observation: CollectorObservation | undefined;
   try {
     // Preflight refusals are attempts for this lane too. They run inside the try
     // so the catch below opens the failure barrier for each of them.
@@ -895,7 +904,35 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       throw new Error("optional store evidence requires a bound manifest fingerprint and artifact digest");
     }
     throwIfAborted(config.abortSignal);
-    const satisfiedBindings = assertPlacementOrThrow(config.connector, COLLECTOR_RUNTIME_CAPABILITIES);
+    if (config.connector.collectionProfileVersion === "0.2.0") {
+      try {
+        observation = createCollectorObservation({
+          baseUrl: config.baseUrl,
+          connectorId: config.connector.connector_id,
+          declared: config.connector.protocol_capabilities.includes(OBSERVATION_CAPABILITY),
+          descriptorInput: config.connector.diagnosticDescriptors,
+          deviceId: config.deviceId,
+          queuePath: outboxPath,
+          sourceInstanceId: config.sourceInstanceId,
+        });
+      } catch (error) {
+        if (!(error instanceof LocalObservationStoreError && error.code === "storage_unavailable")) {
+          throw error;
+        }
+        // Use the existing refusing capability profile on a device that
+        // cannot establish the isolated owner-local store.
+      }
+    }
+    const runtime = observation
+      ? {
+          ...COLLECTOR_RUNTIME_CAPABILITIES,
+          protocolCapabilities: new Set([
+            ...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities,
+            OBSERVATION_CAPABILITY,
+          ]),
+        }
+      : COLLECTOR_RUNTIME_CAPABILITIES;
+    const satisfiedBindings = assertPlacementOrThrow(config.connector, runtime);
 
     // Work queued before connector ids were manifest keys carries the old
     // spelling; the drain sends what is stored, so fix it before anything drains.
@@ -994,9 +1031,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
       config: scopedConfig,
+      ...(observation ? { observation } : {}),
       outbox,
       policy,
       priorState,
+      runId,
     });
     const { done, bufferedState } = streamResult;
     const enqueueResult = {
@@ -1173,7 +1212,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     }
     throw error;
   } finally {
-    outbox.close();
+    try {
+      observation?.close();
+    } finally {
+      outbox.close();
+    }
   }
 }
 
@@ -1373,9 +1416,11 @@ interface StreamConnectorIntoOutboxInput {
   abortSignal?: AbortSignal;
   batchSize: number;
   config: CollectorRunConfig;
+  observation?: CollectorObservation;
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
+  runId: string;
 }
 
 interface StreamConnectorIntoOutboxResult {
@@ -1587,6 +1632,9 @@ async function streamConnectorIntoOutbox(
     collectorScopeFingerprint(input.config.connector.scope),
     connectorRequestsRunCoverage(input.config.connector) ? 1 : undefined
   );
+  if (input.observation) {
+    startMessage.protocol_capabilities = [OBSERVATION_CAPABILITY];
+  }
   const child = spawnConnector(
     input.config.connector,
     {
@@ -1795,7 +1843,10 @@ async function streamConnectorIntoOutbox(
       if (!line.trim()) {
         continue;
       }
-      const message = parseConnectorProtocolLine(line, lineNumber, input.config.connector.connector_id);
+      const message = readCollectorProtocolLine(line, lineNumber, input);
+      if (message === null) {
+        continue;
+      }
       if (message.type === "BLOB") {
         rejectUnsupportedHostBlob(message, input.config.connector);
       }
@@ -1811,7 +1862,13 @@ async function streamConnectorIntoOutbox(
     // START line is accepted. The child error/exit path below is the
     // actionable diagnostic; do not mask it with EPIPE.
   });
-  child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => {
+    // An observation-enabled connector's raw diagnostic output is private;
+    // it must not reach the remotely uploaded child-failure gap details.
+    if (!input.observation) {
+      stderr.push(chunk);
+    }
+  });
   child.stdin.end(stringifyForJsonl(startMessage));
 
   let exitCode: number | null;
@@ -1840,6 +1897,8 @@ async function streamConnectorIntoOutbox(
       `${input.config.connector.connector_id} connector failed to start or stream output: ${details || "unknown error"}`,
       { cause: error }
     );
+  } finally {
+    input.observation?.persist(input.runId, input.abortSignal?.aborted === true);
   }
   if (input.abortSignal && abortListener) {
     input.abortSignal.removeEventListener("abort", abortListener);
@@ -1895,10 +1954,26 @@ async function streamConnectorIntoOutbox(
   };
 }
 
-function parseConnectorProtocolLine(line: string, lineNumber: number, connectorId: string): EmittedMessage {
+function readCollectorProtocolLine(
+  line: string,
+  lineNumber: number,
+  input: StreamConnectorIntoOutboxInput
+): EmittedMessage | null {
+  if (input.observation) {
+    return input.observation.readLine(line, lineNumber);
+  }
+  return parseConnectorProtocolLine(line, lineNumber, input.config.connector.connector_id);
+}
+
+function parseConnectorProtocolLine(line: string, lineNumber: number, connectorId: string): EmittedMessage | null {
   try {
-    return JSON.parse(line) as EmittedMessage;
+    const value: unknown = JSON.parse(line);
+    return isRecord(value) && value.type === OBSERVATION_CAPABILITY ? null : (value as EmittedMessage);
   } catch (error) {
+    // Even a malformed legacy OBSERVATION frame must not reach the debug tap.
+    if (OBSERVATION_TYPE_TEXT_RE.test(line)) {
+      return null;
+    }
     const debugPath = writeConnectorProtocolDebugLine({
       connectorId,
       error,
