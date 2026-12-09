@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { developersTrail } from "../settings/settings-trail.ts";
+import { requireAdminConsolePage } from "../settings/admin-page-guard.ts";
 import { CheckPage } from "../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
@@ -31,6 +32,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
   if (practice) return <RecordroomShellWithPalette><CheckPage technical="/server-checks/technical" title="Server checks" trail={developersTrail({ label: "Server checks" })}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;
+  await requireAdminConsolePage("/server-checks");
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
   let loadError = "Server checks could not be loaded";

@@ -109,7 +109,7 @@ test("the queue and hosted review show only the current callback for the person 
       const entries = (ownerQueue.body as { data: { approval_id: string; client: { return_host: string | null } }[] }).data;
       assert.equal(entries.find(entry => entry.approval_id === row.approval_id)?.client?.return_host, expected);
 
-      const expectedCopy = expected ? `After you approve, you go back to ${expected}.` : "No address given";
+      const expectedCopy = expected ? `After you approve, you go back to ${expected}.` : "No address given.";
       assert.ok(ownerPage.text.includes(expectedCopy), expectedCopy);
       assert.doesNotMatch(ownerPage.text, /different-client\.example|query-callback\.example|private=opaque|secret-state/);
       assert.doesNotMatch(JSON.stringify(ownerQueue.body), /different-client\.example|query-callback\.example|private=opaque|secret-state/);
