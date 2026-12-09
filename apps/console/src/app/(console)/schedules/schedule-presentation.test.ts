@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSchedulePractice, scheduleChoices, scheduleSentence } from "./schedule-presentation.ts";
+import { buildSchedulePractice, scheduleChoices, scheduledSources, scheduleSentence, scheduleSummaryLine } from "./schedule-presentation.ts";
 
 test("practice inputs cover mixed, 32 paused, and empty schedules", () => {
   assert.equal(buildSchedulePractice("mixed")?.length, 6);
   assert.equal(buildSchedulePractice("paused")?.length, 32);
   assert.equal(buildSchedulePractice("none")?.length, 0);
   assert.equal(buildSchedulePractice("unknown"), null);
+});
+test("an archived entry has no schedule: Schedules neither lists nor counts it", () => {
+  const [live, other] = buildSchedulePractice("mixed")!;
+  const archived = { ...other!, source_visibility: "archived" as const, status: "paused" as const };
+  const listed = scheduledSources([live!, archived]);
+  assert.deepEqual(listed.map((source) => source.connection_id), [live!.connection_id]);
+  assert.equal(scheduleSummaryLine(listed.length, 0, false), "1 data source · 0 syncing on a schedule.");
 });
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;

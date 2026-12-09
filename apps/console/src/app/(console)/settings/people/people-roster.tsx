@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Menu } from "@base-ui/react/menu";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -20,7 +19,7 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import type { HelpSignInResult, PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
+import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
 interface Props {
@@ -28,6 +27,8 @@ interface Props {
   changePerson: (id: string, change: PeopleChange) => Promise<PeopleActionResult>;
   helpSignIn: (id: string) => Promise<HelpSignInResult>;
   inviteAction: ReactNode;
+  /** Whether the admin can invite here: with sign-in off, `inviteAction` says how to turn it on instead. */
+  inviteOffered: boolean;
   roster: PeopleRosterModel;
 }
 
@@ -63,6 +64,8 @@ function expiryLabel(expiresAt: number, now: number) {
   return `Invited · expires in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
+type RosterPerson = PeopleRosterModel["people"][number];
+
 interface MenuChoice {
   label: string;
   onChoose: () => void;
@@ -90,13 +93,14 @@ function ActionMenu({ label, choices, pending }: { label: string; choices: reado
   );
 }
 
+/** "Let back in" is the one visible action for a paused person; everything else is in the menu. */
 function PersonActions({
   person,
   pending,
   onChange,
   onHelp,
 }: {
-  person: PeopleRosterModel["people"][number];
+  person: RosterPerson;
   pending: boolean;
   onChange: (change: PeopleChange) => void;
   onHelp: () => void;
@@ -139,7 +143,7 @@ function PersonActions({
   );
 }
 
-export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite, helpSignIn }: Props) {
+export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite, helpSignIn }: Props) {
   const router = useRouter();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
@@ -204,13 +208,12 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
     <ListPage action={alone ? undefined : inviteAction} title="People">
       <section aria-label="People" className={styles.roster}>
         <div aria-hidden="true" className={styles.tableHead}>
-          <span>Name / sign-in name</span>
-          <span>How they sign in</span>
+          <span>Name</span>
           <span>Space used</span>
           <span />
         </div>
         <ul className={styles.people}>
-          {roster.people.map((person) => (
+          {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} key={person.id}>
               <div className={styles.identity}>
                 <span aria-hidden="true" className={styles.avatar}>
@@ -219,18 +222,26 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}
-                    {person.role === "admin" ? <span className={styles.badge}>Admin</span> : null}
+                    {person.current ? <span className={styles.badge}>You</span> : null}
+                    {person.role === "admin" && person.name !== "Admin" ? (
+                      <span className={styles.badge}>Admin</span>
+                    ) : null}
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  <p className={styles.signInName}>{[...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ") || "—"}</p>
+                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
                 </div>
               </div>
-              <div className={styles.signInDetails}>
-                <p className={styles.method}>{person.signInMethod}</p>
-                {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a "measuring" word. The empty cell keeps the grid. */}
-                <p className={styles.space}>{person.storageBytes === null ? null : formatStorageBytes(person.storageBytes)}</p>
-              </div>
+              {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
+              <p className={styles.space}>
+                {person.storageBytes === null ? null : (
+                  <>
+                    {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
+                    <span className="sr-only max-sm:not-sr-only">Space used: </span>
+                    {spaceWords(person.storageBytes)}
+                  </>
+                )}
+              </p>
               <div className={styles.actions}>
                 <PersonActions
                   onChange={(change) => choose(person, change)}
@@ -245,7 +256,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
       </section>
       {alone ? (
         <div className="rr-g-stack">
-          <p>Just you so far.</p>
+          {inviteOffered ? (
+            <p>Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.</p>
+          ) : null}
           {inviteAction}
         </div>
       ) : null}
@@ -305,7 +318,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
         open={confirm !== undefined}
       >
         <DialogPortal>
-          <DialogBackdrop />
+          <DialogBackdrop forceRender />
           <DialogPopup>
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}
@@ -340,4 +353,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite,
       </Dialog>
     </ListPage>
   );
+}
+
+/** What a person signs in with, as they know it: the service's contact, the sign-in name, or both once. Nothing when neither exists. */
+function signInLine(person: { signInContact: string | null; signInName: string | null }): string {
+  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
 }

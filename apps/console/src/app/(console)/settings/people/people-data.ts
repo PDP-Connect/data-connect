@@ -77,6 +77,22 @@ export async function loadPeople() {
   };
 }
 
+/** The first-invite check as the admin's own page reads it, after the page's admin guard. A member's session gets a 404 and sees "not found". */
+export async function loadFirstInvite(path: string) {
+  const response = await requestPeople("/owner/people/first-invite");
+  if (response.status === 401) {
+    await redirectToOwnerLogin(path);
+  }
+  if (response.status === 404) {
+    notFound();
+  }
+  if (!response.ok) {
+    return null;
+  }
+  const state = firstInviteState.safeParse(await response.json().catch(() => null));
+  return state.success ? state.data : null;
+}
+
 /** An address another device can open, and whether it reaches past the local network. */
 interface LinkAddress {
   readonly origin: string;

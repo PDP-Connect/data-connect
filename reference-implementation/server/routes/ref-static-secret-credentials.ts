@@ -32,6 +32,7 @@ import type { CredentialStateChange } from "../stores/connector-instance-credent
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { codeToStatus } from "./ref-error-status.ts";
+import { assertNotRecoveredFragment } from "../recovered-fragment.ts";
 
 // Owner-facing result of a synchronous credential probe.
 //   - `skipped: true`   — this connector has no synchronous probe; take the
@@ -512,6 +513,7 @@ async function updateDraftSetupFieldsBeforeProbe(
   }
   const store = ctx.createRequestConnectorInstanceStore();
   const instance = await store.get(input.connectorInstanceId);
+  if (instance) assertNotRecoveredFragment(input.connectorInstanceId, "any", instance.sourceBinding);
   const binding = staticSecretBindingRecord(instance?.sourceBinding);
   // Two admitted cases: a static-secret draft mid-setup (the original retry
   // path), and a paused recovered historical-archive row completing the
@@ -1133,6 +1135,11 @@ async function storeAndRespond(
     secret: string;
   }
 ): Promise<void> {
+  // A recovered fragment never collects again: refuse before any credential is written to it.
+  if (typeof ctx.createRequestConnectorInstanceStore === "function") {
+    const target = await ctx.createRequestConnectorInstanceStore().get(args.namespace.connectorInstanceId);
+    if (target) assertNotRecoveredFragment(args.namespace.connectorInstanceId, "any", target.sourceBinding);
+  }
   // Checked BEFORE the credential write: the resume+sync decision is keyed on
   // the row's state at request time, not on anything the capture itself
   // changes (capture never touches status or source_binding.kind).

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
-import { loadOwnerPasswordSet } from "../owner-password-data.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { cancelInvite, changePerson, helpSignIn } from "./people-actions.ts";
 import { loadPeople, peopleInviteTarget } from "./people-data.ts";
@@ -16,9 +15,9 @@ import { PeopleRoster } from "./people-roster.tsx";
 
 export const metadata: Metadata = { title: "People" };
 
-export default async function PeoplePage() {
+export default async function PeoplePage({ searchParams }: { searchParams: Promise<{ invite?: string | string[] }> }) {
   const { enabled } = await requireAdminConsolePage(PEOPLE_PATH);
-  const data = await loadPeople();
+  const [data, { invite }] = await Promise.all([loadPeople(), searchParams]);
   if (!data) {
     return (
       <RecordroomShellWithPalette>
@@ -31,12 +30,7 @@ export default async function PeoplePage() {
     );
   }
 
-  const [passwordSet, inviteTarget] = enabled
-    ? await Promise.all([
-        data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
-        peopleInviteTarget(),
-      ])
-    : [false, null] as const;
+  const inviteTarget = enabled ? await peopleInviteTarget() : null;
   return (
     <RecordroomShellWithPalette>
       <PeopleRoster
@@ -47,11 +41,13 @@ export default async function PeoplePage() {
           ? <PeopleInvite
               canInvite={inviteTarget.kind !== "unavailable"}
               desktop={isManagedDesktopHost(null)}
+              inviterId={data.roster.people.find((person) => person.current)?.id ?? ""}
+              invitingAllowed={data.firstInvite.invitingAllowed}
               outside={inviteTarget.kind !== "unavailable" && inviteTarget.outside}
-              passwordSet={passwordSet}
-              state={data.firstInvite}
+              startOpen={invite === "1"}
             />
           : <p>To invite other people, turn on sign-in. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings.</p>}
+        inviteOffered={inviteTarget !== null}
         roster={data.roster}
       />
     </RecordroomShellWithPalette>
