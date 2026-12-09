@@ -26,6 +26,7 @@ mock.module("../../components/recordroom-shell-with-palette.tsx", {
 });
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     ReferenceServerUnreachableError: class extends Error {},
   },
 });

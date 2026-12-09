@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { rethrowControlFlow } from "./control-flow.ts"
-import { getOwnerToken, getRsInternalUrl } from "./owner-token.ts"
+import { getOwnerToken, getRsInternalUrl, referenceFetch } from "./owner-token.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
 import type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
@@ -12,7 +12,7 @@ export type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
 async function request(path: string, init?: RequestInit): Promise<Response> {
   await verifyDashboardSession()
   const token = await getOwnerToken()
-  return fetch(`${getRsInternalUrl()}${path}`, {
+  return referenceFetch(`${getRsInternalUrl()}${path}`, {
     ...init,
     cache: "no-store",
     headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
